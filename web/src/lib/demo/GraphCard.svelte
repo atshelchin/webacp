@@ -2,10 +2,13 @@
 	export type GraphSpec = {
 		caption?: string;
 		/** `fn` is y as a function of x ("x^3+7", "sqrt(x^3+7)"); `implicit` is
-		 * an expression in x and y that is 0 on the curve ("y^2-x^3-7"). */
+		 * an expression in x and y that is 0 on the curve ("y^2-x^3-7"). Both
+		 * may use the `params` by name ("a*x^2+b"). */
 		functions?: { fn?: string; implicit?: string; label?: string; color?: string }[];
 		points?: { x: number; y: number; label?: string; color?: string }[];
 		lines?: { from: [number, number]; to: [number, number]; label?: string; color?: string; dashed?: boolean }[];
+		/** Sliders under the graph; the curves follow as they move. */
+		params?: { name: string; min: number; max: number; step?: number; value?: number; label?: string }[];
 		x?: [number, number];
 		y?: [number, number];
 	};
@@ -14,34 +17,32 @@
 <script lang="ts">
 	// A function graph the page draws itself (a semantic component): the
 	// agent says what to plot, the page decides how it looks, the same way
-	// every time. Drag to pan, scroll or pinch to zoom.
+	// every time. Drag to pan, scroll or pinch to zoom; sliders for params.
+	import { untrack } from 'svelte';
 	import Icon from './Icon.svelte';
+	import { onSchemeChange, palette as readPalette, slotColor, token } from './palette.ts';
 	let { spec }: { spec: GraphSpec } = $props();
 
 	let box: HTMLDivElement | undefined = $state();
 	let problem = $state('');
 	let nonce = $state(0);
-	// The page's data palette (--c1 … --c6, light or dark): the agent picks
-	// a slot ("c2"), never its own colors, so every figure matches.
-	let palette = $state<string[]>([]);
-	const readPalette = () => {
-		const style = getComputedStyle(document.documentElement);
-		palette = [1, 2, 3, 4, 5, 6].map((n) => style.getPropertyValue(`--c${n}`).trim());
+	let palette = $state(readPalette());
+	const color = (given: string | undefined, i: number) => slotColor(given, i, palette);
+	$effect(() => onSchemeChange(() => ((palette = readPalette()), nonce++)));
+
+	// The params' values, and the view the person zoomed to (kept while sliding).
+	const initial = () => Object.fromEntries((spec.params ?? []).map((p) => [p.name, p.value ?? (p.min + p.max) / 2]));
+	let values = $state<Record<string, number>>(untrack(initial));
+	let view: { x: [number, number]; y: [number, number] } | null = null;
+	const reset = () => {
+		view = null;
+		values = initial();
+		nonce++;
 	};
-	readPalette();
-	const color = (given: string | undefined, i: number) => {
-		const slot = /^(?:c|--c|var\(--c)?([1-6])\)?$/.exec((given ?? '').trim());
-		return palette[(slot ? Number(slot[1]) - 1 : i) % palette.length];
-	};
-	$effect(() => {
-		const scheme = matchMedia('(prefers-color-scheme: dark)');
-		const change = () => (readPalette(), nonce++);
-		scheme.addEventListener('change', change);
-		return () => scheme.removeEventListener('change', change);
-	});
 
 	$effect(() => {
 		void nonce;
+		const scope = { ...values };
 		const target = box;
 		if (!target) return;
 		let disposed = false;
@@ -58,12 +59,11 @@
 					const height = Math.round(Math.min(380, Math.max(240, width * 0.62)));
 					const data: any[] = [];
 					(spec.functions ?? []).forEach((f, i) => {
-						if (f.implicit) data.push({ fn: f.implicit.replace(/\s*=\s*0\s*$/, ''), fnType: 'implicit', color: color(f.color, i) });
-						else if (f.fn) data.push({ fn: f.fn, color: color(f.color, i), graphType: 'polyline', nSamples: 600 });
+						if (f.implicit) data.push({ fn: f.implicit.replace(/\s*=\s*0\s*$/, ''), fnType: 'implicit', color: color(f.color, i), scope });
+						else if (f.fn) data.push({ fn: f.fn, color: color(f.color, i), graphType: 'polyline', nSamples: 600, scope });
 					});
 					(spec.lines ?? []).forEach((l, i) => {
-						data.push({ points: [l.from, l.to], fnType: 'points', graphType: 'polyline', color: l.color ? color(l.color, i) : getComputedStyle(document.documentElement).getPropertyValue('--faint').trim(), attr: l.dashed ? { 'stroke-dasharray': '5,4' } : {} });
-						void i;
+						data.push({ points: [l.from, l.to], fnType: 'points', graphType: 'polyline', color: l.color ? color(l.color, i) : token('--faint'), attr: l.dashed ? { 'stroke-dasharray': '5,4' } : {} });
 					});
 					(spec.points ?? []).forEach((p, i) => {
 						data.push({ points: [[p.x, p.y]], fnType: 'points', graphType: 'scatter', color: color(p.color, i + 2), attr: { r: 5 } });
@@ -74,13 +74,12 @@
 						height,
 						grid: true,
 						disableZoom: false,
-						xAxis: { domain: spec.x ?? [-5, 5] },
-						yAxis: { domain: spec.y ?? [-5, 5] },
+						xAxis: { domain: view?.x ?? spec.x ?? [-5, 5] },
+						yAxis: { domain: view?.y ?? spec.y ?? [-5, 5] },
 						data
 					});
 					// Labels next to points and lines, kept in place while zooming.
-					const svg = target.querySelector('svg');
-					const layer = target.querySelector('.content') ?? svg;
+					const layer = target.querySelector('.content') ?? target.querySelector('svg');
 					const labels: { el: SVGTextElement; x: number; y: number }[] = [];
 					const add = (text: string, x: number, y: number, fill: string) => {
 						const el = document.createElementNS('http://www.w3.org/2000/svg', 'text');
@@ -91,10 +90,10 @@
 						labels.push({ el, x, y });
 					};
 					(spec.points ?? []).forEach((p, i) => p.label && add(p.label, p.x, p.y, color(p.color, i + 2)));
-					(spec.lines ?? []).forEach((l, i) => l.label && add(l.label, (l.from[0] + l.to[0]) / 2, (l.from[1] + l.to[1]) / 2, l.color ? color(l.color, i) : 'var(--muted)'));
+					(spec.lines ?? []).forEach((l, i) => l.label && add(l.label, (l.from[0] + l.to[0]) / 2, (l.from[1] + l.to[1]) / 2, l.color ? color(l.color, i) : token('--muted')));
 					const place = () => {
 						// Points as solid dots, in their color.
-						target.querySelectorAll('.scatter circle, circle').forEach((c) => {
+						target.querySelectorAll('circle').forEach((c) => {
 							const stroke = c.getAttribute('stroke') || (c as SVGElement).style.stroke;
 							c.setAttribute('r', '5');
 							if (stroke) (c as SVGElement).style.fill = stroke;
@@ -106,7 +105,11 @@
 						}
 					};
 					place();
-					plot.on('all:zoom', place);
+					plot.on('all:zoom', () => {
+						place();
+						const { xScale, yScale } = plot.meta as any;
+						view = { x: xScale.domain(), y: yScale.domain() };
+					});
 				};
 				draw();
 				let lastWidth = target.clientWidth;
@@ -130,15 +133,33 @@
 	const legend = $derived([
 		...(spec.functions ?? []).map((f, i) => ({ label: f.label ?? f.fn ?? f.implicit ?? '', color: color(f.color, i) }))
 	].filter((l) => l.label));
+	const shown = (v: number) => +v.toFixed(3);
+	/** About a hundredth of the range, as 1, 2 or 5 × 10ⁿ (sliders land on round values). */
+	const niceStep = (range: number) => {
+		const raw = range / 100;
+		const mag = 10 ** Math.floor(Math.log10(raw || 1));
+		return [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
+	};
 </script>
 
 <figure class="graph">
 	<div class="plot" bind:this={box}></div>
+	{#if spec.params?.length}
+		<div class="params">
+			{#each spec.params as p (p.name)}
+				<label class="param">
+					<span class="name">{p.label ?? p.name}</span>
+					<input type="range" min={p.min} max={p.max} step={p.step ?? niceStep(p.max - p.min)} bind:value={values[p.name]} />
+					<b>{shown(values[p.name])}</b>
+				</label>
+			{/each}
+		</div>
+	{/if}
 	{#if problem}<p class="problem">{problem}</p>{/if}
 	<figcaption>
 		{#each legend as l (l.label)}<span class="key"><i style:background={l.color}></i>{l.label}</span>{/each}
 		{#if spec.caption}<span class="caption">{spec.caption}</span>{/if}
-		<button class="reset" onclick={() => nonce++} aria-label="Reset the view" title="Reset the view"><Icon name="reload" size={14} /></button>
+		<button class="reset" onclick={reset} aria-label="Reset the view" title="Reset the view"><Icon name="reload" size={14} /></button>
 	</figcaption>
 </figure>
 
@@ -187,6 +208,32 @@
 		paint-order: stroke;
 		stroke: var(--bg);
 		stroke-width: 3px;
+	}
+	.params {
+		display: grid;
+		gap: 6px;
+		padding: 10px 14px 4px;
+		border-top: 1px solid var(--line);
+	}
+	.param {
+		display: grid;
+		grid-template-columns: minmax(28px, auto) 1fr 52px;
+		align-items: center;
+		gap: 12px;
+		font-size: 13px;
+	}
+	.param .name {
+		font-family: var(--mono);
+		color: var(--muted);
+	}
+	.param input {
+		width: 100%;
+		accent-color: var(--accent);
+	}
+	.param b {
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+		font-weight: 600;
 	}
 	figcaption {
 		display: flex;

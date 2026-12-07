@@ -17,6 +17,8 @@
 	import VoiceMode from '#lib/demo/VoiceMode.svelte';
 	import UpdateCard from '#lib/demo/UpdateCard.svelte';
 	import GraphCard from '#lib/demo/GraphCard.svelte';
+	import ChartCard from '#lib/demo/ChartCard.svelte';
+	import RichText from '#lib/demo/RichText.svelte';
 
 	const chat = new Chat();
 	chat.init();
@@ -70,19 +72,6 @@
 		setTimeout(() => (copiedId = 0), 1500);
 	}
 	const placed = $derived(chat.placedFigures);
-	/** An agent message cut into Markdown and the figures it places ({{fig-N}} on a line). */
-	function parts(text: string): { text: string; figure?: string }[] {
-		const out: { text: string; figure?: string }[] = [];
-		let rest = text;
-		for (const m of text.matchAll(/^[ \t]*\{\{(fig-\d+)\}\}[ \t]*$/gm)) {
-			const [before, after] = [rest.slice(0, rest.indexOf(m[0])), rest.slice(rest.indexOf(m[0]) + m[0].length)];
-			if (before.trim()) out.push({ text: before });
-			out.push({ text: '', figure: m[1] });
-			rest = after;
-		}
-		if (rest.trim() || !out.length) out.push({ text: rest });
-		return out;
-	}
 	const statusText = { connecting: 'Connecting…', online: 'Online', offline: 'Offline', closed: 'Not connected' };
 
 	// Stay at the bottom while the agent writes, unless the reader scrolled up.
@@ -211,15 +200,7 @@
 							</div>
 						{:else if item.kind === 'agent'}
 							<div class="agent">
-								{#each parts(item.text) as part, k (k)}
-									{#if part.figure}
-										{@const fig = chat.figure(part.figure)}
-										{#if fig?.kind === 'graph'}<div class="placed"><GraphCard spec={fig.spec} /></div>
-										{:else if fig?.kind === 'widget'}<div class="placed"><WidgetFrame title={fig.title} html={fig.html} onreply={(text) => chat.sendFromWidget(fig.title, text)} /></div>{/if}
-									{:else}
-										<Markdown text={part.text} />
-									{/if}
-								{/each}
+								<RichText text={item.text} {chat} />
 								<!-- Once per reply: after its last piece (the next item is the person's). -->
 								{#if chat.items[i + 1] ? chat.items[i + 1].kind === 'user' : !chat.busy}
 								<div class="msg-actions">
@@ -248,6 +229,8 @@
 							<DeviceCard request={item.request} outcome={item.outcome} agent={chat.agentName || 'The agent'} onfinish={(o, r) => chat.finishDevice(item, o, r)} />
 						{:else if item.kind === 'graph' && !(item.figure && placed.has(item.figure))}
 							<GraphCard spec={item.spec} />
+						{:else if item.kind === 'chart' && !(item.figure && placed.has(item.figure))}
+							<ChartCard spec={item.spec} />
 						{:else if item.kind === 'update'}
 							<UpdateCard {chat} device={item.device} version={item.version} why={item.why} />
 						{:else if item.kind === 'image'}

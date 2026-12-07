@@ -21,7 +21,7 @@ A ChatGPT-style web app that uses the agents on your computers through webacp, w
 
 | Group | Tools |
 |---|---|
-| In the conversation | `show_graph` (a graph the page draws), `show_widget` (a small interactive piece in a sandboxed frame; it can answer with `webacp.reply`), `ask_user` (a form), `show_toast` |
+| In the conversation | `show_graph`, `show_chart` (figures the page draws), `show_widget` (a small interactive piece in a sandboxed frame; it can answer with `webacp.reply`), `ask_user` (a form), `show_toast` |
 | The site's own data | `notes_list`, `notes_read`, `notes_save`, `notes_delete` (notes kept in this browser) |
 | This browser | `device_info`, `get_location`, `clipboard_read`, `clipboard_write`, `notify`, `take_photo`, `pick_files`, `speak`, `open_url` |
 
@@ -30,7 +30,11 @@ Anything that needs the person (camera, files, opening a link, a form) shows a c
 **Answers that read like an article.** The page, not the model, owns the look (`INSTRUCTIONS` in `src/lib/demo/tools.ts`):
 
 - Explanations are Markdown with KaTeX math in the message itself; figures are few, small and about one idea each.
-- Semantic components: `show_graph` takes only *what* to plot (functions, implicit curves like y² = x³ + 7, points, lines) and the page draws it in its own style (`GraphCard.svelte`, function-plot), pan and zoom included. More can follow the same pattern (charts, flow diagrams, timelines).
+- Semantic components, drawn by the page in its own style; the agent gives only the content:
+  - charts (`ChartCard.svelte`: bar, line, area, pie, donut, scatter; values on hover or tap);
+  - function graphs (`GraphCard.svelte`, function-plot: functions, implicit curves like y² = x³ + 7, points, lines, `params` as sliders);
+  - diagrams (`MermaidBlock.svelte`: flowcharts, sequence diagrams, timelines, mind maps, state diagrams, in the page's colors).
+- The agent writes them right in its message as ```chart / ```graph (JSON) and ```mermaid blocks (`blocks.ts` cuts the message; `RichText.svelte` renders each part, keyed so a finished figure is not redrawn while the rest streams), or with the tools `show_graph` / `show_chart`.
 - `show_widget` is for the rest: it sits in one soft card the page provides (no frame of the agent's own), with a design kit inside (`.flow`, `.stats`, `.chip`, `.mono`, `.tex` typeset with KaTeX) and themed controls.
 - One palette for everything: the page's tokens (`--accent`, and `--c1` … `--c6` for data, light and dark) are passed into widgets and used by graphs; the agent picks a slot (`c2`), never its own colors.
 - Every figure gets an id (`fig-1`, …). An agent that works quietly and answers at the end (as Claude Code does) writes one article and puts `{{fig-1}}` on a line where each figure belongs; the page moves the figure there.

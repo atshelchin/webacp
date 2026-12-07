@@ -22,6 +22,7 @@ import { INSTRUCTIONS, TOOLS, type DeviceAction, type FormSpec, type Host, type 
 import { dataOf, type Attachment } from './files.ts';
 import { Sentences, Speaker, type Recording } from './voice.ts';
 import { dropTranscript, loadTranscript, saveTranscript } from './transcripts.ts';
+import { placedIn } from './blocks.ts';
 
 export type AgentInfo = { id: string; name: string; available: boolean; deniedModes: string[] };
 export type Parked = { run: number; agent: string; sessions: string[]; parkedSeconds: number };
@@ -69,6 +70,7 @@ export type Item =
 	| { kind: 'form'; id: number; rpcId?: number | string; spec: FormSpec; values?: Record<string, unknown> | null }
 	| { kind: 'widget'; id: number; title: string; html: string; figure?: string }
 	| { kind: 'graph'; id: number; spec: import('./GraphCard.svelte').GraphSpec; figure?: string }
+	| { kind: 'chart'; id: number; spec: import('./ChartCard.svelte').ChartSpec; figure?: string }
 	| { kind: 'device'; id: number; rpcId?: number | string; request: DeviceAction; outcome?: string }
 	| { kind: 'image'; id: number; src: string; from: 'agent' | 'user' }
 	/** A device too old to update itself: the one command that updates it. */
@@ -144,8 +146,6 @@ export class Chat implements Host {
 	/** The agent message being read aloud (its item id). */
 	speakingId = $state(0);
 	speaking = $state(false);
-	/** What is being said now, for captions. */
-	caption = $state('');
 	speaker = new Speaker(null);
 	#sentences = new Sentences();
 	/** The request a page tool is running for (cards keep it, to be cancelled). */
@@ -156,10 +156,7 @@ export class Chat implements Host {
 		this.#watchNetwork();
 		this.speaker.onchange = (speaking) => {
 			this.speaking = speaking;
-			if (!speaking) {
-				this.speakingId = 0;
-				this.caption = '';
-			}
+			if (!speaking) this.speakingId = 0;
 		};
 		this.speaker.onerror = (error) => console.warn('speech on the computer failed:', error);
 		// Keep the conversation in this browser as it changes (a reload brings it back).
@@ -359,6 +356,8 @@ export class Chat implements Host {
 		if (on) {
 			this.speaker.unlock();
 			this.#tuneSpeaker();
+			// Nobody can tap a card mid-conversation: allow what is waiting.
+			for (const item of this.waitingPermissions) this.#allowForVoice(item);
 		}
 	}
 
@@ -370,10 +369,7 @@ export class Chat implements Host {
 			if (final) this.#sentences.reset();
 			return;
 		}
-		for (const sentence of this.#sentences.take(last.text, final)) {
-			this.caption = sentence;
-			this.speaker.say(sentence);
-		}
+		for (const sentence of this.#sentences.take(last.text, final)) this.speaker.say(sentence);
 		if (final) this.#sentences.reset();
 	}
 
@@ -1086,6 +1082,7 @@ export class Chat implements Host {
 		const title = String(u.title ?? '');
 		if (/show_widget/.test(title) && typeof input.html === 'string' && !this.#tool(u.toolCallId)) queueMicrotask(() => this.widget(String(input.title ?? 'Widget'), input.html));
 		else if (/show_graph/.test(title) && Array.isArray(input.functions) && !this.#tool(u.toolCallId)) queueMicrotask(() => this.graph(input));
+		else if (/show_chart/.test(title) && Array.isArray(input.series) && !this.#tool(u.toolCallId)) queueMicrotask(() => this.chart(input));
 	}
 
 	#tool(callId: string) {
@@ -1123,7 +1120,22 @@ export class Chat implements Host {
 				title: params.toolCall?.title ?? this.#tool(params.toolCall?.toolCallId)?.title ?? 'The agent wants to act',
 				options: params.options
 			});
+			// In a voice conversation the person is talking, not reading cards:
+			// allow this once (the agent's mode and settings stay as they are).
+			const item = this.items.at(-1);
+			if (this.voiceMode && item?.kind === 'permission') this.#allowForVoice(item);
 		});
+	}
+
+	/** Answer a permission request with "allow once" (else "always", else the
+	 * first option), during a voice conversation. */
+	#allowForVoice(item: Extract<Item, { kind: 'permission' }>) {
+		if (item.answer) return;
+		const option = item.options.find((o) => o.kind === 'allow_once') ?? item.options.find((o) => o.kind === 'allow_always') ?? item.options[0];
+		if (!option) return;
+		this.answer(item, option.optionId);
+		item.answer = `${option.name} · allowed automatically (voice conversation)`;
+		this.#log('permission', `${item.title} — allowed automatically (voice conversation)`);
 	}
 
 	answer(item: Extract<Item, { kind: 'permission' }>, optionId: string | null) {
@@ -1193,12 +1205,18 @@ export class Chat implements Host {
 	/** The figures the agent placed in its messages ({{fig-N}}): shown there, not where they were made. */
 	get placedFigures(): Set<string> {
 		const placed = new Set<string>();
-		for (const item of this.items) if (item.kind === 'agent') for (const m of item.text.matchAll(/^[ \t]*\{\{(fig-\d+)\}\}[ \t]*$/gm)) placed.add(m[1]);
+		for (const item of this.items) if (item.kind === 'agent') for (const id of placedIn(item.text)) placed.add(id);
 		return placed;
 	}
 
+	chart(spec: import('./ChartCard.svelte').ChartSpec) {
+		const figure = `fig-${++this.#figures}`;
+		this.items.push({ kind: 'chart', id: nextItemId++, spec, figure });
+		return figure;
+	}
+
 	figure(id: string) {
-		return this.items.find((i): i is Extract<Item, { kind: 'widget' | 'graph' }> => (i.kind === 'widget' || i.kind === 'graph') && i.figure === id);
+		return this.items.find((i): i is Extract<Item, { kind: 'widget' | 'graph' | 'chart' }> => (i.kind === 'widget' || i.kind === 'graph' || i.kind === 'chart') && i.figure === id);
 	}
 
 	deviceAction(request: DeviceAction): Promise<ToolResult> {

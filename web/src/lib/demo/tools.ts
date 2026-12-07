@@ -37,6 +37,8 @@ export interface Host {
 	/** A function graph the page draws (a semantic component). Both return
 	 * the figure's id, for `{{fig-N}}` in the agent's message. */
 	graph(spec: import('./GraphCard.svelte').GraphSpec): string;
+	/** A data chart the page draws. */
+	chart(spec: import('./ChartCard.svelte').ChartSpec): string;
 	/** A card the person must act on (camera, file picker, opening a link). */
 	deviceAction(action: DeviceAction): Promise<ToolResult>;
 	toast(text: string): void;
@@ -65,7 +67,7 @@ export const json = (value: unknown): ToolResult => ({
 const object = (properties: Record<string, unknown> = {}, required: string[] = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}) });
 
 export const INSTRUCTIONS = `You are reaching the person through the webacp demo web page, a chat like ChatGPT. Besides your usual abilities on their computer, you can use the page:
-- show_graph: a function graph the page draws in its own style (curves, implicit curves like y^2 = x^3 + 7, points, lines, labels; the person can pan and zoom). Use it for any plot of a function or curve instead of drawing one yourself.
+- show_graph / show_chart: a function graph or a data chart the page draws in its own style (see the rich blocks below; the tools do the same).
 - show_widget: a small interactive piece (HTML/CSS/JS) shown right in the conversation, between your paragraphs.
 - ask_user: a form or a set of choices in the conversation, when you need structured answers or a decision.
 - notes_*: the page's own notes app (read, create, update, delete).
@@ -73,7 +75,22 @@ export const INSTRUCTIONS = `You are reaching the person through the webacp demo
 The person sees every call in the conversation.
 
 How to answer well here (the page renders Markdown, code and LaTeX math with KaTeX: $inline$ and $$display$$). The reply should read like a well-made article with a few interactive figures, not like an app:
-- Figures (show_graph, show_widget) get ids like fig-1. The best way: first make the figures you need, then write your answer as one article and place each figure with {{fig-1}} on its own line exactly where it belongs, with the text that introduces it before and what to notice after. Text you only think is not shown to the person.
+- Rich blocks you write right in your message, drawn by the page where they stand (the simplest way to illustrate; the JSON must be valid):
+  \`\`\`chart
+  {"type":"bar","categories":["2022","2023","2024"],"series":[{"name":"Revenue","data":[12,18,25]}],"y":{"unit":"M$"}}
+  \`\`\`
+  types: bar, line, area, pie, donut, scatter (data as [x,y] pairs); several series; "stacked": true; "caption".
+  \`\`\`graph
+  {"functions":[{"fn":"a*x^2+b","label":"y = ax² + b"}],"params":[{"name":"a","min":-3,"max":3,"value":1},{"name":"b","min":-5,"max":5,"value":0}],"x":[-5,5],"y":[-5,10]}
+  \`\`\`
+  functions of x ("fn") or implicit curves ("implicit": "y^2 - x^3 - 7"), "points", "lines", and "params" that become sliders the curves follow.
+  \`\`\`mermaid
+  flowchart LR
+    k[Private key k] -->|× G| K[Public key K] -->|SHA-256, RIPEMD-160| A[Address]
+  \`\`\`
+  for flowcharts, sequenceDiagram, timeline, mindmap, stateDiagram-v2, gantt: processes, protocols, histories, structures.
+  Prefer these to show_widget; use a widget only for interaction they cannot do (a calculator, a step-through, a game).
+- Figures made with tools (show_graph, show_chart, show_widget) get ids like fig-1. The best way: first make the figures you need, then write your answer as one article and place each figure with {{fig-1}} on its own line exactly where it belongs, with the text that introduces it before and what to notice after. Text you only think is not shown to the person.
 - Explain in the conversation itself: short sections with headings, plain sentences, formulas as LaTeX, small tables, code blocks. That is what reads best.
 - Use show_widget only where interaction or a picture adds something words cannot (a graph to drag, a calculator, a step-through), and keep each one small and about one idea. For a longer explanation, alternate: a paragraph, a small widget, the next paragraph, another small widget. Do not build one big app with tabs, steps or the whole lesson inside it.
 - Inside a widget: no headline, no paragraphs of explanation (they go in the chat), no emoji as icons, no panels, cards or backgrounds of its own; just the control or graphic, with short labels.
@@ -119,6 +136,11 @@ export const TOOLS: PageTool[] = [
 						['from', 'to']
 					)
 				},
+				params: {
+					type: 'array',
+					description: 'Sliders under the graph, e.g. {"name":"a","min":-3,"max":3,"value":1}; functions use them by name ("a*x^2").',
+					items: object({ name: { type: 'string' }, min: { type: 'number' }, max: { type: 'number' }, step: { type: 'number' }, value: { type: 'number' }, label: { type: 'string' } }, ['name', 'min', 'max'])
+				},
 				x: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: 'The x range shown, e.g. [-4, 6].' },
 				y: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 },
 				caption: { type: 'string', description: 'One short line under the graph.' }
@@ -127,6 +149,32 @@ export const TOOLS: PageTool[] = [
 		),
 		async run(args, host) {
 			const id = host.graph(args as any);
+			return text(`Shown as figure ${id}. Put {{${id}}} on its own line in your message where it belongs in the explanation (it moves there); otherwise it stays where it is now.`);
+		}
+	},
+	{
+		name: 'show_chart',
+		group: 'interface',
+		label: 'Charts in the conversation',
+		description:
+			'Show a data chart drawn by the page in its own style and palette (values on hover or tap): bar, line, area, pie, donut or scatter. `categories` label the x axis (or the slices); each series has `data` (numbers per category, or [x, y] pairs for scatter). The same can be written as a ```chart block in your message.',
+		inputSchema: object(
+			{
+				type: { type: 'string', enum: ['bar', 'line', 'area', 'pie', 'donut', 'scatter'] },
+				categories: { type: 'array', items: { type: ['string', 'number'] } },
+				series: {
+					type: 'array',
+					items: object({ name: { type: 'string' }, data: { type: 'array', items: {} }, color: { type: 'string', description: 'c1 … c6' } }, ['data'])
+				},
+				stacked: { type: 'boolean' },
+				x: object({ label: { type: 'string' } }),
+				y: object({ label: { type: 'string' }, unit: { type: 'string' }, min: { type: 'number' }, max: { type: 'number' } }),
+				caption: { type: 'string' }
+			},
+			['series']
+		),
+		async run(args, host) {
+			const id = host.chart(args as any);
 			return text(`Shown as figure ${id}. Put {{${id}}} on its own line in your message where it belongs in the explanation (it moves there); otherwise it stays where it is now.`);
 		}
 	},

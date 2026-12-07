@@ -2,8 +2,10 @@
 	// A voice conversation, full screen: it listens until the person pauses,
 	// sends what they said as audio, reads the reply aloud as it streams,
 	// then listens again. Tap the orb to send early or to interrupt the voice.
+	// It shows where things stand, never the words (they are heard, and the
+	// chat has them). Permission requests are allowed automatically meanwhile
+	// (chat.svelte.ts).
 	import Icon from './Icon.svelte';
-	import PermissionCard from './PermissionCard.svelte';
 	import type { Chat } from './chat.svelte.ts';
 	import { Mic, Recorder, Turns } from './voice.ts';
 	let { chat }: { chat: Chat } = $props();
@@ -19,10 +21,24 @@
 	let frame = 0;
 	let wasBusy = false;
 
-	const permission = $derived(chat.waitingPermissions[0]);
 	// A form, a device request or a widget answer the person must give in the chat.
 	const needsChat = $derived(chat.items.some((i) => (i.kind === 'form' && i.values === undefined && i.rpcId !== undefined) || (i.kind === 'device' && !i.outcome && i.rpcId !== undefined)));
-	const lastTool = $derived(chat.items.findLast((i) => i.kind === 'tool'));
+	// What the agent is doing, as a kind of work, never its command or files.
+	const working = $derived.by(() => {
+		const tool = chat.items.findLast((i) => i.kind === 'tool');
+		if (tool?.kind !== 'tool' || tool.status === 'completed' || tool.status === 'failed') return '';
+		const kinds: Record<string, string> = {
+			execute: 'Running a command…',
+			read: 'Reading files…',
+			edit: 'Editing files…',
+			delete: 'Editing files…',
+			move: 'Editing files…',
+			search: 'Searching…',
+			fetch: 'Looking it up…',
+			think: 'Thinking…'
+		};
+		return kinds[tool.toolKind ?? ''] ?? 'Working…';
+	});
 	const voiceName = $derived(chat.voiceOut === 'computer' && chat.speechEngine ? `${chat.speechEngine} on ${chat.info?.name ?? 'your computer'}` : 'this browser');
 
 	async function start() {
@@ -71,7 +87,7 @@
 		} else if (phase === 'waiting') {
 			if (chat.busy || chat.speaking) wasBusy = true;
 			// The turn is over and the reply has been said: listen again.
-			else if (wasBusy && !permission) listen();
+			else if (wasBusy && !needsChat) listen();
 		}
 		frame = requestAnimationFrame(loop);
 	}
@@ -112,10 +128,10 @@
 		if (phase === 'error') return 'The microphone is not available';
 		if (phase === 'starting') return 'Starting the microphone…';
 		if (phase === 'muted') return 'Muted';
-		if (permission) return 'Waiting for you';
+		if (needsChat) return 'Waiting for you in the chat';
 		if (chat.speaking) return 'Speaking — tap to interrupt';
 		if (phase === 'sending' || (phase === 'waiting' && chat.phase === 'starting')) return 'Sending…';
-		if (phase === 'waiting') return chat.busy ? 'Thinking…' : '…';
+		if (phase === 'waiting') return chat.busy ? working || 'Thinking…' : '…';
 		return heard ? 'Listening — pause or tap to send' : 'Listening…';
 	});
 	const scale = $derived(phase === 'listening' ? 1 + Math.min(level, 1) * 0.35 : 1);
@@ -139,17 +155,9 @@
 			<span class="core"></span>
 		</button>
 		<div class="status" aria-live="polite">{status}</div>
-		{#if chat.speaking && chat.caption}
-			<p class="caption">{chat.caption}</p>
-		{:else if phase === 'waiting' && chat.busy && lastTool?.kind === 'tool' && lastTool.status !== 'completed'}
-			<p class="caption dim">{lastTool.title}</p>
-		{:else if problem}
-			<p class="caption bad">{problem}</p>
-		{/if}
+		{#if problem}<p class="problem">{problem}</p>{/if}
 
-		{#if permission}
-			<div class="ask"><PermissionCard item={permission} agent={chat.agentName || 'The agent'} onanswer={(id) => chat.answer(permission, id)} /></div>
-		{:else if needsChat}
+		{#if needsChat}
 			<div class="ask note">
 				{chat.agentName || 'The agent'} needs something from you in the chat.
 				<button onclick={close}>Show the chat</button>
@@ -260,24 +268,10 @@
 		font-size: 16px;
 		font-weight: 550;
 	}
-	.caption {
+	.problem {
 		margin: 0;
-		max-width: 560px;
+		max-width: 460px;
 		text-align: center;
-		font-size: 17px;
-		line-height: 1.5;
-		color: var(--text);
-		display: -webkit-box;
-		-webkit-line-clamp: 4;
-		line-clamp: 4;
-		-webkit-box-orient: vertical;
-		overflow: hidden;
-	}
-	.caption.dim {
-		color: var(--muted);
-		font-size: 14px;
-	}
-	.caption.bad {
 		color: var(--bad);
 		font-size: 14px;
 	}
