@@ -29,8 +29,8 @@ Status: **M3**. Pairing, signed connections, revocation, end-to-end encryption, 
 On the computer with your agents, paste the line the web app shows, e.g.
 
 ```sh
-curl -fsSL "https://relay.webacp.dev/install.sh?pair=K7QM-2XPD" | sh     # macOS / Linux
-irm "https://relay.webacp.dev/install.ps1?pair=K7QM-2XPD" | iex          # Windows
+curl -fsSL "https://webacp.dev/install.sh?pair=K7QM-2XPD" | sh     # macOS / Linux
+irm "https://webacp.dev/install.ps1?pair=K7QM-2XPD" | iex          # Windows
 ```
 
 It installs `webacp`, asks you to confirm the website (and shows a six-digit check code the page shows too), and offers to keep sharing the current folder in the background from login on. Later:
@@ -68,7 +68,7 @@ cargo run -p webacp-cli -- pair <code> --relay ws://127.0.0.1:8787
 
 - Binaries: push a tag `v*`; `.github/workflows/release.yml` builds the five targets and publishes them as a GitHub release. The relay's installers download from the latest release of `GITHUB_REPO` (`crates/webacp-relay/wrangler.toml`).
 - Relay (`relay.webacp.dev`): `cd crates/webacp-relay && npx wrangler deploy`.
-- Site (`webacp.dev`): `cd web && npm run deploy`.
+- Site (`webacp.dev`, a SvelteKit Worker that also serves `/install.sh` and `/install.ps1`): `cd web && npm run deploy`.
 
 ## Checks
 

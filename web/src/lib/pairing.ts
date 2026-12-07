@@ -114,12 +114,17 @@ export async function presence(pairing: Pairing, device: string): Promise<boolea
 	}
 }
 
+/** Where the installers are: webacp.dev for the public relay; a
+ * self-hosted relay serves them itself. */
+export const installBase = (relay: string) =>
+	relay.replace(/\/$/, '') === 'wss://relay.webacp.dev' ? 'https://webacp.dev' : httpBase(relay);
+
 /** The commands that install webacp and pair, for each platform. */
 export function installCommands(relay: string, code: string) {
-	const http = httpBase(relay);
+	const http = installBase(relay);
 	return {
 		unix: `curl -fsSL "${http}/install.sh?pair=${code}" | sh`,
 		windows: `irm "${http}/install.ps1?pair=${code}" | iex`,
-		installed: `webacp pair ${code} --relay ${relay}`
+		installed: relay.replace(/\/$/, '') === 'wss://relay.webacp.dev' ? `webacp pair ${code}` : `webacp pair ${code} --relay ${relay}`
 	};
 }

@@ -120,14 +120,16 @@ agent ──MCP──▶ 设备本地端点 127.0.0.1:<随机端口>/mcp/<频道
 
 ## 8. 安装和命令行
 
-**安装**（M1 修订）：GitHub Actions 在打 `v*` 标签时为五个目标构建并发布到 GitHub Releases：`webacp-<target>.tar.gz`（Windows 为 `.zip`），每个包附一个 `.sha256`（`.github/workflows/release.yml`）。两个安装脚本在 `scripts/`，由 relay 提供，relay 会填好下载用的仓库（wrangler 变量 `GITHUB_REPO`）、它自己的地址和配对码：
+**安装**（M1 修订）：GitHub Actions 在打 `v*` 标签时为五个目标构建并发布到 GitHub Releases：`webacp-<target>.tar.gz`（Windows 为 `.zip`），每个包附一个 `.sha256`（`.github/workflows/release.yml`）。两个安装脚本在 `scripts/`，由官网 webacp.dev 提供（所有者，2026-12-07：安装命令放在 webacp.dev，不放在 relay 下），官网会填好下载用的仓库、公共 relay 的地址和配对码：
 
 ```sh
 # Linux / macOS：安装，并用页面给的码配对
-curl -fsSL "https://<relay>/install.sh?pair=K7QM-2XPD" | sh
+curl -fsSL "https://webacp.dev/install.sh?pair=K7QM-2XPD" | sh
 # Windows（PowerShell，不需要管理员）
-irm "https://<relay>/install.ps1?pair=K7QM-2XPD" | iex
+irm "https://webacp.dev/install.ps1?pair=K7QM-2XPD" | iex
 ```
+
+自己部署的 relay 在 `/install.sh`、`/install.ps1` 上提供同样的脚本，填的是它自己的地址（wrangler 变量 `GITHUB_REPO` 指定下载用的仓库）。
 
 不需要 sudo 或管理员权限，装到用户目录（`~/.local/bin`、`%LOCALAPPDATA%\webacp\bin`），会校验 sha256。构建目标：x86_64 / aarch64 Linux（musl 静态链接）、x86_64 / aarch64 macOS、x86_64 Windows。不要求用户 clone 下来本地编译。不带 `?pair=` 时只安装。
 

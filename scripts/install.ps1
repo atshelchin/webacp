@@ -1,10 +1,11 @@
 # webacp installer for Windows (x86-64; ARM64 runs it under emulation).
 #
-#   irm "https://<relay>/install.ps1?pair=<code>" | iex
+#   irm "https://webacp.dev/install.ps1?pair=<code>" | iex
 #
-# A webacp relay serves this file with the values below filled in: the
-# GitHub repository the binaries come from, the relay's own address, and the
-# pairing code from the web page. Without a code it only installs.
+# webacp.dev (or a self-hosted relay) serves this file with the values below
+# filled in: the GitHub repository the binaries come from, the relay's
+# address, and the pairing code from the web page. Without a code it only
+# installs.
 # Installs into %LOCALAPPDATA%\webacp\bin and adds it to your PATH; no
 # administrator rights needed.
 $ErrorActionPreference = 'Stop'

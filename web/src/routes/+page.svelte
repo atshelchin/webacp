@@ -2,8 +2,8 @@
 	const GITHUB = 'https://github.com/atshelchin/webacp';
 	const PROTOCOL = `${GITHUB}/blob/main/docs/PROTOCOL.md`;
 	const install = {
-		unix: 'curl -fsSL https://relay.webacp.dev/install.sh | sh',
-		windows: 'irm https://relay.webacp.dev/install.ps1 | iex'
+		unix: 'curl -fsSL https://webacp.dev/install.sh | sh',
+		windows: 'irm https://webacp.dev/install.ps1 | iex'
 	};
 	let copied = $state('');
 	async function copy(text: string) {

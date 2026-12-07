@@ -3,7 +3,8 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-	server: { port: 5280, strictPort: true },
+	// ../scripts holds the installers that /install.sh and /install.ps1 serve.
+	server: { port: 5280, strictPort: true, fs: { allow: ['..'] } },
 	plugins: [
 		sveltekit({
 			compilerOptions: {

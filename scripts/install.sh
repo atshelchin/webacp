@@ -1,11 +1,12 @@
 #!/bin/sh
 # webacp installer for Linux and macOS.
 #
-#   curl -fsSL "https://<relay>/install.sh?pair=<code>" | sh
+#   curl -fsSL "https://webacp.dev/install.sh?pair=<code>" | sh
 #
-# A webacp relay serves this file with the values below filled in: the
-# GitHub repository the binaries come from, the relay's own address, and the
-# pairing code from the web page. Without a code it only installs.
+# webacp.dev (or a self-hosted relay) serves this file with the values below
+# filled in: the GitHub repository the binaries come from, the relay's
+# address, and the pairing code from the web page. Without a code it only
+# installs.
 # Installs into ~/.local/bin; no sudo.
 set -eu
 

@@ -41,10 +41,12 @@ relay 会记下请求的 `Origin`（浏览器自动带上，页面无法伪造�
 把下面三条命令之一展示给用户，在装有 agent 的电脑上运行：
 
 ```sh
-curl -fsSL "https://<relay>/install.sh?pair=K7QM-2XPD" | sh       # macOS / Linux：安装并配对
-irm "https://<relay>/install.ps1?pair=K7QM-2XPD" | iex            # Windows：安装并配对
-webacp pair K7QM-2XPD --relay wss://<relay>                       # 已经装过
+curl -fsSL "https://webacp.dev/install.sh?pair=K7QM-2XPD" | sh    # macOS / Linux：安装并配对
+irm "https://webacp.dev/install.ps1?pair=K7QM-2XPD" | iex         # Windows：安装并配对
+webacp pair K7QM-2XPD                                             # 已经装过
 ```
+
+自己部署的 relay 也提供同样的安装脚本：把 `https://webacp.dev` 换成 `https://<你的 relay>`；已经装过时用 `webacp pair <码> --relay wss://<你的 relay>`。
 
 设备上会显示你的 origin 和 `name`，用户确认后才配对。页面每 2 秒查询一次结果：
 
