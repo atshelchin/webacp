@@ -23,6 +23,7 @@
 		Lock,
 		LockOpen,
 		Maximize2,
+		Fullscreen,
 		Menu,
 		Mic,
 		MicOff,
@@ -92,7 +93,8 @@
 		reload: RotateCw,
 		expand: Maximize2,
 		scan: ScanLine,
-		camera: Camera
+		camera: Camera,
+		fullscreen: Fullscreen
 	} as const;
 
 	export type IconName = keyof typeof icons;

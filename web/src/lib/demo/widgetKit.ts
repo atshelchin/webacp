@@ -19,6 +19,16 @@ html.expanded body>*{max-width:760px;margin-left:auto;margin-right:auto}
 html.expanded .app{max-width:640px;gap:24px}
 html.expanded .hero .value{font-size:42px}
 @media (max-width:640px){html.expanded body{padding:20px 16px 32px}}
+/* 3D and physics scenes take the room when there is room */
+html.expanded.has-scene [data-webacp-scene]{aspect-ratio:auto!important;height:calc(100vh - 150px)!important}
+/* the browser's full screen: a scene edge to edge, the rest floating over it */
+html.fullscreen body{padding:0}
+html.fullscreen body>*{max-width:none}
+html.fullscreen .app{max-width:none}
+html.fullscreen.has-scene [data-webacp-scene]{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;aspect-ratio:auto!important;border-radius:0!important;z-index:0;pointer-events:auto}
+html.fullscreen.has-scene .app{display:block}
+html.fullscreen.has-scene .app>:not([data-webacp-scene]){position:fixed;z-index:1;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(720px,calc(100vw - 32px));background:color-mix(in srgb,var(--bg) 80%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-radius:14px;padding:8px 10px 8px 14px;box-shadow:0 6px 24px rgb(0 0 0 / .12)}
+html.fullscreen:not(.has-scene) body{padding:48px 28px}
 
 /* layout */
 .app{display:grid;gap:20px;max-width:560px;margin:0 auto}
@@ -141,7 +151,9 @@ export const KIT_SCENES = `
   webacp.loop = function(el, frame){
     var seen = true, raf = 0, stopped = false;
     var tick = function(t){ raf = 0; if (stopped) return; frame(t); schedule(); };
-    var schedule = function(){ if (!raf && seen && !document.hidden && !stopped) raf = requestAnimationFrame(tick); };
+    // Expanded or full screen: always in view (the check can lag a layout change).
+    var shown = function(){ return seen || document.documentElement.classList.contains('expanded'); };
+    var schedule = function(){ if (!raf && shown() && !document.hidden && !stopped) raf = requestAnimationFrame(tick); };
     new IntersectionObserver(function(e){ seen = e[0].isIntersecting; schedule(); }).observe(el);
     document.addEventListener('visibilitychange', schedule);
     schedule();
@@ -151,6 +163,8 @@ export const KIT_SCENES = `
     if (typeof el === 'string') el = document.querySelector(el);
     if (!el.style.aspectRatio && !el.style.height) el.style.aspectRatio = '16 / 10';
     el.style.position = 'relative'; el.style.borderRadius = el.style.borderRadius || '12px'; el.style.overflow = 'hidden'; el.style.touchAction = 'none';
+    // Marks the scene, so expanded and full screen views give it the room.
+    el.setAttribute('data-webacp-scene', ''); document.documentElement.classList.add('has-scene');
     return el;
   };
 
@@ -210,9 +224,12 @@ export const KIT_SCENES = `
       home = camera.position.toArray(); if (ground) ground.position.y = b.min.y;
     };
     var frames = [];
-    var resize = function(){ var w = el.clientWidth, h = el.clientHeight || w / 1.6; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); loop.wake(); };
+    // Resizing clears the canvas: draw a frame at once, then let the loop go on.
+    var resize = function(){ var w = el.clientWidth, h = el.clientHeight || w / 1.6; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.render(scene, camera); loop.wake(); };
     var loop = webacp.loop(el, function(t){ frames.forEach(function(f){ f(t); }); controls.update(); renderer.render(scene, camera); });
     new ResizeObserver(resize).observe(el); resize();
+    // Expanded or full screen: the new size, a frame at once, the loop running.
+    addEventListener('webacp:layout', function(){ resize(); loop.wake(); });
     controls.addEventListener('change', function(){ loop.wake(); });
     return {
       THREE: THREE, scene: scene, camera: camera, renderer: renderer, controls: controls, mat: mat, add: add, fit: fit,
@@ -267,7 +284,7 @@ export const KIT_SCENES = `
     var M = mod.default || mod, th = webacp.theme();
     var el = box(target);
     var W = el.clientWidth, H = el.clientHeight || Math.round(W / 1.6);
-    var canvas = document.createElement('canvas'); canvas.style.cssText = 'width:100%;height:100%;display:block'; el.appendChild(canvas);
+    var canvas = document.createElement('canvas'); canvas.style.cssText = 'width:100%;height:100%;display:block;object-fit:contain'; el.appendChild(canvas);
     el.style.background = el.style.background || th.panel;
     var engine = M.Engine.create(); engine.gravity.y = opts.gravity == null ? 1 : opts.gravity;
     var render = M.Render.create({ canvas: canvas, engine: engine, options: { width: W, height: H, wireframes: false, background: 'transparent', pixelRatio: Math.min(devicePixelRatio, 2) } });

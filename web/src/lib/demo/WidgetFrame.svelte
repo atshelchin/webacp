@@ -25,7 +25,7 @@
 <script>(function(){var last=0;window.webacp={reply:function(t){parent.postMessage({webacp:'reply',text:String(t)},'*')},resize:function(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;parent.postMessage({webacp:'resize',height:h},'*')}}};
 addEventListener('load',webacp.resize);
 webacp.tex=function(root){var els=(root||document).querySelectorAll('.tex:not([data-done])');if(!els.length)return;function go(){els.forEach(function(el){el.setAttribute('data-done','');try{katex.render(el.textContent,el,{throwOnError:false,displayMode:el.tagName==='DIV'})}catch(e){}});webacp.resize()}if(window.katex)return go();var css=document.createElement('link');css.rel='stylesheet';css.href='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css';document.head.appendChild(css);var js=document.createElement('script');js.src='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js';js.onload=go;document.head.appendChild(js)};
-addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver(function(){webacp.resize()}).observe(document.documentElement);addEventListener('message',function(e){if(e.source===parent&&e.data&&e.data.webacp==='expand'){document.documentElement.classList.toggle('expanded',!!e.data.on);webacp.resize()}});})();${KIT_JS}${KIT_SCENES}<\/script>`;
+addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver(function(){webacp.resize()}).observe(document.documentElement);addEventListener('message',function(e){if(e.source===parent&&e.data&&e.data.webacp==='expand'){var c=document.documentElement.classList;c.toggle('expanded',!!e.data.on);c.toggle('fullscreen',e.data.mode==='fullscreen');webacp.resize();requestAnimationFrame(function(){dispatchEvent(new Event('webacp:layout'))})}});})();${KIT_JS}${KIT_SCENES}<\/script>`;
 		if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + boot);
 		if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}<head>${boot}</head>`);
 		return `<!doctype html><html><head>${boot}</head><body>${html}</body></html>`;
@@ -36,10 +36,42 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 		return document_();
 	});
 
-	// Full screen: the same frame (its state stays), told to lay out for the room.
+	// The browser's real full screen, around the frame (iPhone Safari has
+	// none for pages: the expanded sheet stands in, full screen there).
+	let surface: HTMLDivElement | undefined = $state();
+	let fullscreen = $state(false);
+	const canFullscreen = typeof document !== 'undefined' && !!(document.fullscreenEnabled || (document as any).webkitFullscreenEnabled);
+	function enterFullscreen() {
+		if (!canFullscreen || !surface) return void (expanded = true);
+		const el = surface as any;
+		(el.requestFullscreen ?? el.webkitRequestFullscreen)?.call(el)?.catch?.(() => (expanded = true));
+	}
+	function exitFullscreen() {
+		const doc = document as any;
+		if (document.fullscreenElement || doc.webkitFullscreenElement) (document.exitFullscreen ?? doc.webkitExitFullscreen)?.call(document);
+	}
+	$effect(() => {
+		const onChange = () => {
+			const doc = document as any;
+			fullscreen = !!surface && (document.fullscreenElement ?? doc.webkitFullscreenElement) === surface;
+		};
+		document.addEventListener('fullscreenchange', onChange);
+		document.addEventListener('webkitfullscreenchange', onChange);
+		return () => {
+			document.removeEventListener('fullscreenchange', onChange);
+			document.removeEventListener('webkitfullscreenchange', onChange);
+		};
+	});
+	const mode = $derived(fullscreen ? 'fullscreen' : expanded ? 'sheet' : 'inline');
+	const tell = () => frame?.contentWindow?.postMessage({ webacp: 'expand', on: mode !== 'inline', mode }, '*');
+
+	// Expanded or full screen: the same frame (its state stays), told to lay out for the room.
+	$effect(() => {
+		void mode;
+		tell();
+	});
 	$effect(() => {
 		const on = expanded;
-		frame?.contentWindow?.postMessage({ webacp: 'expand', on }, '*');
 		if (!on) return;
 		const onKey = (e: KeyboardEvent) => e.key === 'Escape' && (expanded = false);
 		window.addEventListener('keydown', onKey);
@@ -75,13 +107,15 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 			<div class="bar">
 				<span class="title">{title}</span>
 				<div class="bar-actions">
+					<button class="act" onclick={enterFullscreen} aria-label="Full screen" title="Full screen"><Icon name="fullscreen" size={16} /></button>
 					<button class="act" onclick={() => nonce++} aria-label="Run it again" title="Run it again"><Icon name="reload" size={16} /></button>
 					<button class="act" class:on={showCode} onclick={() => (showCode = !showCode)} aria-label="Show the code" title={showCode ? 'Show the widget' : 'Show the code'}><Icon name="code" size={16} /></button>
 					<button class="act" onclick={() => (expanded = false)} aria-label="Back into the conversation" title="Close (Esc)"><Icon name="x" size={18} /></button>
 				</div>
 			</div>
 		{/if}
-		<div class="surface">
+		<div class="surface" class:fullscreen bind:this={surface}>
+			{#if fullscreen}<button class="fs-exit" onclick={exitFullscreen} aria-label="Exit full screen" title="Exit full screen (Esc)"><Icon name="x" size={20} /></button>{/if}
 			{#if showCode}<pre class="code">{html}</pre>{/if}
 			{#key srcdoc}
 				<iframe
@@ -90,15 +124,16 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 					sandbox="allow-scripts allow-forms"
 					{srcdoc}
 					class:hidden={showCode}
-					style:height={expanded ? '100%' : `${height}px`}
-					onload={() => expanded && frame?.contentWindow?.postMessage({ webacp: 'expand', on: true }, '*')}
+					style:height={expanded || fullscreen ? '100%' : `${height}px`}
+					onload={tell}
 				></iframe>
 			{/key}
 		</div>
 	</div>
 	{#if !expanded}
 		<div class="actions">
-			<button class="act" onclick={() => (expanded = true)} aria-label="Full screen" title="Full screen"><Icon name="expand" size={15} /></button>
+			<button class="act" onclick={() => (expanded = true)} aria-label="Larger" title="Larger"><Icon name="expand" size={15} /></button>
+			<button class="act" onclick={enterFullscreen} aria-label="Full screen" title="Full screen"><Icon name="fullscreen" size={15} /></button>
 			<button class="act" onclick={() => nonce++} aria-label="Run it again" title="Run it again"><Icon name="reload" size={15} /></button>
 			<button class="act" class:on={showCode} onclick={() => (showCode = !showCode)} aria-label="Show the code" title={showCode ? 'Show the widget' : 'Show the code'}><Icon name="code" size={15} /></button>
 		</div>
@@ -125,6 +160,38 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 	}
 	iframe.hidden {
 		display: none;
+	}
+	/* The browser's full screen: the frame alone, edge to edge. */
+	.surface.fullscreen {
+		border: none;
+		border-radius: 0;
+		background: var(--bg);
+		display: flex;
+		flex-direction: column;
+		width: 100vw;
+		height: 100vh;
+	}
+	.surface.fullscreen iframe {
+		flex: 1;
+		height: 100% !important;
+	}
+	.fs-exit {
+		all: unset;
+		cursor: pointer;
+		position: absolute;
+		top: max(14px, env(safe-area-inset-top));
+		right: 14px;
+		z-index: 2;
+		width: 40px;
+		height: 40px;
+		border-radius: 50%;
+		display: grid;
+		place-items: center;
+		color: var(--text);
+		background: color-mix(in srgb, var(--bg) 75%, transparent);
+		backdrop-filter: blur(8px);
+		-webkit-backdrop-filter: blur(8px);
+		box-shadow: var(--shadow);
 	}
 	.actions {
 		display: flex;
