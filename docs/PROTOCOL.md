@@ -1,6 +1,6 @@
 # webacp 协议：Web 应用如何接入用户的 agent
 
-版本：M3（2026-12-07）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。演示页 `web/` 是按本文写的参考实现：`src/lib/pairing.ts`（配对与签名）和 `src/lib/webacp.ts`（连接与 JSON-RPC）。
+版本：0.1.1（2026-12-07）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。演示页 `web/` 是按本文写的参考实现：`src/lib/pairing.ts`（配对与签名）和 `src/lib/webacp.ts`（连接与 JSON-RPC）。
 
 ## 1. 一句话
 
@@ -70,6 +70,33 @@ SHA-256("webacp/pair-check/v1\n" + 你的公钥 + "\n" + devicePub)
 两边一致，说明配对时没有人（包括 relay）掉包密钥。测试向量：公钥 `AAAA…A`（43 个 `A`）和 `BBBB…B`（43 个 `B`）得到 `580 944`；公钥 `AAAA…A` 对应的设备 ID 是 `mzuhvlpymk6xo3epygfy5h4o`。
 
 同一把页面密钥可以配对**任意多台设备**：再走一次配对流程，`POST /v1/pair` 时用同一个 `key` 即可。每台设备各自批准、各自撤销。
+
+### 2.2.1 扫码配对（设备已经装好时）
+
+反过来的流程：用户在已经装好 webacp 的电脑上运行 `webacp link`，用手机或另一台电脑扫码，不必再装一遍。
+
+1. 设备创建一个邀请（签名文本 `webacp/invite/v1\n<设备 ID>\n<ts>`）：
+   ```
+   POST https://<relay>/v1/invite
+   {"device":"<设备 ID>","pub":"<设备公钥>","ts":…,"sig":"<签名>"}
+   → {"id":"<邀请 ID>","expires":…}
+   ```
+2. 设备把下面的链接显示成二维码（`--app` 指定你的页面，默认 `https://webacp.dev/demo`）：
+   ```
+   <你的页面>#join=<邀请 ID>                        // 公共 relay
+   <你的页面>#join=<邀请 ID>&relay=wss://<relay>    // 自己部署的 relay
+   ```
+   用 `#` 片段，是为了让邀请 ID 不出现在服务器日志里。页面读到后应当立刻把它从地址栏里去掉。
+3. 页面照常 `POST /v1/pair`，只是多带一个 `invite` 字段：
+   ```
+   POST https://<relay>/v1/pair
+   {"key":"<公钥>","name":"My App","invite":"<邀请 ID>"}
+   → {"code":"K7QM-2XPD","expires":…}
+   ```
+   邀请过期或已经用过时返回 404。
+4. 设备每 2 秒查询 `GET /v1/invite/status?id=<邀请 ID>`，拿到配对码后照常让用户确认（默认选"是"），页面照常轮询 `/v1/pair/status`。
+
+邀请 10 分钟内有效，只能用一次。校验码（上面）同样适用：两边都显示，用户核对。
 
 ### 2.3 连接
 
@@ -219,7 +246,8 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 - `deniedModes`：设备不允许切换到的权限模式（第 6 节），默认为空。
 - `running`：这个频道上正在运行的 agent。
 - `parked`：这个页面之前留下、还在等它回来的 agent（3.7）。
-- `limits`：设备同时运行 agent 的上限，以及当前的数量。
+- `limits`：设备同时运行 agent 的上限，以及当前的数量（不含等待续接的）。
+- `name`：设备的名字。
 
 ### 3.2 注册页面提供的工具（可选）
 
@@ -228,9 +256,12 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 ```json
 → {"jsonrpc":"2.0","id":2,"method":"_webacp/tools/register","params":{"tools":[
      {"name":"get_page_note","description":"Read the note the person has open in this web page.",
-      "inputSchema":{"type":"object","properties":{}}}]}}
+      "inputSchema":{"type":"object","properties":{}}}],
+   "instructions":"These tools belong to the notes app the person has open. …"}}
 ← {"jsonrpc":"2.0","id":2,"result":{"registered":1}}
 ```
+
+- `instructions`（可选，最多 8000 个字符）：告诉 agent 这些工具是干什么的、什么时候该用。它会作为 `webacp` MCP 服务的 `instructions` 交给 agent（Claude Code 会放进系统提示）。演示页用它告诉 agent：可以用 `show_widget` 在对话里画出可交互的界面、用 `ask_user` 弹出表单，等等（`web/src/lib/demo/tools.ts`）。
 
 - 每个工具的格式就是 MCP 的 `Tool`：`name`、`description`、`inputSchema`（必须是对象）。
 - `name` 只能用字母、数字和 `_`，不能出现 `__`，不能以 `_` 结尾，最长 48 个字符。不符合时整个请求失败（`-32602`），一个工具都不注册。
@@ -268,6 +299,19 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 
 `mcpServers` 必须带上（ACP 规定的字段），但设备会忽略里面的内容（第 6 节）。
 
+**附件。** `prompt` 里除了文本，还可以放 ACP 的其他内容块，前提是 agent 在 `initialize` 的回答里声明了 `agentCapabilities.promptCapabilities`：
+- 图片：`{"type":"image","mimeType":"image/png","data":"<base64>"}`，需要 `image: true`。
+- 文本文件：`{"type":"resource","resource":{"uri":"file:///notes.md","mimeType":"text/markdown","text":"…"}}`，需要 `embeddedContext: true`；不支持时把文件内容放进一段文本里。
+
+注意整条消息不能超过单条上限（第 7 节），大图片先在页面里缩小。
+
+**模型与思考强度。** agent 可以在 `session/new` 的回答里给出 `configOptions`（ACP 的 [Session Config Options](https://agentclientprotocol.com/protocol/session-config-options)），比如 Claude Code 的 `category: "model"` 和 `category: "thought_level"`。页面可以：
+- 在 `session/new` 的参数里带上之前选过的值（agent 不认识时忽略）；
+- 用 `session/set_config_option {sessionId, configId, value}` 修改，agent 回答最新的全部选项；
+- 留意 `session/update` 里的 `config_option_update`，agent 自己改了选项时会发。
+
+**换一个对话。** 想结束当前的 agent、开始新对话时，发 `_webacp/stop`（请求，回答 `{"stopped":true|false}`），然后重新 `initialize`。它和断开重连不同：agent 立即结束，不会留下来等续接（3.7）。
+
 ### 3.5 权限请求
 
 agent 在执行命令、修改文件、调用工具之前，会向浏览器发 ACP 的 `session/request_permission` **请求**。你要把它展示给用户，并把用户的选择作为回答发回去：
@@ -302,6 +346,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 - 文本超过 100 KB 会被截断并注明。最长可以运行 **600 秒**。设备在等待期间会向 agent 发送保活和进度，所以耗时较长的工具不会被 agent 判为超时。
 - 工具调用之前 agent 一般会先发一次权限请求（见 3.5）。
 - `result` 里的 `structuredContent` 如果没有出现在任何一段文本里，设备会把它的 JSON 作为一段文本附上，因为有的 agent 只把文本交给模型。
+- MCP 要求 `structuredContent` 是一个**对象**。给数组或其他值时，agent 会把整次调用判为失败，所以设备会把它去掉（没有文本时改成一段文本）。要返回列表，就包一层：`{"notes":[…]}`。
 - agent 取消调用时（比如用户 `session/cancel`），设备会发通知 `{"method":"_webacp/tools/cancel","params":{"id":"webacp:1"}}`。这时你停止执行即可，回不回答都无所谓。
 - 会话建立之后再注册工具：设备会通知 agent 工具列表变了。Claude Code 和 Codex 要到下一个会话才会用到新工具，goose 下一轮就能用。
 
@@ -323,6 +368,8 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
 注意以下几点：
 - 只有当初那把页面密钥才能续接。
+- 等待续接的 agent **不占**同时运行的名额（第 6 节）；每台设备最多保留 8 个，再多就结束最早的那个。
+- 页面不续接、而是 `initialize` 了一个新的 agent 时，设备会立即结束这把密钥留下的所有 agent：页面显然已经不要它们了。
 - 缓存的消息里可能有对旧连接上请求的回答。所以请求 id 在多次连接之间不要重复，比如用时间戳做起点递增。认不出的 id 直接忽略即可。
 - 如果 agent 已经结束（超过 5 分钟、进程退出、缓存满了），换用 ACP 的标准做法：`initialize` 之后用 `session/load {sessionId, cwd, mcpServers}` 恢复会话，前提是 agent 支持 `loadSession`（Claude Code 和 Codex 都支持）。
 
@@ -337,6 +384,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 | `_webacp/tools/call` | 设备 → 浏览器 | 请求 | agent 调用页面工具 |
 | `_webacp/tools/cancel` | 设备 → 浏览器 | 通知 | agent 取消了某次页面工具调用：`{id}`（3.6） |
 | `_webacp/resume` | 浏览器 → 设备 | 请求 | 接回这个页面留下的 agent（3.7） |
+| `_webacp/stop` | 浏览器 → 设备 | 请求 | 结束这个频道的 agent，不保留等续接（3.4） |
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
 | `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |
@@ -367,7 +415,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
    - 浏览器给的 `mcpServers` **全部丢弃**：一个 stdio 类型的 MCP 服务，就等于在用户机器上运行一条命令。注册过页面工具时，设备会换上自己的 `webacp` 服务。
    - 没有指定权限模式时，设备会设成这个 agent 会询问用户的模式（Claude Code 为 `default`，Codex 为 `read-only`，goose 为 `approve`）。
 3. **切换权限模式**：不限制。会话从会询问用户的模式开始，页面可以切换到任何模式，包括 `bypassPermissions` 这类不再询问的模式。设备的主人可以指定禁止的模式，这些模式会出现在 `_webacp/info` 的 `deniedModes` 里，切换时返回 `-32001`；内置的 agent 默认都不禁止。
-4. **同时运行的 agent 有上限**（默认 4 个，等待续接的也算在内），超出时 `initialize` 返回 `-32002`。设备主人可以修改这个上限。
+4. **同时运行的 agent 有上限**（默认 4 个，等待续接的不算），超出时 `initialize` 返回 `-32002`。设备主人可以修改这个上限（`config.toml` 的 `max_agents`）。
 5. **可以只接受加密连接**（设备设置 `require_e2e`），见 2.5。
 6. **用户自己的 agent 规则仍然有效。** 用户在 agent 里设过"总是允许"的操作（例如 goose 的 `permission.yaml`、Claude Code 的 `permissions.allow`），agent 不会再询问，浏览器也就收不到对应的权限请求。
 
@@ -380,8 +428,9 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 | 页面工具结果的文本 | 100 KB，超出截断 |
 | 页面工具运行时长 | 600 秒 |
 | 未回答的权限请求 | 5 分钟后由设备代答 `cancelled` |
-| 断线 | 页面断开后，agent 保留 5 分钟等它续接（3.7），期间缓存最多 16 MiB。设备与 relay 之间的短暂断线不影响正在进行的会话（消息会排队，重连后补发） |
-| 同时运行的 agent | 每台设备默认 4 个 |
+| 断线 | 页面断开后，agent 保留 5 分钟等它续接（3.7），期间缓存最多 16 MiB；每台设备最多同时保留 8 个。设备与 relay 之间的短暂断线不影响正在进行的会话（消息会排队，重连后补发） |
+| 同时运行的 agent | 每台设备默认 4 个（不含等待续接的） |
+| `instructions` | 8000 个字符 |
 | 加密后的单条原文 | 约 24 MiB（base64 的开销） |
 
 ## 8. 给接入方的提醒

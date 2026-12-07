@@ -161,6 +161,7 @@ webacp logs [-f]       后台服务的日志
 | M1 可用 | 设备密钥、配对、浏览器密钥绑定、Origin 校验、撤销；第 5 节的拦截；发布流程和安装脚本；`pair` / `up` / `status` / `apps` / `revoke`。（M1 修订：没有用 dist，自己写了两个安装脚本，由 relay 按配对码填好值后提供，GitHub Actions 负责构建和发布。这样一行命令就能同时完成安装和配对。） |
 | M2 好用（已完成） | 断线续接：页面离开后 agent 保留 5 分钟并缓存输出，同一把页面密钥用 `_webacp/resume` 接回；进程不在了就用 ACP 的 `session/load`。页面工具：取消、`structuredContent` 并入文本、工具列表变化的通知。同时运行的 agent 有上限（默认 4）。`service install / uninstall`（launchd、systemd --user、Windows 计划任务）、`logs`、能显示运行状态的 `status`。`up` 收到 SIGTERM 时也会结束所有 agent。 |
 | M3（已完成） | 端到端加密：每次连接都用 X25519 交换临时密钥，双方用各自的 Ed25519 身份签名，之后用 AES-256-GCM 加密，relay 只能看到密文；设备可设 `require_e2e`。配对后两边显示同一个六位校验码，防止 relay 在配对时掉包。一把页面密钥可配对多台设备，配对时设备会报上名字和公钥，并提供 `presence` 查询是否在线。应用的后端（不带 Origin）可以配对和连接，设备上明确标为“程序”，用户可按名字撤销。 |
+| 0.1.1 演示与体验 | 扫码配对（`webacp link`：已经装好的电脑显示二维码，另一台设备扫码即可使用，不必再装）。自动发现六种内置 agent（Claude Code、Codex、goose、OpenCode、Grok Build、Antigravity），也可在 `config.toml` 里加自定义 agent。注册工具时可带 `instructions`。`_webacp/stop` 立即结束 agent。等待续接的 agent 不再占用同时运行的名额，页面开始新 agent 时结束它留下的旧 agent。提示可带图片和文件；页面可选模型与思考强度（ACP session config options）。演示页改为 ChatGPT 式界面：对话内可交互的小应用、表单、站点数据（笔记）和浏览器能力（定位、拍照、剪贴板等）都作为页面工具交给 agent。 |
 
 不在本文范围内：多个用户共享一台设备、按调用计费、agent 市场。
 

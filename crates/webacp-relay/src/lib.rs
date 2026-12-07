@@ -33,7 +33,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         (Method::Get, "/v1/device") => connect_device(req, &env, &url).await,
         (Method::Get, "/v1/connect") => connect_browser(req, &env, &url).await,
         (Method::Get, "/v1/presence") => cors(presence(&env, &url).await?),
-        (_, p) if p.starts_with("/v1/pair") => cors(pairing::route(req, &env, &url).await?),
+        (_, p) if p.starts_with("/v1/pair") || p.starts_with("/v1/invite") => cors(pairing::route(req, &env, &url).await?),
         (Method::Post, "/v1/revoke") => revoke(req, &env).await,
         _ => Response::error("Not found", 404),
     }

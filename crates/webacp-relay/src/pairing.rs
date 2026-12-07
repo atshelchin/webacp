@@ -12,6 +12,13 @@
 //!    (and learns the device id) or rejected.
 //!
 //! Each code is its own Durable Object; an alarm deletes it.
+//!
+//! The other way round, for a device that is already set up (`webacp
+//! link`): the device creates an invitation (`POST /v1/invite`, signed) and
+//! shows it as a QR code / link to the page; the page sends its
+//! `POST /v1/pair` with that `invite`; the device, polling
+//! `GET /v1/invite/status`, gets the pairing code and approves it as above.
+//! An invitation is good for one pairing, for ten minutes.
 
 use serde::{Deserialize, Serialize};
 use webacp_proto::auth::{self, code};
@@ -47,6 +54,23 @@ struct CreateRequest {
     key: String,
     #[serde(default)]
     name: String,
+    /// An invitation from `webacp link` (a scanned QR code).
+    #[serde(default)]
+    invite: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct InviteRequest {
+    device: String,
+    #[serde(rename = "pub")]
+    public: String,
+    ts: u64,
+    sig: String,
+}
+
+/// An invitation id: 16 random bytes, base64url.
+fn valid_invite(id: &str) -> bool {
+    id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 #[derive(Deserialize)]
@@ -84,6 +108,17 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
             if origin.is_none() && name.is_empty() {
                 return json_error("A program (no Origin header) must give its `name`", 400);
             }
+            let invite = match body.invite.as_deref() {
+                None => None,
+                Some(id) if valid_invite(id) => Some(stub(env, &format!("invite:{id}"))?),
+                Some(_) => return json_error("Malformed invitation", 400),
+            };
+            if let Some(invite) = &invite {
+                let open = invite.fetch_with_request(internal("/invite/status", &())?).await?;
+                if open.status_code() != 200 {
+                    return json_error("This QR code has expired or was already used: show a new one with `webacp link`", 404);
+                }
+            }
             // A fresh code; on the rare collision with a live one, another.
             for _ in 0..5 {
                 let code = code::from_random(random_bytes::<5>());
@@ -99,6 +134,14 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
                 };
                 let response = stub(env, &code)?.fetch_with_request(internal("/create", &record)?).await?;
                 if response.status_code() == 200 {
+                    if let Some(invite) = &invite {
+                        let attached = invite
+                            .fetch_with_request(internal("/invite/attach", &serde_json::json!({ "code": code }))?)
+                            .await?;
+                        if attached.status_code() != 200 {
+                            return json_error("This QR code was just used by another browser", 409);
+                        }
+                    }
                     return Response::from_json(&serde_json::json!({
                         "code": code::display(&code),
                         "expires": record.expires,
@@ -146,8 +189,39 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
             };
             stub(env, &code)?.fetch_with_request(internal("/reject", &())?).await
         }
+        (Method::Post, "/v1/invite") => {
+            let Ok(body) = req.json::<InviteRequest>().await else {
+                return json_error("Malformed request", 400);
+            };
+            if !auth::fresh(body.ts, now_ms()) {
+                return json_error("The timestamp is too far from the relay's clock: check this computer's clock", 401);
+            }
+            if !auth::verify_device(&body.device, &body.public, &auth::invite_text(&body.device, body.ts), &body.sig) {
+                return json_error("Bad device signature", 401);
+            }
+            let id = auth::b64(&random_bytes::<16>());
+            let expires = now_ms() + LIFETIME_MS;
+            stub(env, &format!("invite:{id}"))?
+                .fetch_with_request(internal("/invite/create", &serde_json::json!({ "device": body.device, "expires": expires }))?)
+                .await?;
+            Response::from_json(&serde_json::json!({ "id": id, "expires": expires }))
+        }
+        (Method::Get, "/v1/invite/status") => {
+            let Some(id) = query(url, "id").filter(|id| valid_invite(id)) else {
+                return json_error("An invitation id is required", 400);
+            };
+            stub(env, &format!("invite:{id}"))?.fetch_with_request(internal("/invite/status", &())?).await
+        }
         _ => json_error("Not found", 404),
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Invite {
+    device: String,
+    expires: u64,
+    #[serde(default)]
+    code: Option<String>,
 }
 
 #[durable_object]
@@ -232,6 +306,31 @@ impl DurableObject for Pairing {
                 self.state.storage().put("record", &record).await?;
                 self.state.storage().set_alarm(ANSWERED_MS as i64).await?;
                 Response::from_json(&grant)
+            }
+            "/invite/create" => {
+                let invite: Invite = req.json().await?;
+                self.state.storage().put("invite", &invite).await?;
+                self.state.storage().set_alarm(LIFETIME_MS as i64).await?;
+                Response::ok("")
+            }
+            "/invite/status" => {
+                let invite: Option<Invite> = self.state.storage().get("invite").await?;
+                match invite.filter(|i| i.expires > now_ms()) {
+                    Some(invite) => Response::from_json(&serde_json::json!({
+                        "code": invite.code.as_deref().map(code::display), "expires": invite.expires,
+                    })),
+                    None => json_error("Unknown or expired invitation", 404),
+                }
+            }
+            "/invite/attach" => {
+                let body: serde_json::Value = req.json().await?;
+                let invite: Option<Invite> = self.state.storage().get("invite").await?;
+                let Some(mut invite) = invite.filter(|i| i.expires > now_ms() && i.code.is_none()) else {
+                    return json_error("Unknown, expired or used invitation", 409);
+                };
+                invite.code = body["code"].as_str().map(str::to_owned);
+                self.state.storage().put("invite", &invite).await?;
+                Response::ok("")
             }
             "/reject" => {
                 let Some(mut record) = self.record().await? else { return gone() };

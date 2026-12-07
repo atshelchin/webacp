@@ -14,6 +14,7 @@
 //! | browser connects | browser | `webacp/connect/v1`, device, ts |
 //! | device approves a pairing | device | `webacp/approve/v1`, code, device, ts |
 //! | device revokes an app | device | `webacp/revoke/v1`, device, browser key, ts |
+//! | device invites a page (QR code) | device | `webacp/invite/v1`, device, ts |
 //! | page offers end-to-end keys | browser | `webacp/e2e-offer/v1`, device, page's ephemeral key |
 //! | device accepts them | device | `webacp/e2e-accept/v1`, device, page's key, device's ephemeral key |
 
@@ -77,6 +78,10 @@ pub fn browser_connect_text(device: &str, ts: u64) -> String {
 
 pub fn approve_text(code: &str, device: &str, ts: u64) -> String {
     text("approve", &[code, device, &ts.to_string()])
+}
+
+pub fn invite_text(device: &str, ts: u64) -> String {
+    text("invite", &[device, &ts.to_string()])
 }
 
 pub fn revoke_text(device: &str, browser_key: &str, ts: u64) -> String {

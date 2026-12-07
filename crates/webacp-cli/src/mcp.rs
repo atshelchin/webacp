@@ -47,6 +47,8 @@ pub struct ToolCall {
 
 struct Slot {
     tools: Vec<Value>,
+    /// What the page tells the agent about its tools (MCP `instructions`).
+    instructions: Option<String>,
     calls: mpsc::UnboundedSender<ToolCall>,
     changes: broadcast::Sender<()>,
 }
@@ -104,7 +106,7 @@ impl Hub {
     pub fn register(self: &Arc<Self>, slot: u64) -> (SlotGuard, mpsc::UnboundedReceiver<ToolCall>) {
         let (calls, rx) = mpsc::unbounded_channel();
         let (changes, _) = broadcast::channel(4);
-        self.slots.lock().unwrap().insert(slot, Slot { tools: Vec::new(), calls, changes });
+        self.slots.lock().unwrap().insert(slot, Slot { tools: Vec::new(), instructions: None, calls, changes });
         (SlotGuard { hub: self.clone(), slot }, rx)
     }
 
@@ -115,6 +117,12 @@ impl Hub {
             if changed {
                 let _ = entry.changes.send(());
             }
+        }
+    }
+
+    pub fn set_instructions(&self, slot: u64, instructions: Option<String>) {
+        if let Some(entry) = self.slots.lock().unwrap().get_mut(&slot) {
+            entry.instructions = instructions;
         }
     }
 
@@ -201,12 +209,22 @@ async fn handle(
         return StatusCode::ACCEPTED.into_response();
     };
     let result = match method {
-        "initialize" => json!({
-            "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
-            "capabilities": { "tools": { "listChanged": true } },
-            "serverInfo": { "name": "webacp", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Tools provided by the web app the person is using right now.",
-        }),
+        "initialize" => {
+            let page = hub.slots.lock().unwrap().get(&slot).and_then(|s| s.instructions.clone());
+            let mut instructions = String::from(
+                "Tools provided by the web app the person is using right now; they run in that page.",
+            );
+            if let Some(page) = page {
+                instructions.push_str("\n\nThe page says:\n");
+                instructions.push_str(&page);
+            }
+            json!({
+                "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
+                "capabilities": { "tools": { "listChanged": true } },
+                "serverInfo": { "name": "webacp", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": instructions,
+            })
+        }
         "ping" => json!({}),
         "tools/list" => {
             let slots = hub.slots.lock().unwrap();
@@ -314,6 +332,14 @@ fn limit_text(mut result: Value) -> Value {
         if let Some(is_error) = is_error {
             result["isError"] = is_error;
         }
+    }
+    // MCP wants an object here; agents may reject the whole result otherwise.
+    if result.get("structuredContent").is_some_and(|v| !v.is_object())
+        && let Some(structured) = result.as_object_mut().and_then(|o| o.remove("structuredContent"))
+        && let Some(items) = result["content"].as_array_mut()
+        && !items.iter().any(|i| i["type"] == "text")
+    {
+        items.push(json!({ "type": "text", "text": structured.to_string() }));
     }
     if let Some(structured) = result.get("structuredContent").cloned() {
         let carried = result["content"].as_array().is_some_and(|items| {
@@ -464,6 +490,13 @@ mod tests {
     }
 
     #[test]
+    fn structured_content_that_is_not_an_object_is_dropped() {
+        let result = limit_text(json!({ "content": [{ "type": "text", "text": "[1,2]" }], "structuredContent": [1, 2] }));
+        assert!(result.get("structuredContent").is_none());
+        assert_eq!(result["content"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
     fn structured_content_reaches_the_text() {
         let result = limit_text(json!({ "content": [], "structuredContent": { "rows": 3 } }));
         assert_eq!(result["content"][0]["text"], "{\"rows\":3}");
@@ -495,6 +528,17 @@ mod tests {
         drop(call.reply); // the page never answers
         let answer = pending.await.unwrap().unwrap();
         assert!(answer.contains("isError"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn the_page_instructions_reach_initialize() {
+        let hub = Hub::start().await.unwrap();
+        let (_guard, _calls) = hub.register(6);
+        hub.set_instructions(6, Some("Use show_widget for charts.".into()));
+        let url = hub.url(6);
+        let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+        let body = post_json(host, &format!("/{path}"), r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#).await.unwrap();
+        assert!(body.contains("Use show_widget for charts."), "{body}");
     }
 
     #[tokio::test]

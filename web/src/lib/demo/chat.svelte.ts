@@ -17,6 +17,9 @@ import {
 	startPairing
 } from '../pairing.ts';
 import { checkCode } from '../e2e.ts';
+import { Notes } from './notes.svelte.ts';
+import { INSTRUCTIONS, TOOLS, type DeviceAction, type FormSpec, type Host, type ToolResult } from './tools.ts';
+import { dataOf, type Attachment } from './files.ts';
 
 export type AgentInfo = { id: string; name: string; available: boolean; deniedModes: string[] };
 export type Parked = { run: number; agent: string; sessions: string[]; parkedSeconds: number };
@@ -24,43 +27,35 @@ export type DeviceInfo = { device: string; name: string; version: string; agents
 export type Mode = { id: string; name: string; description?: string };
 export type PermissionOption = { optionId: string; name: string; kind: string };
 export type PlanEntry = { content: string; status: string; priority?: string };
+/** A select from the agent's session config options (model, effort, …). */
+export type ConfigChoice = { id: string; name: string; category?: string; currentValue: string; options: { value: string; name: string; description?: string }[] };
+/** The config option categories shown as composer chips (the mode has its own). */
+const CHIP_CATEGORIES = ['model', 'thought_level'];
 
 export type Item =
-	| { kind: 'user'; id: number; text: string }
+	| { kind: 'user'; id: number; text: string; attachments?: { name: string; kind: Attachment['kind']; src?: string; pasted?: string }[] }
 	| { kind: 'agent'; id: number; text: string }
 	| { kind: 'thought'; id: number; text: string; started: number; ended?: number }
 	| { kind: 'tool'; id: number; callId: string; title: string; status: string; toolKind?: string; content: any[]; rawInput?: unknown }
 	| { kind: 'permission'; id: number; rpcId: number | string; callId?: string; title: string; options: PermissionOption[]; answer?: string }
 	| { kind: 'plan'; id: number; entries: PlanEntry[] }
-	| { kind: 'notice'; id: number; text: string; tone: 'info' | 'error' };
+	| { kind: 'notice'; id: number; text: string; tone: 'info' | 'error' }
+	| { kind: 'form'; id: number; rpcId?: number | string; spec: FormSpec; values?: Record<string, unknown> | null }
+	| { kind: 'widget'; id: number; title: string; html: string }
+	| { kind: 'device'; id: number; rpcId?: number | string; request: DeviceAction; outcome?: string }
+	| { kind: 'image'; id: number; src: string; from: 'agent' | 'user' };
 
 export type HistoryEntry = { sessionId: string; agent: string; agentName: string; cwd: string; title: string; updated: number };
 
 const PUBLIC_RELAY = 'wss://relay.webacp.dev';
 const APP_NAME = 'webacp demo';
 
-const tools = [
-	{
-		name: 'get_page_note',
-		description: 'Read the note the person has open in this web page.',
-		inputSchema: { type: 'object', properties: {} }
-	},
-	{
-		name: 'show_toast',
-		description: 'Show a short message to the person in this web page.',
-		inputSchema: {
-			type: 'object',
-			properties: { message: { type: 'string', description: 'At most one sentence.' } },
-			required: ['message']
-		}
-	}
-];
 
 let nextItemId = 1;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export class Chat {
+export class Chat implements Host {
 	// ---- Connection ------------------------------------------------------
 	relay = $state(localStorage.getItem('webacp.relay') ?? (import.meta.env.DEV ? 'ws://127.0.0.1:8787' : PUBLIC_RELAY));
 	status = $state<DeviceStatus>('closed');
@@ -75,6 +70,8 @@ export class Chat {
 	pairNote = $state('');
 	adding = $state(false);
 	checkNotice = $state('');
+	/** Pairing through a device's QR code (`webacp link`). */
+	joining = $state(false);
 	#pairRun = 0;
 
 	// ---- Device and session ----------------------------------------------
@@ -85,14 +82,27 @@ export class Chat {
 	sessionId = $state('');
 	agentName = $state('');
 	modes = $state<{ current: string; available: Mode[] } | null>(null);
+	/** The session's model / effort selects; before a session, the ones seen
+	 * last time for this agent, with the person's choices. */
+	configOptions = $state<ConfigChoice[]>([]);
+	#choices: Record<string, Record<string, string>> = loadJson('webacp.choices', {});
+	/** What the agent takes in a prompt (`promptCapabilities`). */
+	promptCaps = $state<{ image?: boolean; audio?: boolean; embeddedContext?: boolean }>({});
+	/** Offer a run this page left behind (only right after the page loads). */
+	offerResume = $state(true);
 	items = $state<Item[]>([]);
 	busy = $state(false);
 	history = $state<HistoryEntry[]>([]);
 
 	// ---- Page tools --------------------------------------------------------
-	note = $state('Launch moved to March 3.\nOwner: Lin. Budget: 12k.');
+	notes = new Notes();
+	enabled = $state<Record<string, boolean>>(loadEnabled());
 	toolLog = $state<{ name: string; detail: string; at: string }[]>([]);
 	toasts = $state<{ id: number; text: string }[]>([]);
+	/** Widget replies waiting for the agent to finish its turn. */
+	#queue: string[] = [];
+	/** The request a page tool is running for (cards keep it, to be cancelled). */
+	#call: number | string | undefined;
 
 	constructor() {
 		setInterval(() => this.refreshPresence(), 20_000);
@@ -119,8 +129,16 @@ export class Chat {
 	}
 
 	// ---- Wiring --------------------------------------------------------------
-	/** Load this relay's pairing; connect if a device approved it. */
+	/** Load this relay's pairing; connect if a device approved it. A link
+	 * from `webacp link` (#join=…&relay=…) pairs with that device first. */
 	async init() {
+		const join = new URLSearchParams(location.hash.slice(1));
+		const invite = join.get('join');
+		if (invite) {
+			history.replaceState(null, '', location.pathname + location.search);
+			const relay = join.get('relay');
+			if (relay && /^wss?:\/\//.test(relay)) this.relay = relay;
+		}
 		localStorage.setItem('webacp.relay', this.relay);
 		this.#conn?.close();
 		this.#conn = null;
@@ -128,11 +146,13 @@ export class Chat {
 		this.pairCode = '';
 		this.pairState = 'idle';
 		this.adding = false;
+		this.offerResume = true;
 		this.pairing = (await loadPairing(this.relay)) ?? null;
 		if (this.pairing && !this.pairing.current) this.pairing.current = this.pairing.devices[0]?.id;
 		this.#loadHistory();
 		if (this.device) await this.connect();
 		this.refreshPresence();
+		if (invite) this.beginPairing(!!this.device, invite);
 	}
 
 	async refreshPresence() {
@@ -141,14 +161,15 @@ export class Chat {
 		for (const d of current.devices) this.online[d.id] = await presence(current, d.id);
 	}
 
-	async beginPairing(adding = false) {
+	async beginPairing(adding = false, invite?: string) {
 		const run = ++this.#pairRun;
 		this.adding = adding;
+		this.joining = !!invite;
 		this.pairState = 'starting';
 		this.pairNote = '';
 		try {
 			// The same key pairs every device of this page.
-			const started = await startPairing(this.relay, APP_NAME, this.pairing ? this.#snapshot() : undefined);
+			const started = await startPairing(this.relay, APP_NAME, this.pairing ? this.#snapshot() : undefined, invite);
 			if (run !== this.#pairRun) return;
 			this.pairCode = started.code;
 			this.pairState = 'waiting';
@@ -165,6 +186,7 @@ export class Chat {
 					await savePairing(this.#snapshot());
 					this.pairState = 'idle';
 					this.adding = false;
+					this.joining = false;
 					this.items = [];
 					this.checkNotice = added.pub
 						? `Paired with ${added.name ?? added.id}. Check code ${await checkCode(started.pairing.key, added.pub)}: your terminal shows the same six digits.`
@@ -174,6 +196,7 @@ export class Chat {
 					this.refreshPresence();
 				} else {
 					this.pairState = 'ended';
+					this.joining = false;
 					this.pairNote = answer.status === 'rejected' ? 'The pairing was declined on the computer.' : 'The code expired. Try again.';
 				}
 				return;
@@ -181,6 +204,7 @@ export class Chat {
 		} catch (error) {
 			if (run === this.#pairRun) {
 				this.pairState = 'ended';
+				this.joining = false;
 				this.pairNote = message(error);
 			}
 		}
@@ -189,6 +213,7 @@ export class Chat {
 	cancelPairing() {
 		this.#pairRun++;
 		this.adding = false;
+		this.joining = false;
 		this.pairCode = '';
 		this.pairState = 'idle';
 	}
@@ -269,14 +294,14 @@ export class Chat {
 			},
 			onRequest: (method, params, id) => {
 				if (method === 'session/request_permission') return this.#permission(params, id);
-				if (method === '_webacp/tools/call') return this.#runTool(params.name, params.arguments);
+				if (method === '_webacp/tools/call') return this.#runTool(params.name, params.arguments, id);
 				return Promise.reject(new RpcError(-32601, `${method} is not handled by this page`));
 			},
 			onNotification: (method, params) => {
 				if (this.#conn !== mine) return;
 				if (method === 'session/update') this.#onUpdate(params.update);
 				else if (method === '_webacp/permission_expired') this.#expirePermission(params.id);
-				else if (method === '_webacp/tools/cancel') this.#log('cancelled by the agent', params.id);
+				else if (method === '_webacp/tools/cancel') this.#cancelCall(params.id);
 				else if (method === '_webacp/agent_exited') {
 					this.phase = 'idle';
 					this.busy = false;
@@ -302,6 +327,7 @@ export class Chat {
 			const loaded = await this.#conn!.request<DeviceInfo>('_webacp/info');
 			this.info = loaded;
 			if (!loaded.agents.some((a) => a.id === this.agentId && a.available)) this.agentId = loaded.agents.find((a) => a.available)?.id ?? '';
+			if (this.phase === 'idle') this.#cachedOptions();
 			if (!this.cwd || !loaded.roots.some((r) => this.cwd.startsWith(r))) this.cwd = loaded.roots[0] ?? '';
 		} catch (error) {
 			this.notice(message(error), 'error');
@@ -309,17 +335,32 @@ export class Chat {
 	}
 
 	// ---- Sessions --------------------------------------------------------------
+	/** The enabled page tools, as `_webacp/tools/register` takes them. */
+	#registration() {
+		const tools = TOOLS.filter((t) => this.enabled[t.name] !== false).map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
+		return { tools, instructions: INSTRUCTIONS };
+	}
+
+	/** Turn a page tool on or off (re-registered at once: agents see the
+	 * change on their next turn or session). */
+	async setEnabled(name: string, on: boolean) {
+		this.enabled[name] = on;
+		localStorage.setItem('webacp.tools', JSON.stringify($state.snapshot(this.enabled)));
+		if (this.status === 'online' && this.#conn) await this.#conn.request('_webacp/tools/register', this.#registration()).catch(() => {});
+	}
+
 	/** Start the agent on this channel: page tools, `initialize`. */
 	async #initialize(agentId: string) {
 		const conn = this.#conn!;
-		await conn.request('_webacp/tools/register', { tools });
+		await conn.request('_webacp/tools/register', this.#registration());
 		const init = await conn.request('initialize', {
 			protocolVersion: 1,
 			clientCapabilities: {},
 			clientInfo: { name: 'webacp-demo', version: '0.1.0' },
 			_meta: { webacp: { agent: agentId } }
 		});
-		this.agentName = init.agentInfo?.title ?? this.info?.agents.find((a) => a.id === agentId)?.name ?? agentId;
+		this.agentName = this.info?.agents.find((a) => a.id === agentId)?.name ?? init.agentInfo?.title ?? agentId;
+		this.promptCaps = init.agentCapabilities?.promptCapabilities ?? {};
 		return init;
 	}
 
@@ -328,9 +369,17 @@ export class Chat {
 		try {
 			await this.#waitOnline();
 			await this.#initialize(this.agentId);
-			const session = await this.#conn!.request('session/new', { cwd: this.cwd, mcpServers: [] });
+			const chosen = this.#choices[this.agentId] ?? {};
+			const configOptions = Object.entries(chosen).map(([configId, value]) => ({ configId, value }));
+			const session = await this.#conn!.request('session/new', { cwd: this.cwd, mcpServers: [], ...(configOptions.length ? { configOptions } : {}) });
 			this.sessionId = session.sessionId;
 			this.modes = readModes(session);
+			this.#takeOptions(session.configOptions);
+			// An agent that ignores setup options: set them now.
+			for (const option of this.configOptions) {
+				const want = chosen[option.id];
+				if (want && want !== option.currentValue && option.options.some((o) => o.value === want)) await this.setOption(option.id, want);
+			}
 			this.phase = 'ready';
 			localStorage.setItem('webacp.agent', this.agentId);
 		} catch (error) {
@@ -339,17 +388,23 @@ export class Chat {
 		}
 	}
 
-	/** Send a message, starting a session first if there is none. */
-	async send(text: string) {
+	/** Send a message (with attachments), starting a session first if there is none. */
+	async send(text: string, attachments: Attachment[] = []) {
 		text = text.trim();
-		if (!text || this.busy || this.phase === 'starting') return;
-		this.items.push({ kind: 'user', id: nextItemId++, text });
+		if ((!text && !attachments.length) || this.busy || this.phase === 'starting') return;
+		this.items.push({
+			kind: 'user',
+			id: nextItemId++,
+			text,
+			attachments: attachments.map((a) => ({ name: a.name, kind: a.kind, src: a.dataUrl, pasted: a.pasted ? a.text : undefined }))
+		});
 		this.busy = true;
+		this.offerResume = false;
 		try {
 			// No session yet, or its agent exited (the channel takes a new one).
 			if (this.phase === 'idle') await this.#startSession();
-			this.#remember(text);
-			const result = await this.#conn!.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] });
+			this.#remember(text || attachments.map((a) => a.name).join(', '));
+			const result = await this.#conn!.request('session/prompt', { sessionId: this.sessionId, prompt: this.#prompt(text, attachments) });
 			if (result.stopReason === 'cancelled') this.notice('Stopped.', 'info');
 			else if (result.stopReason !== 'end_turn') this.notice(`Stopped: ${result.stopReason}`, 'info');
 		} catch (error) {
@@ -358,6 +413,37 @@ export class Chat {
 			this.#closeThought();
 			this.busy = false;
 		}
+		const next = this.#queue.shift();
+		if (next) this.send(next);
+	}
+
+	/** A widget's `webacp.reply(text)`: the person's next message. */
+	sendFromWidget(title: string, text: string) {
+		const message = `${text}\n\n(sent from the "${title}" widget)`;
+		if (this.busy || this.phase === 'starting') this.#queue.push(message);
+		else this.send(message);
+	}
+
+	/** The prompt's content blocks, as far as the agent takes them. */
+	#prompt(text: string, attachments: Attachment[]) {
+		const blocks: any[] = [];
+		if (text) blocks.push({ type: 'text', text });
+		for (const a of attachments) {
+			if (a.pasted) {
+				blocks.push({ type: 'text', text: a.text ?? '' }); // part of the message itself
+			} else if (a.kind === 'image' && a.dataUrl && this.promptCaps.image) {
+				blocks.push({ type: 'image', mimeType: a.mime, data: dataOf(a.dataUrl) });
+			} else if (a.kind === 'image') {
+				blocks.push({ type: 'text', text: `(The person attached the image ${a.name}, but ${this.agentName || 'this agent'} does not take images.)` });
+			} else if (a.kind === 'text' && this.promptCaps.embeddedContext) {
+				blocks.push({ type: 'resource', resource: { uri: `attachment:///${encodeURIComponent(a.name)}`, mimeType: a.mime || 'text/plain', text: a.text ?? '' } });
+			} else if (a.kind === 'text') {
+				blocks.push({ type: 'text', text: `Attached file ${a.name}:\n\n${a.text ?? ''}` });
+			} else {
+				blocks.push({ type: 'text', text: `(Attached ${a.name}: ${a.mime || 'unknown type'}, ${a.size} bytes, not readable as text or image.)` });
+			}
+		}
+		return blocks;
 	}
 
 	cancel() {
@@ -365,10 +451,28 @@ export class Chat {
 		this.#dropPermissions();
 	}
 
-	/** A new conversation: a fresh agent on a fresh channel. */
+	/** A new conversation. The agent of the current one is ended (not kept
+	 * for a resume); the channel stays and takes a new agent. */
 	async newChat() {
 		if (this.busy) this.cancel();
-		if (this.phase !== 'idle' || this.items.length) await this.connect();
+		this.offerResume = false;
+		if (this.phase !== 'idle' || this.sessionId || this.items.length) await this.#endAgent();
+	}
+
+	async #endAgent() {
+		try {
+			if (this.status !== 'online' || !this.#conn) throw new Error('offline');
+			await this.#conn.request('_webacp/stop');
+			this.#dropPermissions();
+			this.items = [];
+			this.sessionId = '';
+			this.modes = null;
+			this.busy = false;
+			this.phase = 'idle';
+			this.#cachedOptions();
+		} catch {
+			await this.connect(); // a device without `_webacp/stop`: a fresh channel
+		}
 	}
 
 	async setAgent(id: string) {
@@ -376,6 +480,47 @@ export class Chat {
 		this.agentId = id;
 		localStorage.setItem('webacp.agent', id);
 		if (this.phase !== 'idle') await this.newChat();
+		this.#cachedOptions();
+	}
+
+	/** The agent's config option selects, kept for the next session too. */
+	#takeOptions(options: any[] | undefined) {
+		if (!Array.isArray(options)) return;
+		this.configOptions = options
+			.filter((o) => o?.type === 'select' && CHIP_CATEGORIES.includes(o.category))
+			.map((o) => ({
+				id: o.id,
+				name: o.name,
+				category: o.category,
+				currentValue: o.currentValue,
+				// Options may come in groups: flatten them.
+				options: (o.options ?? []).flatMap((x: any) => (Array.isArray(x.options) ? x.options : [x])).map((x: any) => ({ value: x.value, name: x.name, description: x.description }))
+			}));
+		localStorage.setItem(`webacp.options.${this.agentId}`, JSON.stringify($state.snapshot(this.configOptions)));
+	}
+
+	/** Before a session: the selects seen last time for this agent. */
+	#cachedOptions() {
+		const cached: ConfigChoice[] = loadJson(`webacp.options.${this.agentId}`, []);
+		const chosen = this.#choices[this.agentId] ?? {};
+		this.configOptions = cached.map((o) => ({ ...o, currentValue: chosen[o.id] ?? o.currentValue }));
+	}
+
+	/** Choose a model, an effort… : now if a session runs, and for the next ones. */
+	async setOption(configId: string, value: string) {
+		this.#choices[this.agentId] = { ...(this.#choices[this.agentId] ?? {}), [configId]: value };
+		localStorage.setItem('webacp.choices', JSON.stringify(this.#choices));
+		const option = this.configOptions.find((o) => o.id === configId);
+		const previous = option?.currentValue;
+		if (option) option.currentValue = value;
+		if (!this.sessionId || this.phase !== 'ready') return;
+		try {
+			const result = await this.#conn!.request('session/set_config_option', { sessionId: this.sessionId, configId, value });
+			this.#takeOptions(result?.configOptions);
+		} catch (error) {
+			if (option && previous !== undefined) option.currentValue = previous;
+			this.notice(message(error), 'error');
+		}
 	}
 
 	async setMode(id: string) {
@@ -393,7 +538,8 @@ export class Chat {
 	/** Reopen a past conversation: the agent replays it (`session/load`). */
 	async openHistory(entry: HistoryEntry) {
 		if (this.busy) this.cancel();
-		await this.connect();
+		this.offerResume = false;
+		await this.#endAgent();
 		this.phase = 'starting';
 		this.agentId = entry.agent;
 		this.cwd = entry.cwd;
@@ -405,6 +551,7 @@ export class Chat {
 			this.#closeThought();
 			this.sessionId = entry.sessionId;
 			this.modes = readModes(loaded);
+			this.#takeOptions(loaded?.configOptions);
 			this.phase = 'ready';
 		} catch (error) {
 			this.phase = 'idle';
@@ -418,11 +565,12 @@ export class Chat {
 		this.phase = 'starting';
 		this.items = [];
 		try {
-			await this.#conn!.request('_webacp/tools/register', { tools });
+			await this.#conn!.request('_webacp/tools/register', this.#registration());
 			const resumed = await this.#conn!.request('_webacp/resume', { run: parked.run });
 			this.sessionId = resumed.run.sessions.at(-1);
 			this.agentId = parked.agent;
-			this.agentName = resumed.initialize?.agentInfo?.title ?? this.info?.agents.find((a) => a.id === parked.agent)?.name ?? parked.agent;
+			this.agentName = this.info?.agents.find((a) => a.id === parked.agent)?.name ?? resumed.initialize?.agentInfo?.title ?? parked.agent;
+			this.promptCaps = resumed.initialize?.agentCapabilities?.promptCapabilities ?? {};
 			this.modes = null;
 			this.phase = 'ready';
 			if (this.info) this.info.parked = [];
@@ -440,6 +588,11 @@ export class Chat {
 
 	#onUpdate(u: any) {
 		const text = u.content?.type === 'text' ? u.content.text : '';
+		if (u.content?.type === 'image' && (u.sessionUpdate === 'agent_message_chunk' || u.sessionUpdate === 'user_message_chunk')) {
+			this.#closeThought();
+			this.items.push({ kind: 'image', id: nextItemId++, src: `data:${u.content.mimeType};base64,${u.content.data}`, from: u.sessionUpdate === 'user_message_chunk' ? 'user' : 'agent' });
+			return;
+		}
 		switch (u.sessionUpdate) {
 			case 'user_message_chunk': // a replay (session/load)
 				return this.#append('user', text);
@@ -474,6 +627,9 @@ export class Chat {
 			}
 			case 'current_mode_update':
 				if (this.modes) this.modes.current = u.currentModeId;
+				return;
+			case 'config_option_update':
+				this.#takeOptions(u.configOptions);
 				return;
 		}
 	}
@@ -539,16 +695,64 @@ export class Chat {
 		this.toolLog.unshift({ name, detail, at: new Date().toLocaleTimeString() });
 	}
 
-	async #runTool(name: string, args: any) {
-		this.#log(name, JSON.stringify(args ?? {}));
-		if (name === 'get_page_note') return { content: [{ type: 'text', text: this.note }] };
-		if (name === 'show_toast') {
-			const id = nextItemId++;
-			this.toasts.push({ id, text: String(args?.message ?? '') });
-			setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), 6000);
-			return { content: [{ type: 'text', text: 'Shown.' }] };
+	async #runTool(name: string, args: any, rpcId: number | string): Promise<ToolResult> {
+		const tool = TOOLS.find((t) => t.name === name);
+		if (!tool || this.enabled[name] === false) throw new RpcError(-32601, `This page does not offer ${name}`);
+		this.#log(name, summarize(args));
+		this.#closeThought();
+		this.#call = rpcId;
+		try {
+			return await tool.run(args ?? {}, this);
+		} catch (error) {
+			return { content: [{ type: 'text', text: message(error) }], isError: true };
 		}
-		throw new RpcError(-32601, `No tool ${name}`);
+	}
+
+	// ---- Host: what the tools use ---------------------------------------------------
+	#pending = new Map<number, (value: any) => void>();
+
+	ask(spec: FormSpec): Promise<Record<string, unknown> | null> {
+		const id = nextItemId++;
+		this.items.push({ kind: 'form', id, rpcId: this.#call, spec });
+		return new Promise((resolve) => this.#pending.set(id, resolve));
+	}
+
+	answerForm(item: Extract<Item, { kind: 'form' }>, values: Record<string, unknown> | null) {
+		item.values = values;
+		this.#pending.get(item.id)?.(values);
+		this.#pending.delete(item.id);
+	}
+
+	widget(title: string, html: string) {
+		this.items.push({ kind: 'widget', id: nextItemId++, title, html });
+	}
+
+	deviceAction(request: DeviceAction): Promise<ToolResult> {
+		const id = nextItemId++;
+		this.items.push({ kind: 'device', id, rpcId: this.#call, request });
+		return new Promise((resolve) => this.#pending.set(id, resolve));
+	}
+
+	finishDevice(item: Extract<Item, { kind: 'device' }>, outcome: string, result: ToolResult) {
+		item.outcome = outcome;
+		this.#pending.get(item.id)?.(result);
+		this.#pending.delete(item.id);
+	}
+
+	toast(text: string) {
+		const id = nextItemId++;
+		this.toasts.push({ id, text });
+		setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), 6000);
+	}
+
+	/** The agent cancelled a page tool call: close its card, if it has one. */
+	#cancelCall(rpcId: number | string) {
+		this.#log('cancelled by the agent', String(rpcId));
+		for (const item of this.items) {
+			if (item.kind === 'form' && item.rpcId === rpcId && item.values === undefined) this.answerForm(item, null);
+			if (item.kind === 'device' && item.rpcId === rpcId && !item.outcome)
+				this.finishDevice(item, 'Cancelled by the agent', { content: [{ type: 'text', text: 'Cancelled.' }], isError: true });
+		}
 	}
 
 	// ---- History (this page's own list, per device) ------------------------------------
@@ -584,6 +788,27 @@ export class Chat {
 		this.history = this.history.filter((h) => h.sessionId !== entry.sessionId);
 		localStorage.setItem(this.#historyKey(), JSON.stringify(this.history));
 	}
+}
+
+function loadJson<T>(key: string, fallback: T): T {
+	try {
+		return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback;
+	} catch {
+		return fallback;
+	}
+}
+
+function loadEnabled(): Record<string, boolean> {
+	try {
+		return JSON.parse(localStorage.getItem('webacp.tools') ?? '{}');
+	} catch {
+		return {};
+	}
+}
+
+function summarize(args: unknown) {
+	const text = JSON.stringify(args ?? {});
+	return text.length > 160 ? `${text.slice(0, 160)}…` : text;
 }
 
 function readModes(session: any) {

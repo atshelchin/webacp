@@ -29,7 +29,7 @@ use tokio::sync::{mpsc, oneshot};
 use webacp_proto as proto;
 
 use crate::Config;
-use crate::agents::{MODE_CONFIG_ID, find_command};
+use crate::agents::MODE_CONFIG_ID;
 use crate::e2e;
 use crate::mcp::{ToolCall, valid_tool_name};
 use crate::run::{AgentRun, id_key};
@@ -70,6 +70,7 @@ pub fn spawn(cfg: Arc<Config>, info: proto::ChannelInfo, out: mpsc::UnboundedSen
             out,
             run: None,
             tools: Vec::new(),
+            instructions: None,
             tool_calls: HashMap::new(),
             next_id: 0,
             cancels_tx,
@@ -95,8 +96,10 @@ struct Channel {
     cfg: Arc<Config>,
     out: mpsc::UnboundedSender<String>,
     run: Option<AgentRun>,
-    /// The page tools registered on this channel.
+    /// The page tools registered on this channel, and what the page says
+    /// about them.
     tools: Vec<Value>,
+    instructions: Option<String>,
     /// Device → page `_webacp/tools/call` requests (id → waiter).
     tool_calls: HashMap<String, oneshot::Sender<Result<Value, String>>>,
     next_id: u64,
@@ -344,7 +347,7 @@ impl Channel {
                 "version": env!("CARGO_PKG_VERSION"),
                 "agents": self.cfg.agents.iter().map(|spec| {
                     let mut entry = serde_json::to_value(spec).unwrap_or_default();
-                    entry["available"] = json!(find_command(&spec.command, &self.cfg.env.path).is_some());
+                    entry["available"] = json!(spec.available(&self.cfg.env.path));
                     entry
                 }).collect::<Vec<_>>(),
                 "roots": self.cfg.roots,
@@ -366,13 +369,28 @@ impl Channel {
                     }
                 }
                 let count = tools.len();
+                let instructions = params
+                    .get("instructions")
+                    .and_then(Value::as_str)
+                    .map(|text| text.chars().take(8000).collect::<String>());
                 if let Some(run) = &self.run {
                     self.cfg.mcp.set_tools(run.slot, tools.clone());
+                    self.cfg.mcp.set_instructions(run.slot, instructions.clone());
                 }
                 self.tools = tools;
+                self.instructions = instructions;
                 Ok(json!({ "registered": count }))
             }
             "_webacp/resume" => self.resume(params).await,
+            // The page is done with this agent (a new conversation): end it
+            // now instead of parking it for a resume.
+            "_webacp/stop" => {
+                let Some(run) = self.run.take() else { return Ok(json!({ "stopped": false })) };
+                tracing::info!(channel = self.channel(), run = run.id, "agent stopped by the page");
+                self.cfg.status.set_agent(self.channel(), None);
+                tokio::spawn(run.shutdown());
+                Ok(json!({ "stopped": true }))
+            }
             _ => Err((METHOD_NOT_FOUND, format!("Unknown webacp method {method}"))),
         }
     }
@@ -401,6 +419,7 @@ impl Channel {
             .ok_or((AGENT_UNAVAILABLE, format!("Run {id} cannot be resumed (it ended, or belongs to another page)")))?;
         if !self.tools.is_empty() {
             self.cfg.mcp.set_tools(run.slot, self.tools.clone());
+            self.cfg.mcp.set_instructions(run.slot, self.instructions.clone());
         }
         let result = json!({
             "run": run.summary(),
@@ -440,7 +459,7 @@ impl Channel {
                 .cfg
                 .agents
                 .iter()
-                .find(|spec| find_command(&spec.command, &self.cfg.env.path).is_some())
+                .find(|spec| spec.available(&self.cfg.env.path))
                 .cloned()
                 .ok_or((AGENT_UNAVAILABLE, "No agent is installed on this device".to_string()))?,
         };
@@ -452,8 +471,17 @@ impl Channel {
             caps.insert("terminal".into(), json!(false));
         }
 
+        // A new agent rather than a resume: this page is done with the ones
+        // it left parked.
+        if let Some(key) = &self.info.key {
+            let ended = self.cfg.lot.end_owned(key);
+            if ended > 0 {
+                tracing::info!(channel = self.channel(), ended, "ended runs this page left parked");
+            }
+        }
         let mut run = AgentRun::start(&self.cfg, spec, self.info.key.clone(), self.tools.clone())
             .map_err(|e| (AGENT_UNAVAILABLE, e))?;
+        self.cfg.mcp.set_instructions(run.slot, self.instructions.clone());
         tracing::info!(channel = self.channel(), run = run.id, agent = run.spec.id, "agent started");
         run.init_id = message.get("id").map(id_key);
         self.cfg.status.set_agent(self.channel(), Some(run.spec.id.clone()));

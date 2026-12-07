@@ -20,7 +20,12 @@
 		here, and only this page and your computer can read what you say.
 	</p>
 
-	{#if chat.pairState === 'waiting' && chat.commands}
+	{#if chat.joining && (chat.pairState === 'waiting' || chat.pairState === 'starting')}
+		<div class="joining">
+			<div class="waiting"><span class="pulse"></span>Connecting to your computer…</div>
+			<p>Confirm in its terminal (press Enter). Then check that it shows the same six-digit code as this page.</p>
+		</div>
+	{:else if chat.pairState === 'waiting' && chat.commands}
 		<div class="steps">
 			<div class="tabs" role="tablist">
 				<button role="tab" aria-selected={os === 'unix'} class:on={os === 'unix'} onclick={() => (os = 'unix')}>macOS / Linux</button>
@@ -36,11 +41,13 @@
 			<p class="hint">It installs <code>webacp</code> (no sudo), shows a check code, and asks you to confirm. Already installed? <code>{chat.commands.installed}</code></p>
 			<div class="waiting"><span class="pulse"></span>Waiting for your computer · code <strong>{chat.pairCode}</strong> · valid 10 minutes</div>
 		</div>
+		<p class="hint qr-hint"><Icon name="qr" size={14} /> On a phone? If webacp is already on your computer, run <code>webacp link</code> there and scan its QR code with this device instead.</p>
 	{:else}
 		{#if chat.pairNote}<p class="note">{chat.pairNote}</p>{/if}
 		<button class="start" onclick={() => chat.beginPairing(chat.adding)} disabled={chat.pairState === 'starting'}>
 			{chat.pairState === 'starting' ? 'Preparing…' : 'Connect your computer'}
 		</button>
+		<p class="hint qr-hint"><Icon name="qr" size={14} /> Already have webacp on a computer? Run <code>webacp link</code> on it and scan the QR code with this device.</p>
 	{/if}
 	{#if chat.adding}<button class="link" onclick={() => chat.cancelPairing()}>Cancel</button>{/if}
 </div>
@@ -153,6 +160,24 @@
 		50% {
 			opacity: 0.25;
 		}
+	}
+	.joining {
+		display: grid;
+		gap: 8px;
+		margin-top: 8px;
+	}
+	.joining p {
+		margin: 0;
+		color: var(--muted);
+		font-size: 14px;
+	}
+	.qr-hint {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		flex-wrap: wrap;
+		margin: 6px 0 0;
 	}
 	.note {
 		color: var(--bad);

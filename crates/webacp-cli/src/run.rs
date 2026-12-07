@@ -26,6 +26,8 @@ pub const PERMISSION_TIMEOUT: Duration = Duration::from_secs(300);
 pub const RESUME_GRACE: Duration = Duration::from_secs(300);
 /// What a parked run may buffer before it is given up.
 const PARK_BUFFER_BYTES: usize = 16 * 1024 * 1024;
+/// Parked runs kept at most; the oldest goes first.
+const MAX_PARKED: usize = 8;
 /// How long the agent gets to exit after its stdin closes (codex-acp
 /// needs ~2 s to stop its app-server), then SIGTERM, then SIGKILL.
 const EXIT_GRACE: Duration = Duration::from_secs(5);
@@ -41,8 +43,9 @@ pub fn id_key(id: &Value) -> String {
     id.to_string()
 }
 
-/// Counts the agent processes alive on this device, parked ones included,
-/// and knows their process groups, to end them all when `up` stops.
+/// Counts the agent processes serving a page (parked ones do not count
+/// against the limit), and knows every agent's process group, to end them
+/// all when `up` stops.
 pub struct Running(AtomicUsize, Mutex<std::collections::HashSet<u32>>);
 
 impl Running {
@@ -82,18 +85,36 @@ impl Running {
                 return None;
             }
             match self.0.compare_exchange(current, current + 1, Ordering::SeqCst, Ordering::SeqCst) {
-                Ok(_) => return Some(RunningGuard(self.clone(), None)),
+                Ok(_) => return Some(RunningGuard(self.clone(), None, true)),
                 Err(now) => current = now,
             }
         }
     }
 }
 
-pub struct RunningGuard(Arc<Running>, Option<u32>);
+pub struct RunningGuard(Arc<Running>, Option<u32>, bool);
+
+impl RunningGuard {
+    /// Stop counting against the limit (the run is parked).
+    fn release(&mut self) {
+        if self.2 {
+            self.0.0.fetch_sub(1, Ordering::SeqCst);
+            self.2 = false;
+        }
+    }
+
+    /// Count again (the run was resumed), even over the limit.
+    fn reclaim(&mut self) {
+        if !self.2 {
+            self.0.0.fetch_add(1, Ordering::SeqCst);
+            self.2 = true;
+        }
+    }
+}
 
 impl Drop for RunningGuard {
     fn drop(&mut self) {
-        self.0.0.fetch_sub(1, Ordering::SeqCst);
+        self.release();
         if let Some(group) = self.1 {
             self.0.1.lock().unwrap().remove(&group);
         }
@@ -113,7 +134,7 @@ pub struct AgentRun {
     pub slot: u64,
     pub calls: mpsc::UnboundedReceiver<ToolCall>,
     _slot: SlotGuard,
-    _running: RunningGuard,
+    running: RunningGuard,
     /// `sessionCapabilities.options`: the agent applies `configOptions` in
     /// setup requests before it answers them.
     pub takes_options: bool,
@@ -224,7 +245,7 @@ impl AgentRun {
             slot,
             calls,
             _slot: slot_guard,
-            _running: running,
+            running,
             takes_options: false,
             mcp_http: false,
             init_id: None,
@@ -380,7 +401,18 @@ impl Lot {
         };
         let (reply, answer) = oneshot::channel();
         parked.resume.send(reply).ok()?;
-        answer.await.ok()
+        let (mut run, buffer) = answer.await.ok()?;
+        run.running.reclaim();
+        Some((run, buffer))
+    }
+
+    /// End every run `owner` left parked: it started a new agent instead
+    /// of resuming. (Dropping a parked run's handle ends its process.)
+    pub fn end_owned(&self, owner: &str) -> usize {
+        let mut runs = self.runs.lock().unwrap();
+        let before = runs.len();
+        runs.retain(|_, p| p.owner != owner);
+        before - runs.len()
     }
 
     /// Keep `run` for [`RESUME_GRACE`]: buffer what the agent says, answer
@@ -392,11 +424,16 @@ impl Lot {
             return;
         };
         let id = run.id;
+        run.running.release();
         let (resume, mut resumed) = oneshot::channel();
-        self.runs.lock().unwrap().insert(
-            id,
-            ParkedRun { summary: run.summary(), owner, since: Instant::now(), resume },
-        );
+        {
+            let mut runs = self.runs.lock().unwrap();
+            runs.insert(id, ParkedRun { summary: run.summary(), owner, since: Instant::now(), resume });
+            while runs.len() > MAX_PARKED {
+                let oldest = runs.iter().min_by_key(|(_, p)| p.since).map(|(id, _)| *id).expect("not empty");
+                runs.remove(&oldest);
+            }
+        }
         tracing::info!(run = id, agent = run.spec.id, "parked; the page has {} s to come back", RESUME_GRACE.as_secs());
         let lot = self.clone();
         tokio::spawn(async move {

@@ -12,7 +12,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentSpec {
@@ -33,10 +33,83 @@ pub struct AgentSpec {
     /// `configOptions`). Empty for every built-in agent.
     #[serde(rename = "deniedModes")]
     pub denied_modes: Vec<String>,
+    /// How to tell the agent is installed when `command` alone cannot (an
+    /// adapter started through `npx` runs anywhere Node is): any of these
+    /// commands on `PATH`, folders in the home folder, or variables set.
+    #[serde(skip)]
+    pub detect: Detect,
+    /// Added in `config.toml`, not built in.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub custom: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Detect {
+    pub commands: Vec<String>,
+    pub home_dirs: Vec<String>,
+    pub env: Vec<String>,
+}
+
+/// Whether an agent can run here, and why not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Availability {
+    Ready,
+    /// The launch command (e.g. `npx`, `goose`) is missing.
+    MissingCommand(String),
+    /// The launcher is there but the agent itself is not (e.g. no Claude Code).
+    NotInstalled,
+}
+
+impl AgentSpec {
+    pub fn availability(&self, path: &OsStr) -> Availability {
+        if find_command(&self.command, path).is_none() {
+            return Availability::MissingCommand(self.command.clone());
+        }
+        let d = &self.detect;
+        if d.commands.is_empty() && d.home_dirs.is_empty() && d.env.is_empty() {
+            return Availability::Ready;
+        }
+        let home = crate::home::home_dir();
+        let found = d.commands.iter().any(|c| find_command(c, path).is_some())
+            || d.home_dirs.iter().any(|dir| home.as_ref().is_some_and(|h| h.join(dir).is_dir()))
+            || d.env.iter().any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
+        if found { Availability::Ready } else { Availability::NotInstalled }
+    }
+
+    pub fn available(&self, path: &OsStr) -> bool {
+        self.availability(path) == Availability::Ready
+    }
+}
+
+/// An agent added in `config.toml`:
+///
+/// ```toml
+/// [[agents]]
+/// id = "my-agent"
+/// name = "My Agent"
+/// command = "my-agent"
+/// args = ["--acp"]
+/// env = { MY_AGENT_LOG = "debug" }
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomAgent {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
 }
 
 /// The `configId` of the permission mode option (Claude Code, Codex).
 pub const MODE_CONFIG_ID: &str = "mode";
+
+/// OpenCode's permission rules that ask before shell commands, edits and
+/// anything outside the folder (from Kajimi's registry, checked there).
+const OPENCODE_ASK_PERMISSION: &str = r#"{"bash":{"*":"ask"},"edit":{"*":"ask"},"external_directory":{"*":"ask"}}"#;
+const OPENCODE_ASK_CONFIG: &str = r#"{"permission":{"bash":{"*":"ask"},"edit":{"*":"ask"},"external_directory":{"*":"ask"}}}"#;
 
 pub fn builtin() -> Vec<AgentSpec> {
     let spec = |id: &str, name: &str, command: &str, args: &[&str]| AgentSpec {
@@ -47,13 +120,18 @@ pub fn builtin() -> Vec<AgentSpec> {
         env: Vec::new(),
         ask_mode: None,
         denied_modes: Vec::new(),
+        detect: Detect::default(),
+        custom: false,
     };
+    let strings = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
     vec![
         // claude-agent-acp starts a new session in `auto` (a classifier
         // approves for the person) unless the setup request sets `mode`;
-        // `default` asks before commands and file changes.
+        // `default` asks before commands and file changes. It drives the
+        // person's own Claude Code login.
         AgentSpec {
             ask_mode: Some("default".into()),
+            detect: Detect { commands: strings(&["claude"]), home_dirs: strings(&[".claude"]), env: strings(&["ANTHROPIC_API_KEY"]) },
             ..spec("claude", "Claude Code", "npx", &["-y", "@agentclientprotocol/claude-agent-acp"])
         },
         // codex-acp's own default `agent` lets a model approve for the
@@ -62,13 +140,47 @@ pub fn builtin() -> Vec<AgentSpec> {
         AgentSpec {
             env: vec![("INITIAL_AGENT_MODE".into(), "read-only".into())],
             ask_mode: Some("read-only".into()),
+            detect: Detect { commands: strings(&["codex"]), home_dirs: strings(&[".codex"]), env: strings(&["OPENAI_API_KEY"]) },
             ..spec("codex", "Codex", "npx", &["-y", "@agentclientprotocol/codex-acp"])
         },
         AgentSpec {
             env: vec![("GOOSE_MODE".into(), "approve".into())],
             ..spec("goose", "goose", "goose", &["acp"])
         },
+        AgentSpec {
+            env: vec![
+                ("OPENCODE_PERMISSION".into(), OPENCODE_ASK_PERMISSION.into()),
+                ("OPENCODE_CONFIG_CONTENT".into(), OPENCODE_ASK_CONFIG.into()),
+            ],
+            ..spec("opencode", "OpenCode", "opencode", &["acp"])
+        },
+        spec("grok", "Grok Build", "grok", &["agent", "stdio"]),
+        spec("antigravity", "Antigravity", "agy", &["acp"]),
     ]
+}
+
+/// The built-in agents, then the ones in `config.toml` (a custom agent with
+/// a built-in id replaces it).
+pub fn all(custom: &[CustomAgent]) -> Vec<AgentSpec> {
+    let mut agents = builtin();
+    for c in custom {
+        let spec = AgentSpec {
+            id: c.id.clone(),
+            name: if c.name.is_empty() { c.id.clone() } else { c.name.clone() },
+            command: c.command.clone(),
+            args: c.args.clone(),
+            env: c.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            ask_mode: None,
+            denied_modes: Vec::new(),
+            detect: Detect::default(),
+            custom: true,
+        };
+        match agents.iter_mut().find(|a| a.id == c.id) {
+            Some(existing) => *existing = spec,
+            None => agents.push(spec),
+        }
+    }
+    agents
 }
 
 /// Find `command` on `path` (a `PATH`-style list). A command with a path
@@ -108,6 +220,34 @@ fn is_executable(file: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_agents_join_or_replace() {
+        let custom = vec![
+            CustomAgent { id: "mine".into(), name: String::new(), command: "my-agent".into(), args: vec![], env: Default::default() },
+            CustomAgent { id: "goose".into(), name: "My goose".into(), command: "/opt/goose".into(), args: vec!["acp".into()], env: Default::default() },
+        ];
+        let all = all(&custom);
+        assert_eq!(all.iter().filter(|a| a.id == "goose").count(), 1);
+        assert_eq!(all.iter().find(|a| a.id == "goose").unwrap().name, "My goose");
+        assert_eq!(all.last().unwrap().name, "mine");
+        let parsed: CustomAgent = toml::from_str("id = \"x\"\ncommand = \"x\"\nargs = [\"--acp\"]\nenv = { A = \"1\" }").unwrap();
+        assert_eq!(parsed.env["A"], "1");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_npx_adapter_needs_its_agent() {
+        let path = std::env::join_paths(["/bin"]).unwrap();
+        let mut claude = builtin().into_iter().find(|a| a.id == "claude").unwrap();
+        claude.command = "sh".into(); // stands in for npx
+        claude.detect = Detect { commands: vec!["no-such-claude-webacp".into()], home_dirs: vec![".no-such-dir-webacp".into()], env: vec!["NO_SUCH_VAR_WEBACP".into()] };
+        assert_eq!(claude.availability(&path), Availability::NotInstalled);
+        claude.detect.commands.push("sh".into());
+        assert_eq!(claude.availability(&path), Availability::Ready);
+        claude.command = "no-such-npx-webacp".into();
+        assert_eq!(claude.availability(&path), Availability::MissingCommand("no-such-npx-webacp".into()));
+    }
 
     #[test]
     fn builtins_start_asking_and_deny_nothing() {

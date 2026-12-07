@@ -122,6 +122,14 @@ pub struct Config {
     /// Refuse pages that do not encrypt end to end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub require_e2e: bool,
+    /// Agents to add to (or replace in) the built-in list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<crate::agents::CustomAgent>,
+}
+
+/// The user's home folder.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 
 /// A web app this device is paired with.

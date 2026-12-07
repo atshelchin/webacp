@@ -1,6 +1,10 @@
 // Markdown for the agent's replies. Raw HTML in a reply is shown as text
 // (`html: false`): the agent's words never become markup in this page.
 import MarkdownIt from 'markdown-it';
+// @ts-expect-error: no types are published for markdown-it-texmath
+import texmath from 'markdown-it-texmath';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import hljs from 'highlight.js/lib/core';
 import bash from 'highlight.js/lib/languages/bash';
 import css from 'highlight.js/lib/languages/css';
@@ -24,6 +28,8 @@ const aliases: Record<string, string> = { sh: 'bash', shell: 'bash', zsh: 'bash'
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
+// $…$ and $$…$$, and \(…\) / \[…\]: math typeset by KaTeX (errors shown in place).
+md.use(texmath, { engine: katex, delimiters: ['dollars', 'brackets'], katexOptions: { throwOnError: false } });
 
 md.renderer.rules.fence = (tokens, idx) => {
 	const token = tokens[idx];

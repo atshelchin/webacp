@@ -8,7 +8,7 @@ browser (your app) ⇄ relay (Cloudflare Worker + Durable Object) ⇄ webacp (yo
 
 Site and demo: https://webacp.dev · public relay: `wss://relay.webacp.dev`
 
-Status: **M3**. Pairing, signed connections, revocation, end-to-end encryption, resume after a page reload, several devices per page, app backends, and a background service all work end to end against real agents; the relay is not deployed yet.
+Status: **0.1**. Pairing (by code or by QR), signed connections, revocation, end-to-end encryption, resume after a page reload, several devices per page, app backends, and a background service all work end to end against real agents. The relay and the demo are live.
 
 - `docs/DESIGN.md` — design and decisions
 - `docs/PROTOCOL.md` — how a web app talks to an agent (no SDK: implement this)
@@ -37,6 +37,8 @@ It installs `webacp`, asks you to confirm the website (and shows a six-digit che
 
 ```sh
 webacp status             # device, relay, folders, paired apps, what is running now
+webacp agents             # which agents this computer has
+webacp link               # QR code: use this computer from your phone or another browser, no new install
 webacp apps               # paired web apps and programs
 webacp revoke <origin>    # unpair; open pages are cut off at once
 webacp service install    # share in the background from login on (launchd / systemd / Task Scheduler)
@@ -46,6 +48,30 @@ webacp up --root ~/code   # or share in this terminal, until Ctrl-C
 ```
 
 Settings live in `~/.config/webacp/config.toml`: `relay`, `roots`, `max_agents` (default 4), `require_e2e` (refuse pages that do not encrypt end to end).
+
+### Agents
+
+webacp finds these by itself (their command on `PATH`, their settings folder, or their API key) and lists them to the page; an agent it cannot find shows as not installed:
+
+| Agent | Runs | Starts in the mode that asks |
+|---|---|---|
+| Claude Code | `npx @agentclientprotocol/claude-agent-acp` | `default` |
+| Codex | `npx @agentclientprotocol/codex-acp` | `read-only` |
+| goose | `goose acp` | `approve` |
+| OpenCode | `opencode acp` | ask for shell and edits |
+| Grok Build | `grok agent stdio` | the agent's own |
+| Antigravity | `agy acp` | the agent's own |
+
+Add any other ACP agent in `config.toml`:
+
+```toml
+[[agents]]
+id = "my-agent"
+name = "My Agent"
+command = "my-agent"
+args = ["--acp"]
+env = { MY_AGENT_LOG = "debug" }
+```
 
 ## Run locally
 

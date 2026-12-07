@@ -1,18 +1,29 @@
 # webacp demo (SvelteKit)
 
-A web app that uses the agents on your computers through webacp, written against `../docs/PROTOCOL.md`:
+A ChatGPT-style web app that uses the agents on your computers through webacp, written against `../docs/PROTOCOL.md`:
 
-- pairing (one page key for any number of devices), with the six-digit check code;
-- signed connections, end-to-end encrypted when the device's key is known;
-- a chat with the agent, its permission requests answered in the page;
-- two page tools the agent can call (`get_page_note`, `show_toast`);
-- picking up the agent left running after a reload (`_webacp/resume`);
+- pairing (one page key for any number of devices) with the six-digit check code, or by scanning the QR code `webacp link` shows on a computer that is already set up;
+- signed connections, end-to-end encrypted;
+- a chat with the agent: streamed Markdown with code highlighting and math, collapsible thoughts, tool rows, a plan checklist, permission cards answered in the page (1–9 on the keyboard);
+- attachments: pick, paste or drop images and files; long pasted text becomes a card;
+- model and thinking-effort pickers (ACP session config options) and the permission mode;
+- picking up the agent left running after a reload (`_webacp/resume`), and past sessions reopened through `session/load`;
 - device online status (`/v1/presence`).
+
+**Page tools.** The page registers tools, with `instructions` telling the agent when to use them (`src/lib/demo/tools.ts`). Each can be switched off in the "This page" panel, which also shows every call:
+
+| Group | Tools |
+|---|---|
+| In the conversation | `show_widget` (a mini app in a sandboxed frame; it can answer with `webacp.reply`), `ask_user` (a form), `show_toast` |
+| The site's own data | `notes_list`, `notes_read`, `notes_save`, `notes_delete` (notes kept in this browser) |
+| This browser | `device_info`, `get_location`, `clipboard_read`, `clipboard_write`, `notify`, `take_photo`, `pick_files`, `speak`, `open_url` |
+
+Anything that needs the person (camera, files, opening a link, a form) shows a card in the conversation; the person acts or declines there.
 
 The protocol code is in `src/lib/`: `pairing.ts` (keys, pairing, signing), `e2e.ts` (encryption, WebCrypto only), `webacp.ts` (connection and JSON-RPC). That is all an app needs; the rest is the demo's interface:
 
 - `src/lib/demo/chat.svelte.ts`: the state (connection, session, transcript, history, page tools) and every protocol call the demo makes;
-- `src/lib/demo/*.svelte`: the chat UI (streamed Markdown with code highlighting, collapsible thoughts, tool rows, permission cards answered with 1–9, plan checklist, composer, sidebar with history reopened through `session/load`);
+- `src/lib/demo/*.svelte`: the chat UI; icons from Lucide;
 - `src/routes/demo/+page.svelte`: the layout; `src/routes/+page.svelte`: the home page.
 
 ```sh

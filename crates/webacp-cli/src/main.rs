@@ -11,6 +11,7 @@ mod run;
 mod service;
 mod shell_env;
 mod status;
+mod ui;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -37,6 +38,20 @@ enum Cmd {
         /// wss://relay.webacp.dev)
         #[arg(long, env = "WEBACP_RELAY")]
         relay: Option<String>,
+        /// Do not ask (pair, and do not start sharing)
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Show a QR code that connects another device (phone, tablet, …) to
+    /// this computer's agents through the web app
+    Link {
+        /// The relay's address (default: the one in the config file, else
+        /// wss://relay.webacp.dev)
+        #[arg(long, env = "WEBACP_RELAY")]
+        relay: Option<String>,
+        /// The web app the code opens
+        #[arg(long, default_value = "https://webacp.dev/demo")]
+        app: String,
         /// Do not ask (pair, and do not start sharing)
         #[arg(long)]
         yes: bool,
@@ -127,7 +142,7 @@ async fn main() -> std::process::ExitCode {
     match run().await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("webacp: {error:#}");
+            eprintln!("{} {error:#}", ui::Paint::err().red("webacp:"));
             std::process::ExitCode::FAILURE
         }
     }
@@ -162,31 +177,22 @@ async fn run() -> anyhow::Result<()> {
     match cli.command {
         Cmd::Pair { code, relay, yes } => {
             let relay = relay_or_config(relay, &home)?;
-            if !pairing::pair(&home, &relay, &code, yes).await? || yes {
+            if !pairing::pair(&home, &relay, &code, yes, false).await? || yes {
                 return Ok(());
             }
-            let mut config = home.config()?;
-            let roots = if config.roots.is_empty() { vec![std::env::current_dir()?] } else { config.roots.clone() };
-            let shown = roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", ");
-            if !pairing::confirm(&format!("Share your agents in {shown}, now and whenever you log in?"), true) {
-                eprintln!("Run `webacp up` in the folder you want to share when you are ready.");
+            after_pairing(home, relay).await
+        }
+        Cmd::Link { relay, app, yes } => {
+            let relay = relay_or_config(relay, &home)?;
+            if !pairing::link(&home, &relay, &app, yes).await? || yes {
                 return Ok(());
             }
-            if config.roots.is_empty() {
-                config.roots = roots.clone();
-                home.save_config(&config)?;
+            // Already sharing (a service, or `up` elsewhere): nothing more to do.
+            if status::read(&home).is_some() {
+                eprintln!("This computer is already sharing: the other device can use it now.");
+                return Ok(());
             }
-            match service::install(&home) {
-                Ok(done) => {
-                    eprintln!("Sharing in the background: {done}.");
-                    eprintln!("`webacp status` shows what it is doing; `webacp service uninstall` stops it.");
-                    Ok(())
-                }
-                Err(error) => {
-                    eprintln!("Could not start a background service ({error:#}); sharing here until you press Ctrl-C.");
-                    up(home, relay, roots).await
-                }
-            }
+            after_pairing(home, relay).await
         }
         Cmd::Up { relay, roots, .. } => {
             let relay = relay_or_config(relay, &home)?;
@@ -221,44 +227,78 @@ async fn run() -> anyhow::Result<()> {
         }
         Cmd::Logs { follow, lines } => service::logs(&home, lines, follow).await,
         Cmd::Status => {
+            let p = ui::Paint::out();
             let identity = home.identity()?;
             let config = home.config()?;
-            println!("device    {}  ({})", identity.device, hostname());
-            println!("settings  {}", home.dir().display());
-            println!("relay     {}", config.relay.as_deref().unwrap_or(DEFAULT_RELAY));
-            if config.roots.is_empty() {
-                println!("folders   (the folder `webacp up` runs in)");
-            }
-            for root in &config.roots {
-                println!("folder    {}", root.display());
-            }
-            println!("apps      {} paired (`webacp apps`)", home.pairings()?.len());
+            let env = shell_env::capture().await;
+            let agents = agents::all(&config.agents);
+            const W: usize = 9;
+            println!();
+            println!("  {} {}  {}", p.bold("webacp"), p.dim(env!("CARGO_PKG_VERSION")), p.dim(&format!("· {}", hostname())));
+            println!();
             match status::read(&home) {
-                None => println!("running   no (`webacp up`, or `webacp service install`)"),
+                None => {
+                    println!("  {} {}", p.dot(ui::Dot::Off), p.bold("Not sharing"));
+                    println!("    {}", p.dim("Start with `webacp up`, or `webacp service install` to share from every login."));
+                }
                 Some(state) => {
-                    let connected = if state["connected"].as_bool() == Some(true) { "connected" } else { "reconnecting" };
-                    println!(
-                        "running   yes, pid {}, {connected}; {} agent(s) running ({} waiting for their page), limit {}",
-                        state["pid"], state["running"], state["parked"], state["maxAgents"]
-                    );
-                    for ch in state["channels"].as_array().into_iter().flatten() {
-                        println!(
-                            "page      {}  {}",
-                            ch["origin"].as_str().unwrap_or("(a program)"),
-                            ch["agent"].as_str().map_or("no agent yet".to_string(), |a| format!("running {a}"))
-                        );
+                    let connected = state["connected"].as_bool() == Some(true);
+                    let relay = state["relay"].as_str().unwrap_or_default();
+                    let (dot, what) = if connected { (ui::Dot::On, "Sharing") } else { (ui::Dot::Waiting, "Reconnecting") };
+                    println!("  {} {}  {}", p.dot(dot), p.bold(what), p.dim(&format!("{relay} · pid {}", state["pid"])));
+                    for root in state["roots"].as_array().into_iter().flatten() {
+                        println!("    {}", ui::tilde(std::path::Path::new(root.as_str().unwrap_or_default())));
+                    }
+                    let running = state["running"].as_u64().unwrap_or(0);
+                    let parked = state["parked"].as_u64().unwrap_or(0);
+                    let mut busy = format!("{running} of {} agents busy", state["maxAgents"]);
+                    if parked > 0 {
+                        busy.push_str(&format!(", {parked} kept for pages that may come back"));
+                    }
+                    println!("    {}", p.dim(&busy));
+                    let channels = state["channels"].as_array().cloned().unwrap_or_default();
+                    if !channels.is_empty() {
+                        println!();
+                    }
+                    for ch in channels {
+                        let page = ch["origin"].as_str().unwrap_or("a program");
+                        let agent = ch["agent"].as_str().and_then(|id| agents.iter().find(|a| a.id == id)).map(|a| a.name.clone());
+                        println!("    {} {}  {}", p.cyan("→"), page, p.dim(&agent.unwrap_or_else(|| "connected, no agent yet".into())));
                     }
                 }
             }
+            println!();
+            println!("{}", p.row("Device", &identity.device, W));
+            println!("{}", p.row("Relay", config.relay.as_deref().unwrap_or(DEFAULT_RELAY), W));
+            let folders = if config.roots.is_empty() { p.dim("the folder `webacp up` runs in") } else { config.roots.iter().map(|r| ui::tilde(r)).collect::<Vec<_>>().join(", ") };
+            println!("{}", p.row("Folders", &folders, W));
+            let apps = home.pairings()?.len();
+            println!("{}", p.row("Apps", &format!("{apps} paired  {}", p.dim("webacp apps")), W));
+            let ready: Vec<String> = agents.into_iter().filter(|a| a.available(&env.path)).map(|a| a.name).collect();
+            let found = if ready.is_empty() { p.yellow("none found") } else { ready.join(", ") };
+            println!("{}", p.row("Agents", &format!("{found}  {}", p.dim("webacp agents")), W));
+            println!("{}", p.row("Settings", &ui::tilde(home.dir()), W));
+            println!();
             Ok(())
         }
         Cmd::Agents => {
+            let p = ui::Paint::out();
             let env = shell_env::capture().await;
-            for spec in agents::builtin() {
-                let found = agents::find_command(&spec.command, &env.path);
-                let state = found.map_or("not found".to_string(), |p| p.display().to_string());
-                println!("{:<8} {:<12} {}", spec.id, spec.name, state);
+            println!();
+            println!("  {}", p.bold("Agents on this computer"));
+            println!();
+            for spec in agents::all(&home.config()?.agents) {
+                let (dot, state) = match spec.availability(&env.path) {
+                    agents::Availability::Ready => (ui::Dot::On, p.green("ready")),
+                    agents::Availability::NotInstalled => (ui::Dot::Off, p.dim("not set up here")),
+                    agents::Availability::MissingCommand(c) => (ui::Dot::Off, p.dim(&format!("`{c}` not found"))),
+                };
+                let custom = if spec.custom { p.dim("  from config.toml") } else { String::new() };
+                println!("  {} {:<14} {:<13} {state}{custom}", p.dot(dot), spec.name, p.dim(&spec.id));
             }
+            println!();
+            println!("  {}", p.dim(&format!("Add any other ACP agent in {} with [[agents]].", ui::tilde(&home.dir().join("config.toml")))));
+            println!();
             Ok(())
         }
         Cmd::Apps => pairing::list(&home),
@@ -267,6 +307,33 @@ async fn run() -> anyhow::Result<()> {
             pairing::revoke(&home, relay.as_deref(), &app).await
         }
         Cmd::McpStdio { .. } => unreachable!(),
+    }
+}
+
+/// After a pairing: offer to share now and from every login on (a
+/// background service), else here in the foreground.
+async fn after_pairing(home: Home, relay: String) -> anyhow::Result<()> {
+    let mut config = home.config()?;
+    let roots = if config.roots.is_empty() { vec![std::env::current_dir()?] } else { config.roots.clone() };
+    let shown = roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", ");
+    if !pairing::confirm(&format!("Share your agents in {shown}, now and whenever you log in?"), true) {
+        eprintln!("Run `webacp up` in the folder you want to share when you are ready.");
+        return Ok(());
+    }
+    if config.roots.is_empty() {
+        config.roots = roots.clone();
+        home.save_config(&config)?;
+    }
+    match service::install(&home) {
+        Ok(done) => {
+            eprintln!("Sharing in the background: {done}.");
+            eprintln!("`webacp status` shows what it is doing; `webacp service uninstall` stops it.");
+            Ok(())
+        }
+        Err(error) => {
+            eprintln!("Could not start a background service ({error:#}); sharing here until you press Ctrl-C.");
+            up(home, relay, roots).await
+        }
     }
 }
 
@@ -323,24 +390,29 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
     let identity = home.identity()?;
     let config = home.config()?;
     let env = shell_env::capture().await;
-    let agents = agents::builtin();
+    let agents = agents::all(&config.agents);
     let mcp = mcp::Hub::start().await?;
     let pairings = home.pairings()?;
     let max_agents = config.max_agents.unwrap_or(DEFAULT_MAX_AGENTS).max(1);
 
-    eprintln!("webacp {} — device {} ({})", env!("CARGO_PKG_VERSION"), identity.device, hostname());
-    eprintln!("  relay   {relay}");
-    for root in &roots {
-        eprintln!("  folder  {}", root.display());
-    }
-    for spec in &agents {
-        let found = agents::find_command(&spec.command, &env.path).is_some();
-        eprintln!("  agent   {:<8} {}", spec.id, if found { "ready" } else { "not installed" });
-    }
-    match pairings.len() {
-        0 => eprintln!("  apps    none paired yet: `webacp pair <code>`"),
-        n => eprintln!("  apps    {n} paired"),
-    }
+    let p = ui::Paint::err();
+    const W: usize = 7;
+    eprintln!();
+    eprintln!("  {} {}  {}", p.bold("webacp"), p.dim(env!("CARGO_PKG_VERSION")), p.dim(&format!("· {} · {}", hostname(), identity.device)));
+    eprintln!();
+    eprintln!("{}", p.row("Relay", &relay, W));
+    eprintln!("{}", p.row("Folders", &roots.iter().map(|r| ui::tilde(r)).collect::<Vec<_>>().join(", "), W));
+    let shown: Vec<String> = agents
+        .iter()
+        .map(|spec| if spec.available(&env.path) { format!("{} {}", p.green("●"), spec.name) } else { p.dim(&format!("○ {}", spec.name)) })
+        .collect();
+    eprintln!("{}", p.row("Agents", &shown.join("  "), W));
+    let apps = match pairings.len() {
+        0 => p.yellow("none paired yet: `webacp pair <code>` or `webacp link`"),
+        n => format!("{n} paired"),
+    };
+    eprintln!("{}", p.row("Apps", &apps, W));
+    eprintln!();
     let cfg = Arc::new(Config {
         relay,
         device: identity.device.clone(),

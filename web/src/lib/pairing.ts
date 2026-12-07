@@ -67,8 +67,10 @@ export const forgetPairing = (relay: string) => tx('readwrite', (s) => s.delete(
 /** `ws://host` → `http://host`, `wss://host` → `https://host`. */
 export const httpBase = (relay: string) => relay.replace(/\/$/, '').replace(/^ws/, 'http');
 
-/** Ask the relay for a pairing code, with this page's key (made if new). */
-export async function startPairing(relay: string, appName: string, existing?: Pairing) {
+/** Ask the relay for a pairing code, with this page's key (made if new).
+ * `invite`: from a device's QR code (`webacp link`); that device then
+ * picks up the code by itself. */
+export async function startPairing(relay: string, appName: string, existing?: Pairing, invite?: string) {
 	let pairing = existing;
 	if (!pairing) {
 		const keys = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
@@ -77,7 +79,7 @@ export async function startPairing(relay: string, appName: string, existing?: Pa
 	const response = await fetch(`${httpBase(relay)}/v1/pair`, {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify({ key: pairing.key, name: appName })
+		body: JSON.stringify({ key: pairing.key, name: appName, ...(invite ? { invite } : {}) })
 	});
 	const body = await response.json();
 	if (!response.ok) throw new Error(body.error ?? `The relay answered ${response.status}`);

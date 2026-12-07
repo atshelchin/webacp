@@ -64,7 +64,9 @@ pub fn confirm(question: &str, default: bool) -> bool {
 }
 
 /// Pair with the web app that showed `typed`. Returns whether it was paired.
-pub async fn pair(home: &Home, relay: &str, typed: &str, yes: bool) -> anyhow::Result<bool> {
+/// `invited`: the page came through this device's own QR code (`webacp
+/// link`), so Enter alone confirms.
+pub async fn pair(home: &Home, relay: &str, typed: &str, yes: bool, invited: bool) -> anyhow::Result<bool> {
     let code = code::normalize(typed)
         .with_context(|| format!("{typed:?} is not a pairing code (8 letters and digits, like K7QM-2XPD)"))?;
     let base = http_base(relay);
@@ -82,17 +84,18 @@ pub async fn pair(home: &Home, relay: &str, typed: &str, yes: bool) -> anyhow::R
     }
     let info: Info = response.json().await?;
 
-    let name = if info.name.is_empty() { String::new() } else { format!("  ({})", info.name) };
+    let p = crate::ui::Paint::err();
+    let name = if info.name.is_empty() { String::new() } else { p.dim(&format!("  {}", info.name)) };
     let what = if info.origin.is_some() { "website" } else { "program" };
     eprintln!();
     match &info.origin {
-        Some(origin) => eprintln!("  The website {origin}{name}"),
+        Some(origin) => eprintln!("  {}{name}", p.bold(origin)),
         None => {
-            eprintln!("  A PROGRAM, not a web page, calling itself {:?}", info.name);
-            eprintln!("  (an app's server; nothing proves the name: pair only if you started this)");
+            eprintln!("  {} calling itself {}", p.yellow("A program, not a web page,"), p.bold(&format!("{:?}", info.name)));
+            eprintln!("  {}", p.dim("(an app's server; nothing proves the name: pair only if you started this)"));
         }
     }
-    eprintln!("  wants to use the agents on this computer ({}, device {}).", crate::hostname(), identity.device);
+    eprintln!("  wants to use the agents on this computer {}", p.dim(&format!("({}, device {})", crate::hostname(), identity.device)));
     eprintln!();
     eprintln!("  It can start agent sessions in the folders you share and talk to them.");
     eprintln!("  Sessions start in a mode where the agents ask before commands and file");
@@ -100,7 +103,11 @@ pub async fn pair(home: &Home, relay: &str, typed: &str, yes: bool) -> anyhow::R
     eprintln!("  agent to a mode that does not ask. Rules you set in your agents to allow");
     eprintln!("  things automatically apply to it too.");
     eprintln!();
-    if !(yes || confirm(&format!("  Pair with this {what}?"), false)) {
+    if invited {
+        eprintln!("  It opened the link from your QR code just now.");
+        eprintln!();
+    }
+    if !(yes || confirm(&format!("  Pair with this {what}?"), invited)) {
         let _ = http
             .post(format!("{base}/v1/pair/reject"))
             .json(&json!({ "code": code }))
@@ -136,11 +143,14 @@ pub async fn pair(home: &Home, relay: &str, typed: &str, yes: bool) -> anyhow::R
         config.relay = Some(relay.to_string());
         home.save_config(&config)?;
     }
-    eprintln!("Paired with {}.", label(&approved.origin, &approved_name(&pairings)));
+    eprintln!();
+    eprintln!("  {} Paired with {}", p.green("✓"), p.bold(&label(&approved.origin, &approved_name(&pairings))));
     eprintln!(
-        "Check code: {}  (the {what} shows the same six digits; if not, run `webacp revoke` and tell its owner)",
-        auth::pairing_check_code(&pairings.last().expect("just added").key, &identity.public)
+        "    Check code {}  {}",
+        p.bold(&p.green(&auth::pairing_check_code(&pairings.last().expect("just added").key, &identity.public))),
+        p.dim(&format!("the {what} shows the same six digits; if not, run `webacp revoke`"))
     );
+    eprintln!();
     Ok(true)
 }
 
@@ -156,16 +166,101 @@ pub fn label(origin: &Option<String>, name: &str) -> String {
     }
 }
 
+/// `webacp link`: show a QR code (and link) that opens the web app on
+/// another device and pairs it with this one; wait for it, then pair as
+/// `webacp pair` does. Returns whether it was paired.
+pub async fn link(home: &Home, relay: &str, app: &str, yes: bool) -> anyhow::Result<bool> {
+    let identity = home.identity()?;
+    let base = http_base(relay);
+    let http = client();
+    let ts = now_ms();
+    let sig = identity.sign(&auth::invite_text(&identity.device, ts));
+    let response = http
+        .post(format!("{base}/v1/invite"))
+        .json(&json!({ "device": identity.device, "pub": identity.public, "ts": ts, "sig": sig }))
+        .send()
+        .await
+        .with_context(|| format!("cannot reach the relay at {base}"))?;
+    if !response.status().is_success() {
+        bail!("{}", failure(response).await);
+    }
+    let invite: serde_json::Value = response.json().await?;
+    let id = invite["id"].as_str().context("the relay sent no invitation")?.to_string();
+
+    let mut url = format!("{}#join={id}", app.trim_end_matches('/'));
+    if relay != crate::DEFAULT_RELAY {
+        url.push_str(&format!("&relay={relay}"));
+    }
+    let p = crate::ui::Paint::err();
+    eprintln!();
+    eprintln!("{}", qr(&url));
+    eprintln!("  {}", p.bold("Scan with the phone, tablet or computer you want to use"));
+    eprintln!("  {}", p.dim("or open this link in its browser:"));
+    eprintln!();
+    eprintln!("  {}", p.cyan(&url));
+    eprintln!();
+    eprintln!("  {}", p.dim("Waiting for it (10 minutes)… Ctrl-C to stop."));
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        if std::time::Instant::now() > deadline {
+            bail!("nobody opened the link in 10 minutes; run `webacp link` again");
+        }
+        let response = http.get(format!("{base}/v1/invite/status")).query(&[("id", id.as_str())]).send().await;
+        let Ok(response) = response else { continue };
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            bail!("the invitation expired; run `webacp link` again");
+        }
+        let Ok(status) = response.json::<serde_json::Value>().await else { continue };
+        if let Some(code) = status["code"].as_str() {
+            return pair(home, relay, code, yes, true).await;
+        }
+    }
+}
+
+/// `text` as a QR code drawn with half blocks, for a terminal.
+fn qr(text: &str) -> String {
+    use qrcode::render::unicode::Dense1x2;
+    match qrcode::QrCode::new(text.as_bytes()) {
+        Ok(code) => code
+            .render::<Dense1x2>()
+            .dark_color(Dense1x2::Light)
+            .light_color(Dense1x2::Dark)
+            .quiet_zone(true)
+            .build()
+            .lines()
+            .map(|line| format!("  {line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Err(_) => String::from("  (the link is too long for a QR code)"),
+    }
+}
+
 pub fn list(home: &Home) -> anyhow::Result<()> {
+    let paint = crate::ui::Paint::out();
     let pairings = home.pairings()?;
+    println!();
     if pairings.is_empty() {
-        println!("No web apps are paired with this device. Pair one with `webacp pair <code>`.");
+        println!("  {}", paint.dim("No web apps are paired with this computer. Pair one with `webacp pair <code>` or `webacp link`."));
+        println!();
         return Ok(());
     }
-    for p in pairings {
-        let name = if p.name.is_empty() || p.origin.is_none() { String::new() } else { format!("  {}", p.name) };
-        println!("{}{name}  (key {}…)", label(&p.origin, &p.name), &p.key[..8.min(p.key.len())]);
+    println!("  {}", paint.bold("Paired web apps"));
+    println!();
+    for p in &pairings {
+        let name = if p.name.is_empty() || p.origin.is_none() { String::new() } else { p.name.clone() };
+        println!(
+            "  {} {:<34} {:<16} {}",
+            paint.green("●"),
+            label(&p.origin, &p.name),
+            paint.dim(&name),
+            paint.dim(&format!("since {} · key {}…", crate::ui::date(p.created), &p.key[..8.min(p.key.len())]))
+        );
     }
+    println!();
+    println!("  {}", paint.dim("Unpair one with `webacp revoke <origin>`."));
+    println!();
     Ok(())
 }
 

@@ -10,6 +10,9 @@
 	import Sidebar from '#lib/demo/Sidebar.svelte';
 	import PairingView from '#lib/demo/PairingView.svelte';
 	import ToolsPanel from '#lib/demo/ToolsPanel.svelte';
+	import FormCard from '#lib/demo/FormCard.svelte';
+	import WidgetFrame from '#lib/demo/WidgetFrame.svelte';
+	import DeviceCard from '#lib/demo/DeviceCard.svelte';
 
 	const chat = new Chat();
 	chat.init();
@@ -23,12 +26,19 @@
 
 	const paired = $derived(!!chat.device && !chat.adding);
 	const empty = $derived(chat.items.length === 0 && chat.phase !== 'starting');
-	const parked = $derived(chat.phase === 'idle' ? chat.info?.parked?.[0] : undefined);
+	const parked = $derived(chat.phase === 'idle' && chat.offerResume ? chat.info?.parked?.[0] : undefined);
 	const suggestions = [
-		'Read my page note and show me a one-line summary as a toast.',
-		'What is in this folder? Give me a short tour.',
-		'Write a small script that prints the 10 largest files here, then run it.'
+		'Make an interactive chart of the file types in this folder.',
+		'Build me a loan calculator I can play with.',
+		'Turn my launch plan note into a checklist for next week.',
+		'Where am I, and what time is it there?'
 	];
+	let copiedId = $state(0);
+	async function copyMessage(id: number, text: string) {
+		await navigator.clipboard.writeText(text);
+		copiedId = id;
+		setTimeout(() => (copiedId = 0), 1500);
+	}
 	const statusText = { connecting: 'Connecting…', online: 'Online', offline: 'Offline', closed: 'Not connected' };
 
 	// Stay at the bottom while the agent writes, unless the reader scrolled up.
@@ -96,7 +106,7 @@
 				<span class="badge" class:on={chat.encrypted} title={chat.encrypted ? 'Only this page and your computer can read the messages; the relay forwards ciphertext.' : 'Not end-to-end encrypted'}>
 					<Icon name={chat.encrypted ? 'lock' : 'unlock'} size={13} />{chat.encrypted ? 'Encrypted' : 'Not encrypted'}
 				</span>
-				<button class="icon-button" class:active={toolsOpen} onclick={() => (toolsOpen = !toolsOpen)} aria-label="Page tools" title="Page tools"><Icon name="panel" size={18} /></button>
+				<button class="icon-button" class:active={toolsOpen} onclick={() => (toolsOpen = !toolsOpen)} aria-label="This page: notes, agent access, activity" title="This page: notes, agent access, activity"><Icon name="panel" size={18} /></button>
 			{:else}
 				<div class="spacer"></div>
 			{/if}
@@ -137,9 +147,29 @@
 					{#if chat.checkNotice}<div class="banner"><Icon name="check" size={15} /> {chat.checkNotice} <button class="link" onclick={() => (chat.checkNotice = '')}>Dismiss</button></div>{/if}
 					{#each chat.items as item (item.id)}
 						{#if item.kind === 'user'}
-							<div class="user"><div class="bubble">{item.text}</div></div>
+							<div class="user">
+								{#if item.attachments?.length}
+									<div class="attached">
+										{#each item.attachments as a, i (i)}
+											{#if a.src}<img src={a.src} alt={a.name} />
+											{:else if a.pasted}
+												<details class="pasted">
+													<summary><Icon name="pasted" size={14} /><span>{a.name}</span><small>Pasted text · {a.pasted.split('\n').length} lines</small></summary>
+													<pre>{a.pasted}</pre>
+												</details>
+											{:else}<span class="file"><Icon name="file" size={14} />{a.name}</span>{/if}
+										{/each}
+									</div>
+								{/if}
+								{#if item.text}<div class="bubble">{item.text}</div>{/if}
+							</div>
 						{:else if item.kind === 'agent'}
-							<div class="agent"><Markdown text={item.text} /></div>
+							<div class="agent">
+								<Markdown text={item.text} />
+								<div class="msg-actions">
+									<button onclick={() => copyMessage(item.id, item.text)} aria-label="Copy the reply"><Icon name={copiedId === item.id ? 'check' : 'copy'} size={14} /></button>
+								</div>
+							</div>
 						{:else if item.kind === 'thought'}
 							<Thought text={item.text} started={item.started} ended={item.ended} />
 						{:else if item.kind === 'tool'}
@@ -150,6 +180,14 @@
 							<PlanCard entries={item.entries} />
 						{:else if item.kind === 'notice'}
 							<div class="notice {item.tone}">{item.text}</div>
+						{:else if item.kind === 'form'}
+							<FormCard spec={item.spec} answered={item.values} agent={chat.agentName || 'The agent'} onanswer={(v) => chat.answerForm(item, v)} />
+						{:else if item.kind === 'widget'}
+							<WidgetFrame title={item.title} html={item.html} onreply={(text) => chat.sendFromWidget(item.title, text)} />
+						{:else if item.kind === 'device'}
+							<DeviceCard request={item.request} outcome={item.outcome} agent={chat.agentName || 'The agent'} onfinish={(o, r) => chat.finishDevice(item, o, r)} />
+						{:else if item.kind === 'image'}
+							<div class={item.from}><img class="shot" src={item.src} alt="" /></div>
 						{/if}
 					{/each}
 					{#if chat.phase === 'starting'}<div class="working"><span class="dots"><i></i><i></i><i></i></span> Starting {chat.agent?.name ?? 'the agent'}…</div>
@@ -383,8 +421,72 @@
 	}
 	.user {
 		display: flex;
-		justify-content: flex-end;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 6px;
 		margin-top: 10px;
+	}
+	.attached {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 6px;
+		max-width: 75%;
+	}
+	.attached img {
+		max-height: 180px;
+		max-width: 260px;
+		border-radius: 14px;
+		border: 1px solid var(--line);
+		object-fit: cover;
+	}
+	.pasted {
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: var(--bg);
+		max-width: 100%;
+	}
+	.pasted summary {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 12px;
+		cursor: pointer;
+		font-size: 13px;
+		list-style: none;
+	}
+	.pasted summary span {
+		font-weight: 550;
+		max-width: 280px;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.pasted summary small {
+		color: var(--muted);
+		white-space: nowrap;
+	}
+	.pasted pre {
+		margin: 0;
+		padding: 10px 12px;
+		border-top: 1px solid var(--line);
+		max-height: 320px;
+		max-width: 560px;
+		overflow: auto;
+		font-family: var(--mono);
+		font-size: 12px;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.attached .file {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 13px;
+		padding: 8px 12px;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: var(--bg);
 	}
 	.bubble {
 		max-width: 75%;
@@ -398,6 +500,38 @@
 	}
 	.agent {
 		font-size: 15.5px;
+	}
+	.msg-actions {
+		display: flex;
+		gap: 2px;
+		margin-top: 6px;
+		opacity: 0;
+		transition: opacity 0.15s;
+	}
+	.agent:hover .msg-actions,
+	.agent:last-child .msg-actions {
+		opacity: 1;
+	}
+	.msg-actions button {
+		all: unset;
+		cursor: pointer;
+		color: var(--muted);
+		padding: 5px;
+		border-radius: 6px;
+		display: flex;
+	}
+	.msg-actions button:hover {
+		background: var(--hover);
+		color: var(--text);
+	}
+	.shot {
+		max-width: min(100%, 420px);
+		border-radius: 12px;
+		border: 1px solid var(--line);
+	}
+	.user:has(.shot) {
+		display: flex;
+		justify-content: flex-end;
 	}
 	.notice {
 		font-size: 13.5px;
