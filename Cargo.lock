@@ -2134,7 +2134,7 @@ dependencies = [
 
 [[package]]
 name = "webacp-cli"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2162,7 +2162,7 @@ dependencies = [
 
 [[package]]
 name = "webacp-proto"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -2173,7 +2173,7 @@ dependencies = [
 
 [[package]]
 name = "webacp-relay"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "serde_json",
