@@ -7,6 +7,7 @@
 		AudioLines,
 		Clock,
 		Brain,
+		Camera,
 		Check,
 		ChevronDown,
 		ChevronRight,
@@ -90,7 +91,8 @@
 		code: Code,
 		reload: RotateCw,
 		expand: Maximize2,
-		scan: ScanLine
+		scan: ScanLine,
+		camera: Camera
 	} as const;
 
 	export type IconName = keyof typeof icons;

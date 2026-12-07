@@ -11,6 +11,13 @@
 	let attachments = $state<Attachment[]>([]);
 	let dragging = $state(false);
 	let picker: HTMLInputElement | undefined = $state();
+	let camera: HTMLInputElement | undefined = $state();
+	/** On a phone, everything but typing and talking sits in a sheet behind "+". */
+	let sheetOpen = $state(false);
+	/** The long model list stays folded until asked for. */
+	let modelsOpen = $state(false);
+	const sheetOptions = $derived([...chat.configOptions].sort((a, b) => Number(a.category === 'model') - Number(b.category === 'model')));
+	const modeName = $derived(chat.modes?.available.find((m) => m.id === chat.modes?.current)?.name ?? '');
 
 	const ready = $derived(chat.status === 'online' && !!chat.agentId && !!chat.cwd);
 	// While the agent works, a message waits for its turn to end (chat.queued).
@@ -207,6 +214,54 @@
 		<button class="scrim" aria-label="Close" onclick={() => (folderOpen = false)}></button>
 		<FolderPicker {chat} onclose={() => (folderOpen = false)} />
 	{/if}
+	{#if sheetOpen}
+		<button class="scrim sheet-scrim" aria-label="Close" onclick={() => (sheetOpen = false)}></button>
+		<div class="sheet" role="dialog" aria-label="Attach and options">
+			<div class="grabber" aria-hidden="true"></div>
+			<div class="tiles">
+				<button class="tile" onclick={() => ((sheetOpen = false), picker?.click())} disabled={!ready}><Icon name="paperclip" size={22} /><span>Files</span></button>
+				<button class="tile" onclick={() => ((sheetOpen = false), camera?.click())} disabled={!ready}><Icon name="camera" size={22} /><span>Camera</span></button>
+				<button class="tile" onclick={() => ((sheetOpen = false), (folderOpen = true))}><Icon name="folder" size={22} /><span class="tile-name">{shortCwd || 'Folder'}</span></button>
+			</div>
+			{#if chat.modes}
+				<div class="group">
+					<div class="group-title"><Icon name="shield" size={14} />Permissions · {modeName}</div>
+					<div class="choices compact">
+						{#each chat.modes.available as mode (mode.id)}
+							<button class="choice" class:on={mode.id === chat.modes.current} disabled={chat.agent?.deniedModes.includes(mode.id)} onclick={() => chat.setMode(mode.id)}>
+								<span class="choice-name">{mode.name}</span>
+							</button>
+						{/each}
+					</div>
+				</div>
+			{/if}
+			{#each sheetOptions as option (option.id)}
+				{@const current = option.options.find((o) => o.value === option.currentValue)}
+				<div class="group">
+					<div class="group-title"><Icon name={option.category === 'model' ? 'model' : 'effort'} size={14} />{option.name}</div>
+					{#if option.category === 'model' && !modelsOpen}
+						<div class="choices">
+							<button class="choice" onclick={() => (modelsOpen = true)}>
+								<span class="choice-name">{current?.name ?? option.currentValue}</span>
+								{#if current?.description}<span class="choice-about">{current.description}</span>{/if}
+								<Icon name="chevron-down" size={16} />
+							</button>
+						</div>
+					{:else}
+						<div class="choices" class:compact={option.category !== 'model'}>
+							{#each option.options as o (o.value)}
+								<button class="choice" class:on={o.value === option.currentValue} onclick={() => (chat.setOption(option.id, o.value), option.category === 'model' && (modelsOpen = false))}>
+									<span class="choice-name">{o.name}</span>
+									{#if o.description && option.category === 'model'}<span class="choice-about">{o.description}</span>{/if}
+									{#if o.value === option.currentValue && option.category === 'model'}<Icon name="check" size={16} />{/if}
+								</button>
+							{/each}
+						</div>
+					{/if}
+				</div>
+			{/each}
+		</div>
+	{/if}
 	{#if chat.queued.length}
 		<div class="queued" aria-label="Waiting to be sent">
 			{#each chat.queued as q (q.id)}
@@ -259,8 +314,10 @@
 		disabled={!ready}
 	></textarea>
 	<div class="bar">
+		<button class="round more" onclick={() => (sheetOpen = true)} disabled={chat.status !== 'online'} aria-label="Attach, folder, model and more"><Icon name="plus" size={20} /></button>
 		<div class="chips">
 			<input bind:this={picker} type="file" multiple hidden onchange={(e) => (attach(e.currentTarget.files ?? []), (e.currentTarget.value = ''))} />
+			<input bind:this={camera} type="file" accept="image/*" capture="environment" hidden onchange={(e) => (attach(e.currentTarget.files ?? []), (e.currentTarget.value = ''))} />
 			<button class="chip icon" onclick={() => picker?.click()} disabled={!ready} aria-label="Attach images or files" title="Attach images or files (or paste, or drop them here)">
 				<Icon name="paperclip" size={16} />
 			</button>
@@ -499,6 +556,145 @@
 			z-index: 29;
 		}
 	}
+	/* "+" and its sheet: phones only. */
+	.more {
+		display: none;
+	}
+	.sheet {
+		position: fixed;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 30;
+		max-height: 82dvh;
+		overflow-y: auto;
+		background: var(--bg);
+		border-radius: 20px 20px 0 0;
+		box-shadow: var(--shadow-lg);
+		padding: 8px 16px max(16px, env(safe-area-inset-bottom));
+		display: grid;
+		gap: 16px;
+		animation: up 0.2s ease-out;
+	}
+	@keyframes up {
+		from {
+			transform: translateY(24px);
+			opacity: 0;
+		}
+	}
+	.grabber {
+		justify-self: center;
+		width: 38px;
+		height: 5px;
+		border-radius: 3px;
+		background: var(--faint);
+	}
+	.tiles {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 10px;
+	}
+	.tile {
+		all: unset;
+		box-sizing: border-box;
+		cursor: pointer;
+		display: grid;
+		justify-items: center;
+		gap: 6px;
+		padding: 14px 6px;
+		border-radius: 14px;
+		background: var(--panel);
+		font-size: 13px;
+		color: var(--text);
+		min-width: 0;
+	}
+	.tile:disabled {
+		opacity: 0.5;
+	}
+	.tile-name {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.group {
+		display: grid;
+		gap: 8px;
+	}
+	.group-title {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 12.5px;
+		font-weight: 600;
+		color: var(--muted);
+		text-transform: uppercase;
+		letter-spacing: 0.03em;
+	}
+	.choices {
+		display: grid;
+		border: 1px solid var(--line);
+		border-radius: 14px;
+		overflow: hidden;
+	}
+	.choice {
+		all: unset;
+		box-sizing: border-box;
+		cursor: pointer;
+		display: grid;
+		grid-template-columns: 1fr auto;
+		align-items: center;
+		column-gap: 10px;
+		padding: 11px 14px;
+		font-size: 15px;
+		color: var(--text);
+	}
+	.choice + .choice {
+		border-top: 1px solid var(--line);
+	}
+	.choice-about {
+		grid-column: 1;
+		font-size: 12.5px;
+		color: var(--muted);
+	}
+	.choice :global(svg) {
+		grid-column: 2;
+		grid-row: 1 / span 2;
+		color: var(--accent);
+	}
+	.choice.on .choice-name {
+		font-weight: 650;
+	}
+	.choice:disabled {
+		opacity: 0.45;
+	}
+	/* Short choices (effort, permissions): a segmented row. */
+	.choices.compact {
+		grid-auto-flow: column;
+		grid-auto-columns: 1fr;
+		border: none;
+		background: var(--panel);
+		padding: 3px;
+		gap: 3px;
+	}
+	.choices.compact .choice {
+		display: block;
+		text-align: center;
+		padding: 9px 4px;
+		font-size: 13px;
+		border-radius: 11px;
+		border: none;
+	}
+	.choices.compact .choice.on {
+		background: var(--bg);
+		box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+	}
+	.choices.compact .choice-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		display: block;
+	}
 	.actions {
 		display: flex;
 		align-items: center;
@@ -621,6 +817,15 @@
 		}
 	}
 	@media (max-width: 640px) {
+		.more {
+			display: grid;
+			background: transparent;
+			color: var(--text);
+			border: 1px solid var(--line);
+		}
+		.chips {
+			display: none !important;
+		}
 		.composer {
 			border-radius: 24px;
 			padding: 10px 10px 8px 14px;
