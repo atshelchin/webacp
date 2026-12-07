@@ -128,7 +128,8 @@ export class Turns {
 	heard = false;
 	constructor(
 		readonly threshold = 0.08,
-		readonly silenceMs = 1100
+		// A pause this long ends the turn (people pause ~0.3–0.6 s mid-sentence).
+		readonly silenceMs = 800
 	) {}
 
 	/** Feed a level; true when they have finished a turn. */
@@ -186,6 +187,9 @@ export function speakable(markdown: string): string {
  */
 export class Sentences {
 	#taken = 0;
+	/** Nothing said yet: the first piece may end at a comma, so the voice
+	 * starts sooner (a first sentence can be long). */
+	#first = true;
 
 	/** The new complete sentences in `full` (the whole reply so far). */
 	take(full: string, final = false): string[] {
@@ -200,9 +204,25 @@ export class Sentences {
 			for (const m of text.matchAll(re)) last = m.index! + m[0].length;
 			end = last;
 		}
+		if (this.#first) {
+			// The first clause, as soon as it is there.
+			const comma = /[，,、：:](?=\s|[^\d])/g;
+			comma.lastIndex = this.#taken;
+			for (const m of text.matchAll(comma)) {
+				const at = m.index! + m[0].length;
+				if (m.index! < this.#taken || (end > this.#taken && at >= end)) break;
+				if (speakable(text.slice(this.#taken, at)).length >= 8) {
+					const first = speakable(text.slice(this.#taken, at));
+					this.#taken = at;
+					this.#first = false;
+					return [first, ...this.take(full, final)];
+				}
+			}
+		}
 		if (end <= this.#taken) return [];
 		const chunk = text.slice(this.#taken, end);
 		this.#taken = end;
+		this.#first = false;
 		// Short pieces join the next one, so the voice does not stutter.
 		const parts = chunk.split(/(?<=[。！？!?；;\n]|[.:](?=\s))/);
 		const out: string[] = [];
@@ -220,6 +240,7 @@ export class Sentences {
 
 	reset() {
 		this.#taken = 0;
+		this.#first = true;
 	}
 }
 

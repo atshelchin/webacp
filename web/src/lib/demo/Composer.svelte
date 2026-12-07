@@ -557,7 +557,7 @@
 		}
 	}
 	/* "+" and its sheet: phones only. */
-	.more {
+	.bar .more {
 		display: none;
 	}
 	.sheet {
@@ -817,7 +817,7 @@
 		}
 	}
 	@media (max-width: 640px) {
-		.more {
+		.bar .more {
 			display: grid;
 			background: transparent;
 			color: var(--text);

@@ -29,7 +29,7 @@
 		{#each groups as group (group.label)}
 			<div class="group">{group.label}</div>
 			{#each group.entries as entry (entry.sessionId)}
-				<div class="entry" class:current={entry.sessionId === chat.sessionId}>
+				<div class="entry" class:current={entry.sessionId === chat.conversation}>
 					<button class="open" onclick={() => (chat.openHistory(entry), onpick())} title="{entry.agentName} · {entry.cwd}">{entry.title}</button>
 					<button class="forget" onclick={() => chat.forgetHistory(entry)} aria-label="Remove from the list"><Icon name="x" size={13} /></button>
 				</div>

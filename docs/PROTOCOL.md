@@ -388,7 +388,22 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
 **语音消息（页面 → agent）。** 页面录音后，作为 `audio` 内容块放进 `session/prompt`（3.4）。建议转成 **16 kHz 单声道 16 位 WAV**：各种 whisper 都能直接读，不需要 ffmpeg。演示页的做法见 `web/src/lib/demo/voice.ts` 的 `toWav`。
 
-agent 不接受音频时（目前常见的 agent 都不接受），设备会把音频存成一个临时文件（保留一天），再把这个内容块换成一段文字，交给 agent：告诉它文件在哪里，请它用本机的语音识别工具转写（whisper.cpp、mlx_whisper、faster-whisper、openai-whisper，哪个装了用哪个；都没有就装一个轻量的），不要上传到在线服务，然后按转写的内容回答。agent 执行转写命令前，照常会发权限请求。
+agent 不接受音频时（目前常见的 agent 都不接受），设备把音频存成一个临时文件（保留一天），**在这台电脑上转写**，再把这个内容块换成转写出的文字交给 agent（`[Voice message, transcribed on this computer: «…»]`，附文件路径）。转写用常驻的本机模型，加载一次后每条约 0.5 秒：Apple 芯片上用 mlx-whisper，否则 whisper.cpp，再否则 faster-whisper。转写完、转发给 agent 之前，设备通知页面：
+
+```json
+← {"jsonrpc":"2.0","method":"_webacp/voice/transcript","params":{"text":"三加四等于几？","language":"zh"}}
+```
+
+页面可以把文字显示在语音消息下面（没有识别出语音时 `text` 为空）。电脑上没有可用的识别模型、识别失败、或首次加载超过 20 秒时，内容块改为一段说明，请 agent 自己用本机工具转写（没有就装一个轻量的），不要上传到在线服务；agent 执行转写命令前照常会发权限请求。`config.toml` 的 `[speech] stt = "off"` 关闭设备转写，也可以填模型名（例如 `"mlx-community/whisper-large-v3-turbo"`）。
+
+**预热。** 页面进入连续语音对话时，可以请设备提前加载识别模型和朗读声音，第一句就不用等：
+
+```json
+→ {"jsonrpc":"2.0","id":11,"method":"_webacp/speech/warm","params":{"lang":"zh-CN"}}
+← {"jsonrpc":"2.0","id":11,"result":{"warming":true}}
+```
+
+`lang` 可选，只取语言部分。0.1.4 之前的设备回答"方法不存在"，忽略即可。
 
 **朗读（设备 → 页面）。** 页面可以请设备用这台电脑自己的声音朗读一段文字：
 
@@ -400,7 +415,7 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备会把�
 - 引擎按这个顺序选：`config.toml` 里 `[speech]` 指定的命令（例如 Kokoro，或你选的 Piper 模型）；装了 Piper 且 `~/.local/share/piper` 里有模型（或设了 `PIPER_MODEL`）时用 Piper；macOS 用系统的 `say`，Windows 用系统的 SAPI；Linux 上最后用 espeak-ng。不使用任何在线服务。
 - 没有指定声音时，设备按文字的文种挑一个合适的系统声音（例如中文用 Tingting）。`params.voice` 可以指定。
 - `text` 最多 4000 个字符。一般一次发一句：边生成边朗读，第一句很快就能听到。
-- 朗读在后台进行，不会耽误 agent 消息的转发。设备没有朗读引擎时返回 `-32002`，页面可以改用浏览器自己的 `speechSynthesis`。
+- 朗读在后台进行，不会耽误 agent 消息的转发。macOS 和 Windows 上的系统声音由常驻进程合成，每句约 0.1 秒。设备没有朗读引擎时返回 `-32002`，页面可以改用浏览器自己的 `speechSynthesis`。
 
 ### 3.9 目录（0.1.2 起）
 
@@ -417,6 +432,7 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备会把�
 ```
 
 - `folders` 只列出共享目录里面的子目录（默认不含隐藏目录，`hidden: true` 才列出），最多 1000 个。
+- 要共享一个新目录，用户往往不知道路径：`_webacp/browse {path?, hidden?}`（0.1.4 起）列出整台电脑上的目录名（只有目录名，不含文件），供页面画成树让用户挑选。不给 `path` 时返回起点：个人目录（`kind: "home"`）和其他磁盘、挂载点（`kind: "disk"`）。每个目录带 `shared`，表示是否已经共享。`lock_roots` 时返回 `-32001`。整块磁盘（`/`、`C:\`）不能共享。
 - 设备主人可以设 `lock_roots = true`，禁止页面增删共享目录（`_webacp/info` 的 `lockRoots`），这时 `roots/*` 返回 `-32001`。
 - 会话的 `cwd` 照旧必须在共享目录之内（第 6 节）。
 
@@ -447,7 +463,10 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备会把�
 | `_webacp/stop` | 浏览器 → 设备 | 请求 | 结束这个频道的 agent，不保留等续接（3.4） |
 | `_webacp/folders` / `folders/create` | 浏览器 → 设备 | 请求 | 浏览、新建共享目录里的目录（3.9） |
 | `_webacp/roots/add` / `roots/remove` | 浏览器 → 设备 | 请求 | 增删共享目录（3.9） |
+| `_webacp/browse` | 浏览器 → 设备 | 请求 | 列出电脑上的目录名，用来挑选要共享的目录（3.9，0.1.4 起） |
 | `_webacp/update` | 浏览器 → 设备 | 请求 | 立即更新到最新版本并重启（3.10） |
+| `_webacp/speech/warm` | 浏览器 → 设备 | 请求 | 提前加载识别模型和朗读声音（3.8，0.1.4 起） |
+| `_webacp/voice/transcript` | 设备 → 浏览器 | 通知 | 设备转写出的语音消息文字：`{text, language}`（3.8，0.1.4 起） |
 | `_webacp/speak` | 浏览器 → 设备 | 请求 | 用这台电脑的声音朗读：`{text, voice?}` → `{mimeType, data, engine}`（3.8） |
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
@@ -480,7 +499,7 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备会把�
    - 没有指定权限模式时，设备会设成这个 agent 会询问用户的模式（Claude Code 为 `default`，Codex 为 `read-only`，goose 为 `approve`）。
 3. **切换权限模式**：不限制。会话从会询问用户的模式开始，页面可以切换到任何模式，包括 `bypassPermissions` 这类不再询问的模式。设备的主人可以指定禁止的模式，这些模式会出现在 `_webacp/info` 的 `deniedModes` 里，切换时返回 `-32001`；内置的 agent 默认都不禁止。
 4. **同时运行的 agent 有上限**（默认 4 个，等待续接的不算），超出时 `initialize` 返回 `-32002`。设备主人可以修改这个上限（`config.toml` 的 `max_agents`）。
-5. **语音消息**：agent 不接受音频时，`session/prompt` 里的 `audio` 内容块会被存成文件、换成一段请 agent 转写的文字（3.8）。
+5. **语音消息**：agent 不接受音频时，`session/prompt` 里的 `audio` 内容块由设备转写成文字（没有识别模型时换成一段请 agent 转写的说明），见 3.8。
 6. **可以只接受加密连接**（设备设置 `require_e2e`），见 2.5。
 7. **用户自己的 agent 规则仍然有效。** 用户在 agent 里设过"总是允许"的操作（例如 goose 的 `permission.yaml`、Claude Code 的 `permissions.allow`），agent 不会再询问，浏览器也就收不到对应的权限请求。
 

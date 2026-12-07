@@ -144,6 +144,8 @@ pub struct Config {
     /// Text to speech on this computer, if it has a way.
     pub speech: Option<speech::Engine>,
     pub speech_voice: Option<String>,
+    /// Speech to text for voice messages (found and loaded on first use).
+    pub stt: speech::Stt,
     /// Look for new releases and update by itself.
     pub auto_update: bool,
     /// Rung when a new binary is in place: `up` restarts into it.
@@ -474,6 +476,7 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
     };
     eprintln!("{}", p.row("Apps", &apps, W));
     let speech = speech::Engine::detect(&config.speech, &env.path);
+    let stt = speech::Stt::new(config.speech.stt.clone(), env.path.clone());
     let voice = match &speech {
         Some(engine) => format!("{} {}", p.green("●"), engine.name()),
         None => p.dim("○ none (pages use their own)"),
@@ -498,6 +501,7 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         require_e2e: config.require_e2e,
         speech,
         speech_voice: config.speech.voice.clone(),
+        stt,
         auto_update: config.auto_update.unwrap_or(true),
         restart: tokio::sync::Notify::new(),
     });

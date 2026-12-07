@@ -93,8 +93,43 @@ How to answer well here (the page renders Markdown, code and LaTeX math with KaT
 - Figures made with tools (show_graph, show_chart, show_widget) get ids like fig-1. The best way: first make the figures you need, then write your answer as one article and place each figure with {{fig-1}} on its own line exactly where it belongs, with the text that introduces it before and what to notice after. Text you only think is not shown to the person.
 - Explain in the conversation itself: short sections with headings, plain sentences, formulas as LaTeX, small tables, code blocks. That is what reads best.
 - Use show_widget only where interaction or a picture adds something words cannot (a graph to drag, a calculator, a step-through), and keep each one small and about one idea. For a longer explanation, alternate: a paragraph, a small widget, the next paragraph, another small widget. Do not build one big app with tabs, steps or the whole lesson inside it.
-- Inside a widget: no headline, no paragraphs of explanation (they go in the chat), no emoji as icons, no panels, cards or backgrounds of its own; just the control or graphic, with short labels.
+- Inside a widget: build it from the page's design kit and follow the design rules in show_widget's description (one primary action, the key value first, plain labels, risky things hidden, feedback where the action happens); no paragraphs of explanation (they go in the chat), no emoji icons, no cards or backgrounds of its own.
 - Colors come from the page's palette only: in show_graph give \`color\` as c1 to c6 (or leave it out), in widgets use var(--c1) … var(--c6) for data and var(--accent) for the one thing to act on. Same meaning, same color across figures (e.g. P always c1, Q always c2).`;
+
+/** What the agent reads about widgets: the kit, the UX rules, an example. */
+const WIDGET_GUIDE = `Show an interactive piece in the conversation: an HTML snippet with CSS and JavaScript (a calculator, a tool, a converter, a small game, a step-through, an editable table, a UI preview). It runs in a sandboxed frame without access to the page; it may load libraries from https://cdn.jsdelivr.net. It sits in a rounded card with 16 px padding that the page provides; webacp.reply(text) sends the person's choice back to you as their next message. For plain charts, function graphs and diagrams use \`\`\`chart / \`\`\`graph / \`\`\`mermaid blocks instead.
+
+Build it from the page's design kit (already styled, light and dark; do not restyle it, add CSS only for what the kit lacks):
+- layout: <div class="app"> around everything (a calm single column, max 560 px); .section (a group with a top rule) with <div class="section-title">; .stack (vertical gap), .row (horizontal; .between, .end; a child with .grow takes the rest), .grid2 (two columns that wrap).
+- type: .hero > .label + .value + .sub for the one number or result that matters most; .muted, .small, .mono, .num.
+- controls: .field > label + input/select/textarea (+ .hint); buttons are plain by default, class="primary" for the main action, "ghost" for minor ones, "danger" for destructive ones, "block" for full width, "sm" for small; .input-group joins an input and a button; .segmented > button.on for 2–4 modes; label.check for checkboxes.
+- values: .copyable > <span id="x">long value</span> + <button data-copy="#x"></button> (copy icon and "copied" feedback come with it) for addresses, hashes, keys, codes; .list > .item (label left, .value right) for key–value facts; .badge (.ok .warn .bad).
+- feedback: .status (.ok .warn .error) right under the action it reports on (hidden while empty); .empty for nothing-yet states; <details class="advanced"><summary>…</summary>…</details> for what most people do not need.
+- colors only from the page's CSS variables (--text --muted --line --bg --panel --accent --ok --warn --bad, --c1 … --c6 for data). No other colors, gradients, shadows, emoji icons or custom fonts.
+
+Design it for a real person, the way a good product designer would:
+1. The most important thing first and largest (the result, the balance, the answer), in a .hero.
+2. One primary action per view; everything else plain or ghost. Rarely more than three buttons in sight; put the rest in sections or behind details.
+3. Group related things into sections with short plain titles, in the order people use them; leave room between groups.
+4. Plain words in labels and buttons ("Address", "Send", "Sign a message"), no spec names, standard numbers or jargon (not "EIP-55", "EIP-191 personal_sign"); a short hint only where it truly helps.
+5. Dangerous or rare things are hidden until asked for (private keys, recovery phrases, raw data, settings) inside details.advanced, with a .status.warn when shown.
+6. Every action answers where it happened: disable the button and say what is happening while it works, then a .status with the outcome or a clear error; empty states say what to do first.
+7. Sensible defaults filled in; labels above fields (never placeholder-only); numbers aligned with .num; long values in .copyable, never overflowing.
+8. Single column that works from 320 px; touch targets at least 40 px (the kit's sizes); no fixed widths.
+Before calling show_widget, review your HTML against these eight points and fix what fails.
+
+Example of the shape (a wallet), to adapt, not copy:
+<div class="app">
+  <div class="hero"><span class="label">Balance · Sepolia</span><span class="value" id="bal">0.00 ETH</span></div>
+  <div class="copyable"><span id="addr">0x71C7…9A3f</span><button data-copy="#addr"></button></div>
+  <div class="row"><button class="primary grow" id="send-open">Send</button><button class="grow" id="refresh">Refresh</button></div>
+  <div class="section"><div class="section-title">Send</div>
+    <div class="field"><label for="to">To</label><input id="to" placeholder="0x…"></div>
+    <div class="field"><label for="amt">Amount</label><div class="input-group"><input id="amt" inputmode="decimal" value="0.01"><button class="sm">Max</button></div></div>
+    <button class="primary block">Review</button><div class="status" id="send-status"></div>
+  </div>
+  <details class="advanced"><summary>Recovery phrase</summary><div class="status warn">Anyone with these words owns this wallet.</div></details>
+</div>`;
 
 export const TOOLS: PageTool[] = [
 	// ---- interface ---------------------------------------------------------
@@ -103,7 +138,7 @@ export const TOOLS: PageTool[] = [
 		group: 'interface',
 		label: 'Interactive widgets in the conversation',
 		description:
-			'Show an interactive mini app in the conversation: a complete HTML snippet or document with CSS and JavaScript (charts, calculators, games, visual explanations, editable tables, UI previews). It runs in a sandboxed frame with no access to the page, its cookies or storage; it may load libraries from CDNs (e.g. https://cdn.jsdelivr.net). Colors: only the page\'s CSS variables, so every figure matches the page: --text, --muted, --faint, --line, --bg, --panel, --accent (with --accent-soft), --ok, --warn, --bad, and --c1 to --c6 for data series, curves and points, used in that order. No other colors, no gradients, no shadows. Call webacp.reply(text) from the widget to send the person\'s choice or result back to you as their next message. The frame resizes to its content. The page shows it in a rounded card with 16 px padding: do not add an outer card, border, shadow or background of your own (no box inside the box), and no heading or explanation inside (that goes in your message around it). One idea per widget; several small ones beat one big one; for a plain plot of a function use show_graph. Write the explanation in your message, not in the widget. Controls are styled already; class="primary" marks the main button. Ready-made pieces (use them instead of inventing boxes or emoji): <div class="flow"><span class="node">private key k</span><span class="edge">× G</span><span class="node">public key K</span></div> for steps; <div class="stats"><div><b>2²⁵⁶</b><small>possible keys</small></div></div> for figures; <span class="tex">K = k \\cdot G</span> for a formula (typeset with KaTeX); <span class="chip">label</span>; class="mono" for long hex. Draw custom pictures with SVG in the theme colors. It must work from 320 px wide (phones) up.',
+			WIDGET_GUIDE,
 		inputSchema: object(
 			{
 				title: { type: 'string', description: 'A short title shown above the widget.' },

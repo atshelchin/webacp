@@ -80,8 +80,8 @@ env = { MY_AGENT_LOG = "debug" }
 
 Pages can send voice messages and have replies read aloud, all on your computer:
 
-- A voice message reaches an agent that does not take audio as a file (kept a day), with a note asking it to transcribe it with a local whisper, installing one if there is none.
-- Replies are read with this computer's voice: macOS `say`, Windows SAPI, Piper (with a model in `~/.local/share/piper`), or espeak-ng. To use another engine, e.g. Kokoro:
+- A voice message is transcribed on this computer by a resident local model (mlx-whisper on Apple Silicon, else whisper.cpp or faster-whisper; about half a second once loaded) and reaches the agent as text; without one, the agent gets the file with a note to transcribe it locally, installing a whisper if needed. `[speech] stt = "off"` turns it off, or names a model.
+- Replies are read with this computer's voice (a resident synthesizer on macOS and Windows, about 0.1 s a sentence): macOS voices, Windows SAPI, Piper (with a model in `~/.local/share/piper`), or espeak-ng. To use another engine, e.g. Kokoro:
 
 ```toml
 [speech]

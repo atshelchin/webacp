@@ -39,7 +39,7 @@ export type DeviceInfo = {
 	lockRoots?: boolean;
 };
 /** The device version this page knows (a device updates itself from 0.1.2 on). */
-const LATEST = '0.1.3';
+const LATEST = '0.1.4';
 /** Since when a device can update itself when a page asks (`_webacp/update`). */
 const SELF_UPDATE = '0.1.2';
 export const atLeast = (version: string | undefined, min: string) => {
@@ -60,7 +60,7 @@ export type ConfigChoice = { id: string; name: string; category?: string; curren
 const CHIP_CATEGORIES = ['model', 'thought_level'];
 
 export type Item =
-	| { kind: 'user'; id: number; text: string; attachments?: { name: string; kind: Attachment['kind']; src?: string; pasted?: string }[]; audio?: { url: string; seconds: number } }
+	| { kind: 'user'; id: number; text: string; attachments?: { name: string; kind: Attachment['kind']; src?: string; pasted?: string }[]; audio?: { url: string; seconds: number; data?: string; mime?: string } }
 	| { kind: 'agent'; id: number; text: string }
 	| { kind: 'thought'; id: number; text: string; started: number; ended?: number }
 	| { kind: 'tool'; id: number; callId: string; title: string; status: string; toolKind?: string; content: any[]; rawInput?: unknown }
@@ -173,7 +173,37 @@ export class Chat implements Host {
 	#saveTimer: ReturnType<typeof setTimeout> | undefined;
 	/** A conversation shown after a reload whose agent has ended: the next
 	 * message reopens it (`session/load`) with the replay hidden. */
-	#restored: { sessionId: string; agent: string; cwd: string } | null = null;
+	#restored = $state<{ sessionId: string; agent: string; cwd: string } | null>(null);
+
+	/** The conversation on screen (its agent may not be running yet). */
+	get conversation(): string {
+		return this.sessionId || this.#restored?.sessionId || '';
+	}
+
+	// ---- One agent change at a time ----------------------------------------------
+	// Starting, reopening, resuming and stopping the channel's agent run one
+	// after another (a channel holds one agent; two starts at once is
+	// "This channel already runs an agent").
+	#lifecycle: Promise<unknown> = Promise.resolve();
+	/** Bumped by every switch of conversation: older switches give up. */
+	#generation = 0;
+
+	#exclusive<T>(work: () => Promise<T>): Promise<T> {
+		const run = this.#lifecycle.then(work, work);
+		this.#lifecycle = run.catch(() => {});
+		return run;
+	}
+
+	/** Free the channel: end its agent (not kept for a resume). */
+	async #stopAgent() {
+		if (this.status !== 'online' || !this.#conn) return;
+		try {
+			await this.#conn.request('_webacp/stop');
+		} catch (error) {
+			// A device without `_webacp/stop`: a fresh channel, keeping the view.
+			if (error instanceof RpcError && error.code === -32601) await this.connect(true);
+		}
+	}
 	/** During `session/load`: hide the replay (the page has the transcript),
 	 * or show it and rebuild the figures from the tool calls. */
 	#replay: 'hide' | 'show' | null = null;
@@ -202,6 +232,10 @@ export class Chat implements Host {
 			if (copy.kind === 'permission' && !copy.answer) copy.answer = 'No answer (the page was reloaded)';
 			if (copy.kind === 'form' && copy.values === undefined) copy.values = null;
 			if (copy.kind === 'device' && !copy.outcome) copy.outcome = 'expired';
+			if (copy.kind === 'user' && copy.audio?.data) {
+				const bytes = Uint8Array.from(atob(copy.audio.data), (c) => c.charCodeAt(0));
+				copy.audio = { ...copy.audio, url: URL.createObjectURL(new Blob([bytes], { type: copy.audio.mime ?? 'audio/wav' })) };
+			}
 			return copy as Item;
 		});
 		return { items, figures: kept.figures ?? 0 };
@@ -229,9 +263,9 @@ export class Chat implements Host {
 	}
 
 	/** Reopen a kept conversation whose agent ended, for the next message. */
-	async #reopen(restored: { sessionId: string; agent: string; cwd: string }) {
+	async #reopen(restored: { sessionId: string; agent: string; cwd: string }, replay: 'hide' | 'show' = 'hide') {
 		this.phase = 'starting';
-		this.#replay = 'hide';
+		this.#replay = replay;
 		try {
 			await this.#waitOnline();
 			const init = await this.#initialize(restored.agent);
@@ -243,9 +277,10 @@ export class Chat implements Host {
 			this.phase = 'ready';
 		} catch {
 			this.phase = 'idle';
-			this.notice('The earlier session could not be reopened: this message starts a new one.', 'info');
+			this.notice(replay === 'show' ? 'This conversation could not be reopened on your computer.' : 'The earlier session could not be reopened: this message starts a new one.', 'info');
 		} finally {
 			this.#replay = null;
+			this.#scheduleSave();
 		}
 	}
 
@@ -253,6 +288,12 @@ export class Chat implements Host {
 	/** The subfolders of `path` (inside the shared folders), or the shared folders. */
 	listFolders(path?: string | null): Promise<FolderList> {
 		return this.#conn!.request('_webacp/folders', path ? { path } : {});
+	}
+
+	/** Folders anywhere on the computer, to pick one to share (0.1.4+).
+	 * Without `path`: the places to start from (home, other disks). */
+	browse(path?: string | null): Promise<{ path: string | null; parent: string | null; shared?: boolean; truncated?: boolean; folders: { name: string; path: string; shared: boolean; kind?: string }[] }> {
+		return this.#conn!.request('_webacp/browse', path ? { path } : {});
 	}
 
 	async createFolder(parent: string, name: string): Promise<string> {
@@ -358,7 +399,20 @@ export class Chat implements Host {
 			this.#tuneSpeaker();
 			// Nobody can tap a card mid-conversation: allow what is waiting.
 			for (const item of this.waitingPermissions) this.#allowForVoice(item);
+			// Load the speech model and the synthesizer now, not on the first turn
+			// (devices before 0.1.4 do not know this: no harm).
+			if (this.status === 'online') this.#conn?.request('_webacp/speech/warm', { lang: navigator.language }).catch(() => {});
 		}
+	}
+
+	/** The device transcribed the latest voice message: its words show under
+	 * the voice bubble (the message's text), and name the conversation. */
+	#voiceTranscript(text: string) {
+		const item = this.items.findLast((i) => i.kind === 'user' && !!i.audio && !i.text);
+		if (!item || item.kind !== 'user' || !text.trim()) return;
+		item.text = text.trim();
+		const entry = this.history.find((h) => h.sessionId === this.sessionId);
+		if (entry?.title === 'Voice message') entry.title = item.text.replace(/\s+/g, ' ').slice(0, 60);
 	}
 
 	/** In a voice conversation: speak the reply as it streams. */
@@ -619,6 +673,7 @@ export class Chat implements Host {
 				if (method === 'session/update') this.#onUpdate(params.update);
 				else if (method === '_webacp/permission_expired') this.#expirePermission(params.id);
 				else if (method === '_webacp/tools/cancel') this.#cancelCall(params.id);
+				else if (method === '_webacp/voice/transcript') this.#voiceTranscript(String(params.text ?? ''));
 				else if (method === '_webacp/agent_exited') {
 					this.phase = 'idle';
 					this.busy = false;
@@ -694,11 +749,17 @@ export class Chat implements Host {
 	async #initialize(agentId: string) {
 		const conn = this.#conn!;
 		await conn.request('_webacp/tools/register', this.#registration());
-		const init = await conn.request('initialize', {
+		const params = {
 			protocolVersion: 1,
 			clientCapabilities: {},
-			clientInfo: { name: 'webacp-demo', version: '0.1.3' },
+			clientInfo: { name: 'webacp-demo', version: '0.1.4' },
 			_meta: { webacp: { agent: agentId } }
+		};
+		const init = await conn.request('initialize', params).catch(async (error) => {
+			// An agent left on the channel (a start that overlapped): end it, once.
+			if (!/already runs an agent/.test(message(error))) throw error;
+			await conn.request('_webacp/stop').catch(() => {});
+			return conn.request('initialize', params);
 		});
 		this.agentName = this.info?.agents.find((a) => a.id === agentId)?.name ?? init.agentInfo?.title ?? agentId;
 		this.promptCaps = init.agentCapabilities?.promptCapabilities ?? {};
@@ -752,7 +813,8 @@ export class Chat implements Host {
 				id: nextItemId++,
 				text: m.text,
 				attachments: m.attachments.map((a) => ({ name: a.name, kind: a.kind, src: a.dataUrl, pasted: a.pasted ? a.text : undefined })),
-				audio: m.recording ? { url: m.recording.url, seconds: m.recording.seconds } : undefined
+				// The recording itself is kept with the conversation (short ones), so it plays after a reload.
+				audio: m.recording ? { url: m.recording.url, seconds: m.recording.seconds, ...(m.recording.data.length < 2_000_000 ? { data: m.recording.data, mime: m.recording.mime } : {}) } : undefined
 			});
 		}
 		this.busy = true;
@@ -762,13 +824,15 @@ export class Chat implements Host {
 			// A voice message for a device too old to pass it on: update it first.
 			if (messages.some((m) => m.recording) && !this.takesVoice && !(await this.ensureDevice('0.1.1', 'Voice messages'))) return;
 			// A conversation brought back after a reload: reopen its session.
-			if (this.phase === 'idle' && this.#restored) {
-				const restored = this.#restored;
-				this.#restored = null;
-				await this.#reopen(restored);
-			}
 			// No session yet, or its agent exited (the channel takes a new one).
-			if (this.phase === 'idle') await this.#startSession();
+			await this.#exclusive(async () => {
+				if (this.phase === 'idle' && this.#restored) {
+					const restored = this.#restored;
+					this.#restored = null;
+					await this.#reopen(restored);
+				}
+				if (this.phase === 'idle') await this.#startSession();
+			});
 			const first = messages[0];
 			this.#remember(first.text || (first.recording ? 'Voice message' : first.attachments.map((a) => a.name).join(', ')));
 			const prompt = messages.flatMap((m) => this.#prompt(m.text, m.attachments, m.recording));
@@ -855,6 +919,7 @@ export class Chat implements Host {
 	/** A new conversation. The agent of the current one is ended (not kept
 	 * for a resume); the channel stays and takes a new agent. */
 	async newChat() {
+		this.#generation++;
 		this.queued = [];
 		this.#figures = 0;
 		this.#restored = null;
@@ -862,23 +927,16 @@ export class Chat implements Host {
 		this.speaker.stop();
 		if (this.busy) this.cancel();
 		this.offerResume = false;
-		if (this.phase !== 'idle' || this.sessionId || this.items.length) await this.#endAgent();
-	}
-
-	async #endAgent() {
-		try {
-			if (this.status !== 'online' || !this.#conn) throw new Error('offline');
-			await this.#conn.request('_webacp/stop');
-			this.#dropPermissions();
-			this.items = [];
-			this.sessionId = '';
-			this.modes = null;
-			this.busy = false;
-			this.phase = 'idle';
-			this.#cachedOptions();
-		} catch {
-			await this.connect(); // a device without `_webacp/stop`: a fresh channel
-		}
+		const running = this.phase !== 'idle' || !!this.sessionId;
+		// The screen changes at once; the agent is ended behind it.
+		this.#dropPermissions();
+		this.items = [];
+		this.sessionId = '';
+		this.modes = null;
+		this.busy = false;
+		this.phase = 'idle';
+		this.#cachedOptions();
+		if (running) await this.#exclusive(() => this.#stopAgent());
 	}
 
 	async setAgent(id: string) {
@@ -955,41 +1013,49 @@ export class Chat implements Host {
 	}
 
 	/** Reopen a past conversation: the agent replays it (`session/load`). */
+	/** Show a past conversation at once (as this browser kept it); its agent
+	 * is reopened when the person writes. Without a kept copy, the agent's
+	 * replay fills the screen (figures rebuilt from its tool calls). */
 	async openHistory(entry: HistoryEntry) {
+		if (entry.sessionId === this.conversation) return;
+		const generation = ++this.#generation;
 		if (this.busy) this.cancel();
 		this.offerResume = false;
-		await this.#endAgent();
-		this.phase = 'starting';
-		this.agentId = entry.agent;
-		this.cwd = entry.cwd;
 		const kept = await this.#transcript(entry.sessionId);
+		if (generation !== this.#generation) return; // another click came first
+		const running = this.phase !== 'idle' || !!this.sessionId;
+		this.queued = [];
+		this.speaker.stop();
+		this.#dropPermissions();
 		this.items = kept?.items ?? [];
 		this.#figures = kept?.figures ?? 0;
-		this.#replay = kept ? 'hide' : 'show';
-		try {
-			await this.#waitOnline();
-			const init = await this.#initialize(entry.agent);
-			if (!init.agentCapabilities?.loadSession) throw new Error(`${this.agentName} cannot reopen past sessions`);
-			const loaded = await this.#conn!.request('session/load', { sessionId: entry.sessionId, cwd: entry.cwd, mcpServers: [] });
-			this.#replay = null;
-			this.#closeThought();
-			this.sessionId = entry.sessionId;
-			this.modes = readModes(loaded);
-			this.#takeOptions(loaded?.configOptions);
-			this.phase = 'ready';
-		} catch (error) {
-			this.phase = 'idle';
-			this.notice(message(error), 'error');
-		} finally {
-			this.#replay = null;
-			this.#scheduleSave();
-		}
+		this.agentId = entry.agent;
+		this.agentName = this.info?.agents.find((a) => a.id === entry.agent)?.name ?? entry.agentName;
+		this.cwd = entry.cwd;
+		this.sessionId = '';
+		this.modes = null;
+		this.busy = false;
+		this.phase = 'idle';
+		const restored = { sessionId: entry.sessionId, agent: entry.agent, cwd: entry.cwd };
+		this.#restored = restored;
+		if (this.device) localStorage.setItem(`webacp.last.${this.device.id}`, JSON.stringify(restored));
+		if (running) this.#exclusive(() => this.#stopAgent());
+		if (kept) return;
+		await this.#exclusive(async () => {
+			if (generation !== this.#generation || this.#restored !== restored) return;
+			this.#restored = null;
+			await this.#reopen(restored, 'show');
+		});
 	}
 
 	/** Take back the agent this page left running (after a reload). */
 	/** Take back the agent this page left running. `quiet`: after a dropped
 	 * connection, keeping the transcript. */
-	async resume(parked: Parked, quiet = false) {
+	resume(parked: Parked, quiet = false) {
+		return this.#exclusive(() => this.#resume(parked, quiet));
+	}
+
+	async #resume(parked: Parked, quiet: boolean) {
 		if (this.phase !== 'idle') return;
 		this.phase = 'starting';
 		if (!quiet) {

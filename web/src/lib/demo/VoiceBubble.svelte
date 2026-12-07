@@ -6,18 +6,20 @@
 	let audio: HTMLAudioElement | undefined = $state();
 	let playing = $state(false);
 	let at = $state(0);
+	// A recording from before a reload (its blob URL is gone): nothing to play.
+	let lost = $state(false);
 	const bars = Array.from({ length: 28 }, (_, i) => 30 + Math.round(60 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.45))));
 </script>
 
 <div class="voice-bubble">
-	<button onclick={() => (playing ? audio?.pause() : audio?.play())} aria-label={playing ? 'Pause' : 'Play the voice message'}>
+	<button onclick={() => (playing ? audio?.pause() : audio?.play())} aria-label={playing ? 'Pause' : 'Play the voice message'} disabled={lost} title={lost ? 'The recording is not kept after a reload' : undefined}>
 		<Icon name={playing ? 'pause' : 'play'} size={15} />
 	</button>
 	<div class="bars" aria-hidden="true">
 		{#each bars as h, i (i)}<i style:height="{h}%" class:done={i / bars.length < at / Math.max(seconds, 0.1)}></i>{/each}
 	</div>
-	<span class="len">{formatSeconds(playing ? at : seconds)}</span>
-	<audio bind:this={audio} src={url} onplay={() => (playing = true)} onpause={() => (playing = false)} onended={() => ((playing = false), (at = 0))} ontimeupdate={(e) => (at = e.currentTarget.currentTime)}></audio>
+	<span class="len">{lost ? 'not kept' : formatSeconds(playing ? at : seconds)}</span>
+	<audio bind:this={audio} src={url} onplay={() => (playing = true)} onpause={() => (playing = false)} onended={() => ((playing = false), (at = 0))} ontimeupdate={(e) => (at = e.currentTarget.currentTime)} onerror={() => (lost = true)}></audio>
 </div>
 
 <style>
@@ -29,6 +31,10 @@
 		border-radius: 20px;
 		padding: 8px 14px 8px 8px;
 		min-width: 200px;
+	}
+	button:disabled {
+		opacity: 0.35;
+		cursor: default;
 	}
 	button {
 		all: unset;

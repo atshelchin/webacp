@@ -6,7 +6,8 @@ A ChatGPT-style web app that uses the agents on your computers through webacp, w
 - signed connections, end-to-end encrypted;
 - a chat with the agent: streamed Markdown with code highlighting and math, collapsible thoughts, tool rows, a plan checklist, permission cards answered in the page (1–9 on the keyboard);
 - attachments: pick, paste or drop images and files; long pasted text becomes a card;
-- folders from the page: browse, make, share another (no need to log in to the computer); the device updates itself when the page needs a newer one;
+- folders from the page: breadcrumbs, filter or type a path, recent folders, "use" on every row, cached listings, make one, share another by picking it in a tree of the computer's folders (home, disks; `_webacp/browse`) or typing it (no need to log in to the computer);
+- switching conversations is instant (the kept copy shows; the agent reopens when you write), and starting or stopping the channel's agent is serialized, so overlapping clicks cannot collide; the device updates itself when the page needs a newer one;
 - conversations are kept in this browser (IndexedDB) with everything the page drew, so a reload brings them back as they were; the agent is taken back if it still runs, else the next message reopens its session (`session/load`, replay hidden);
 - reconnects by itself (backoff, network back, tab visible) and takes the agent back, so a dropped connection does not end the conversation;
 - scan the QR code of `webacp link` with the camera (or a photo of it) to use a computer that is already set up;
@@ -35,7 +36,7 @@ Anything that needs the person (camera, files, opening a link, a form) shows a c
   - function graphs (`GraphCard.svelte`, function-plot: functions, implicit curves like y² = x³ + 7, points, lines, `params` as sliders);
   - diagrams (`MermaidBlock.svelte`: flowcharts, sequence diagrams, timelines, mind maps, state diagrams, in the page's colors).
 - The agent writes them right in its message as ```chart / ```graph (JSON) and ```mermaid blocks (`blocks.ts` cuts the message; `RichText.svelte` renders each part, keyed so a finished figure is not redrawn while the rest streams), or with the tools `show_graph` / `show_chart`.
-- `show_widget` is for the rest: it sits in one soft card the page provides (no frame of the agent's own), with a design kit inside (`.flow`, `.stats`, `.chip`, `.mono`, `.tex` typeset with KaTeX) and themed controls.
+- `show_widget` is for the rest: it sits in one soft card the page provides, with a design kit inside (`widgetKit.ts`: `.app`, `.section`, `.field`, `.hero`, `.copyable` with `data-copy`, `.list`, `.segmented`, `.status`, `details.advanced`, buttons `primary` / `ghost` / `danger`, plus `.flow`, `.stats`, `.tex`), and its description carries eight UX rules and an example to adapt, with a self-review before showing it.
 - One palette for everything: the page's tokens (`--accent`, and `--c1` … `--c6` for data, light and dark) are passed into widgets and used by graphs; the agent picks a slot (`c2`), never its own colors.
 - Every figure gets an id (`fig-1`, …). An agent that works quietly and answers at the end (as Claude Code does) writes one article and puts `{{fig-1}}` on a line where each figure belongs; the page moves the figure there.
 

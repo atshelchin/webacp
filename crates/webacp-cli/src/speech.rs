@@ -5,9 +5,21 @@
 //!   e.g. Kokoro or a Piper model of your choice), Piper with a model in
 //!   `~/.local/share/piper`, the system voice (macOS `say`, Windows SAPI),
 //!   then espeak-ng.
-//! - Voice messages: an agent that does not take audio gets the recording
-//!   as a file, with a note to transcribe it (installing whisper if it has
-//!   none); see [`save_voice`].
+//! - Voice messages: the device transcribes them itself before the agent
+//!   sees them ([`Stt`]), with a speech-to-text helper that stays loaded:
+//!   mlx-whisper on Apple Silicon, else whisper.cpp, else faster-whisper.
+//!   The audio block becomes the words ("[Voice message, transcribed on this
+//!   computer: «…»]", with the file's path) and the page is told them
+//!   (`_webacp/voice/transcript {text, language}`, sent just before the
+//!   prompt goes to the agent). Without a helper, or if it fails, the agent
+//!   gets the recording as a file with a note to transcribe it (installing
+//!   whisper if it has none); see [`save_voice`].
+//! - Speed: the helpers ([`Worker`]) are processes that load once and then
+//!   answer a JSON line per request: the speech model (≈0.3 s per message
+//!   instead of ≈3.5 s for a cold `mlx_whisper` run, and no agent tool
+//!   calls), and on macOS the system synthesizer (≈0.1 s per sentence
+//!   instead of ≈1.1 s for a `say` process). `_webacp/speech/warm` starts
+//!   them ahead (a page entering a voice conversation).
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -33,6 +45,11 @@ pub struct SpeechConfig {
     /// `false` turns speech off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// Speech to text for voice messages: `"off"`, or the model to use
+    /// (e.g. "mlx-community/whisper-large-v3-turbo"; default: a cached
+    /// small model).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stt: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -90,8 +107,21 @@ impl Engine {
         crate::agents::find_command("espeak-ng", path).map(|command| Engine::Espeak { command })
     }
 
-    /// `text` spoken: (MIME type, audio).
+    /// `text` spoken: (MIME type, audio). The system voices go through a
+    /// resident synthesizer when they can; a process per text otherwise.
     pub async fn speak(&self, text: &str, voice: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
+        if matches!(self, Engine::Say | Engine::Sapi)
+            && let Some(worker) = synthesizer()
+        {
+            match speak_resident(worker, text, voice).await {
+                Ok(audio) => return Ok(audio),
+                Err(error) => tracing::warn!("resident speech failed, using a process: {error}"),
+            }
+        }
+        self.speak_once(text, voice).await
+    }
+
+    async fn speak_once(&self, text: &str, voice: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
         let dir = scratch_dir("speak")?;
         let stamp = format!("{}-{}", std::process::id(), unique());
         let text_file = dir.join(format!("{stamp}.txt"));
@@ -164,6 +194,523 @@ impl Engine {
         let _ = std::fs::remove_file(&out);
         result
     }
+}
+
+// ---- Resident helpers ---------------------------------------------------------
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+
+/// How long a helper may take to load (a model's first download included).
+const LOAD_TIMEOUT: Duration = Duration::from_secs(600);
+/// After a failed start, wait this long before trying again.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Debug)]
+enum WorkerState {
+    Off,
+    Starting,
+    Ready,
+    Failed(String, Instant),
+}
+
+struct WorkerIo {
+    child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+}
+
+/// A helper process that loads once (a speech model, a synthesizer) and then
+/// answers one JSON line per request line. Its first line says it is ready
+/// (`{"ready":true}`) or why not (`{"error":…}`). Started on first use (or
+/// warmed ahead), started again if it dies, one request at a time.
+pub struct Worker {
+    name: &'static str,
+    program: PathBuf,
+    args: Vec<String>,
+    /// A script the helper runs, (re)written before each start.
+    script: Option<(&'static str, &'static str)>,
+    io: tokio::sync::Mutex<Option<WorkerIo>>,
+    state: tokio::sync::watch::Sender<WorkerState>,
+}
+
+impl Worker {
+    fn new(name: &'static str, program: PathBuf, args: Vec<String>, script: Option<(&'static str, &'static str)>) -> Arc<Worker> {
+        Arc::new(Worker { name, program, args, script, io: tokio::sync::Mutex::new(None), state: tokio::sync::watch::channel(WorkerState::Off).0 })
+    }
+
+    /// Start it in the background, unless it runs, is starting, or failed
+    /// moments ago.
+    fn warm(self: &Arc<Self>) {
+        let mut start = false;
+        self.state.send_if_modified(|state| {
+            let again = match state {
+                WorkerState::Off => true,
+                WorkerState::Failed(_, at) => at.elapsed() > RETRY_AFTER,
+                _ => false,
+            };
+            if again {
+                *state = WorkerState::Starting;
+                start = true;
+            }
+            again
+        });
+        if !start {
+            return;
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            let began = Instant::now();
+            match me.start().await {
+                Ok(io) => {
+                    *me.io.lock().await = Some(io);
+                    tracing::info!(helper = me.name, ms = began.elapsed().as_millis() as u64, "speech helper ready");
+                    me.state.send_replace(WorkerState::Ready);
+                }
+                Err(error) => {
+                    tracing::warn!(helper = me.name, "speech helper did not start: {error}");
+                    me.state.send_replace(WorkerState::Failed(error, Instant::now()));
+                }
+            }
+        });
+    }
+
+    async fn start(&self) -> Result<WorkerIo, String> {
+        let mut args = self.args.clone();
+        if let Some((file, body)) = self.script {
+            let path = scratch_dir("helpers")?.join(file);
+            std::fs::write(&path, body).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            args.push(path.to_string_lossy().into_owned());
+        }
+        let mut child = Command::new(&self.program)
+            .args(&args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| format!("cannot run {}: {e}", self.program.display()))?;
+        let stdin = child.stdin.take().ok_or("no stdin")?;
+        let mut lines = BufReader::new(child.stdout.take().ok_or("no stdout")?).lines();
+        let first = match tokio::time::timeout(LOAD_TIMEOUT, lines.next_line()).await {
+            Err(_) => return Err("it took too long to load".into()),
+            Ok(Err(e)) => return Err(e.to_string()),
+            Ok(Ok(None)) => return Err("it exited while loading".into()),
+            Ok(Ok(Some(line))) => line,
+        };
+        let first: Value = serde_json::from_str(&first).unwrap_or(json!({ "error": first }));
+        if first["ready"] != json!(true) {
+            return Err(first["error"].as_str().unwrap_or("it did not say it is ready").to_string());
+        }
+        Ok(WorkerIo { child, stdin, lines })
+    }
+
+    /// One request. Waits up to `wait_ready` for the helper to be ready (it
+    /// keeps loading after that, for next time).
+    async fn ask(self: &Arc<Self>, request: &Value, wait_ready: Duration, answer_within: Duration) -> Result<Value, String> {
+        self.warm();
+        let mut rx = self.state.subscribe();
+        let state = match tokio::time::timeout(wait_ready, rx.wait_for(|s| matches!(s, WorkerState::Ready | WorkerState::Failed(..)))).await {
+            Err(_) => return Err(format!("{} is still loading", self.name)),
+            Ok(Err(_)) => return Err("closed".into()),
+            Ok(Ok(state)) => state.clone(),
+        };
+        if let WorkerState::Failed(error, _) = state {
+            return Err(error);
+        }
+        let mut guard = self.io.lock().await;
+        let Some(io) = guard.as_mut() else {
+            self.state.send_replace(WorkerState::Off);
+            return Err(format!("{} is not running", self.name));
+        };
+        let line = format!("{request}\n");
+        let exchange = async {
+            io.stdin.write_all(line.as_bytes()).await?;
+            io.stdin.flush().await?;
+            io.lines.next_line().await
+        };
+        let answer = match tokio::time::timeout(answer_within, exchange).await {
+            Ok(Ok(Some(answer))) => answer,
+            failure => {
+                // Dead, stuck or confused: start afresh next time.
+                if let Some(mut io) = guard.take() {
+                    let _ = io.child.start_kill();
+                }
+                self.state.send_replace(WorkerState::Off);
+                return Err(match failure {
+                    Err(_) => format!("{} took too long", self.name),
+                    Ok(Err(e)) => e.to_string(),
+                    _ => format!("{} stopped", self.name),
+                });
+            }
+        };
+        let answer: Value = serde_json::from_str(&answer).map_err(|_| format!("{} said something odd", self.name))?;
+        match answer.get("error").and_then(Value::as_str) {
+            Some(error) => Err(error.to_string()),
+            None => Ok(answer),
+        }
+    }
+}
+
+// ---- Resident synthesizer (macOS, Windows) -------------------------------------
+
+/// The macOS synthesizer, resident: NSSpeechSynthesizer through JavaScript
+/// for Automation (always there; no compiler needed). One synthesizer per
+/// voice, kept. Writes AIFF.
+const MAC_SYNTH: &str = r#"ObjC.import('AppKit'); ObjC.import('Foundation');
+const input = $.NSFileHandle.fileHandleWithStandardInput, output = $.NSFileHandle.fileHandleWithStandardOutput;
+function send(o) { output.writeData($.NSString.alloc.initWithUTF8String(JSON.stringify(o) + '\n').dataUsingEncoding($.NSUTF8StringEncoding)); }
+const voices = ObjC.deepUnwrap($.NSSpeechSynthesizer.availableVoices).map(id => {
+  const a = ObjC.deepUnwrap($.NSSpeechSynthesizer.attributesForVoice(id)) || {};
+  return { id, name: a.VoiceName || '', locale: a.VoiceLocaleIdentifier || '' };
+});
+const preferred = { zh: ['Tingting', 'Meijia', 'Sinji'], ja: ['Kyoko', 'Otoya'], ko: ['Yuna'] };
+const locales = { zh: 'zh_CN', ja: 'ja_JP', ko: 'ko_KR' };
+function pick(lang, name) {
+  if (name) { const v = voices.find(v => v.name === name || v.name.startsWith(name + ' (')); if (v) return v.id; }
+  if (!lang || !locales[lang]) return '';
+  for (const p of preferred[lang]) { const v = voices.find(v => v.name === p && v.locale.startsWith(lang)); if (v) return v.id; }
+  const v = voices.find(v => v.locale === locales[lang]) || voices.find(v => v.locale.startsWith(lang));
+  return v ? v.id : '';
+}
+const synths = {};
+function synth(id) { if (!synths[id]) synths[id] = id ? $.NSSpeechSynthesizer.alloc.initWithVoice(id) : $.NSSpeechSynthesizer.alloc.init; return synths[id]; }
+function handle(line) {
+  try {
+    const r = JSON.parse(line);
+    const s = synth(pick(r.lang, r.voice));
+    if (!s.startSpeakingStringToURL(r.text, $.NSURL.fileURLWithPath(r.out))) throw new Error('the synthesizer refused');
+    const began = Date.now();
+    while (s.isSpeaking && Date.now() - began < 30000) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.005));
+    send({ ok: true });
+  } catch (e) { send({ error: String(e) }); }
+}
+synth(''); send({ ready: true });
+let buffer = '';
+while (true) {
+  const data = input.availableData;
+  if (data.length == 0) break;
+  buffer += $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js;
+  let i;
+  while ((i = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0, i); buffer = buffer.slice(i + 1); if (line.trim()) handle(line); }
+}
+"#;
+
+/// The Windows synthesizer, resident: System.Speech in one PowerShell.
+/// Writes WAV.
+const WIN_SYNTH: &str = r#"Add-Type -AssemblyName System.Speech
+[Console]::InputEncoding = [Text.Encoding]::UTF8
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$cultures = @{ zh = 'zh-CN'; ja = 'ja-JP'; ko = 'ko-KR' }
+[Console]::Out.WriteLine('{"ready":true}'); [Console]::Out.Flush()
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  try {
+    $r = $line | ConvertFrom-Json
+    if ($r.voice) { $s.SelectVoice($r.voice) }
+    elseif ($r.lang -and $cultures[$r.lang]) { try { $s.SelectVoiceByHints('NotSet', 'NotSet', 0, [Globalization.CultureInfo]::new($cultures[$r.lang])) } catch {} }
+    $s.SetOutputToWaveFile($r.out); $s.Speak([string]$r.text); $s.SetOutputToNull()
+    [Console]::Out.WriteLine('{"ok":true}')
+  } catch { [Console]::Out.WriteLine((@{ error = $_.Exception.Message } | ConvertTo-Json -Compress)) }
+  [Console]::Out.Flush()
+}
+"#;
+
+/// The resident system synthesizer of this platform, if it has one.
+fn synthesizer() -> Option<&'static Arc<Worker>> {
+    static WORKER: OnceLock<Option<Arc<Worker>>> = OnceLock::new();
+    WORKER
+        .get_or_init(|| {
+            if cfg!(target_os = "macos") {
+                Some(Worker::new("the macOS synthesizer", "osascript".into(), vec!["-l".into(), "JavaScript".into()], Some(("synth.js", MAC_SYNTH))))
+            } else if cfg!(windows) {
+                let args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"].map(String::from).to_vec();
+                Some(Worker::new("the Windows synthesizer", "powershell".into(), args, Some(("synth.ps1", WIN_SYNTH))))
+            } else {
+                None
+            }
+        })
+        .as_ref()
+}
+
+/// Start the system synthesizer ahead, with the voice for `lang` ("zh",
+/// "ja", "ko", or none for the default) loaded: a voice's first use takes
+/// ~0.6 s.
+pub fn warm_synthesizer(lang: Option<String>) {
+    let Some(worker) = synthesizer() else { return };
+    worker.warm();
+    tokio::spawn(async move {
+        let Ok(dir) = scratch_dir("speak") else { return };
+        let out = dir.join(format!("warm-{}.{}", unique(), if cfg!(target_os = "macos") { "aiff" } else { "wav" }));
+        let request = json!({ "text": ".", "lang": lang, "voice": null, "out": out });
+        if let Err(error) = worker.ask(&request, LOAD_TIMEOUT, Duration::from_secs(30)).await {
+            tracing::debug!("warming the synthesizer: {error}");
+        }
+        let _ = std::fs::remove_file(&out);
+    });
+}
+
+async fn speak_resident(worker: &Arc<Worker>, text: &str, voice: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
+    let dir = scratch_dir("speak")?;
+    let stamp = format!("{}-{}", std::process::id(), unique());
+    let mac = cfg!(target_os = "macos");
+    let raw = dir.join(format!("{stamp}.{}", if mac { "aiff" } else { "wav" }));
+    let request = json!({ "text": text, "lang": script_language(text), "voice": voice, "out": raw });
+    let result = async {
+        worker.ask(&request, Duration::from_secs(5), Duration::from_secs(30)).await?;
+        if !mac {
+            return std::fs::read(&raw).map(|audio| ("audio/wav", audio)).map_err(|e| e.to_string());
+        }
+        // AIFF is big and Chrome cannot play it: AAC (~30 ms, a sixth of the size).
+        let m4a = raw.with_extension("m4a");
+        let status = Command::new("afconvert")
+            .args(["-f", "m4af", "-d", "aac", "-b", "48000"])
+            .arg(&raw)
+            .arg(&m4a)
+            .status()
+            .await
+            .map_err(|e| format!("cannot run afconvert: {e}"))?;
+        let audio = if status.success() { std::fs::read(&m4a).map_err(|e| e.to_string()) } else { Err("afconvert failed".into()) };
+        let _ = std::fs::remove_file(&m4a);
+        audio.map(|audio| ("audio/mp4", audio))
+    }
+    .await;
+    let _ = std::fs::remove_file(&raw);
+    result
+}
+
+// ---- Speech to text ---------------------------------------------------------------
+
+/// The words of a voice message.
+pub struct Transcript {
+    pub text: String,
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+enum SttEngine {
+    /// A resident Python helper: `mlx` (mlx-whisper) or `faster` (faster-whisper).
+    Python { python: PathBuf, backend: &'static str, model: String },
+    /// whisper.cpp's `whisper-cli`, a process per message (it loads fast).
+    WhisperCpp { cli: PathBuf, model: PathBuf },
+}
+
+/// The resident speech-to-text worker (a Python helper that loads the model
+/// once). Reads `{"path": …}` lines, answers `{"text", "language"}`.
+const STT_WORKER: &str = r#"import json, sys
+out = sys.stdout
+sys.stdout = sys.stderr  # libraries' chatter stays off the answers
+def send(o):
+    out.write(json.dumps(o, ensure_ascii=False) + "\n"); out.flush()
+backend, model = sys.argv[1], sys.argv[2]
+# Whisper writes Chinese in traditional characters unless told otherwise.
+ZH = "以下是普通话的句子。"
+try:
+    if backend == "mlx":
+        import mlx_whisper, numpy as np
+        import mlx.core as mx
+        from mlx_whisper import audio
+        def run(path, language=None, prompt=None):
+            r = mlx_whisper.transcribe(path, path_or_hf_repo=model, language=language, initial_prompt=prompt)
+            return r["text"].strip(), r.get("language")
+        def detect(samples):
+            # The language first (one encoder pass, ~0.14 s), so Chinese needs
+            # one transcription, not two.
+            from mlx_whisper.transcribe import ModelHolder
+            m = ModelHolder.get_model(model, mx.float16)
+            mel = audio.log_mel_spectrogram(samples, n_mels=m.dims.n_mels, padding=audio.N_SAMPLES)
+            _, probs = m.detect_language(audio.pad_or_trim(mel, audio.N_FRAMES, axis=-2).astype(mx.float16))
+            return max(probs, key=probs.get)
+        def fast(path):
+            samples = audio.load_audio(path)
+            language = detect(samples)
+            return run(samples, language, ZH if language == "zh" else None)[0], language
+        mlx_whisper.transcribe(np.zeros(16000, dtype=np.float32), path_or_hf_repo=model)  # load it now
+    else:
+        from faster_whisper import WhisperModel
+        m = WhisperModel(model, compute_type="int8")
+        def run(path, language=None, prompt=None):
+            segments, info = m.transcribe(path, language=language, initial_prompt=prompt, beam_size=1)
+            return "".join(s.text for s in segments).strip(), info.language
+except Exception as e:
+    send({"error": f"cannot load {backend} {model}: {e}"}); sys.exit(1)
+send({"ready": True})
+for line in sys.stdin:
+    try:
+        path = json.loads(line)["path"]
+        try:
+            text, language = fast(path)  # mlx: detect, then one pass
+        except Exception:
+            text, language = run(path)
+            if language == "zh":
+                text = run(path, "zh", ZH)[0]
+        send({"text": text, "language": language})
+    except Exception as e:
+        send({"error": str(e)})
+"#;
+
+/// Speech to text on this computer, for voice messages: what it has is found
+/// on first use; a Python helper stays loaded from then on.
+pub struct Stt {
+    setting: Option<String>,
+    path: std::ffi::OsString,
+    engine: tokio::sync::OnceCell<Option<SttEngine>>,
+    worker: OnceLock<Arc<Worker>>,
+}
+
+impl Stt {
+    pub fn new(setting: Option<String>, path: std::ffi::OsString) -> Stt {
+        Stt { setting, path, engine: tokio::sync::OnceCell::new(), worker: OnceLock::new() }
+    }
+
+    async fn engine(&self) -> Option<&SttEngine> {
+        self.engine
+            .get_or_init(|| async {
+                let (setting, path) = (self.setting.clone(), self.path.clone());
+                let found = tokio::task::spawn_blocking(move || detect_stt(setting.as_deref(), &path)).await.ok().flatten();
+                match &found {
+                    Some(engine) => tracing::info!(?engine, "speech to text"),
+                    None => tracing::info!("no speech to text on this computer: agents transcribe voice messages themselves"),
+                }
+                found
+            })
+            .await
+            .as_ref()
+    }
+
+    /// What it uses, for the page: "mlx-whisper", "whisper.cpp", "faster-whisper".
+    pub async fn name(&self) -> Option<&'static str> {
+        Some(match self.engine().await? {
+            SttEngine::Python { backend: "mlx", .. } => "mlx-whisper",
+            SttEngine::Python { .. } => "faster-whisper",
+            SttEngine::WhisperCpp { .. } => "whisper.cpp",
+        })
+    }
+
+    fn worker(&self, engine: &SttEngine) -> Option<&Arc<Worker>> {
+        let SttEngine::Python { python, backend, model } = engine else { return None };
+        Some(self.worker.get_or_init(|| {
+            Worker::new("the speech model", python.clone(), vec!["-I".into(), "-c".into(), STT_WORKER.into(), (*backend).into(), model.clone()], None)
+        }))
+    }
+
+    /// Load the model ahead (a page entering a voice conversation).
+    pub async fn warm(&self) {
+        if let Some(engine) = self.engine().await
+            && let Some(worker) = self.worker(engine)
+        {
+            worker.warm();
+        }
+    }
+
+    /// The words in `wav`. Waits up to `wait_ready` for a model still loading.
+    pub async fn transcribe(&self, wav: &Path, wait_ready: Duration) -> Result<Transcript, String> {
+        let engine = self.engine().await.ok_or("no speech to text on this computer")?.clone();
+        let began = Instant::now();
+        let transcript = match &engine {
+            SttEngine::Python { .. } => {
+                let worker = self.worker(&engine).expect("a Python engine has a worker");
+                let answer = worker.ask(&json!({ "path": wav }), wait_ready, Duration::from_secs(60)).await?;
+                Transcript {
+                    text: answer["text"].as_str().unwrap_or("").trim().to_string(),
+                    language: answer["language"].as_str().map(str::to_owned),
+                }
+            }
+            SttEngine::WhisperCpp { cli, model } => {
+                let output = tokio::time::timeout(
+                    Duration::from_secs(60),
+                    Command::new(cli).arg("-m").arg(model).arg("-f").arg(wav).args(["-l", "auto", "-nt", "-np"]).kill_on_drop(true).output(),
+                )
+                .await
+                .map_err(|_| "whisper.cpp took too long".to_string())?
+                .map_err(|e| format!("cannot run whisper.cpp: {e}"))?;
+                if !output.status.success() {
+                    return Err("whisper.cpp failed".into());
+                }
+                Transcript { text: String::from_utf8_lossy(&output.stdout).trim().to_string(), language: None }
+            }
+        };
+        tracing::info!(ms = began.elapsed().as_millis() as u64, chars = transcript.text.chars().count(), "transcribed a voice message");
+        Ok(transcript)
+    }
+}
+
+/// What this computer can transcribe with (blocking: it asks Python).
+fn detect_stt(setting: Option<&str>, path: &std::ffi::OsStr) -> Option<SttEngine> {
+    if setting == Some("off") {
+        return None;
+    }
+    let chosen = setting.map(str::to_owned);
+    let python = crate::agents::find_command("python3", path);
+    let imports = |module: &str| {
+        python.as_ref().is_some_and(|p| {
+            std::process::Command::new(p)
+                .args(["-I", "-c", &format!("import {module}")])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        })
+    };
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) && imports("mlx_whisper") {
+        return Some(SttEngine::Python { python: python.clone()?, backend: "mlx", model: chosen.unwrap_or_else(mlx_model) });
+    }
+    for name in ["whisper-cli", "whisper-cpp"] {
+        if let Some(cli) = crate::agents::find_command(name, path)
+            && let Some(model) = whisper_cpp_model()
+        {
+            return Some(SttEngine::WhisperCpp { cli, model });
+        }
+    }
+    if imports("faster_whisper") {
+        return Some(SttEngine::Python { python: python?, backend: "faster", model: chosen.unwrap_or_else(|| "small".into()) });
+    }
+    None
+}
+
+/// The Hugging Face cache, where mlx-whisper keeps its models.
+fn hf_cache() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("HF_HUB_CACHE") {
+        return Some(dir.into());
+    }
+    if let Some(dir) = std::env::var_os("HF_HOME") {
+        return Some(PathBuf::from(dir).join("hub"));
+    }
+    crate::home::home_dir().map(|h| h.join(".cache/huggingface/hub"))
+}
+
+/// An mlx-whisper model already downloaded, fastest first; else the small one
+/// (downloaded on first use, ≈0.5 GB).
+fn mlx_model() -> String {
+    const MODELS: [&str; 4] = ["mlx-community/whisper-small-mlx", "mlx-community/whisper-large-v3-turbo", "mlx-community/whisper-base-mlx", "mlx-community/whisper-tiny-mlx"];
+    let cached = |repo: &str| {
+        let Some(snapshots) = hf_cache().map(|c| c.join(format!("models--{}", repo.replace('/', "--"))).join("snapshots")) else { return false };
+        std::fs::read_dir(snapshots).into_iter().flatten().flatten().any(|snap| {
+            ["weights.npz", "weights.safetensors", "model.safetensors"].iter().any(|f| snap.path().join(f).exists())
+        })
+    };
+    MODELS.iter().find(|m| cached(m)).unwrap_or(&MODELS[0]).to_string()
+}
+
+/// A whisper.cpp model: `$WHISPER_MODEL`, or the smallest multilingual
+/// `ggml-*.bin` in the usual places.
+fn whisper_cpp_model() -> Option<PathBuf> {
+    if let Some(model) = std::env::var_os("WHISPER_MODEL").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(model);
+    }
+    let home = crate::home::home_dir()?;
+    let dirs = [home.join(".cache/whisper"), home.join(".local/share/whisper"), "/opt/homebrew/share/whisper-cpp".into(), "/usr/local/share/whisper-cpp".into()];
+    let mut models: Vec<PathBuf> = dirs
+        .iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()))
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("ggml-") && n.ends_with(".bin") && !n.contains(".en")))
+        .collect();
+    let rank = |p: &PathBuf| ["small", "base", "medium", "turbo", "large", "tiny"].iter().position(|s| p.to_string_lossy().contains(s)).unwrap_or(9);
+    models.sort_by_key(rank);
+    models.into_iter().next()
 }
 
 /// The first Piper model (`*.onnx`) in `$PIPER_MODEL` or `~/.local/share/piper`.
@@ -313,6 +860,15 @@ pub fn save_voice(data: &str, mime: &str) -> Result<(PathBuf, String), String> {
     Ok((path, note))
 }
 
+/// The text that replaces a voice message the device transcribed.
+pub fn transcribed_note(transcript: &Transcript, path: &Path) -> String {
+    format!(
+        "[Voice message, transcribed on this computer: «{}»]\n(The recording is at {} if you need to listen again; answer what they said, in the language they spoke.)",
+        transcript.text,
+        path.display()
+    )
+}
+
 /// The length of a PCM WAV file, from its header.
 fn wav_seconds(audio: &[u8]) -> Option<f64> {
     if audio.len() < 44 || &audio[0..4] != b"RIFF" || &audio[8..12] != b"WAVE" {
@@ -345,6 +901,15 @@ mod tests {
         assert_eq!(voices[0], ("Albert".into(), "en_US".into()));
         assert_eq!(voices[1], ("Tingting (Chinese (China mainland))".into(), "zh_CN".into()));
         assert_eq!(voices[2].1, "zh_TW");
+    }
+
+    #[test]
+    fn helper_scripts_keep_their_escapes() {
+        // A real newline inside a string literal breaks the script.
+        assert!(MAC_SYNTH.contains(r"JSON.stringify(o) + '\n'"));
+        assert!(MAC_SYNTH.contains(r"indexOf('\n')"));
+        assert!(STT_WORKER.contains(r#"ensure_ascii=False) + "\n""#));
+        assert!(WIN_SYNTH.contains(r#"'{"ready":true}'"#));
     }
 
     #[test]

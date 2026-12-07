@@ -3,6 +3,10 @@
 //! more folders (`_webacp/roots/add` / `remove`, saved to `config.toml`)
 //! unless the owner set `lock_roots`. So after the first install nobody has
 //! to log in to the computer to work somewhere else.
+//!
+//! To pick a folder to share, a page may also look at the folder names of
+//! the whole computer (`_webacp/browse`): names only, never files, and not
+//! at all with `lock_roots`.
 
 use std::path::{Path, PathBuf};
 
@@ -46,6 +50,79 @@ pub fn list(cfg: &Config, params: &Value) -> Outcome {
     }))
 }
 
+/// `_webacp/browse {path?, hidden?}`: folders anywhere on this computer, to
+/// choose one to share. Without `path`: the places to start from (home,
+/// other disks). Each folder says whether it is already shared.
+pub fn browse(cfg: &Config, params: &Value) -> Outcome {
+    if cfg.lock_roots {
+        return Err((POLICY_DENIED, "This computer's owner does not let pages add folders (`lock_roots`)".into()));
+    }
+    let roots = cfg.roots();
+    let shared = |p: &Path| roots.iter().any(|r| p.starts_with(r));
+    let Some(typed) = params.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) else {
+        let mut places: Vec<Value> = Vec::new();
+        if let Some(home) = crate::home::home_dir() {
+            places.push(json!({ "name": "Home", "path": home, "shared": shared(&home), "kind": "home" }));
+        }
+        for place in other_places() {
+            places.push(json!({ "name": place.0, "path": place.1, "shared": shared(&place.1), "kind": "disk" }));
+        }
+        return Ok(json!({ "path": null, "parent": null, "folders": places }));
+    };
+    let hidden = params.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+    let path = expand(typed).ok_or((INVALID_PARAMS, format!("{typed:?} is not a full path")))?;
+    let dir = path.canonicalize().map_err(|_| (INVALID_PARAMS, format!("{} does not exist", path.display())))?;
+    let mut folders: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
+        .map_err(|e| (POLICY_DENIED, format!("cannot read {}: {e}", dir.display())))?
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .filter(|(name, _)| hidden || !(name.starts_with('.') || SKIP.contains(&name.as_str())))
+        .collect();
+    folders.sort_by_key(|(name, _)| name.to_lowercase());
+    let truncated = folders.len() > MAX_LIST;
+    folders.truncate(MAX_LIST);
+    Ok(json!({
+        "path": dir,
+        "parent": dir.parent(),
+        "shared": shared(&dir),
+        "folders": folders.iter().map(|(name, p)| json!({ "name": name, "path": p, "shared": shared(p) })).collect::<Vec<_>>(),
+        "truncated": truncated,
+    }))
+}
+
+/// System folders nobody shares with an agent.
+const SKIP: &[&str] = &["node_modules", "$RECYCLE.BIN", "System Volume Information", "Library", "AppData"];
+
+/// Other disks and mount points: (name, path).
+fn other_places() -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let mounts: &[&str] = if cfg!(target_os = "macos") { &["/Volumes"] } else if cfg!(windows) { &[] } else { &["/mnt", "/media", "/srv"] };
+    for base in mounts {
+        if let Ok(entries) = std::fs::read_dir(base) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                // macOS lists the startup disk in /Volumes as a link to /.
+                let is_root = path.canonicalize().map(|p| p == Path::new("/")).unwrap_or(false);
+                if path.is_dir() && !is_root {
+                    out.push((entry.file_name().to_string_lossy().into_owned(), path));
+                }
+            }
+        }
+    }
+    if cfg!(windows) {
+        for letter in b'C'..=b'Z' {
+            let drive = PathBuf::from(format!("{}:\\", letter as char));
+            if drive.is_dir() {
+                out.push((format!("{}:", letter as char), drive));
+            }
+        }
+    } else {
+        out.push(("Computer".to_string(), PathBuf::from("/")));
+    }
+    out
+}
+
 /// `_webacp/folders/create {parent, name}` → the new folder.
 pub fn create(cfg: &Config, params: &Value) -> Outcome {
     let parent = params.get("parent").and_then(Value::as_str).ok_or((INVALID_PARAMS, "`parent` is missing".to_string()))?;
@@ -70,6 +147,10 @@ pub fn add_root(cfg: &Config, params: &Value) -> Outcome {
     let dir = path.canonicalize().map_err(|_| (INVALID_PARAMS, format!("{} does not exist", path.display())))?;
     if !dir.is_dir() {
         return Err((INVALID_PARAMS, format!("{} is not a folder", dir.display())));
+    }
+    // A whole disk is too much to hand an agent.
+    if dir.parent().is_none() {
+        return Err((POLICY_DENIED, format!("{} is a whole disk: share a folder inside it", dir.display())));
     }
     {
         let mut roots = cfg.roots.write().unwrap();
