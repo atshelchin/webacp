@@ -37,7 +37,7 @@ export type DeviceInfo = {
 	lockRoots?: boolean;
 };
 /** The device version this page knows (a device updates itself from 0.1.2 on). */
-const LATEST = '0.1.2';
+const LATEST = '0.1.3';
 /** Since when a device can update itself when a page asks (`_webacp/update`). */
 const SELF_UPDATE = '0.1.2';
 export const atLeast = (version: string | undefined, min: string) => {
@@ -608,7 +608,7 @@ export class Chat implements Host {
 		const init = await conn.request('initialize', {
 			protocolVersion: 1,
 			clientCapabilities: {},
-			clientInfo: { name: 'webacp-demo', version: '0.1.2' },
+			clientInfo: { name: 'webacp-demo', version: '0.1.3' },
 			_meta: { webacp: { agent: agentId } }
 		});
 		this.agentName = this.info?.agents.find((a) => a.id === agentId)?.name ?? init.agentInfo?.title ?? agentId;

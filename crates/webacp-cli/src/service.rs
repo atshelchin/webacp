@@ -102,8 +102,28 @@ fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
     std::fs::write(&plist, text)?;
     let domain = format!("gui/{}", unsafe { libc::getuid() });
     // Replace a loaded copy; an error here only means none was loaded.
-    let _ = Command::new("launchctl").args(["bootout", &format!("{domain}/{LABEL}")]).output();
-    run(Command::new("launchctl").args(["bootstrap", &domain]).arg(&plist))?;
+    let target = format!("{domain}/{LABEL}");
+    let _ = Command::new("launchctl").args(["bootout", &target]).output();
+    // `bootout` returns before the old job is gone, and a `bootstrap` too
+    // soon fails ("5: Input/output error"): wait for it, then retry a bit.
+    let loaded = || Command::new("launchctl").args(["print", &target]).output().map(|o| o.status.success()).unwrap_or(false);
+    for _ in 0..50 {
+        if !loaded() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let mut attempt = 0;
+    loop {
+        match run(Command::new("launchctl").args(["bootstrap", &domain]).arg(&plist)) {
+            Ok(()) => break,
+            Err(_) if attempt < 10 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            Err(error) => return Err(error),
+        }
+    }
     Ok(format!("launchd agent {LABEL} ({})", plist.display()))
 }
 
