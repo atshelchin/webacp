@@ -10,6 +10,7 @@ mod relay;
 mod run;
 mod service;
 mod shell_env;
+mod speech;
 mod status;
 mod ui;
 
@@ -132,6 +133,9 @@ pub struct Config {
     pub status: status::Status,
     /// Refuse pages that do not encrypt end to end.
     pub require_e2e: bool,
+    /// Text to speech on this computer, if it has a way.
+    pub speech: Option<speech::Engine>,
+    pub speech_voice: Option<String>,
 }
 
 /// Agent processes a device runs at once, by default.
@@ -412,6 +416,12 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         n => format!("{n} paired"),
     };
     eprintln!("{}", p.row("Apps", &apps, W));
+    let speech = speech::Engine::detect(&config.speech, &env.path);
+    let voice = match &speech {
+        Some(engine) => format!("{} {}", p.green("●"), engine.name()),
+        None => p.dim("○ none (pages use their own)"),
+    };
+    eprintln!("{}", p.row("Voice", &voice, W));
     eprintln!();
     let cfg = Arc::new(Config {
         relay,
@@ -428,6 +438,8 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         lot: Arc::new(run::Lot::default()),
         status: status::Status::default(),
         require_e2e: config.require_e2e,
+        speech,
+        speech_voice: config.speech.voice.clone(),
     });
     status::spawn_writer(cfg.clone());
     let result = tokio::select! {

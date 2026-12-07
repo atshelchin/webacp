@@ -248,6 +248,7 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 - `parked`：这个页面之前留下、还在等它回来的 agent（3.7）。
 - `limits`：设备同时运行 agent 的上限，以及当前的数量（不含等待续接的）。
 - `name`：设备的名字。
+- `speech`（0.1.1 起）：`{"engine":"say"}` 之类，设备能用来朗读的引擎；`null` 表示没有（3.8）。没有这个字段，说明设备版本太旧，不支持语音。
 
 ### 3.2 注册页面提供的工具（可选）
 
@@ -303,12 +304,16 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 - 图片：`{"type":"image","mimeType":"image/png","data":"<base64>"}`，需要 `image: true`。
 - 文本文件：`{"type":"resource","resource":{"uri":"file:///notes.md","mimeType":"text/markdown","text":"…"}}`，需要 `embeddedContext: true`；不支持时把文件内容放进一段文本里。
 
+- 语音：`{"type":"audio","mimeType":"audio/wav","data":"<base64>"}`。agent 声明了 `audio: true` 就原样交给它；没声明时由设备转换（3.8），所以页面可以一直这样发。
+
 注意整条消息不能超过单条上限（第 7 节），大图片先在页面里缩小。
 
 **模型与思考强度。** agent 可以在 `session/new` 的回答里给出 `configOptions`（ACP 的 [Session Config Options](https://agentclientprotocol.com/protocol/session-config-options)），比如 Claude Code 的 `category: "model"` 和 `category: "thought_level"`。页面可以：
 - 在 `session/new` 的参数里带上之前选过的值（agent 不认识时忽略）；
 - 用 `session/set_config_option {sessionId, configId, value}` 修改，agent 回答最新的全部选项；
 - 留意 `session/update` 里的 `config_option_update`，agent 自己改了选项时会发。
+
+**连续发送。** ACP 的 agent 一次只处理一个 `session/prompt`。agent 还在忙时用户又发了消息，页面应当先把它排队，等这一轮的结果回来后再发（多条可以合成一个 `prompt`）；想立刻发送，就先 `session/cancel`。演示页就是这样做的。
 
 **换一个对话。** 想结束当前的 agent、开始新对话时，发 `_webacp/stop`（请求，回答 `{"stopped":true|false}`），然后重新 `initialize`。它和断开重连不同：agent 立即结束，不会留下来等续接（3.7）。
 
@@ -373,6 +378,24 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 - 缓存的消息里可能有对旧连接上请求的回答。所以请求 id 在多次连接之间不要重复，比如用时间戳做起点递增。认不出的 id 直接忽略即可。
 - 如果 agent 已经结束（超过 5 分钟、进程退出、缓存满了），换用 ACP 的标准做法：`initialize` 之后用 `session/load {sessionId, cwd, mcpServers}` 恢复会话，前提是 agent 支持 `loadSession`（Claude Code 和 Codex 都支持）。
 
+### 3.8 语音
+
+**语音消息（页面 → agent）。** 页面录音后，作为 `audio` 内容块放进 `session/prompt`（3.4）。建议转成 **16 kHz 单声道 16 位 WAV**：各种 whisper 都能直接读，不需要 ffmpeg。演示页的做法见 `web/src/lib/demo/voice.ts` 的 `toWav`。
+
+agent 不接受音频时（目前常见的 agent 都不接受），设备会把音频存成一个临时文件（保留一天），再把这个内容块换成一段文字，交给 agent：告诉它文件在哪里，请它用本机的语音识别工具转写（whisper.cpp、mlx_whisper、faster-whisper、openai-whisper，哪个装了用哪个；都没有就装一个轻量的），不要上传到在线服务，然后按转写的内容回答。agent 执行转写命令前，照常会发权限请求。
+
+**朗读（设备 → 页面）。** 页面可以请设备用这台电脑自己的声音朗读一段文字：
+
+```json
+→ {"jsonrpc":"2.0","id":9,"method":"_webacp/speak","params":{"text":"你好，这是一段测试。"}}
+← {"jsonrpc":"2.0","id":9,"result":{"mimeType":"audio/mp4","data":"<base64>","engine":"say"}}
+```
+
+- 引擎按这个顺序选：`config.toml` 里 `[speech]` 指定的命令（例如 Kokoro，或你选的 Piper 模型）；装了 Piper 且 `~/.local/share/piper` 里有模型（或设了 `PIPER_MODEL`）时用 Piper；macOS 用系统的 `say`，Windows 用系统的 SAPI；Linux 上最后用 espeak-ng。不使用任何在线服务。
+- 没有指定声音时，设备按文字的文种挑一个合适的系统声音（例如中文用 Tingting）。`params.voice` 可以指定。
+- `text` 最多 4000 个字符。一般一次发一句：边生成边朗读，第一句很快就能听到。
+- 朗读在后台进行，不会耽误 agent 消息的转发。设备没有朗读引擎时返回 `-32002`，页面可以改用浏览器自己的 `speechSynthesis`。
+
 ## 4. webacp 的方法一览
 
 | 方法 | 方向 | 类型 | 用途 |
@@ -385,6 +408,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 | `_webacp/tools/cancel` | 设备 → 浏览器 | 通知 | agent 取消了某次页面工具调用：`{id}`（3.6） |
 | `_webacp/resume` | 浏览器 → 设备 | 请求 | 接回这个页面留下的 agent（3.7） |
 | `_webacp/stop` | 浏览器 → 设备 | 请求 | 结束这个频道的 agent，不保留等续接（3.4） |
+| `_webacp/speak` | 浏览器 → 设备 | 请求 | 用这台电脑的声音朗读：`{text, voice?}` → `{mimeType, data, engine}`（3.8） |
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
 | `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |
@@ -416,8 +440,9 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
    - 没有指定权限模式时，设备会设成这个 agent 会询问用户的模式（Claude Code 为 `default`，Codex 为 `read-only`，goose 为 `approve`）。
 3. **切换权限模式**：不限制。会话从会询问用户的模式开始，页面可以切换到任何模式，包括 `bypassPermissions` 这类不再询问的模式。设备的主人可以指定禁止的模式，这些模式会出现在 `_webacp/info` 的 `deniedModes` 里，切换时返回 `-32001`；内置的 agent 默认都不禁止。
 4. **同时运行的 agent 有上限**（默认 4 个，等待续接的不算），超出时 `initialize` 返回 `-32002`。设备主人可以修改这个上限（`config.toml` 的 `max_agents`）。
-5. **可以只接受加密连接**（设备设置 `require_e2e`），见 2.5。
-6. **用户自己的 agent 规则仍然有效。** 用户在 agent 里设过"总是允许"的操作（例如 goose 的 `permission.yaml`、Claude Code 的 `permissions.allow`），agent 不会再询问，浏览器也就收不到对应的权限请求。
+5. **语音消息**：agent 不接受音频时，`session/prompt` 里的 `audio` 内容块会被存成文件、换成一段请 agent 转写的文字（3.8）。
+6. **可以只接受加密连接**（设备设置 `require_e2e`），见 2.5。
+7. **用户自己的 agent 规则仍然有效。** 用户在 agent 里设过"总是允许"的操作（例如 goose 的 `permission.yaml`、Claude Code 的 `permissions.allow`），agent 不会再询问，浏览器也就收不到对应的权限请求。
 
 ## 7. 限制
 

@@ -81,6 +81,17 @@
 		outline: 2px solid var(--accent-soft);
 		border-color: var(--accent);
 	}
+	/* iOS zooms into any field under 16px: never on touch screens. */
+	@media (hover: none) and (pointer: coarse) {
+		:global(input:not([type='checkbox']):not([type='radio']):not([type='range'])),
+		:global(select),
+		:global(textarea) {
+			font-size: max(16px, 1em) !important;
+		}
+		:global(body) {
+			-webkit-tap-highlight-color: transparent;
+		}
+	}
 	:global(button) {
 		font: inherit;
 		font-weight: 550;

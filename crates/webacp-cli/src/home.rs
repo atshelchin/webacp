@@ -125,6 +125,13 @@ pub struct Config {
     /// Agents to add to (or replace in) the built-in list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<crate::agents::CustomAgent>,
+    /// Text to speech (`[speech]`).
+    #[serde(default, skip_serializing_if = "crate::home::speech_default")]
+    pub speech: crate::speech::SpeechConfig,
+}
+
+fn speech_default(speech: &crate::speech::SpeechConfig) -> bool {
+    speech.command.is_none() && speech.voice.is_none() && speech.enabled.is_none() && speech.args.is_empty()
 }
 
 /// The user's home folder.

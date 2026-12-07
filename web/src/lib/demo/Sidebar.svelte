@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import type { Chat, HistoryEntry } from './chat.svelte.ts';
-	let { chat }: { chat: Chat } = $props();
+	let { chat, onpick = () => {} }: { chat: Chat; onpick?: () => void } = $props();
 	let settings = $state(false);
 
 	const groups = $derived.by(() => {
@@ -20,7 +20,7 @@
 <aside class="sidebar">
 	<div class="top">
 		<a class="brand" href="/">webacp</a>
-		<button class="new" onclick={() => chat.newChat()} disabled={!chat.device}>
+		<button class="new" onclick={() => (chat.newChat(), onpick())} disabled={!chat.device}>
 			<Icon name="plus" size={16} /> New chat
 		</button>
 	</div>
@@ -30,7 +30,7 @@
 			<div class="group">{group.label}</div>
 			{#each group.entries as entry (entry.sessionId)}
 				<div class="entry" class:current={entry.sessionId === chat.sessionId}>
-					<button class="open" onclick={() => chat.openHistory(entry)} title="{entry.agentName} · {entry.cwd}">{entry.title}</button>
+					<button class="open" onclick={() => (chat.openHistory(entry), onpick())} title="{entry.agentName} · {entry.cwd}">{entry.title}</button>
 					<button class="forget" onclick={() => chat.forgetHistory(entry)} aria-label="Remove from the list"><Icon name="x" size={13} /></button>
 				</div>
 			{/each}
@@ -57,6 +57,15 @@
 		{/if}
 		{#if settings || !chat.device}
 			<form class="settings" onsubmit={(e) => (e.preventDefault(), chat.init())}>
+				{#if chat.device}
+					<label
+						>Replies read aloud by
+						<select value={chat.voiceOut} onchange={(e) => chat.setVoiceOut(e.currentTarget.value as 'computer' | 'browser')}>
+							<option value="computer" disabled={!chat.speechEngine}>Your computer's voice{chat.speechEngine ? ` (${chat.speechEngine})` : ' (none found)'}</option>
+							<option value="browser">This browser's voice</option>
+						</select>
+					</label>
+				{/if}
 				<label>Relay <input bind:value={chat.relay} spellcheck="false" /></label>
 				<div class="row">
 					<button type="submit" class="secondary small">Use relay</button>

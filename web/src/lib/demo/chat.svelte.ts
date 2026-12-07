@@ -20,10 +20,22 @@ import { checkCode } from '../e2e.ts';
 import { Notes } from './notes.svelte.ts';
 import { INSTRUCTIONS, TOOLS, type DeviceAction, type FormSpec, type Host, type ToolResult } from './tools.ts';
 import { dataOf, type Attachment } from './files.ts';
+import { Sentences, Speaker, type Recording } from './voice.ts';
 
 export type AgentInfo = { id: string; name: string; available: boolean; deniedModes: string[] };
 export type Parked = { run: number; agent: string; sessions: string[]; parkedSeconds: number };
-export type DeviceInfo = { device: string; name: string; version: string; agents: AgentInfo[]; roots: string[]; parked: Parked[] };
+export type DeviceInfo = {
+	device: string;
+	name: string;
+	version: string;
+	agents: AgentInfo[];
+	roots: string[];
+	parked: Parked[];
+	/** Since 0.1.1: the computer's text-to-speech (and voice messages are saved for agents). */
+	speech?: { engine: string | null };
+};
+/** A message written while the agent was busy, sent when its turn ends. */
+export type Queued = { id: number; text: string; attachments: Attachment[]; recording?: Recording };
 export type Mode = { id: string; name: string; description?: string };
 export type PermissionOption = { optionId: string; name: string; kind: string };
 export type PlanEntry = { content: string; status: string; priority?: string };
@@ -33,7 +45,7 @@ export type ConfigChoice = { id: string; name: string; category?: string; curren
 const CHIP_CATEGORIES = ['model', 'thought_level'];
 
 export type Item =
-	| { kind: 'user'; id: number; text: string; attachments?: { name: string; kind: Attachment['kind']; src?: string; pasted?: string }[] }
+	| { kind: 'user'; id: number; text: string; attachments?: { name: string; kind: Attachment['kind']; src?: string; pasted?: string }[]; audio?: { url: string; seconds: number } }
 	| { kind: 'agent'; id: number; text: string }
 	| { kind: 'thought'; id: number; text: string; started: number; ended?: number }
 	| { kind: 'tool'; id: number; callId: string; title: string; status: string; toolKind?: string; content: any[]; rawInput?: unknown }
@@ -99,13 +111,94 @@ export class Chat implements Host {
 	enabled = $state<Record<string, boolean>>(loadEnabled());
 	toolLog = $state<{ name: string; detail: string; at: string }[]>([]);
 	toasts = $state<{ id: number; text: string }[]>([]);
-	/** Widget replies waiting for the agent to finish its turn. */
-	#queue: string[] = [];
+	/** Messages waiting for the agent to finish its turn. */
+	queued = $state<Queued[]>([]);
+	/** What the person sent before, newest last (↑ / ↓ in the composer). */
+	prompts = $state<string[]>(loadJson('webacp.prompts', []));
+
+	// ---- Voice -------------------------------------------------------------
+	/** Whose voice reads replies: the computer's (`_webacp/speak`) or this browser's. */
+	voiceOut = $state<'computer' | 'browser'>((localStorage.getItem('webacp.voiceOut') as 'computer' | 'browser') ?? 'computer');
+	/** A voice conversation: replies are spoken, then it listens again. */
+	voiceMode = $state(false);
+	/** The agent message being read aloud (its item id). */
+	speakingId = $state(0);
+	speaking = $state(false);
+	/** What is being said now, for captions. */
+	caption = $state('');
+	speaker = new Speaker(null);
+	#sentences = new Sentences();
 	/** The request a page tool is running for (cards keep it, to be cancelled). */
 	#call: number | string | undefined;
 
 	constructor() {
 		setInterval(() => this.refreshPresence(), 20_000);
+		this.speaker.onchange = (speaking) => {
+			this.speaking = speaking;
+			if (!speaking) {
+				this.speakingId = 0;
+				this.caption = '';
+			}
+		};
+		this.speaker.onerror = (error) => console.warn('speech on the computer failed:', error);
+	}
+
+	/** The computer's speech engine, if it has one (and the device is new enough). */
+	get speechEngine(): string | null {
+		return this.info?.speech?.engine ?? null;
+	}
+
+	/** Whether the device saves voice messages for agents that do not take audio. */
+	get takesVoice(): boolean {
+		return !!this.promptCaps.audio || !!this.info?.speech || this.phase === 'idle';
+	}
+
+	setVoiceOut(choice: 'computer' | 'browser') {
+		this.voiceOut = choice;
+		localStorage.setItem('webacp.voiceOut', choice);
+	}
+
+	#tuneSpeaker() {
+		const conn = this.#conn;
+		this.speaker.synth =
+			this.voiceOut === 'computer' && this.speechEngine && conn ? (text) => conn.request('_webacp/speak', { text }) : null;
+	}
+
+	/** Read one reply aloud (again: stop). Call from a tap. */
+	readAloud(item: Extract<Item, { kind: 'agent' }>) {
+		const same = this.speakingId === item.id;
+		this.speaker.stop();
+		if (same) return;
+		this.speaker.unlock();
+		this.#tuneSpeaker();
+		this.speakingId = item.id;
+		const sentences = new Sentences();
+		for (const sentence of sentences.take(item.text, true)) this.speaker.say(sentence);
+	}
+
+	/** Start or end a voice conversation (from a tap). */
+	setVoiceMode(on: boolean) {
+		this.voiceMode = on;
+		this.speaker.stop();
+		if (on) {
+			this.speaker.unlock();
+			this.#tuneSpeaker();
+		}
+	}
+
+	/** In a voice conversation: speak the reply as it streams. */
+	#speakStream(final = false) {
+		if (!this.voiceMode) return;
+		const last = this.items.at(-1);
+		if (last?.kind !== 'agent') {
+			if (final) this.#sentences.reset();
+			return;
+		}
+		for (const sentence of this.#sentences.take(last.text, final)) {
+			this.caption = sentence;
+			this.speaker.say(sentence);
+		}
+		if (final) this.#sentences.reset();
 	}
 
 	get device(): Device | undefined {
@@ -276,7 +369,7 @@ export class Chat implements Host {
 				this.status = next;
 				this.encrypted = mine.encrypted;
 				if (next === 'online') this.online[target.id] = true;
-				if (next === 'online' && !this.info) this.#loadInfo();
+				if (next === 'online') this.#loadInfo(); // again after a device restart: it may be a newer version
 				if (next === 'closed') {
 					this.phase = 'idle';
 					this.busy = false;
@@ -356,7 +449,7 @@ export class Chat implements Host {
 		const init = await conn.request('initialize', {
 			protocolVersion: 1,
 			clientCapabilities: {},
-			clientInfo: { name: 'webacp-demo', version: '0.1.0' },
+			clientInfo: { name: 'webacp-demo', version: '0.1.1' },
 			_meta: { webacp: { agent: agentId } }
 		});
 		this.agentName = this.info?.agents.find((a) => a.id === agentId)?.name ?? init.agentInfo?.title ?? agentId;
@@ -388,45 +481,96 @@ export class Chat implements Host {
 		}
 	}
 
-	/** Send a message (with attachments), starting a session first if there is none. */
-	async send(text: string, attachments: Attachment[] = []) {
+	/** Send a message (with attachments or a voice recording), starting a
+	 * session first if there is none. While the agent is busy it waits in
+	 * `queued` and goes out when the turn ends. */
+	async send(text: string, attachments: Attachment[] = [], recording?: Recording) {
 		text = text.trim();
-		if ((!text && !attachments.length) || this.busy || this.phase === 'starting') return;
-		this.items.push({
-			kind: 'user',
-			id: nextItemId++,
-			text,
-			attachments: attachments.map((a) => ({ name: a.name, kind: a.kind, src: a.dataUrl, pasted: a.pasted ? a.text : undefined }))
-		});
+		if (!text && !attachments.length && !recording) return;
+		if (text) this.#rememberPrompt(text);
+		if (this.busy || this.phase === 'starting') {
+			this.queued.push({ id: nextItemId++, text, attachments, recording });
+			return;
+		}
+		await this.#turn([{ id: 0, text, attachments, recording }]);
+	}
+
+	/** One prompt turn for one or more messages (several when they queued up). */
+	async #turn(messages: Queued[]) {
+		for (const m of messages) {
+			this.items.push({
+				kind: 'user',
+				id: nextItemId++,
+				text: m.text,
+				attachments: m.attachments.map((a) => ({ name: a.name, kind: a.kind, src: a.dataUrl, pasted: a.pasted ? a.text : undefined })),
+				audio: m.recording ? { url: m.recording.url, seconds: m.recording.seconds } : undefined
+			});
+		}
 		this.busy = true;
 		this.offerResume = false;
+		this.#sentences.reset();
 		try {
 			// No session yet, or its agent exited (the channel takes a new one).
 			if (this.phase === 'idle') await this.#startSession();
-			this.#remember(text || attachments.map((a) => a.name).join(', '));
-			const result = await this.#conn!.request('session/prompt', { sessionId: this.sessionId, prompt: this.#prompt(text, attachments) });
+			if (messages.some((m) => m.recording) && !this.takesVoice) {
+				throw new Error('Voice messages need webacp 0.1.1 or later on your computer: run the install command again to update it.');
+			}
+			const first = messages[0];
+			this.#remember(first.text || (first.recording ? 'Voice message' : first.attachments.map((a) => a.name).join(', ')));
+			const prompt = messages.flatMap((m) => this.#prompt(m.text, m.attachments, m.recording));
+			const result = await this.#conn!.request('session/prompt', { sessionId: this.sessionId, prompt });
 			if (result.stopReason === 'cancelled') this.notice('Stopped.', 'info');
 			else if (result.stopReason !== 'end_turn') this.notice(`Stopped: ${result.stopReason}`, 'info');
 		} catch (error) {
 			this.notice(message(error), 'error');
 		} finally {
 			this.#closeThought();
+			this.#speakStream(true);
 			this.busy = false;
 		}
-		const next = this.#queue.shift();
-		if (next) this.send(next);
+		if (this.queued.length && this.status === 'online') {
+			const next = this.queued;
+			this.queued = [];
+			await this.#turn(next);
+		}
+	}
+
+	/** Send a waiting message now: stop the agent's turn; the queue follows at once. */
+	sendNow(id: number) {
+		const at = this.queued.findIndex((q) => q.id === id);
+		if (at > 0) this.queued.unshift(...this.queued.splice(at, 1));
+		this.cancel();
+	}
+
+	unqueue(id: number) {
+		this.queued = this.queued.filter((q) => q.id !== id);
 	}
 
 	/** A widget's `webacp.reply(text)`: the person's next message. */
 	sendFromWidget(title: string, text: string) {
-		const message = `${text}\n\n(sent from the "${title}" widget)`;
-		if (this.busy || this.phase === 'starting') this.#queue.push(message);
-		else this.send(message);
+		this.send(`${text}\n\n(sent from the "${title}" widget)`);
+	}
+
+	#rememberPrompt(text: string) {
+		const prompts = this.prompts.filter((p) => p !== text);
+		prompts.push(text);
+		this.prompts = prompts.slice(-100);
+		localStorage.setItem('webacp.prompts', JSON.stringify(this.prompts));
 	}
 
 	/** The prompt's content blocks, as far as the agent takes them. */
-	#prompt(text: string, attachments: Attachment[]) {
+	#prompt(text: string, attachments: Attachment[], recording?: Recording) {
 		const blocks: any[] = [];
+		if (recording) {
+			if (this.voiceMode) {
+				blocks.push({
+					type: 'text',
+					text: '(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask, and offer to put details in the chat instead.)'
+				});
+			}
+			// The device saves it as a file for an agent that does not take audio.
+			blocks.push({ type: 'audio', mimeType: recording.mime, data: recording.data });
+		}
 		if (text) blocks.push({ type: 'text', text });
 		for (const a of attachments) {
 			if (a.pasted) {
@@ -454,6 +598,8 @@ export class Chat implements Host {
 	/** A new conversation. The agent of the current one is ended (not kept
 	 * for a resume); the channel stays and takes a new agent. */
 	async newChat() {
+		this.queued = [];
+		this.speaker.stop();
 		if (this.busy) this.cancel();
 		this.offerResume = false;
 		if (this.phase !== 'idle' || this.sessionId || this.items.length) await this.#endAgent();
@@ -597,7 +743,9 @@ export class Chat implements Host {
 			case 'user_message_chunk': // a replay (session/load)
 				return this.#append('user', text);
 			case 'agent_message_chunk':
-				return this.#append('agent', text);
+				this.#append('agent', text);
+				this.#speakStream();
+				return;
 			case 'agent_thought_chunk':
 				return this.#append('thought', text);
 			case 'tool_call': {

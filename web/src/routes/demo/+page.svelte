@@ -13,11 +13,39 @@
 	import FormCard from '#lib/demo/FormCard.svelte';
 	import WidgetFrame from '#lib/demo/WidgetFrame.svelte';
 	import DeviceCard from '#lib/demo/DeviceCard.svelte';
+	import VoiceBubble from '#lib/demo/VoiceBubble.svelte';
+	import VoiceMode from '#lib/demo/VoiceMode.svelte';
 
 	const chat = new Chat();
 	chat.init();
+	if (import.meta.env.DEV) (window as any).chat = chat; // for poking at it in the console
 
-	let sidebarOpen = $state(typeof window !== 'undefined' && window.innerWidth > 860);
+	const narrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches;
+	let sidebarOpen = $state(!narrow);
+	// On a phone the composer sits at the bottom even before the first message.
+	let phone = $state(typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches);
+	$effect(() => {
+		const query = window.matchMedia('(max-width: 640px)');
+		const update = () => (phone = query.matches);
+		query.addEventListener('change', update);
+		// The on-screen keyboard: size the app to what is visible (iOS does not).
+		const viewport = window.visualViewport;
+		const fit = () => {
+			if (!viewport) return;
+			document.documentElement.style.setProperty('--app-height', `${viewport.height}px`);
+			if (viewport.offsetTop) window.scrollTo(0, 0);
+		};
+		viewport?.addEventListener('resize', fit);
+		viewport?.addEventListener('scroll', fit);
+		fit();
+		return () => {
+			query.removeEventListener('change', update);
+			viewport?.removeEventListener('resize', fit);
+			viewport?.removeEventListener('scroll', fit);
+		};
+	});
+	// The folder, short: its last two parts.
+	const shortCwd = $derived(chat.cwd.split('/').filter(Boolean).slice(-2).join('/'));
 	let toolsOpen = $state(false);
 	let scroller: HTMLElement | undefined = $state();
 	let content: HTMLElement | undefined = $state();
@@ -86,7 +114,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="app" class:with-sidebar={sidebarOpen} class:with-tools={toolsOpen && paired}>
-	{#if sidebarOpen}<Sidebar {chat} />{/if}
+	{#if sidebarOpen}<Sidebar {chat} onpick={() => narrow && (sidebarOpen = false)} />{/if}
 
 	<main>
 		<header>
@@ -131,9 +159,9 @@
 					{#if chat.status === 'offline'}
 						<p class="sub">On it, run <code>webacp up</code>, or <code>webacp service install</code> to keep it shared.</p>
 					{:else}
-						<p class="sub">It works in <code>{chat.cwd || '…'}</code> on {chat.info?.name ?? 'your computer'}, and asks before it acts.</p>
+						<p class="sub">It works in <code title={chat.cwd}>{shortCwd || '…'}</code> on {chat.info?.name ?? 'your computer'}, and asks before it acts.</p>
 					{/if}
-					<div class="hero-composer"><Composer bind:this={composer} {chat} autofocus /></div>
+					{#if !phone}<div class="hero-composer"><Composer bind:this={composer} {chat} autofocus /></div>{/if}
 					<div class="suggestions">
 						{#each suggestions as s (s)}
 							<button onclick={() => composer?.fill(s)} disabled={chat.status !== 'online'}>{s}</button>
@@ -141,6 +169,7 @@
 					</div>
 				</div>
 			</div>
+			{#if phone}<div class="dock"><Composer bind:this={composer} {chat} /></div>{/if}
 		{:else}
 			<div class="scroller" bind:this={scroller} onscroll={onScroll}>
 				<div class="thread" bind:this={content}>
@@ -161,13 +190,15 @@
 										{/each}
 									</div>
 								{/if}
+								{#if item.audio}<VoiceBubble url={item.audio.url} seconds={item.audio.seconds} />{/if}
 								{#if item.text}<div class="bubble">{item.text}</div>{/if}
 							</div>
 						{:else if item.kind === 'agent'}
 							<div class="agent">
 								<Markdown text={item.text} />
 								<div class="msg-actions">
-									<button onclick={() => copyMessage(item.id, item.text)} aria-label="Copy the reply"><Icon name={copiedId === item.id ? 'check' : 'copy'} size={14} /></button>
+									<button onclick={() => copyMessage(item.id, item.text)} aria-label="Copy the reply" title="Copy"><Icon name={copiedId === item.id ? 'check' : 'copy'} size={15} /></button>
+									<button class:on={chat.speakingId === item.id} onclick={() => chat.readAloud(item)} aria-label={chat.speakingId === item.id ? 'Stop reading' : 'Read aloud'} title={chat.speakingId === item.id ? 'Stop reading' : 'Read aloud'}><Icon name={chat.speakingId === item.id ? 'stop' : 'speaker'} size={15} /></button>
 								</div>
 							</div>
 						{:else if item.kind === 'thought'}
@@ -203,7 +234,11 @@
 	</main>
 
 	{#if toolsOpen && paired}<ToolsPanel {chat} onclose={() => (toolsOpen = false)} />{/if}
+	{#if narrow && (sidebarOpen || (toolsOpen && paired))}
+		<button class="backdrop" aria-label="Close" onclick={() => ((sidebarOpen = false), (toolsOpen = false))}></button>
+	{/if}
 </div>
+{#if chat.voiceMode}<VoiceMode {chat} />{/if}
 
 <div class="toasts" aria-live="polite">
 	{#each chat.toasts as toast (toast.id)}<div class="toast"><span class="from">From the agent</span>{toast.text}</div>{/each}
@@ -211,7 +246,7 @@
 
 <style>
 	.app {
-		height: 100dvh;
+		height: var(--app-height, 100dvh);
 		display: grid;
 		grid-template-columns: 1fr;
 	}
@@ -509,8 +544,17 @@
 		transition: opacity 0.15s;
 	}
 	.agent:hover .msg-actions,
-	.agent:last-child .msg-actions {
+	.agent:last-child .msg-actions,
+	.msg-actions:has(.on) {
 		opacity: 1;
+	}
+	@media (hover: none) {
+		.msg-actions {
+			opacity: 1;
+		}
+	}
+	.msg-actions button.on {
+		color: var(--accent);
 	}
 	.msg-actions button {
 		all: unset;
@@ -597,7 +641,20 @@
 		box-shadow: var(--shadow);
 	}
 	.dock {
-		padding: 0 20px 10px;
+		padding: 0 20px max(10px, env(safe-area-inset-bottom));
+	}
+	.backdrop {
+		all: unset;
+		position: fixed;
+		inset: 0;
+		z-index: 9;
+		background: rgba(0, 0, 0, 0.32);
+		animation: fade 0.15s ease-out;
+	}
+	@keyframes fade {
+		from {
+			opacity: 0;
+		}
 	}
 	.dock > :global(*) {
 		max-width: 760px;
@@ -662,6 +719,96 @@
 		}
 		.status {
 			display: none;
+		}
+	}
+	@media (max-width: 640px) {
+		header {
+			padding: max(6px, env(safe-area-inset-top)) 8px 6px;
+			min-height: 52px;
+			gap: 4px;
+		}
+		.icon-button {
+			width: 40px;
+			height: 40px;
+		}
+		.agent-pick {
+			font-size: 16px;
+			min-width: 0;
+		}
+		.agent-pick select {
+			max-width: 46vw;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		/* Just the lock: the words take too much room. */
+		.badge {
+			border: none;
+			padding: 4px;
+			font-size: 0;
+			gap: 0;
+		}
+		.center {
+			padding: 0 16px;
+			overflow-x: hidden;
+		}
+		.hero {
+			padding-bottom: 2vh;
+		}
+		.hero h1 {
+			font-size: 24px;
+		}
+		.sub {
+			font-size: 13.5px;
+		}
+		/* Suggestions in a row that scrolls sideways, as cards. */
+		.suggestions {
+			flex-wrap: nowrap;
+			justify-content: flex-start;
+			overflow-x: auto;
+			align-self: stretch;
+			margin: 10px -16px 0;
+			padding: 0 16px 4px;
+			scrollbar-width: none;
+			scroll-snap-type: x mandatory;
+			scroll-padding-inline: 16px;
+		}
+		.suggestions::-webkit-scrollbar {
+			display: none;
+		}
+		.suggestions button {
+			flex: none;
+			width: 200px;
+			white-space: normal;
+			text-align: left;
+			border-radius: 16px;
+			padding: 12px 14px;
+			font-size: 14px;
+			line-height: 1.4;
+			scroll-snap-align: start;
+		}
+		.scroller {
+			padding: 0 14px;
+		}
+		.dock {
+			padding: 0 10px max(8px, env(safe-area-inset-bottom));
+		}
+		.fine {
+			display: none;
+		}
+		.bubble,
+		.attached {
+			max-width: 85%;
+		}
+		.attached img {
+			max-width: 200px;
+		}
+		.to-bottom {
+			bottom: 110px;
+		}
+		.resume {
+			flex-direction: column;
+			align-items: stretch;
+			text-align: left;
 		}
 	}
 </style>

@@ -73,6 +73,21 @@ args = ["--acp"]
 env = { MY_AGENT_LOG = "debug" }
 ```
 
+### Voice
+
+Pages can send voice messages and have replies read aloud, all on your computer:
+
+- A voice message reaches an agent that does not take audio as a file (kept a day), with a note asking it to transcribe it with a local whisper, installing one if there is none.
+- Replies are read with this computer's voice: macOS `say`, Windows SAPI, Piper (with a model in `~/.local/share/piper`), or espeak-ng. To use another engine, e.g. Kokoro:
+
+```toml
+[speech]
+command = "kokoro-tts"
+args = ["{text}", "{out}"]   # {text}: a file with the text; {out}: the WAV to write
+# voice = "Tingting"         # a system voice instead of one picked by language
+# enabled = false            # no speech
+```
+
 ## Run locally
 
 Needs Rust, Node 22, and `worker-build` 0.9 (`cargo install worker-build --version 0.9.0`).

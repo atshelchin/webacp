@@ -4,6 +4,8 @@
 	import {
 		ArrowDown,
 		ArrowUp,
+		AudioLines,
+		Clock,
 		Brain,
 		Check,
 		ChevronDown,
@@ -19,6 +21,10 @@
 		Lock,
 		LockOpen,
 		Menu,
+		Mic,
+		MicOff,
+		Pause,
+		Play,
 		Monitor,
 		MoveRight,
 		PanelRight,
@@ -32,6 +38,7 @@
 		Square,
 		SquareTerminal,
 		Trash,
+		Volume2,
 		Wrench,
 		X
 	} from '@lucide/svelte';
@@ -68,7 +75,14 @@
 		paperclip: Paperclip,
 		qr: QrCode,
 		model: Sparkles,
-		effort: Gauge
+		effort: Gauge,
+		mic: Mic,
+		'mic-off': MicOff,
+		voice: AudioLines,
+		speaker: Volume2,
+		play: Play,
+		pause: Pause,
+		clock: Clock
 	} as const;
 
 	export type IconName = keyof typeof icons;

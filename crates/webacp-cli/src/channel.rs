@@ -14,6 +14,9 @@
 //!   device's own endpoint for page tools is put in; the agent's asking
 //!   mode is set unless the page chose one.
 //! - Mode changes into a mode the device denies are refused.
+//! - A voice message (an `audio` block in `session/prompt`) for an agent
+//!   that does not take audio is saved as a file, and the block becomes a
+//!   note asking the agent to transcribe it (`crate::speech`).
 //! - Permission requests the page leaves unanswered are cancelled after
 //!   [`crate::run::PERMISSION_TIMEOUT`].
 //! - When the page goes away the run is parked; `_webacp/resume` from the
@@ -64,6 +67,7 @@ pub fn spawn(cfg: Arc<Config>, info: proto::ChannelInfo, out: mpsc::UnboundedSen
         tracing::info!(channel, origin = info.origin.as_deref().unwrap_or("-"), "page connected");
         cfg.status.open(channel, info.origin.clone());
         let (cancels_tx, cancels) = mpsc::unbounded_channel();
+        let (late_tx, late) = mpsc::unbounded_channel();
         let mut state = Channel {
             info,
             cfg: cfg.clone(),
@@ -74,10 +78,11 @@ pub fn spawn(cfg: Arc<Config>, info: proto::ChannelInfo, out: mpsc::UnboundedSen
             tool_calls: HashMap::new(),
             next_id: 0,
             cancels_tx,
+            late_tx,
             after_reply: Vec::new(),
             e2e: None,
         };
-        state.run_loop(rx, cancels).await;
+        state.run_loop(rx, cancels, late).await;
         if let Some(run) = state.run.take() {
             if run.owner.is_some() && !run.sessions.is_empty() {
                 cfg.lot.park(run);
@@ -104,6 +109,8 @@ struct Channel {
     tool_calls: HashMap<String, oneshot::Sender<Result<Value, String>>>,
     next_id: u64,
     cancels_tx: mpsc::UnboundedSender<String>,
+    /// Answers to page requests worked out in the background (speech).
+    late_tx: mpsc::UnboundedSender<(Value, Result<Value, Refusal>)>,
     /// Messages to send right after the answer to the current `_webacp/*`
     /// request (what a resumed run said while parked).
     after_reply: Vec<String>,
@@ -125,7 +132,12 @@ impl Channel {
         self.info.channel
     }
 
-    async fn run_loop(&mut self, mut from_page: mpsc::UnboundedReceiver<String>, mut cancels: mpsc::UnboundedReceiver<String>) {
+    async fn run_loop(
+        &mut self,
+        mut from_page: mpsc::UnboundedReceiver<String>,
+        mut cancels: mpsc::UnboundedReceiver<String>,
+        mut late: mpsc::UnboundedReceiver<(Value, Result<Value, Refusal>)>,
+    ) {
         let mut sweep = tokio::time::interval(Duration::from_secs(10));
         loop {
             tokio::select! {
@@ -147,6 +159,10 @@ impl Channel {
                     RunEvent::Call(call) => self.call_tool(call),
                 },
                 Some(id) = cancels.recv() => self.tool_cancelled(&id),
+                Some((id, outcome)) = late.recv() => match outcome {
+                    Ok(result) => self.reply(&id, result),
+                    Err((code, text)) => self.reply_error(&id, code, &text),
+                },
                 _ = sweep.tick() => self.expire_permissions(),
             }
         }
@@ -283,6 +299,10 @@ impl Channel {
             return;
         };
 
+        if method == "_webacp/speak" {
+            self.speak(id, message.get("params").cloned().unwrap_or(Value::Null));
+            return;
+        }
         if method.starts_with("_webacp/") {
             let params = message.get("params").cloned().unwrap_or(Value::Null);
             let outcome = self.local(&method, &params).await;
@@ -317,6 +337,10 @@ impl Channel {
                         run.setups.insert(id_key(id), known);
                     }
                     checked
+                }
+                ("session/prompt", Some(params)) => {
+                    self.voice_messages(params);
+                    Ok(())
                 }
                 ("session/set_mode", Some(params)) => self.check_mode(params.get("modeId").and_then(Value::as_str)),
                 ("session/set_config_option", Some(params))
@@ -354,6 +378,7 @@ impl Channel {
                 "running": self.run.as_ref().map(AgentRun::summary),
                 "parked": self.info.key.as_deref().map(|key| self.cfg.lot.list(key)).unwrap_or_default(),
                 "limits": { "agents": self.cfg.max_agents, "runningAgents": self.cfg.running.count() },
+                "speech": { "engine": self.cfg.speech.as_ref().map(crate::speech::Engine::name) },
             })),
             "_webacp/tools/register" => {
                 let tools = params.get("tools").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -392,6 +417,70 @@ impl Channel {
                 Ok(json!({ "stopped": true }))
             }
             _ => Err((METHOD_NOT_FOUND, format!("Unknown webacp method {method}"))),
+        }
+    }
+
+    /// `_webacp/speak {text, voice?}` → `{mimeType, data, engine}`: the text
+    /// in this computer's voice. Runs beside the channel, so the agent's
+    /// messages keep flowing meanwhile.
+    fn speak(&mut self, id: Option<Value>, params: Value) {
+        let Some(id) = id else { return };
+        let Some(engine) = self.cfg.speech.clone() else {
+            self.reply_error(&id, AGENT_UNAVAILABLE, "This computer has no text-to-speech (see `[speech]` in config.toml)");
+            return;
+        };
+        let text: String = params.get("text").and_then(Value::as_str).unwrap_or("").chars().take(crate::speech::MAX_SPEAK_CHARS).collect();
+        if text.trim().is_empty() {
+            self.reply_error(&id, INVALID_PARAMS, "`text` is empty");
+            return;
+        }
+        let voice = params.get("voice").and_then(Value::as_str).map(str::to_owned).or_else(|| self.cfg.speech_voice.clone());
+        let late = self.late_tx.clone();
+        tokio::spawn(async move {
+            use base64::Engine as _;
+            let outcome = match engine.speak(&text, voice.as_deref()).await {
+                Ok((mime, audio)) => Ok(json!({
+                    "mimeType": mime,
+                    "data": base64::engine::general_purpose::STANDARD.encode(audio),
+                    "engine": engine.name(),
+                })),
+                Err(text) => {
+                    tracing::warn!("speech failed: {text}");
+                    Err((AGENT_UNAVAILABLE, text))
+                }
+            };
+            let _ = late.send((id, outcome));
+        });
+    }
+
+    /// Voice messages for an agent that does not take audio: each `audio`
+    /// block is saved as a file and becomes a note to transcribe it.
+    fn voice_messages(&self, params: &mut Map<String, Value>) {
+        let takes_audio = self
+            .run
+            .as_ref()
+            .and_then(|run| run.init_result.as_ref())
+            .and_then(|init| init.pointer("/agentCapabilities/promptCapabilities/audio"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if takes_audio {
+            return;
+        }
+        let Some(blocks) = params.get_mut("prompt").and_then(Value::as_array_mut) else { return };
+        for block in blocks.iter_mut() {
+            if block.get("type").and_then(Value::as_str) != Some("audio") {
+                continue;
+            }
+            let data = block.get("data").and_then(Value::as_str).unwrap_or("");
+            let mime = block.get("mimeType").and_then(Value::as_str).unwrap_or("audio/wav");
+            let text = match crate::speech::save_voice(data, mime) {
+                Ok((path, note)) => {
+                    tracing::info!(channel = self.channel(), file = %path.display(), "saved a voice message for the agent");
+                    note
+                }
+                Err(error) => format!("[The person sent a voice message, but it could not be saved: {error}]"),
+            };
+            *block = json!({ "type": "text", "text": text });
         }
     }
 
