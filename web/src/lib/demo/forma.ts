@@ -27,7 +27,13 @@ export async function buildModel(code: string, opts: { scene?: boolean; unit?: s
 	const forma = await load();
 	const session = forma.createSession();
 	try {
-		const observation: Observation = session.eval(code, { strict: true, ...(opts.unit ? { unit: opts.unit } : {}) });
+		let observation: Observation;
+		try {
+			observation = session.eval(code, { strict: true, ...(opts.unit ? { unit: opts.unit } : {}) });
+		} catch (error) {
+			// The browser build throws where the CLI reports {ok: false, error}: the same text either way.
+			return { observation: { ok: false, text: error instanceof Error ? error.message : String(error) }, glb: null };
+		}
 		if (!observation.ok) return { observation, glb: null };
 		const glb: Uint8Array = opts.scene ? session.exportSceneBytes('glb') : session.exportBytes('glb');
 		return { observation, glb };
