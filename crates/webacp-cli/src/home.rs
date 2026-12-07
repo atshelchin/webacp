@@ -131,6 +131,9 @@ pub struct Config {
     /// Agents to add to (or replace in) the built-in list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<crate::agents::CustomAgent>,
+    /// Where each app's own folder goes (default `~/webacp-apps`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apps_dir: Option<PathBuf>,
     /// Text to speech (`[speech]`).
     #[serde(default, skip_serializing_if = "crate::home::speech_default")]
     pub speech: crate::speech::SpeechConfig,

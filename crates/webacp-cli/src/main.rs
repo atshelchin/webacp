@@ -15,6 +15,7 @@ mod speech;
 mod status;
 mod ui;
 mod update;
+mod workspace;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -102,6 +103,23 @@ enum Cmd {
         #[arg(long, env = "WEBACP_RELAY")]
         relay: Option<String>,
     },
+    /// Pack a web app's folder (its data and conversations) into one file,
+    /// to move it to another computer
+    Export {
+        /// The app's origin (https://notes.example.com) or folder name
+        app: String,
+        /// The file to write (default: <folder>-<date>.tar.gz here)
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+    /// Unpack a web app's folder made by `webacp export`
+    Import {
+        file: PathBuf,
+        /// Put it in place of the folder this computer has for the app (that
+        /// one is kept beside it)
+        #[arg(long)]
+        replace: bool,
+    },
     /// MCP stdio bridge to the local endpoint (started by agents, not people)
     #[command(hide = true)]
     McpStdio { url: String },
@@ -150,6 +168,8 @@ pub struct Config {
     pub auto_update: bool,
     /// Rung when a new binary is in place: `up` restarts into it.
     pub restart: tokio::sync::Notify,
+    /// Where each app's own folder goes (§11).
+    pub apps_dir: PathBuf,
 }
 
 impl Config {
@@ -341,6 +361,8 @@ async fn run() -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Apps => pairing::list(&home),
+        Cmd::Export { app, output } => workspace::export(&home, &app, output),
+        Cmd::Import { file, replace } => workspace::import(&home, &file, replace),
         Cmd::Revoke { app, relay } => {
             let relay = relay.or(home.config()?.relay).or_else(|| Some(DEFAULT_RELAY.to_string()));
             pairing::revoke(&home, relay.as_deref(), &app).await
@@ -459,6 +481,7 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
     let mcp = mcp::Hub::start().await?;
     let pairings = home.pairings()?;
     let max_agents = config.max_agents.unwrap_or(DEFAULT_MAX_AGENTS).max(1);
+    let apps_dir = workspace::apps_dir(&home)?;
 
     let p = ui::Paint::err();
     const W: usize = 7;
@@ -506,6 +529,7 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         stt,
         auto_update: config.auto_update.unwrap_or(true),
         restart: tokio::sync::Notify::new(),
+        apps_dir,
     });
     status::spawn_writer(cfg.clone());
     update::spawn(cfg.clone());

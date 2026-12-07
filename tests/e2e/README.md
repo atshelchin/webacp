@@ -17,4 +17,10 @@ node tests/e2e/pairing.mjs target/debug/webacp /tmp/webacp-e2e
 node --experimental-strip-types tests/e2e/sessions.mjs target/debug/webacp /tmp/webacp-e2e web/src/lib/e2e.ts
 ```
 
+```sh
+# app folders: rules told to the agent, conversation records, Codex picking up
+# what Claude Code made, export and import (needs Claude Code and Codex)
+node --experimental-strip-types tests/e2e/workspaces.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
+```
+
 Each test makes its own `WEBACP_HOME` folders and removes them; `sessions.mjs` imports the demo's own `e2e.ts`, so it checks the page code that ships.

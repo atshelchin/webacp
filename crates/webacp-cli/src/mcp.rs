@@ -49,6 +49,9 @@ struct Slot {
     tools: Vec<Value>,
     /// What the page tells the agent about its tools (MCP `instructions`).
     instructions: Option<String>,
+    /// The rules of the app folder the run's session is in (§11), told
+    /// before anything else.
+    workspace: Option<String>,
     calls: mpsc::UnboundedSender<ToolCall>,
     changes: broadcast::Sender<()>,
 }
@@ -106,7 +109,7 @@ impl Hub {
     pub fn register(self: &Arc<Self>, slot: u64) -> (SlotGuard, mpsc::UnboundedReceiver<ToolCall>) {
         let (calls, rx) = mpsc::unbounded_channel();
         let (changes, _) = broadcast::channel(4);
-        self.slots.lock().unwrap().insert(slot, Slot { tools: Vec::new(), instructions: None, calls, changes });
+        self.slots.lock().unwrap().insert(slot, Slot { tools: Vec::new(), instructions: None, workspace: None, calls, changes });
         (SlotGuard { hub: self.clone(), slot }, rx)
     }
 
@@ -123,6 +126,12 @@ impl Hub {
     pub fn set_instructions(&self, slot: u64, instructions: Option<String>) {
         if let Some(entry) = self.slots.lock().unwrap().get_mut(&slot) {
             entry.instructions = instructions;
+        }
+    }
+
+    pub fn set_workspace(&self, slot: u64, rules: Option<String>) {
+        if let Some(entry) = self.slots.lock().unwrap().get_mut(&slot) {
+            entry.workspace = rules;
         }
     }
 
@@ -210,14 +219,24 @@ async fn handle(
     };
     let result = match method {
         "initialize" => {
-            let page = hub.slots.lock().unwrap().get(&slot).and_then(|s| s.instructions.clone());
-            let mut instructions = String::from(
-                "Tools provided by the web app the person is using right now; they run in that page.",
-            );
-            if let Some(page) = page {
-                instructions.push_str("\n\nThe page says:\n");
-                instructions.push_str(&page);
+            let (page, workspace, tools) = hub
+                .slots
+                .lock()
+                .unwrap()
+                .get(&slot)
+                .map(|s| (s.instructions.clone(), s.workspace.clone(), !s.tools.is_empty()))
+                .unwrap_or_default();
+            let mut parts = Vec::new();
+            if let Some(workspace) = workspace {
+                parts.push(workspace);
             }
+            if tools {
+                parts.push("Tools provided by the web app the person is using right now; they run in that page.".to_string());
+            }
+            if let Some(page) = page {
+                parts.push(format!("The page says:\n{page}"));
+            }
+            let instructions = parts.join("\n\n");
             json!({
                 "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
                 "capabilities": { "tools": { "listChanged": true } },
@@ -539,6 +558,12 @@ mod tests {
         let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
         let body = post_json(host, &format!("/{path}"), r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#).await.unwrap();
         assert!(body.contains("Use show_widget for charts."), "{body}");
+
+        // An app folder's rules come first.
+        hub.set_workspace(6, Some("Read AGENTS.md first.".into()));
+        let body = post_json(host, &format!("/{path}"), r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#).await.unwrap();
+        let rules = body.find("Read AGENTS.md first.").expect("the rules");
+        assert!(rules < body.find("Use show_widget").unwrap(), "{body}");
     }
 
     #[tokio::test]

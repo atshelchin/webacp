@@ -450,6 +450,33 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备把音�
 
 其他页面的 agent 正在运行时返回 `-32001`。0.1.2 之前的设备没有这个方法：只能在电脑上运行一次 `curl -fsSL https://webacp.dev/install.sh | sh`（Windows：`irm https://webacp.dev/install.ps1 | iex`），之后就会自己更新。
 
+### 3.11 应用自己的目录（0.2 起）
+
+应用要存数据时，不需要后端，也没有数据库接口：数据由 agent 在这个应用自己的目录里按需创建（sqlite、文件），并在目录的 `AGENTS.md` 里写清楚存了什么、怎么用。换一个 agent，它读了 `AGENTS.md` 就能接着用。设计见 `docs/DESIGN.md` 第 11 节。
+
+```json
+→ {"jsonrpc":"2.0","id":11,"method":"_webacp/workspace"}
+← {"jsonrpc":"2.0","id":11,"result":{"path":"/Users/lin/webacp-apps/notes.example.com","created":true}}
+→ {"jsonrpc":"2.0","id":12,"method":"session/new","params":{"cwd":"/Users/lin/webacp-apps/notes.example.com","mcpServers":[]}}
+```
+
+- 每个应用一个目录，默认在 `~/webacp-apps/` 下，按 origin 命名（`https://notes.example.com` → `notes.example.com`，`http://localhost:5173` → `http-localhost-5173`；应用的后端为 `program-<名字>`）。第一次调用时建好骨架：`AGENTS.md`、`CLAUDE.md`、`data/`、`files/`、`migrations/`、`.webacp/`。目录已存在时 `created` 为 `false`。`_webacp/info` 的 `workspace` 是这个目录（还没有时为 `null`）。
+- 这个目录即使不在共享目录里，也可以当会话的 `cwd`；别的应用的目录不行（`-32001`）。`x-webacp-file` 参数同样可以取这里的文件。
+- 会话开在这个目录里时，设备**总是**给 agent 接上 `webacp` MCP 服务（没注册页面工具也接），并在它的说明开头写上目录的规矩：先读 `AGENTS.md`；库放 `data/`、文件放 `files/`；改结构先写 `migrations/` 再更新 `AGENTS.md`；只用相对路径；以前的对话在 `.webacp/conversations/`。页面自己的 `instructions` 接在后面。
+- 设备会记下在这个目录里进行的对话，与 agent 无关，换了 agent、换了电脑都在：
+
+```json
+→ {"jsonrpc":"2.0","id":13,"method":"_webacp/conversations"}
+← {"jsonrpc":"2.0","id":13,"result":{"conversations":[{"sessionId":"3c8f…","agent":"claude","title":"帮我记一个书单","started":1796628473841,"updated":1796628498531,"file":"3c8f….jsonl"}]}}
+→ {"jsonrpc":"2.0","id":14,"method":"_webacp/conversations/read","params":{"sessionId":"3c8f…","offset":0,"limit":1000}}
+← {"jsonrpc":"2.0","id":14,"result":{"entries":[{"t":1796628473900,"from":"page","agent":"claude","msg":{"method":"session/prompt",…}},…],"next":null}}
+```
+
+  - 每条记录是 `{t, from: "page"|"agent", agent, msg}`，`msg` 是一条 ACP 消息：页面发的 `session/prompt`、agent 的 `session/update`、结束这一轮的回答（`result.stopReason`）。连续的 `agent_message_chunk` / `agent_thought_chunk` 已合并成一条；`available_commands_update` 不记；`session/load` 时 agent 重放的历史不重复记。
+  - `next` 不为 `null` 时，从它接着读。一次最多返回 `limit` 条（默认 1000）、约 8 MB。
+  - 想接着以前的对话聊：同一个 agent 用 `session/load`（agent 自己的会话还在的话）；否则开新会话，在第一条提示里告诉 agent 之前的对话在 `.webacp/conversations/<file>`。
+- 换电脑：用户在旧电脑上运行 `webacp export <origin>`，在新电脑上运行 `webacp import <文件>`，再和应用重新配对一次，`_webacp/workspace` 返回的就是搬过来的目录。
+
 ## 4. webacp 的方法一览
 
 | 方法 | 方向 | 类型 | 用途 |
@@ -466,6 +493,8 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备把音�
 | `_webacp/roots/add` / `roots/remove` | 浏览器 → 设备 | 请求 | 增删共享目录（3.9） |
 | `_webacp/browse` | 浏览器 → 设备 | 请求 | 列出电脑上的目录名，用来挑选要共享的目录（3.9，0.1.4 起） |
 | `_webacp/update` | 浏览器 → 设备 | 请求 | 立即更新到最新版本并重启（3.10） |
+| `_webacp/workspace` | 浏览器 → 设备 | 请求 | 这个应用自己的目录，没有就建：`{path, created}`（3.11，0.2 起） |
+| `_webacp/conversations` / `conversations/read` | 浏览器 → 设备 | 请求 | 这个应用的对话记录（3.11，0.2 起） |
 | `_webacp/speech/warm` | 浏览器 → 设备 | 请求 | 提前加载识别模型和朗读声音（3.8，0.1.4 起） |
 | `_webacp/voice/transcript` | 设备 → 浏览器 | 通知 | 设备转写出的语音消息文字：`{text, language}`（3.8，0.1.4 起） |
 | `_webacp/speak` | 浏览器 → 设备 | 请求 | 用这台电脑的声音朗读：`{text, voice?}` → `{mimeType, data, engine}`（3.8） |
@@ -495,7 +524,7 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备把音�
 
 1. **`initialize`**：`clientCapabilities.fs` 和 `terminal` 一律改为不支持。浏览器读不到用户机器上的文件，agent 会用它自己的工具读写文件、运行命令。agent 如果仍然发来 `fs/*`、`terminal/*` 请求，设备直接回绝，不会转给浏览器。
 2. **`session/new` / `load` / `resume` / `fork`**：
-   - `cwd` 会先解析掉符号链接和 `..`，必须落在 `roots` 之内，否则返回 `-32001`。
+   - `cwd` 会先解析掉符号链接和 `..`，必须落在 `roots` 之内或这个应用自己的目录里（3.11），否则返回 `-32001`。
    - 浏览器给的 `mcpServers` **全部丢弃**：一个 stdio 类型的 MCP 服务，就等于在用户机器上运行一条命令。注册过页面工具时，设备会换上自己的 `webacp` 服务。
    - 没有指定权限模式时，设备会设成这个 agent 会询问用户的模式（Claude Code 为 `default`，Codex 为 `read-only`，goose 为 `approve`）。
 3. **切换权限模式**：不限制。会话从会询问用户的模式开始，页面可以切换到任何模式，包括 `bypassPermissions` 这类不再询问的模式。设备的主人可以指定禁止的模式，这些模式会出现在 `_webacp/info` 的 `deniedModes` 里，切换时返回 `-32001`；内置的 agent 默认都不禁止。

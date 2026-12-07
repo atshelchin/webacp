@@ -293,6 +293,7 @@ pub fn list(home: &Home) -> anyhow::Result<()> {
     }
     println!("  {}", paint.bold("Paired web apps"));
     println!();
+    let apps = crate::workspace::apps_dir(home).ok();
     for p in &pairings {
         let name = if p.name.is_empty() || p.origin.is_none() { String::new() } else { p.name.clone() };
         println!(
@@ -302,11 +303,20 @@ pub fn list(home: &Home) -> anyhow::Result<()> {
             paint.dim(&name),
             paint.dim(&format!("since {} · key {}…", crate::ui::date(p.created), &p.key[..8.min(p.key.len())]))
         );
+        if let Some(dir) = app_folder(apps.as_deref(), p) {
+            println!("    {}", paint.dim(&format!("{}  {}", crate::ui::tilde(&dir), crate::workspace::human_size(crate::workspace::size(&dir)))));
+        }
     }
     println!();
-    println!("  {}", paint.dim("Unpair one with `webacp revoke <origin>`."));
+    println!("  {}", paint.dim("Unpair one with `webacp revoke <origin>`; move an app's folder with `webacp export <origin>`."));
     println!();
     Ok(())
+}
+
+/// The app folder of a pairing, if it has one.
+fn app_folder(apps: Option<&std::path::Path>, p: &crate::home::Pairing) -> Option<std::path::PathBuf> {
+    let dir = apps?.join(crate::workspace::dir_name(p.origin.as_deref(), &p.name)?);
+    dir.join(".webacp").is_dir().then_some(dir)
 }
 
 /// Remove the pairings matching `which` (an origin, a program's name, or
@@ -326,8 +336,12 @@ pub async fn revoke(home: &Home, relay: Option<&str>, which: &str) -> anyhow::Re
     }
     // Locally first: from now on the device refuses these browsers.
     home.save_pairings(&kept)?;
+    let apps = crate::workspace::apps_dir(home).ok();
     for p in &gone {
         eprintln!("Revoked {} (key {}…).", label(&p.origin, &p.name), &p.key[..8.min(p.key.len())]);
+        if let Some(dir) = app_folder(apps.as_deref(), p) {
+            eprintln!("Its folder stays in {}, for when it pairs again; delete it yourself if you do not need it.", crate::ui::tilde(&dir));
+        }
     }
     let Some(relay) = relay else {
         eprintln!("No relay is configured, so only this device forgets the pairing.");

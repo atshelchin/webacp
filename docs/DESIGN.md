@@ -171,3 +171,91 @@ webacp logs [-f]       后台服务的日志
 2. **有些 agent 不问权限，而且页面可以把它切到不问的模式**（3.7，所有者的决定）。每个会话都从会问的模式开始，这一点要对每个内置 agent 实测，不能只看文档。
 3. **应用里的 XSS 等于拿到 agent。** 不可导出密钥能防止授权被偷走，但防不住在页面里直接调用。应用开发者需要知道这一点，协议文档里已写明。
 4. **透明转发也意味着 relay 运营方能看到明文。** M3 起，页面用端到端加密时就看不到了（PROTOCOL §2.5），但加密是可选的。设备可以设 `require_e2e` 强制加密。配对那一刻仍然要信任 relay 没有掉包密钥，两边的六位校验码就是用来发现这种情况的。
+
+## 11. 应用工作区（0.2 提案）
+
+日期：2026-12-07。状态：**所有者已同意方向**（2026-12-07："离线可用和多人共享不需要支持，数据迁移要支持"，"store 本身就是 agent 创建的……不需要什么后端 API"，"按你推荐来"）。下面的细节是我的建议，原型已按此实现（`crates/webacp-cli/src/workspace.rs`），`tests/e2e/workspaces.mjs` 用真实的 Claude Code 和 Codex 验证过：没注册页面工具时 Claude Code 也收到了目录的规矩，自己建了库、写了迁移脚本和 `AGENTS.md`；接着 Codex 在同一个目录里读出了数据，也从对话记录里知道了之前用户要过什么；导出、导入到另一个 `WEBACP_HOME`、重新配对后，页面拿回了同一个目录和对话。
+
+### 11.1 要解决的问题
+
+一个连上 webacp 的 Web 应用，除了 agent 的智力，还想要存数据。数据由 agent 按需创建、随应用一起演化（sqlite、文件都行），**webacp 不提供数据库接口**，agent 用它自己的工具直接读写。webacp 要做的只有三件事：
+
+1. 给每个应用一个家：一个固定、和别的应用分开的目录；
+2. 让任何 agent 进门都知道这里的数据怎么用，换一个 agent 也不会乱；
+3. 这个家能整体搬走：换电脑时数据文件和对话一起带走。
+
+不做：离线可用、多人共享、浏览器直接读写数据的接口（以后如果页面上的高频小操作因为都要经过 agent 太慢，再单独考虑）。
+
+### 11.2 目录
+
+每个应用一个目录，放在 `~/webacp-apps/` 下（`config.toml` 的 `apps_dir` 可以改）。目录名由 origin 得出，同一个网站换了浏览器、换了电脑重新配对，仍然是同一个家：
+
+| 来源 | 目录名 |
+|---|---|
+| `https://notes.example.com` | `notes.example.com` |
+| `https://notes.example.com:8443` | `notes.example.com-8443` |
+| `http://localhost:5173` | `http-localhost-5173` |
+| 应用的后端（程序，名字为 `My Bot`） | `program-my-bot` |
+
+里面的结构：
+
+```
+~/webacp-apps/notes.example.com/
+  AGENTS.md        说明书：数据放在哪、表和文件的含义、约定、变更记录（由 agent 维护）
+  CLAUDE.md        只有一行 @AGENTS.md（Claude Code 读 CLAUDE.md，并支持这样引用）
+  data/            agent 建的库，例如 data/app.db
+  files/           agent 存的文件
+  migrations/      agent 每次改表结构留一个脚本，例如 0003_add_tags.sql
+  .webacp/
+    app.json       {origin, name, created}：导入时靠它认出是哪个应用
+    conversations/ 对话记录（11.4）
+```
+
+webacp 第一次创建这个目录时只写 `AGENTS.md` 的骨架、`CLAUDE.md` 和 `.webacp/app.json`，其余由 agent 按需建。
+
+### 11.3 页面怎么用，agent 怎么知道规矩
+
+- **`_webacp/workspace`**（新方法）：返回这个应用的目录 `{path, created}`，不存在就建。页面拿这个路径当 `session/new` 的 `cwd`。
+- **cwd 检查**：一个应用自己的目录算作它可以用的位置，即使不在 `roots` 里；别的应用的目录不算。`x-webacp-file` 参数同样可以取这个目录里的文件。
+- **说明一律注入。** 不同 agent 读的文件名不一样（Claude Code 读 `CLAUDE.md`，Codex、OpenCode、goose 读 `AGENTS.md`），只靠文件名约定，换个 agent 就可能漏掉。所以当会话的 `cwd` 是应用目录时，设备**总是**放进自己的 `webacp` MCP 服务（即使页面没有注册工具），在它的 `instructions` 开头写明规矩：
+  - 这是某某应用的数据目录，先读 `AGENTS.md`；
+  - 数据放 `data/`、文件放 `files/`；sqlite 用 WAL 模式，事务要短（同一个应用可能有几个 agent 同时在跑）；
+  - 改了表结构或文件布局，先在 `migrations/` 留脚本，再更新 `AGENTS.md`；
+  - 路径一律用相对路径（目录搬到别的电脑，路径会变）；
+  - 以前的对话在 `.webacp/conversations/`，需要时去看。
+
+  页面自己的 `instructions` 接在后面。
+
+- **隔离是约定，不是沙箱。** agent 以用户身份运行，技术上能读到别的目录，这和现在一样，靠的是 agent 自己的权限询问。设备保证的是：页面只能把会话开在自己的目录（或共享目录）里。
+
+### 11.4 对话记录
+
+各家 agent 把会话存在自己的目录里，而且跟绝对路径绑在一起（例如 Claude Code 的 `~/.claude/projects/<编码后的 cwd>/`），换电脑或者换 agent 都接不上。设备是代理，每条 ACP 消息都经过它（加密的连接也是在设备上解开的），所以由设备来记一份和 agent 无关的记录：
+
+- 会话的 `cwd` 是应用目录时，记到 `.webacp/conversations/<sessionId>.jsonl`，每行一条：`{"t":<Unix 毫秒>,"from":"page"|"agent","agent":"claude","msg":<ACP 消息>}`。
+- 记的内容：页面发的 `session/prompt`，agent 发的 `session/update`，以及这一轮的结果（`stopReason`）。连续的 `agent_message_chunk` / `agent_thought_chunk` 先合并成一条再写，记录才读得下去：下一个 agent 要读的就是它。
+- `session/load` 时 agent 重放的历史不重复记；`available_commands_update`（agent 的斜杠命令列表）与对话无关，不记。
+- `.webacp/conversations/index.json` 记每个对话的 `{sessionId, agent, title, started, updated}`，标题取第一条提示的前 80 个字。
+- **`_webacp/conversations`**（新方法）：列出这个应用的对话；**`_webacp/conversations/read {sessionId, offset?, limit?}`** 分段读出记录。页面不用 agent 也能显示历史。
+
+**接着聊**的方式：同一个 agent，而且它自己的会话还在，就用 ACP 的 `session/load`，这算加分项；否则（换了电脑、换了 agent）开一个新会话，第一条提示里告诉 agent 之前的对话在 `.webacp/conversations/<id>.jsonl`。
+
+### 11.5 迁移
+
+```
+webacp export notes.example.com              # → notes.example.com-2026-12-07.tar.gz
+webacp import notes.example.com-2026-12-07.tar.gz
+```
+
+- 导出就是把应用目录打包（用系统的 `tar`，macOS、Linux、Windows 10 起都有）。有 agent 正在这个目录里运行时拒绝导出，免得 sqlite 写到一半。
+- 导入按 `.webacp/app.json` 里的 origin 放回 `apps_dir`；目录已存在时拒绝，`--replace` 才覆盖（覆盖前把旧目录改名备份）。
+- 新电脑的设备密钥是新的，应用要重新配对一次。配对完，`_webacp/workspace` 返回的就是导入的那个目录。
+- `webacp apps` 显示每个应用的目录和大小。`webacp revoke` **不删除**目录：以后重新配对还能接着用，命令会提示目录在哪。
+
+### 11.6 演示页
+
+选目录的弹窗最上面是"这个应用自己的目录"，选中后输入框上的标签显示 App data。这个目录里的对话会出现在侧栏（带一个数据库图标），换一个浏览器、换一台电脑也在：页面从设备的记录里把对话画出来，不需要启动 agent。接着聊的时候，agent 和原来的一样就用 `session/load` 接回；接不回来（换了电脑），或者用户换了一个 agent，就开新会话，在第一条提示里告诉 agent 记录在哪个文件。用无头 Chrome 走过一遍：Claude Code 建了书单库；换一个浏览器重新配对，侧栏里有这段对话，点开看得到；换成 Codex 后，它加了一本书，也说得出用户最开始要的是什么。
+
+### 11.7 不做
+
+agent 自己的会话存档不迁移（格式各家不同，路径写死），以 11.4 的记录为准。不加密目录里的文件：在用户自己的电脑上，和其他文件一样。

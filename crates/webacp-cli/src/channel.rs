@@ -19,6 +19,10 @@
 //!   words (the page gets them too, `_webacp/voice/transcript`); without
 //!   speech to text, the block becomes a note asking the agent to transcribe
 //!   the saved file (`crate::speech`).
+//! - A page has a folder of its own for its data (`_webacp/workspace`,
+//!   `crate::workspace`): sessions may open there though it is not shared,
+//!   the agent is told the folder's rules, and their conversations are
+//!   recorded there.
 //! - Permission requests the page leaves unanswered are cancelled after
 //!   [`crate::run::PERMISSION_TIMEOUT`].
 //! - When the page goes away the run is parked; `_webacp/resume` from the
@@ -211,10 +215,43 @@ impl Channel {
         self.send_to_page(&json!({ "jsonrpc": "2.0", "method": method, "params": params }).to_string());
     }
 
-    fn to_agent(&self, message: &Value) {
-        if let Some(run) = &self.run {
-            run.send(message);
+    fn pass_to_agent(&mut self, message: &Value) {
+        if let Some(run) = &mut self.run {
+            run.send_from_page(message);
         }
+    }
+
+    /// This page's app: (folder name, origin, name). Pages by their
+    /// origin, programs by the name they paired with.
+    fn app(&self) -> Option<(String, Option<String>, String)> {
+        let origin = self.info.origin.clone();
+        let label = match &origin {
+            Some(origin) => origin.clone(),
+            None => {
+                let key = self.info.key.as_deref()?;
+                self.cfg.home.pairings().ok()?.into_iter().find(|p| p.key == key)?.name
+            }
+        };
+        let name = crate::workspace::dir_name(origin.as_deref(), &label)?;
+        Some((name, origin, label))
+    }
+
+    /// This page's app folder, if it exists (resolved).
+    fn workspace(&self) -> Option<PathBuf> {
+        let (name, ..) = self.app()?;
+        self.cfg.apps_dir.join(name).canonicalize().ok().filter(|dir| dir.join(".webacp").is_dir())
+    }
+
+    /// `_webacp/workspace` → `{path, created}`: the app's folder, made on
+    /// first use.
+    fn open_workspace(&self) -> Result<Value, Refusal> {
+        let (name, origin, label) = self.app().ok_or((POLICY_DENIED, "This connection has no app to keep a folder for".to_string()))?;
+        let (path, created) = crate::workspace::ensure(&self.cfg.apps_dir, &name, origin.as_deref(), &label)
+            .map_err(|e| (POLICY_DENIED, format!("Could not make the app's folder in {}: {e}", self.cfg.apps_dir.display())))?;
+        if created {
+            tracing::info!(channel = self.channel(), folder = %path.display(), "made an app folder");
+        }
+        Ok(json!({ "path": path, "created": created }))
     }
 
     async fn on_page_message(&mut self, payload: &str) {
@@ -305,7 +342,7 @@ impl Channel {
             if let Some(run) = &mut self.run {
                 run.pending_permissions.remove(&id_key(&id));
             }
-            self.to_agent(&message);
+            self.pass_to_agent(&message);
             return;
         };
 
@@ -358,12 +395,16 @@ impl Channel {
                     if checked.is_ok() {
                         self.cwd = params.get("cwd").and_then(Value::as_str).map(PathBuf::from);
                     }
-                    if checked.is_ok()
+                    if let Ok(workspace) = &checked
                         && let (Some(id), Some(run)) = (&id, &mut self.run)
                     {
+                        if let Some(dir) = workspace {
+                            let load = matches!(method.as_str(), "session/load");
+                            run.recorder.setup(id, dir, known.clone(), load);
+                        }
                         run.setups.insert(id_key(id), known);
                     }
-                    checked
+                    checked.map(|_| ())
                 }
                 ("session/set_mode", Some(params)) => self.check_mode(params.get("modeId").and_then(Value::as_str)),
                 ("session/set_config_option", Some(params))
@@ -375,7 +416,7 @@ impl Channel {
             }
         };
         match checked {
-            Ok(()) => self.to_agent(&message),
+            Ok(()) => self.pass_to_agent(&message),
             Err((code, text)) => {
                 tracing::info!(channel = self.channel(), method, "refused: {text}");
                 if let Some(id) = id {
@@ -404,7 +445,17 @@ impl Channel {
                 "parked": self.info.key.as_deref().map(|key| self.cfg.lot.list(key)).unwrap_or_default(),
                 "limits": { "agents": self.cfg.max_agents, "runningAgents": self.cfg.running.count() },
                 "speech": { "engine": self.cfg.speech.as_ref().map(crate::speech::Engine::name) },
+                "workspace": self.workspace(),
             })),
+            "_webacp/workspace" => self.open_workspace(),
+            "_webacp/conversations" => match self.workspace() {
+                Some(dir) => Ok(crate::workspace::list(&dir)),
+                None => Ok(json!({ "conversations": [] })),
+            },
+            "_webacp/conversations/read" => {
+                let dir = self.workspace().ok_or((INVALID_PARAMS, "This app has no folder yet (`_webacp/workspace`)".to_string()))?;
+                crate::workspace::read(&dir, params).map_err(|e| (INVALID_PARAMS, e))
+            }
             "_webacp/tools/register" => {
                 let tools = params.get("tools").and_then(Value::as_array).cloned().unwrap_or_default();
                 for tool in &tools {
@@ -665,17 +716,29 @@ impl Channel {
         Ok(())
     }
 
-    fn session_setup(&self, params: &mut Map<String, Value>) -> Result<(), Refusal> {
+    /// Check and adjust a setup request; the app folder it opens in, if it
+    /// does.
+    fn session_setup(&self, params: &mut Map<String, Value>) -> Result<Option<PathBuf>, Refusal> {
         let run = self.run.as_ref().expect("checked by the caller");
-        // cwd: inside a root, after resolving symlinks and `..`.
+        // cwd: inside a root or the app's own folder, after resolving
+        // symlinks and `..`.
         let cwd = params
             .get("cwd")
             .and_then(Value::as_str)
             .ok_or((INVALID_PARAMS, "`cwd` is required".to_string()))?;
-        let resolved = inside_roots(Path::new(cwd), &self.cfg.roots()).ok_or_else(|| {
-            (POLICY_DENIED, format!("{cwd:?} is not inside a folder this device shares (see `_webacp/info` roots)"))
+        let workspace = self.workspace();
+        let mut allowed = self.cfg.roots();
+        allowed.extend(workspace.clone());
+        let resolved = inside_roots(Path::new(cwd), &allowed).ok_or_else(|| {
+            (POLICY_DENIED, format!("{cwd:?} is not inside a folder this device shares (see `_webacp/info` roots) nor the app's own folder (`_webacp/workspace`)"))
         })?;
+        let workspace = workspace.filter(|dir| resolved.starts_with(dir));
         params.insert("cwd".into(), json!(resolved));
+        // In the app's folder the agent is always told its rules.
+        if let Some(dir) = &workspace {
+            let (_, origin, label) = self.app().unwrap_or_default();
+            self.cfg.mcp.set_workspace(run.slot, Some(crate::workspace::instructions(dir, origin.as_deref(), &label)));
+        }
 
         // MCP servers: only the device's own endpoint for page tools.
         if let Some(Value::Array(given)) = params.get("mcpServers")
@@ -684,7 +747,7 @@ impl Channel {
             tracing::warn!(channel = self.channel(), count = given.len(), "dropped MCP servers sent by the page");
         }
         let mut servers = Vec::new();
-        if self.cfg.mcp.has_tools(run.slot) {
+        if self.cfg.mcp.has_tools(run.slot) || workspace.is_some() {
             let url = self.cfg.mcp.url(run.slot);
             servers.push(if run.mcp_http {
                 json!({ "type": "http", "name": "webacp", "url": url, "headers": [] })
@@ -716,7 +779,7 @@ impl Channel {
         if options.is_empty() {
             params.remove("configOptions");
         }
-        Ok(())
+        Ok(workspace)
     }
 
     fn check_mode(&self, mode: Option<&str>) -> Result<(), Refusal> {
@@ -788,7 +851,8 @@ impl Channel {
             let path = Path::new(&typed);
             let path = if path.is_absolute() { path.to_path_buf() } else { self.cwd.clone().unwrap_or_default().join(path) };
             let file = path.canonicalize().map_err(|_| format!("{}: no such file", path.display()))?;
-            if !self.cfg.roots().iter().any(|root| file.starts_with(root)) {
+            let workspace = self.workspace();
+            if !self.cfg.roots().iter().chain(workspace.as_ref()).any(|root| file.starts_with(root)) {
                 return Err(format!("{} is not inside a folder this computer shares", file.display()));
             }
             let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);

@@ -152,6 +152,8 @@ pub struct AgentRun {
     /// Agent → browser permission requests not yet answered.
     pub pending_permissions: HashMap<String, (Value, Instant)>,
     pub started: Instant,
+    /// Records the conversations held in an app folder (§11).
+    pub recorder: crate::workspace::Recorder,
 }
 
 impl AgentRun {
@@ -231,6 +233,7 @@ impl AgentRun {
             }
         });
 
+        let agent_id = spec.id.clone();
         let slot = cfg.mcp.new_slot();
         let (slot_guard, calls) = cfg.mcp.register(slot);
         cfg.mcp.set_tools(slot, tools);
@@ -254,7 +257,14 @@ impl AgentRun {
             sessions: Vec::new(),
             pending_permissions: HashMap::new(),
             started: Instant::now(),
+            recorder: crate::workspace::Recorder::new(&agent_id),
         })
+    }
+
+    /// Pass a message from the page to the agent.
+    pub fn send_from_page(&mut self, message: &Value) {
+        self.recorder.page_said(message);
+        self.send(message);
     }
 
     pub fn send(&self, message: &Value) {
@@ -265,6 +275,7 @@ impl AgentRun {
     /// Note what a line from the agent means for the device; whether it goes
     /// on to the browser.
     pub fn observe(&mut self, message: &Value) -> bool {
+        self.recorder.agent_said(message);
         let id = message.get("id");
         match (message.get("method").and_then(Value::as_str), id) {
             (Some("session/request_permission"), Some(id)) => {
