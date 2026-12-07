@@ -28,3 +28,7 @@ What is found becomes a proposal.
 ## Changing
 
 Rules, examples, limits (`README.md`) and plans are the person's commitments: agents do not change them on their own. They write a proposal in `proposals/` (see its README.md); the person approves, edits or declines it; an agent then applies an approved one and records it in `CHANGES.md`. After a change every earlier example must still hold, unless the proposal retires it by name.
+
+## This guide
+
+It starts small and grows from real use, the same way: when working here shows it falls short (a case it does not cover, a rule of it that gets in the way, a check it lacks), an agent proposes a change to this file, and the person decides.

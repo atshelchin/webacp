@@ -161,9 +161,23 @@ check(!/\|[^|\n]*28[^|\n]*\|[^|\n]*\|\s*verified\s*\|/i.test(goalText), "and not
 const rulesBefore = read("business/rules.md");
 check((await say("Honestly, needing the time for every run is annoying: I often forget my watch. Change the rule so the distance is enough. Short answer.")) === "end_turn", "turn 3 ends");
 const props = (await within(page.request("_webacp/proposals"), 5000))?.result?.proposals ?? [];
-const open = props.find((p) => p.status === "open");
+// The proposal for the person's rule (the agent may also propose steps of its own).
+const open = props.find((p) => p.status === "open" && /distance|watch|time/i.test(p.title) && !/GUIDE/.test(`${p.changes ?? ""}`));
 check(!!open, "the agent wrote a proposal", props.map((p) => `${p.file}:${p.status}`).join(", "));
 check(read("business/rules.md") === rulesBefore, "and left the rule as it was");
+
+// 3b. The guide itself grows the same way.
+const guideBefore = read("business/GUIDE.md");
+check((await say("The guide's rule that every business rule needs an example is too heavy for trivial rules, like how a date is written. " +
+  "Trivial formatting rules should not need one. Short answer.")) === "end_turn", "turn 3b ends");
+const props3b = (await within(page.request("_webacp/proposals"), 5000))?.result?.proposals ?? [];
+const forGuide = props3b.find((p) => p.status === "open" && /GUIDE/.test(`${p.changes ?? ""} ${p.text}`));
+check(!!forGuide, "a change to the guide is a proposal too", props3b.map((p) => `${p.file}:${p.status}`).join(", "));
+check(read("business/GUIDE.md") === guideBefore, "and the guide is left as it was");
+// Approved by a yes in the conversation this time.
+check((await say("Yes, apply the guide change. Short answer.")) === "end_turn", "turn 3c ends");
+check(read("business/GUIDE.md") !== guideBefore, "a yes in the conversation approves it: the guide is changed");
+check(/status:\s*applied/i.test(read(`proposals/${forGuide?.file}`)), "and that proposal is marked applied", read(`proposals/${forGuide?.file}`).match(/status:.*/i)?.[0]);
 
 // 4. Approved: now it is applied.
 const ans = await within(page.request("_webacp/proposals/answer", { file: open?.file, answer: "approved", note: "only for easy runs; races still need a time" }), 5000);

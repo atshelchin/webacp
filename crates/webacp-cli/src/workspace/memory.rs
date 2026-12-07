@@ -227,7 +227,9 @@ fn prompt(dir: &Path, origin: Option<&str>, label: &str, later_part: bool, conve
          the same question keeps coming back, say so in the goal's Learned section and propose a different way.\n\
          \n\
          4. Business documents (business/GUIDE.md says how): check them as the guide says; what needs changing becomes a \
-         proposal in proposals/ (its README.md says how), carried only by `checked`, `artifact` or `shown` evidence.\n\
+         proposal in proposals/ (its README.md says how), carried only by `checked`, `artifact` or `shown` evidence. \
+         The guide itself is part of business/ and is meant to grow from real use: if this conversation shows it fell short \
+         (a case it does not cover, a rule of it that got in the way, a check it lacks), propose a change to GUIDE.md too.\n\
          \n\
          All of this is to help the person grow, not to keep them where they are: note where they could go next, and where \
          they keep stopping, as well as where they are.\n\
@@ -418,5 +420,6 @@ mod tests {
         let text = prompt(Path::new("/apps/a"), Some("https://a.example"), "", false, "<turn></turn>");
         assert!(text.contains("never labels") && text.contains("help the person grow") && text.contains("secrets"));
         assert!(text.contains("self-reported") && text.contains("proposal") && text.contains("goals/"));
+        assert!(text.contains("propose a change to GUIDE.md"), "the guide grows from real use");
     }
 }

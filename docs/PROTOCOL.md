@@ -1,6 +1,6 @@
 # webacp 协议：Web 应用如何接入用户的 agent
 
-版本：0.3.0（2026-12-07）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。演示页 `web/` 是按本文写的参考实现：`src/lib/pairing.ts`（配对与签名）和 `src/lib/webacp.ts`（连接与 JSON-RPC）。
+版本：0.3.1（2026-12-07）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。演示页 `web/` 是按本文写的参考实现：`src/lib/pairing.ts`（配对与签名）和 `src/lib/webacp.ts`（连接与 JSON-RPC）。
 
 ## 1. 一句话
 
@@ -496,7 +496,7 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备把音�
 ```
 
   - `today`（页面的本地日期）用来判断复查是否到期；不给时用设备的 UTC 日期。
-  - `answer` 只能是 `approved` 或 `declined`，只能回答状态为 `open` 的提议。设备只改提议文件的状态行（`note` 另起一行），**落实修改是 agent 的事**：规矩要求 agent 在下一次会话里落实已批准的提议，记进 `business/CHANGES.md`，并把状态改成 `applied`。
+  - `answer` 只能是 `approved` 或 `declined`，只能回答状态为 `open` 的提议。设备只改提议文件的状态行（`note` 另起一行），**落实修改是 agent 的事**：规矩要求 agent 在下一次会话里落实已批准的提议，记进 `business/CHANGES.md`，并把状态改成 `applied`。这个人也可以在对话里对提议说"好"来批准；但提议不会在提出的那一轮里被落实，即使修改是他要求的（他亲口给出的新目标、计划和规则除外，那些当场写下）。
 - 换电脑：用户在旧电脑上运行 `webacp export <origin>`，在新电脑上运行 `webacp import <文件>`，再和应用重新配对一次，`_webacp/workspace` 返回的就是搬过来的目录。
 
 ## 4. webacp 的方法一览

@@ -46,7 +46,7 @@ type Recorded = { sessionId: string; agent?: string; title: string; started: num
 /** Text blocks the page adds to a prompt, not written by the person. */
 const PAGE_NOTE = /^\((Voice conversation:|This continues an earlier conversation)/;
 /** The device version this page knows (a device updates itself from 0.1.2 on). */
-const LATEST = '0.3.0';
+const LATEST = '0.3.1';
 /** Since when a device can update itself when a page asks (`_webacp/update`). */
 const SELF_UPDATE = '0.1.2';
 export const atLeast = (version: string | undefined, min: string) => {
@@ -796,7 +796,7 @@ export class Chat implements Host {
 		const params = {
 			protocolVersion: 1,
 			clientCapabilities: {},
-			clientInfo: { name: 'webacp-demo', version: '0.3.0' },
+			clientInfo: { name: 'webacp-demo', version: '0.3.1' },
 			_meta: { webacp: { agent: agentId } }
 		};
 		const init = await conn.request('initialize', params).catch(async (error) => {
