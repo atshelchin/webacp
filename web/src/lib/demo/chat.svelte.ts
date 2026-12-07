@@ -37,7 +37,14 @@ export type DeviceInfo = {
 	speech?: { engine: string | null };
 	/** Since 0.1.2: pages may not add shared folders. */
 	lockRoots?: boolean;
+	/** Since 0.2.0: this page's own folder on the computer, once made
+	 * (`_webacp/workspace`); null before. Absent: the device has none. */
+	workspace?: string | null;
 };
+/** A conversation the device recorded in the app's folder (`_webacp/conversations`). */
+type Recorded = { sessionId: string; agent?: string; title: string; started: number; updated: number; file: string };
+/** Text blocks the page adds to a prompt, not written by the person. */
+const PAGE_NOTE = /^\((Voice conversation:|This continues an earlier conversation)/;
 /** The device version this page knows (a device updates itself from 0.1.2 on). */
 const LATEST = '0.1.7';
 /** Since when a device can update itself when a page asks (`_webacp/update`). */
@@ -76,7 +83,10 @@ export type Item =
 	/** A device too old to update itself: the one command that updates it. */
 	| { kind: 'update'; id: number; device: string; version: string; why: string };
 
-export type HistoryEntry = { sessionId: string; agent: string; agentName: string; cwd: string; title: string; updated: number };
+/** `record`: the file the device keeps this conversation in, in the app's
+ * folder (its sessions only). */
+export type HistoryEntry = { sessionId: string; agent: string; agentName: string; cwd: string; title: string; updated: number; record?: string };
+type Restored = { sessionId: string; agent: string; cwd: string; record?: string };
 
 const PUBLIC_RELAY = 'wss://relay.webacp.dev';
 const APP_NAME = 'webacp demo';
@@ -173,7 +183,10 @@ export class Chat implements Host {
 	#saveTimer: ReturnType<typeof setTimeout> | undefined;
 	/** A conversation shown after a reload whose agent has ended: the next
 	 * message reopens it (`session/load`) with the replay hidden. */
-	#restored = $state<{ sessionId: string; agent: string; cwd: string } | null>(null);
+	#restored = $state<Restored | null>(null);
+	/** The record of an earlier conversation the next session continues: its
+	 * first prompt tells the agent where to read it. */
+	#carry = '';
 
 	/** The conversation on screen (its agent may not be running yet). */
 	get conversation(): string {
@@ -263,7 +276,7 @@ export class Chat implements Host {
 	}
 
 	/** Reopen a kept conversation whose agent ended, for the next message. */
-	async #reopen(restored: { sessionId: string; agent: string; cwd: string }, replay: 'hide' | 'show' = 'hide') {
+	async #reopen(restored: Restored, replay: 'hide' | 'show' = 'hide'): Promise<boolean> {
 		this.phase = 'starting';
 		this.#replay = replay;
 		try {
@@ -275,9 +288,12 @@ export class Chat implements Host {
 			this.modes = readModes(loaded);
 			this.#takeOptions(loaded?.configOptions);
 			this.phase = 'ready';
+			return true;
 		} catch {
 			this.phase = 'idle';
-			this.notice(replay === 'show' ? 'This conversation could not be reopened on your computer.' : 'The earlier session could not be reopened: this message starts a new one.', 'info');
+			// A recorded conversation goes on in a new session that reads the record.
+			if (!restored.record) this.notice(replay === 'show' ? 'This conversation could not be reopened on your computer.' : 'The earlier session could not be reopened: this message starts a new one.', 'info');
+			return false;
 		} finally {
 			this.#replay = null;
 			this.#scheduleSave();
@@ -306,6 +322,25 @@ export class Chat implements Host {
 		const result = await this.#conn!.request('_webacp/roots/add', { path });
 		if (this.info) this.info.roots = result.roots;
 		return result.added;
+	}
+
+	/** This page's own folder on the computer: where agents keep the app's
+	 * data (docs/PROTOCOL.md §3.11). Made on first use. */
+	async useAppFolder() {
+		const made = await this.#conn!.request<{ path: string; created: boolean }>('_webacp/workspace');
+		if (this.info) this.info.workspace = made.path;
+		await this.useFolder(made.path);
+		this.#loadRecorded();
+	}
+
+	/** Whether the device keeps app folders (0.2.0+). */
+	get hasAppFolder(): boolean {
+		return !!this.info && 'workspace' in this.info;
+	}
+
+	/** Whether the agent works in this page's own folder. */
+	get inAppFolder(): boolean {
+		return !!this.info?.workspace && this.cwd === this.info.workspace;
 	}
 
 	/** Work in `path`: a new conversation when one is going on elsewhere. */
@@ -723,8 +758,10 @@ export class Chat implements Host {
 			if (!loaded.agents.some((a) => a.id === this.agentId && a.available)) this.agentId = loaded.agents.find((a) => a.available)?.id ?? '';
 			if (this.phase === 'idle') this.#cachedOptions();
 			const kept = localStorage.getItem(`webacp.cwd.${this.device?.id ?? ''}`);
-			if (!this.cwd && kept && loaded.roots.some((r) => kept.startsWith(r))) this.cwd = kept;
-			if (!this.cwd || !loaded.roots.some((r) => this.cwd.startsWith(r))) this.cwd = loaded.roots[0] ?? '';
+			const usable = (path: string) => loaded.roots.some((r) => path.startsWith(r)) || (!!loaded.workspace && path.startsWith(loaded.workspace));
+			if (!this.cwd && kept && usable(kept)) this.cwd = kept;
+			if (!this.cwd || !usable(this.cwd)) this.cwd = loaded.roots[0] ?? '';
+			if (loaded.workspace) this.#loadRecorded();
 		} catch (error) {
 			this.notice(message(error), 'error');
 		}
@@ -831,13 +868,23 @@ export class Chat implements Host {
 				if (this.phase === 'idle' && this.#restored) {
 					const restored = this.#restored;
 					this.#restored = null;
-					await this.#reopen(restored);
+					// A recorded conversation with another agent chosen, or that its
+					// agent cannot reopen (another computer…): a new session reads it.
+					const reopened = restored.record && restored.agent !== this.agentId ? false : await this.#reopen(restored);
+					if (!reopened && restored.record) {
+						this.#carry = restored.record;
+						this.notice(`${this.agent?.name ?? 'The agent'} goes on from the conversation kept in the app's folder.`, 'info');
+					}
 				}
 				if (this.phase === 'idle') await this.#startSession();
 			});
 			const first = messages[0];
 			this.#remember(first.text || (first.recording ? 'Voice message' : first.attachments.map((a) => a.name).join(', ')));
 			const prompt = messages.flatMap((m) => this.#prompt(m.text, m.attachments, m.recording));
+			if (this.#carry) {
+				prompt.unshift({ type: 'text', text: `(This continues an earlier conversation of this app, recorded in .webacp/conversations/${this.#carry} in this folder. Read it first when what follows refers to it.)` });
+				this.#carry = '';
+			}
 			let result;
 			try {
 				result = await this.#conn!.request('session/prompt', { sessionId: this.sessionId, prompt });
@@ -940,6 +987,7 @@ export class Chat implements Host {
 		this.queued = [];
 		this.#figures = 0;
 		this.#restored = null;
+		this.#carry = '';
 		localStorage.removeItem(`webacp.last.${this.device?.id ?? ''}`);
 		this.speaker.stop();
 		if (this.busy) this.cancel();
@@ -1046,18 +1094,23 @@ export class Chat implements Host {
 		this.#dropPermissions();
 		this.items = kept?.items ?? [];
 		this.#figures = kept?.figures ?? 0;
-		this.agentId = entry.agent;
-		this.agentName = this.info?.agents.find((a) => a.id === entry.agent)?.name ?? entry.agentName;
+		this.#carry = '';
+		// A conversation from another computer may name an agent this one lacks.
+		const usable = this.info?.agents.some((a) => a.id === entry.agent && a.available) ?? true;
+		this.agentId = usable ? entry.agent : (this.info?.agents.find((a) => a.available)?.id ?? entry.agent);
+		this.agentName = this.info?.agents.find((a) => a.id === this.agentId)?.name ?? entry.agentName;
 		this.cwd = entry.cwd;
 		this.sessionId = '';
 		this.modes = null;
 		this.busy = false;
 		this.phase = 'idle';
-		const restored = { sessionId: entry.sessionId, agent: entry.agent, cwd: entry.cwd };
+		const restored: Restored = { sessionId: entry.sessionId, agent: entry.agent, cwd: entry.cwd, record: entry.record };
 		this.#restored = restored;
 		if (this.device) localStorage.setItem(`webacp.last.${this.device.id}`, JSON.stringify(restored));
 		if (running) this.#exclusive(() => this.#stopAgent());
 		if (kept) return;
+		// Recorded on the computer: shown from the record, no agent needed.
+		if (entry.record && (await this.#showRecord(entry.sessionId, generation))) return;
 		await this.#exclusive(async () => {
 			if (generation !== this.#generation || this.#restored !== restored) return;
 			this.#restored = null;
@@ -1330,6 +1383,76 @@ export class Chat implements Host {
 		}
 	}
 
+	/** Show a conversation from the device's record of it (another browser,
+	 * another computer: this browser kept no copy). */
+	async #showRecord(sessionId: string, generation: number): Promise<boolean> {
+		const records: any[] = [];
+		try {
+			for (let offset: number | null = 0; offset !== null; ) {
+				const page: { entries: any[]; next: number | null } = await this.#conn!.request('_webacp/conversations/read', { sessionId, offset });
+				records.push(...page.entries);
+				offset = page.next;
+			}
+		} catch (error) {
+			if (generation === this.#generation) this.notice(`Could not read this conversation from your computer: ${message(error)}`, 'error');
+			return false;
+		}
+		if (generation !== this.#generation) return true;
+		this.items = [];
+		this.#figures = 0;
+		this.#replay = 'show'; // figures come back from their tool calls
+		try {
+			for (const { from, msg } of records) {
+				if (from === 'page' && msg?.method === 'session/prompt') {
+					const blocks: any[] = msg.params?.prompt ?? [];
+					const text = blocks.filter((b) => b.type === 'text' && !PAGE_NOTE.test(b.text ?? '')).map((b) => b.text).join('\n\n');
+					const files = blocks.filter((b) => b.type !== 'text').map((b) => ({ name: b.resource?.uri?.split('/').pop() ?? b.type, kind: (b.type === 'image' ? 'image' : 'text') as Attachment['kind'] }));
+					this.#closeThought();
+					this.items.push({ kind: 'user', id: nextItemId++, text, ...(files.length ? { attachments: files } : {}) });
+				} else if (from === 'agent' && msg?.method === 'session/update') {
+					const u = msg.params?.update ?? {};
+					if (u.sessionUpdate !== 'current_mode_update' && u.sessionUpdate !== 'config_option_update') this.#onUpdate(u);
+				}
+			}
+			this.#closeThought();
+		} finally {
+			this.#replay = null;
+		}
+		return true;
+	}
+
+	/** Merge the conversations the device recorded in this app's folder into
+	 * the list (they are there from any browser, any computer they moved to). */
+	async #loadRecorded() {
+		const folder = this.info?.workspace;
+		if (!folder || this.status !== 'online') return;
+		let recorded: Recorded[];
+		try {
+			recorded = (await this.#conn!.request<{ conversations: Recorded[] }>('_webacp/conversations')).conversations;
+		} catch {
+			return;
+		}
+		const forgotten = new Set(loadJson<string[]>(this.#forgottenKey(), []));
+		const history = [...this.history];
+		for (const r of recorded) {
+			const known = history.find((h) => h.sessionId === r.sessionId);
+			if (known) {
+				known.record = r.file;
+				continue;
+			}
+			if (forgotten.has(r.sessionId)) continue;
+			const agent = r.agent ?? '';
+			history.push({ sessionId: r.sessionId, agent, agentName: this.info?.agents.find((a) => a.id === agent)?.name ?? agent, cwd: folder, title: r.title || 'Conversation', updated: r.updated, record: r.file });
+		}
+		history.sort((a, b) => b.updated - a.updated);
+		this.history = history.slice(0, 100);
+		localStorage.setItem(this.#historyKey(), JSON.stringify(this.history));
+	}
+
+	#forgottenKey() {
+		return `webacp.forgotten.${this.pairing?.current ?? ''}`;
+	}
+
 	// ---- History (this page's own list, per device) ------------------------------------
 	#historyKey() {
 		return `webacp.history.${this.pairing?.current ?? ''}`;
@@ -1352,7 +1475,9 @@ export class Chat implements Host {
 			agentName: this.agentName,
 			cwd: this.cwd,
 			title: text.replace(/\s+/g, ' ').slice(0, 60),
-			updated: 0
+			updated: 0,
+			// The device records sessions in the app's folder under this name.
+			...(this.inAppFolder ? { record: `${this.sessionId.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '')}.jsonl` } : {})
 		};
 		entry.updated = Date.now();
 		this.history = [entry, ...this.history.filter((h) => h.sessionId !== entry.sessionId)].slice(0, 50);
@@ -1361,6 +1486,8 @@ export class Chat implements Host {
 
 	forgetHistory(entry: HistoryEntry) {
 		if (this.device) dropTranscript(this.device.id, entry.sessionId);
+		// The computer keeps its record; this list stops showing it.
+		if (entry.record) localStorage.setItem(this.#forgottenKey(), JSON.stringify([...loadJson<string[]>(this.#forgottenKey(), []), entry.sessionId].slice(-500)));
 		this.history = this.history.filter((h) => h.sessionId !== entry.sessionId);
 		localStorage.setItem(this.#historyKey(), JSON.stringify(this.history));
 	}

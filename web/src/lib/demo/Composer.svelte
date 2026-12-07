@@ -143,7 +143,7 @@
 		dragging = false;
 		if (event.dataTransfer?.files.length) attach(event.dataTransfer.files);
 	}
-	const shortCwd = $derived(chat.cwd.split('/').filter(Boolean).at(-1) ?? chat.cwd);
+	const shortCwd = $derived(chat.inAppFolder ? 'App data' : (chat.cwd.split('/').filter(Boolean).at(-1) ?? chat.cwd));
 
 	$effect(() => {
 		if (autofocus) box?.focus();
@@ -326,7 +326,7 @@
 			</button>
 			<div class="folder">
 				<button class="chip" onclick={() => (folderOpen = !folderOpen)} disabled={chat.status !== 'online'} title={chat.cwd}>
-					<Icon name="folder" size={14} />{shortCwd || 'Folder'}
+					<Icon name={chat.inAppFolder ? 'data' : 'folder'} size={14} />{shortCwd || 'Folder'}
 				</button>
 			</div>
 			{#each chat.configOptions as option (option.id)}

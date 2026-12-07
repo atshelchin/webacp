@@ -30,7 +30,9 @@
 			<div class="group">{group.label}</div>
 			{#each group.entries as entry (entry.sessionId)}
 				<div class="entry" class:current={entry.sessionId === chat.conversation}>
-					<button class="open" onclick={() => (chat.openHistory(entry), onpick())} title="{entry.agentName} · {entry.cwd}">{entry.title}</button>
+					<button class="open" onclick={() => (chat.openHistory(entry), onpick())} title="{entry.agentName} · {entry.record ? 'kept in the app’s folder on your computer' : entry.cwd}"
+						>{#if entry.record}<span class="kept"><Icon name="data" size={12} /></span>{/if}{entry.title}</button
+					>
 					<button class="forget" onclick={() => chat.forgetHistory(entry)} aria-label="Remove from the list"><Icon name="x" size={13} /></button>
 				</div>
 			{/each}
@@ -143,6 +145,12 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		cursor: pointer;
+	}
+	.kept {
+		display: inline-flex;
+		vertical-align: -1px;
+		margin-right: 6px;
+		color: var(--muted);
 	}
 	.forget {
 		all: unset;

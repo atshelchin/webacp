@@ -50,7 +50,7 @@
 		};
 	});
 	// The folder, short: its last two parts.
-	const shortCwd = $derived(chat.cwd.split('/').filter(Boolean).slice(-2).join('/'));
+	const shortCwd = $derived(chat.inAppFolder ? "this app's own folder" : chat.cwd.split('/').filter(Boolean).slice(-2).join('/'));
 	let toolsOpen = $state(false);
 	let scroller: HTMLElement | undefined = $state();
 	let content: HTMLElement | undefined = $state();

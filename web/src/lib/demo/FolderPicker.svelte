@@ -71,6 +71,15 @@
 		}
 	}
 
+	async function useApp() {
+		try {
+			await chat.useAppFolder();
+			onclose();
+		} catch (error) {
+			problem = error instanceof Error ? error.message : String(error);
+		}
+	}
+
 	async function pick(path: string) {
 		await chat.useFolder(path);
 		onclose();
@@ -130,7 +139,8 @@
 	}
 
 	$effect(() => {
-		untrack(() => open(chat.cwd || null));
+		// The app's own folder is not among the shared ones: start at the top.
+		untrack(() => open(chat.inAppFolder ? null : chat.cwd || null));
 		// Typing filters at once on a computer; on a phone the keyboard would cover the list.
 		if (!matchMedia('(hover: none)').matches) setTimeout(() => input?.focus({ preventScroll: true }), 50);
 	});
@@ -180,6 +190,17 @@
 					<button class="pill" onclick={() => pick(folder)} title={folder}><Icon name="clock" size={13} />{short(folder)}</button>
 				{/each}
 			</div>
+		{/if}
+
+		{#if chat.hasAppFolder && !query}
+			<button class="app-row" class:current={chat.inAppFolder} onclick={useApp} title={chat.info?.workspace ?? ''}>
+				<Icon name="data" size={16} />
+				<span class="app-text">
+					<span class="name">This app's own folder</span>
+					<span class="sub">The agents keep this app's data there, on your computer</span>
+				</span>
+				<span class="app-use">{chat.inAppFolder ? 'Current' : 'Use'}</span>
+			</button>
 		{/if}
 
 		<nav class="crumbs" aria-label="Where">
@@ -369,6 +390,54 @@
 		min-height: 120px;
 		flex: 1;
 		margin: 0 -4px;
+	}
+	.app-row {
+		all: unset;
+		box-sizing: border-box;
+		cursor: pointer;
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 9px 10px;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		color: var(--text);
+	}
+	.app-row:hover {
+		background: var(--hover);
+	}
+	.app-row.current {
+		border-color: var(--accent-line);
+		background: var(--accent-soft);
+	}
+	.app-row :global(svg) {
+		color: var(--accent);
+		flex: none;
+	}
+	.app-text {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		font-size: 14px;
+	}
+	.app-text .sub {
+		font-size: 12px;
+		color: var(--muted);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.app-use {
+		font-size: 12.5px;
+		font-weight: 550;
+		color: var(--accent);
+		padding: 0 4px;
+	}
+	.app-row.current .app-use {
+		color: var(--muted);
 	}
 	.row-wrap {
 		display: flex;

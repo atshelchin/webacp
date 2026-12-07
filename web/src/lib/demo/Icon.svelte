@@ -14,6 +14,7 @@
 		ClipboardPaste,
 		Code,
 		Copy,
+		Database,
 		File,
 		FileText,
 		Folder,
@@ -94,7 +95,8 @@
 		expand: Maximize2,
 		scan: ScanLine,
 		camera: Camera,
-		fullscreen: Fullscreen
+		fullscreen: Fullscreen,
+		data: Database
 	} as const;
 
 	export type IconName = keyof typeof icons;
