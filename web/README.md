@@ -7,6 +7,7 @@ A ChatGPT-style web app that uses the agents on your computers through webacp, w
 - a chat with the agent: streamed Markdown with code highlighting and math, collapsible thoughts, tool rows, a plan checklist, permission cards answered in the page (1–9 on the keyboard);
 - attachments: pick, paste or drop images and files; long pasted text becomes a card;
 - folders from the page: browse, make, share another (no need to log in to the computer); the device updates itself when the page needs a newer one;
+- conversations are kept in this browser (IndexedDB) with everything the page drew, so a reload brings them back as they were; the agent is taken back if it still runs, else the next message reopens its session (`session/load`, replay hidden);
 - reconnects by itself (backoff, network back, tab visible) and takes the agent back, so a dropped connection does not end the conversation;
 - scan the QR code of `webacp link` with the camera (or a photo of it) to use a computer that is already set up;
 - keep writing while the agent works: messages queue up (or "Send now" stops the turn); ↑ / ↓ bring back earlier prompts, and the unsent draft;
@@ -31,6 +32,7 @@ Anything that needs the person (camera, files, opening a link, a form) shows a c
 - Explanations are Markdown with KaTeX math in the message itself; figures are few, small and about one idea each.
 - Semantic components: `show_graph` takes only *what* to plot (functions, implicit curves like y² = x³ + 7, points, lines) and the page draws it in its own style (`GraphCard.svelte`, function-plot), pan and zoom included. More can follow the same pattern (charts, flow diagrams, timelines).
 - `show_widget` is for the rest: it sits in one soft card the page provides (no frame of the agent's own), with a design kit inside (`.flow`, `.stats`, `.chip`, `.mono`, `.tex` typeset with KaTeX) and themed controls.
+- One palette for everything: the page's tokens (`--accent`, and `--c1` … `--c6` for data, light and dark) are passed into widgets and used by graphs; the agent picks a slot (`c2`), never its own colors.
 - Every figure gets an id (`fig-1`, …). An agent that works quietly and answers at the end (as Claude Code does) writes one article and puts `{{fig-1}}` on a line where each figure belongs; the page moves the figure there.
 
 The protocol code is in `src/lib/`: `pairing.ts` (keys, pairing, signing), `e2e.ts` (encryption, WebCrypto only), `webacp.ts` (connection and JSON-RPC). That is all an app needs; the rest is the demo's interface:

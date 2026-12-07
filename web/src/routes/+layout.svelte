@@ -28,6 +28,14 @@
 		--ok: #2f9e6e;
 		--warn: #d08a17;
 		--bad: #c92a2a;
+		/* Data colors, in this order, for every series, curve and point
+		   (graphs, widgets, charts): one palette, tuned to the accent. */
+		--c1: #3b5bdb;
+		--c2: #e8590c;
+		--c3: #2b8a3e;
+		--c4: #9c36b5;
+		--c5: #0c8599;
+		--c6: #d6336c;
 		--code-bg: #1e1f24;
 		--code-head: #2a2b31;
 		--code-fg: #e6e6e8;
@@ -55,6 +63,12 @@
 			--ok: #4cc38a;
 			--warn: #e5a53a;
 			--bad: #ff6b6b;
+			--c1: #7c94ff;
+			--c2: #ff922b;
+			--c3: #51cf66;
+			--c4: #da77f2;
+			--c5: #3bc9db;
+			--c6: #f783ac;
 			--code-bg: #111215;
 			--code-head: #1a1b1f;
 			--code-inline: #2b2c32;

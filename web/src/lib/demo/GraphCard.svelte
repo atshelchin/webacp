@@ -21,8 +21,24 @@
 	let box: HTMLDivElement | undefined = $state();
 	let problem = $state('');
 	let nonce = $state(0);
-	const PALETTE = ['#3d63e6', '#e8743b', '#19a979', '#945ecf', '#e04f5f', '#13a4b4'];
-	const color = (given: string | undefined, i: number) => given || PALETTE[i % PALETTE.length];
+	// The page's data palette (--c1 … --c6, light or dark): the agent picks
+	// a slot ("c2"), never its own colors, so every figure matches.
+	let palette = $state<string[]>([]);
+	const readPalette = () => {
+		const style = getComputedStyle(document.documentElement);
+		palette = [1, 2, 3, 4, 5, 6].map((n) => style.getPropertyValue(`--c${n}`).trim());
+	};
+	readPalette();
+	const color = (given: string | undefined, i: number) => {
+		const slot = /^(?:c|--c|var\(--c)?([1-6])\)?$/.exec((given ?? '').trim());
+		return palette[(slot ? Number(slot[1]) - 1 : i) % palette.length];
+	};
+	$effect(() => {
+		const scheme = matchMedia('(prefers-color-scheme: dark)');
+		const change = () => (readPalette(), nonce++);
+		scheme.addEventListener('change', change);
+		return () => scheme.removeEventListener('change', change);
+	});
 
 	$effect(() => {
 		void nonce;
@@ -46,7 +62,7 @@
 						else if (f.fn) data.push({ fn: f.fn, color: color(f.color, i), graphType: 'polyline', nSamples: 600 });
 					});
 					(spec.lines ?? []).forEach((l, i) => {
-						data.push({ points: [l.from, l.to], fnType: 'points', graphType: 'polyline', color: l.color || '#9aa0aa', attr: l.dashed ? { 'stroke-dasharray': '5,4' } : {} });
+						data.push({ points: [l.from, l.to], fnType: 'points', graphType: 'polyline', color: l.color ? color(l.color, i) : getComputedStyle(document.documentElement).getPropertyValue('--faint').trim(), attr: l.dashed ? { 'stroke-dasharray': '5,4' } : {} });
 						void i;
 					});
 					(spec.points ?? []).forEach((p, i) => {
@@ -75,7 +91,7 @@
 						labels.push({ el, x, y });
 					};
 					(spec.points ?? []).forEach((p, i) => p.label && add(p.label, p.x, p.y, color(p.color, i + 2)));
-					(spec.lines ?? []).forEach((l) => l.label && add(l.label, (l.from[0] + l.to[0]) / 2, (l.from[1] + l.to[1]) / 2, l.color || '#6b7280'));
+					(spec.lines ?? []).forEach((l, i) => l.label && add(l.label, (l.from[0] + l.to[0]) / 2, (l.from[1] + l.to[1]) / 2, l.color ? color(l.color, i) : 'var(--muted)'));
 					const place = () => {
 						// Points as solid dots, in their color.
 						target.querySelectorAll('.scatter circle, circle').forEach((c) => {

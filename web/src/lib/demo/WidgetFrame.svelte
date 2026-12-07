@@ -13,7 +13,7 @@
 	let expanded = $state(false);
 	let nonce = $state(0);
 
-	const VARS = ['--bg', '--panel', '--text', '--muted', '--line', '--accent', '--accent-soft', '--ok', '--bad', '--mono'];
+	const VARS = ['--bg', '--panel', '--hover', '--text', '--muted', '--faint', '--line', '--accent', '--accent-soft', '--accent-line', '--ok', '--warn', '--bad', '--c1', '--c2', '--c3', '--c4', '--c5', '--c6', '--mono'];
 
 	function document_(): string {
 		const style = getComputedStyle(document.documentElement);
