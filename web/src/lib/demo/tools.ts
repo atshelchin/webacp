@@ -107,6 +107,12 @@ Build it from the page's design kit (already styled, light and dark; do not rest
 - feedback: .status (.ok .warn .error) right under the action it reports on (hidden while empty); .empty for nothing-yet states; <details class="advanced"><summary>…</summary>…</details> for what most people do not need.
 - colors only from the page's CSS variables (--text --muted --line --bg --panel --accent --ok --warn --bad, --c1 … --c6 for data). No other colors, gradients, shadows, emoji icons or custom fonts.
 
+3D and physics, when the idea calls for them (never just to look fancy), through the kit's helpers so every scene shares the page's look (palette, studio light, soft shadows, the same controls, paused off screen, reduced motion respected); do not set up renderers, lights, colors or loops yourself:
+- 3D (three.js), for spatial things (molecules, geometry, products, buildings, terrain, orbits, a model): <div id="scene"></div> then <script type="module">const v = await webacp.three('#scene', { camera: [3, 2.2, 4] }); const { THREE } = v; v.add(new THREE.Mesh(new THREE.SphereGeometry(0.8, 64, 32), v.mat(1))); v.fit(); v.frame((t) => { /* animate */ });</script>. v.mat(1…6 | 'accent' | 'neutral') gives the house material; v.add(obj) adds with shadows; v.fit(obj?) frames it; v.reset(); options: ground (true), autoRotate, fov. Import other three.js parts as 'three' or 'three/addons/…' (the import map is there; do not add your own). A 3D model made on the computer (e.g. with the forma engine: \`npx -y forma-3d …\` exporting .glb) shows with await v.model(base64OrUrl).
+- 2D physics (matter.js), for real motion (forces, collisions, stacking, springs, draggable bodies, small games): <div id="world"></div> then <script type="module">const w = await webacp.physics('#world'); w.box(120, 40, 60, 60, { color: 2 }); w.ball(200, 20, 24); /* w.Matter, w.engine, w.width, w.height, w.add(body), w.clear() */</script>. Bodies take palette slots (color: 1…6 | 'accent'); dragging works with mouse and touch.
+- d3 (https://cdn.jsdelivr.net/npm/d3@7/+esm) only for custom data drawings the chart blocks cannot do, in the palette.
+- Anything animated: give a reset (and a play/pause when it runs on its own); keep it light enough for a phone.
+
 Design it for a real person, the way a good product designer would:
 1. The most important thing first and largest (the result, the balance, the answer), in a .hero.
 2. One primary action per view; everything else plain or ghost. Rarely more than three buttons in sight; put the rest in sections or behind details.

@@ -5,7 +5,7 @@
 	// its keys, cookies or storage. It talks to the page only through
 	// `webacp.reply(text)` and `webacp.resize()` (postMessage), checked by source.
 	import Icon from './Icon.svelte';
-	import { KIT_CSS, KIT_JS } from './widgetKit.ts';
+	import { KIT_CSS, KIT_IMPORTMAP, KIT_JS, KIT_SCENES } from './widgetKit.ts';
 	let { title, html, onreply }: { title: string; html: string; onreply: (text: string) => void } = $props();
 
 	let frame: HTMLIFrameElement | undefined = $state();
@@ -20,12 +20,12 @@
 		const style = getComputedStyle(document.documentElement);
 		const vars = VARS.map((v) => `${v}:${style.getPropertyValue(v).trim()}`).join(';');
 		const scheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-		const boot = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+		const boot = `${KIT_IMPORTMAP}<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>:root{${vars};color-scheme:${scheme}}${KIT_CSS}</style>
 <script>(function(){var last=0;window.webacp={reply:function(t){parent.postMessage({webacp:'reply',text:String(t)},'*')},resize:function(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;parent.postMessage({webacp:'resize',height:h},'*')}}};
 addEventListener('load',webacp.resize);
 webacp.tex=function(root){var els=(root||document).querySelectorAll('.tex:not([data-done])');if(!els.length)return;function go(){els.forEach(function(el){el.setAttribute('data-done','');try{katex.render(el.textContent,el,{throwOnError:false,displayMode:el.tagName==='DIV'})}catch(e){}});webacp.resize()}if(window.katex)return go();var css=document.createElement('link');css.rel='stylesheet';css.href='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css';document.head.appendChild(css);var js=document.createElement('script');js.src='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js';js.onload=go;document.head.appendChild(js)};
-addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver(function(){webacp.resize()}).observe(document.documentElement);addEventListener('message',function(e){if(e.source===parent&&e.data&&e.data.webacp==='expand'){document.documentElement.classList.toggle('expanded',!!e.data.on);webacp.resize()}});})();${KIT_JS}<\/script>`;
+addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver(function(){webacp.resize()}).observe(document.documentElement);addEventListener('message',function(e){if(e.source===parent&&e.data&&e.data.webacp==='expand'){document.documentElement.classList.toggle('expanded',!!e.data.on);webacp.resize()}});})();${KIT_JS}${KIT_SCENES}<\/script>`;
 		if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + boot);
 		if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}<head>${boot}</head>`);
 		return `<!doctype html><html><head>${boot}</head><body>${html}</body></html>`;
