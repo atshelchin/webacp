@@ -464,6 +464,18 @@ impl Channel {
                 Some(dir) => Ok(crate::workspace::list(&dir)),
                 None => Ok(json!({ "conversations": [] })),
             },
+            "_webacp/goals" => match self.workspace() {
+                Some(dir) => Ok(crate::workspace::goals::list(&dir, params)),
+                None => Ok(json!({ "goals": [] })),
+            },
+            "_webacp/proposals" => match self.workspace() {
+                Some(dir) => Ok(crate::workspace::goals::proposals(&dir)),
+                None => Ok(json!({ "proposals": [] })),
+            },
+            "_webacp/proposals/answer" => {
+                let dir = self.workspace().ok_or((INVALID_PARAMS, "This app has no folder yet (`_webacp/workspace`)".to_string()))?;
+                crate::workspace::goals::answer(&dir, params).map_err(|e| (INVALID_PARAMS, e))
+            }
             "_webacp/conversations/read" => {
                 let dir = self.workspace().ok_or((INVALID_PARAMS, "This app has no folder yet (`_webacp/workspace`)".to_string()))?;
                 crate::workspace::read(&dir, params).map_err(|e| (INVALID_PARAMS, e))

@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::home::{Home, now_ms};
 
+pub mod goals;
 pub mod handoff;
 pub mod memory;
 pub mod record;
@@ -87,7 +88,29 @@ pub fn ensure(apps: &Path, name: &str, origin: Option<&str>, label: &str) -> std
     }
     // Folders made before the memory, and imported ones, get it too.
     ensure_memory(&dir, origin, label)?;
+    ensure_loop(&dir)?;
     Ok((dir.canonicalize()?, created))
+}
+
+/// The goal loop's skeleton (`docs/DESIGN.md` §12), where missing:
+/// `goals/`, `business/` with its guide, `proposals/`.
+pub fn ensure_loop(dir: &Path) -> std::io::Result<()> {
+    for sub in ["goals", "business/examples", "proposals"] {
+        std::fs::create_dir_all(dir.join(sub))?;
+    }
+    write_new(&dir.join("goals/README.md"), include_str!("templates/goals-README.md"))?;
+    write_new(&dir.join("proposals/README.md"), include_str!("templates/proposals-README.md"))?;
+    write_new(&dir.join("business/GUIDE.md"), include_str!("templates/business-GUIDE.md"))?;
+    for (file, text) in [
+        ("README.md", "# What this is\n\nWho it is for:\n\nWhat it solves:\n\nWhat it does not do:\n"),
+        ("concepts.md", "# Concepts\n\nOne line each: **word**: what it means here.\n"),
+        ("rules.md", "# Rules\n\nNumbered, each one checkable, each with an example in examples/ (see GUIDE.md).\n"),
+        ("experience.md", "# Experience\n\nTone, style, how using this should feel.\n"),
+        ("CHANGES.md", "# Changes\n\nDate · what changed · why · evidence.\n"),
+    ] {
+        write_new(&dir.join("business").join(file), text)?;
+    }
+    Ok(())
 }
 
 /// The memory's skeleton (`memory/INDEX.md`, `memory/person.md`), where
@@ -143,6 +166,9 @@ fn agents_md(origin: Option<&str>, label: &str) -> String {
          - `files/`: files the app keeps (none yet)\n\
          - `migrations/`: one numbered script per change of a schema or layout (none yet)\n\
          - `memory/`: what conversations taught (INDEX.md lists it; person.md is about the person)\n\
+         - `goals/`: what the person is working toward, its plan, attempts and evidence (README.md says how)\n\
+         - `business/`: how this app's work is done: rules, examples, limits (GUIDE.md says how to write them)\n\
+         - `proposals/`: changes to plans and business documents waiting for the person\n\
          - `.webacp/conversations/`: past conversations, recorded by webacp; read them, do not edit them\n\
          \n\
          ## Data\n\
@@ -178,6 +204,15 @@ pub fn instructions(dir: &Path, origin: Option<&str>, label: &str) -> String {
          - The app's memory is in memory/: INDEX.md lists it, person.md is about the person. Read it before you start. \
          When you learn something worth keeping (what the person is aiming for, a decision and why, a fact of the domain, \
          work left open), write it there as you go; webacp also goes over each conversation afterwards.\n\
+         - Goals: what the person is working toward is in goals/ (README.md there says how). Before you act, find the goal \
+         it serves. Take on every step you can; for a step only the person can do, say exactly what you need and mark it \
+         'waiting on person'; when they come back, ask how it went first. After acting, log the attempt and its evidence.\n\
+         - Evidence before belief: \"done\" needs evidence, from you as from them (checked in data, an artifact, or shown: \
+         explained in their own words, used on a new case). A claim without it is logged as a self-report, to verify, and \
+         changes nothing yet. To check mastery, ask them to explain or apply it, kindly: it is to help them grow.\n\
+         - business/ (how this app's work is done) and the plans in goals/ are the person's commitments: do not change them \
+         on your own. Write a proposal in proposals/ (its README.md says how); apply it only once its Status is approved, \
+         then record it in business/CHANGES.md and set its Status to applied. Apply approved proposals you find.\n\
          - Use what you know of the person to understand them, not to keep them where they are. Be their mentor: beside \
          what they are used to, show the next step up; question an assumption worth questioning; when they keep stopping \
          at the same place, say so, kindly. Follow their preferences on form (length, tone, language); on substance, take \

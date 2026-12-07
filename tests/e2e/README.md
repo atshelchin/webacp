@@ -23,4 +23,10 @@ node --experimental-strip-types tests/e2e/sessions.mjs target/debug/webacp /tmp/
 node --experimental-strip-types tests/e2e/workspaces.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
 ```
 
+```sh
+# the goal loop: a goal split between agent and person, a self-report kept as
+# one, a rule change waiting for approval, then applied (needs Claude Code)
+node --experimental-strip-types tests/e2e/loop.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
+```
+
 Each test makes its own `WEBACP_HOME` folders and removes them; `sessions.mjs` imports the demo's own `e2e.ts`, so it checks the page code that ships.

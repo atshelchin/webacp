@@ -484,6 +484,19 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备把音�
 
   设备把两段串成同一段对话，并在新会话的第一条 `session/prompt` 前面放上到目前为止的整段对话：双方说的话、每次工具调用的输入和输出。新 agent 不需要读文件就知道之前发生了什么，页面也不需要做别的。这段交接不进记录。`continues` 不是这个应用记录过的会话时，忽略。
 - **记忆**：`memory/` 放从对话里沉淀下来的东西（`INDEX.md`、关于这个人的 `person.md`、按主题分的文件），注入的规矩要求每个 agent 先读它、学到东西就写进去。每段对话结束（或 10 分钟没有新的一轮）后，设备还会在后台让一个 agent 把新内容整理进去：它只能改 `memory/` 里的文件，由设备代答它的权限请求。`_webacp/info` 的 `memory.updating` 为 `true` 时表示正在整理这个应用；`memory` 为 `null` 表示设备主人关掉了这个功能（`config.toml` 的 `[memory] enabled = false`）。
+- **目标和提议**（0.3 起，设计见 `docs/DESIGN.md` 第 12 节）：应用目录里还有 `goals/`（这个人想达成的目标，每个目标有计划、分工、尝试记录和证据等级）、`business/`（这个应用的业务文档，按 `business/GUIDE.md` 的参考规则写）和 `proposals/`（对计划和业务文档的修改，等这个人点头）。注入的规矩要求 agent 按目标做事、没有证据的说法只记作"自述"、不擅自改 `business/` 和计划。页面可以读出来显示，并替这个人回答提议：
+
+```json
+→ {"jsonrpc":"2.0","id":16,"method":"_webacp/goals","params":{"today":"2026-12-07"}}
+← {"jsonrpc":"2.0","id":16,"result":{"goals":[{"file":"run-5k.md","title":"Run 5 km under 30 minutes","status":"doing","doneWhen":"…","steps":{"total":6,"verified":2,"selfReported":1},"waiting":["Choose a weekly rhythm"],"toVerify":["Baseline 5 km run"],"recheck":{"text":"2026-12-14 (…)","date":"2026-12-14","due":false}}]}}
+→ {"jsonrpc":"2.0","id":17,"method":"_webacp/proposals"}
+← {"jsonrpc":"2.0","id":17,"result":{"proposals":[{"file":"distance-is-enough.md","title":"…","status":"open","date":"2026-12-07","changes":"…","why":"…","evidence":"…","note":null,"text":"…"}]}}
+→ {"jsonrpc":"2.0","id":18,"method":"_webacp/proposals/answer","params":{"file":"distance-is-enough.md","answer":"approved","note":"only for easy runs"}}
+← {"jsonrpc":"2.0","id":18,"result":{"file":"distance-is-enough.md","status":"approved"}}
+```
+
+  - `today`（页面的本地日期）用来判断复查是否到期；不给时用设备的 UTC 日期。
+  - `answer` 只能是 `approved` 或 `declined`，只能回答状态为 `open` 的提议。设备只改提议文件的状态行（`note` 另起一行），**落实修改是 agent 的事**：规矩要求 agent 在下一次会话里落实已批准的提议，记进 `business/CHANGES.md`，并把状态改成 `applied`。
 - 换电脑：用户在旧电脑上运行 `webacp export <origin>`，在新电脑上运行 `webacp import <文件>`，再和应用重新配对一次，`_webacp/workspace` 返回的就是搬过来的目录。
 
 ## 4. webacp 的方法一览
@@ -504,6 +517,8 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备把音�
 | `_webacp/update` | 浏览器 → 设备 | 请求 | 立即更新到最新版本并重启（3.10） |
 | `_webacp/workspace` | 浏览器 → 设备 | 请求 | 这个应用自己的目录，没有就建：`{path, created}`（3.11，0.2 起） |
 | `_webacp/conversations` / `conversations/read` | 浏览器 → 设备 | 请求 | 这个应用的对话记录（3.11，0.2 起） |
+| `_webacp/goals` | 浏览器 → 设备 | 请求 | 这个应用的目标：进展、等人去做的步骤、待验证的说法、到期的复查（3.11，0.3 起） |
+| `_webacp/proposals` / `proposals/answer` | 浏览器 → 设备 | 请求 | 待这个人点头的修改，以及他的回答（3.11，0.3 起） |
 | `_webacp/speech/warm` | 浏览器 → 设备 | 请求 | 提前加载识别模型和朗读声音（3.8，0.1.4 起） |
 | `_webacp/voice/transcript` | 设备 → 浏览器 | 通知 | 设备转写出的语音消息文字：`{text, language}`（3.8，0.1.4 起） |
 | `_webacp/speak` | 浏览器 → 设备 | 请求 | 用这台电脑的声音朗读：`{text, voice?}` → `{mimeType, data, engine}`（3.8） |

@@ -204,24 +204,36 @@ fn prompt(dir: &Path, origin: Option<&str>, label: &str, later_part: bool, conve
     let today = crate::ui::date(crate::home::now_ms());
     let part = if later_part { "the newest part of a conversation" } else { "a conversation" };
     format!(
-        "You keep the memory of {whose}: the folder memory/ in {dir}. Below is {part} held in this folder. \
-         Update memory/ so the agents who work here later (maybe other agents, on another computer) know what it taught.\n\
+        "You go over {part} held in this folder, {dir}, for {whose}: what it taught goes where the agents who work \
+         here later (maybe other agents, on another computer) will find it. In this order:\n\
          \n\
-         First read memory/INDEX.md and the files it lists. Then, in memory/ only:\n\
+         1. Memory. Read memory/INDEX.md and the files it lists, then, in memory/:\n\
          - person.md, about the person: what they are aiming for, what they are learning, where they got stuck and what got \
          them past it, questions they carry; and their preferences, each dated ({today}): preferences describe how things were, \
          not what the person has to stay. A way they asked for one answer is not a preference; keep what they show more than \
          once or say they want in general. Write what happened, never labels (not \"a beginner\", not \"dislikes X\").\n\
-         - One file per subject for the rest (for example decisions.md, domain.md, open-work.md): decisions and why, facts of \
-         the domain, work left open, approaches tried that did not work.\n\
+         - One file per subject for the rest (for example decisions.md, domain.md): decisions and why, facts of the domain, \
+         approaches tried that did not work.\n\
          - INDEX.md: one line per file, `- [Title](file.md): what it holds`.\n\
          Merge with what is there, correct what this conversation shows to be wrong, remove what no longer holds. Short and \
          concrete. Leave out what data/ already holds, small talk, and secrets (passwords, keys, tokens, card numbers).\n\
          \n\
-         The memory is there to help the person grow, not to keep them where they are: note where they could go next, \
-         and where they keep stopping, as well as where they are.\n\
+         2. Goals (goals/README.md says how). For each goal this conversation touched: log the attempts with their evidence \
+         level; move steps on (a claim without evidence is `self-reported`, never `verified`); note what a step waiting on \
+         the person got; set a Recheck date where mastery or a claim should be checked again. A goal the person stated that \
+         has no file yet gets one. Do not change a goal's plan yourself: a new plan is a proposal.\n\
          \n\
-         Do not run commands and do not change anything outside memory/: such requests are refused. If nothing is worth \
+         3. Progress. Is the person nearer to what each goal says \"done\" is? If attempts keep failing at the same place, or \
+         the same question keeps coming back, say so in the goal's Learned section and propose a different way.\n\
+         \n\
+         4. Business documents (business/GUIDE.md says how): check them as the guide says; what needs changing becomes a \
+         proposal in proposals/ (its README.md says how), carried only by `checked`, `artifact` or `shown` evidence.\n\
+         \n\
+         All of this is to help the person grow, not to keep them where they are: note where they could go next, and where \
+         they keep stopping, as well as where they are.\n\
+         \n\
+         You may change files in memory/, goals/ and proposals/ only; business/ and data/ change only through approved \
+         proposals, in a conversation with the person. Do not run commands: such requests are refused. If nothing is worth \
          keeping, change nothing. End with one line saying what you changed.\n\
          \n\
          <conversation>\n{conversation}</conversation>",
@@ -333,8 +345,12 @@ fn pick_model(options: &Value, wanted: &str) -> Option<(String, String)> {
     (option["currentValue"].as_str() != Some(value.as_str())).then(|| (option["id"].as_str().unwrap_or("model").to_string(), value))
 }
 
+/// Where the upkeep run may change files (`docs/DESIGN.md` §12.8).
+const WRITABLE: [&str; 3] = ["memory", "goals", "proposals"];
+
 /// Whether the upkeep run may do what it asks: change files inside
-/// `memory/` (or read inside the app's folder); nothing else.
+/// `memory/`, `goals/` and `proposals/` (or read inside the app's folder);
+/// nothing else: not `business/`, not `data/`.
 fn allowed(params: &Value, dir: &Path) -> bool {
     let call = &params["toolCall"];
     let kind = call["kind"].as_str().unwrap_or("");
@@ -347,7 +363,6 @@ fn allowed(params: &Value, dir: &Path) -> bool {
     if paths.is_empty() {
         return false;
     }
-    let memory = dir.join("memory");
     let inside = |path: &str, within: &Path| {
         let path = Path::new(path);
         let path = if path.is_absolute() { path.to_path_buf() } else { dir.join(path) };
@@ -355,7 +370,7 @@ fn allowed(params: &Value, dir: &Path) -> bool {
     };
     match kind {
         "read" | "search" => paths.iter().all(|p| inside(p, dir)),
-        "edit" | "delete" | "move" | "" => paths.iter().all(|p| inside(p, &memory)),
+        "edit" | "delete" | "move" | "" => paths.iter().all(|p| WRITABLE.iter().any(|w| inside(p, &dir.join(w)))),
         _ => false,
     }
 }
@@ -375,6 +390,9 @@ mod tests {
         assert!(allowed(&ask("edit", "memory/INDEX.md"), dir));
         assert!(!allowed(&ask("edit", "/apps/a.example/data/app.db"), dir));
         assert!(!allowed(&ask("edit", "/apps/a.example/AGENTS.md"), dir));
+        assert!(allowed(&ask("edit", "/apps/a.example/goals/run-5k.md"), dir));
+        assert!(allowed(&ask("edit", "/apps/a.example/proposals/relax-r2.md"), dir));
+        assert!(!allowed(&ask("edit", "/apps/a.example/business/rules.md"), dir), "the person's commitments: by proposal only");
         assert!(!allowed(&ask("edit", "/apps/a.example/memory/../AGENTS.md"), dir), "no way out with ..");
         assert!(!allowed(&ask("edit", "/elsewhere/memory/x.md"), dir));
         assert!(allowed(&ask("read", "/apps/a.example/data/notes.md"), dir));
@@ -399,5 +417,6 @@ mod tests {
     fn the_prompt_keeps_the_person_moving() {
         let text = prompt(Path::new("/apps/a"), Some("https://a.example"), "", false, "<turn></turn>");
         assert!(text.contains("never labels") && text.contains("help the person grow") && text.contains("secrets"));
+        assert!(text.contains("self-reported") && text.contains("proposal") && text.contains("goals/"));
     }
 }
