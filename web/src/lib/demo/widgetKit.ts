@@ -219,12 +219,19 @@ export const KIT_SCENES = `
       /** Call fn(time) every frame (animations). */
       frame: function(fn){ frames.push(fn); loop.wake(); },
       reset: function(){ camera.position.fromArray(home); controls.update(); },
-      /** Show a .glb model (URL, ArrayBuffer or base64), centered and framed. */
-      model: async function(src){
+      /** Show a .glb model (URL, ArrayBuffer or base64), centered and framed.
+       * opts.color: a palette slot for the whole model, 'parts' for one slot per
+       * part, 'keep' for the model's own materials. Models without materials
+       * of their own (e.g. forma's) get the house finish in slot 1. */
+      model: async function(src, mopts){
         var Loader = (await import('three/addons/loaders/GLTFLoader.js')).GLTFLoader;
         var data = src;
         if (typeof src === 'string' && !/^(https?:|blob:|data:)/.test(src)) { var bin = atob(src); data = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i); data = data.buffer; }
         var gltf = await new Promise(function(ok, no){ var l = new Loader(); typeof data === 'string' ? l.load(data, ok, undefined, no) : l.parse(data, '', ok, no); });
+        mopts = mopts || {};
+        var own = !!(gltf.parser && gltf.parser.json && gltf.parser.json.materials && gltf.parser.json.materials.length);
+        var color = mopts.color == null ? (own ? 'keep' : 1) : mopts.color;
+        if (color !== 'keep') { var k = 0; gltf.scene.traverse(function(o){ if (o.isMesh) { o.material = mat(color === 'parts' ? (k++ % 6) + 1 : color); } }); }
         add(gltf.scene); fit(gltf.scene); return gltf.scene;
       }
     };

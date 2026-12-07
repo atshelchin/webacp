@@ -77,6 +77,7 @@ pub fn spawn(cfg: Arc<Config>, info: proto::ChannelInfo, out: mpsc::UnboundedSen
             run: None,
             tools: Vec::new(),
             instructions: None,
+            cwd: None,
             tool_calls: HashMap::new(),
             next_id: 0,
             cancels_tx,
@@ -107,6 +108,9 @@ struct Channel {
     /// about them.
     tools: Vec<Value>,
     instructions: Option<String>,
+    /// The folder of the session (resolved): relative file paths in page
+    /// tool calls start there.
+    cwd: Option<PathBuf>,
     /// Device → page `_webacp/tools/call` requests (id → waiter).
     tool_calls: HashMap<String, oneshot::Sender<Result<Value, String>>>,
     next_id: u64,
@@ -122,6 +126,10 @@ struct Channel {
 }
 
 type Refusal = (i64, String);
+
+/// Files a page tool call may carry (base64 makes them a third bigger;
+/// a relay message is at most 32 MiB).
+const MAX_ATTACHED_FILE: u64 = 16_000_000;
 
 enum RunEvent {
     /// A line from the agent; `None` when it exited.
@@ -347,6 +355,9 @@ impl Channel {
                         _ => None,
                     };
                     let checked = self.session_setup(params);
+                    if checked.is_ok() {
+                        self.cwd = params.get("cwd").and_then(Value::as_str).map(PathBuf::from);
+                    }
                     if checked.is_ok()
                         && let (Some(id), Some(run)) = (&id, &mut self.run)
                     {
@@ -738,7 +749,13 @@ impl Channel {
         self.notify_page("_webacp/agent_exited", json!({ "agent": run.spec.id, "code": code, "stderr": stderr }));
     }
 
-    fn call_tool(&mut self, call: ToolCall) {
+    fn call_tool(&mut self, mut call: ToolCall) {
+        // Arguments the page marked as files carry a path from the agent;
+        // the page gets the file itself (agents cannot move big binaries).
+        if let Err(error) = self.attach_files(&call.name, &mut call.arguments) {
+            let _ = call.reply.send(Err(error));
+            return;
+        }
         self.next_id += 1;
         let id = format!("webacp:{}", self.next_id);
         self.send_to_page(
@@ -754,6 +771,35 @@ impl Channel {
                 let _ = cancels.send(id);
             }
         });
+    }
+
+    /// For each argument whose schema says `"x-webacp-file": true`, read the
+    /// file the agent named (inside the shared folders; relative to the
+    /// session's folder) and pass `{path, bytes, base64}` instead.
+    fn attach_files(&self, tool: &str, arguments: &mut Value) -> Result<(), String> {
+        let Some(schema) = self.tools.iter().find(|t| t.get("name").and_then(Value::as_str) == Some(tool)) else { return Ok(()) };
+        let Some(properties) = schema.pointer("/inputSchema/properties").and_then(Value::as_object) else { return Ok(()) };
+        let Some(args) = arguments.as_object_mut() else { return Ok(()) };
+        for (key, spec) in properties {
+            if spec.get("x-webacp-file").and_then(Value::as_bool) != Some(true) {
+                continue;
+            }
+            let Some(typed) = args.get(key).and_then(Value::as_str).map(str::to_owned) else { continue };
+            let path = Path::new(&typed);
+            let path = if path.is_absolute() { path.to_path_buf() } else { self.cwd.clone().unwrap_or_default().join(path) };
+            let file = path.canonicalize().map_err(|_| format!("{}: no such file", path.display()))?;
+            if !self.cfg.roots().iter().any(|root| file.starts_with(root)) {
+                return Err(format!("{} is not inside a folder this computer shares", file.display()));
+            }
+            let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+            if bytes > MAX_ATTACHED_FILE {
+                return Err(format!("{} is {} MB; a page takes files up to {} MB", file.display(), bytes / 1_000_000, MAX_ATTACHED_FILE / 1_000_000));
+            }
+            let data = std::fs::read(&file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+            use base64::Engine as _;
+            args.insert(key.clone(), json!({ "path": file, "bytes": data.len(), "base64": base64::engine::general_purpose::STANDARD.encode(&data) }));
+        }
+        Ok(())
     }
 
     /// The agent cancelled page tool call `id`: tell the page, stop waiting.

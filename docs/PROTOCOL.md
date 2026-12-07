@@ -266,6 +266,7 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 ← {"jsonrpc":"2.0","id":2,"result":{"registered":1}}
 ```
 
+- **文件参数**（0.1.7 起）：在某个参数的 schema 里加 `"x-webacp-file": true`，agent 就只需要传文件路径（相对会话目录，或共享目录内的绝对路径）。设备转发给页面之前读出这个文件，把参数换成 `{"path": "...", "bytes": 1234, "base64": "..."}`。文件必须在共享目录内，最大 16 MB；找不到、超出共享目录或太大时，设备直接给 agent 回错误，不转发。agent 搬运不了大段二进制，这样它生成的模型、图片、文档才能交给页面。
 - `instructions`（可选，最多 8000 个字符）：告诉 agent 这些工具是干什么的、什么时候该用。它会作为 `webacp` MCP 服务的 `instructions` 交给 agent（Claude Code 会放进系统提示）。演示页用它告诉 agent：可以用 `show_widget` 在对话里画出可交互的界面、用 `ask_user` 弹出表单，等等（`web/src/lib/demo/tools.ts`）。
 
 - 每个工具的格式就是 MCP 的 `Tool`：`name`、`description`、`inputSchema`（必须是对象）。
