@@ -50,7 +50,18 @@ const MARKER: &str = "__WEBACP_ENV__";
 pub async fn capture() -> ShellEnv {
     let own_path = std::env::var_os("PATH").unwrap_or_default();
     #[cfg(unix)]
-    if let Some(vars) = login_shell_vars().await {
+    let vars = match login_shell_vars().await {
+        Some(vars) => Some(vars),
+        // A busy moment (a service starting at login) can make the shell slow: once more.
+        None => login_shell_vars().await,
+    };
+    #[cfg(unix)]
+    if vars.is_none() {
+        tracing::warn!("could not read the login shell's environment; looking for agents in the usual places");
+        return ShellEnv { path: with_usual_dirs(own_path), extra: Vec::new() };
+    }
+    #[cfg(unix)]
+    if let Some(vars) = vars {
         let path = vars
             .iter()
             .find(|(name, _)| name == "PATH")
@@ -69,6 +80,34 @@ pub async fn capture() -> ShellEnv {
     ShellEnv { path: own_path, extra: Vec::new() }
 }
 
+/// `path` plus the folders agents and Node usually live in, for when the
+/// login shell could not be read.
+#[cfg(unix)]
+fn with_usual_dirs(path: OsString) -> OsString {
+    let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
+    let home = crate::home::home_dir().unwrap_or_default();
+    let mut add = |dir: std::path::PathBuf| {
+        if dir.is_dir() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    };
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        add(dir.into());
+    }
+    for dir in [".local/bin", ".npm-global/bin", ".volta/bin", ".bun/bin", ".cargo/bin", ".deno/bin"] {
+        add(home.join(dir));
+    }
+    // nvm: the newest installed Node.
+    if let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node")) {
+        let mut versions: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path().join("bin")).collect();
+        versions.sort();
+        if let Some(newest) = versions.pop() {
+            add(newest);
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or(path)
+}
+
 #[cfg(unix)]
 async fn login_shell_vars() -> Option<Vec<(OsString, OsString)>> {
     use std::os::unix::ffi::OsStringExt as _;
@@ -76,7 +115,7 @@ async fn login_shell_vars() -> Option<Vec<(OsString, OsString)>> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     let script = format!("printf '\\0{MARKER}\\0'; env -0");
     let output = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(15),
         tokio::process::Command::new(&shell)
             .args(["-l", "-i", "-c", &script])
             .stdin(std::process::Stdio::null())
