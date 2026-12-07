@@ -20,11 +20,18 @@ A ChatGPT-style web app that uses the agents on your computers through webacp, w
 
 | Group | Tools |
 |---|---|
-| In the conversation | `show_widget` (a mini app in a sandboxed frame; it can answer with `webacp.reply`), `ask_user` (a form), `show_toast` |
+| In the conversation | `show_graph` (a graph the page draws), `show_widget` (a small interactive piece in a sandboxed frame; it can answer with `webacp.reply`), `ask_user` (a form), `show_toast` |
 | The site's own data | `notes_list`, `notes_read`, `notes_save`, `notes_delete` (notes kept in this browser) |
 | This browser | `device_info`, `get_location`, `clipboard_read`, `clipboard_write`, `notify`, `take_photo`, `pick_files`, `speak`, `open_url` |
 
 Anything that needs the person (camera, files, opening a link, a form) shows a card in the conversation; the person acts or declines there.
+
+**Answers that read like an article.** The page, not the model, owns the look (`INSTRUCTIONS` in `src/lib/demo/tools.ts`):
+
+- Explanations are Markdown with KaTeX math in the message itself; figures are few, small and about one idea each.
+- Semantic components: `show_graph` takes only *what* to plot (functions, implicit curves like y² = x³ + 7, points, lines) and the page draws it in its own style (`GraphCard.svelte`, function-plot), pan and zoom included. More can follow the same pattern (charts, flow diagrams, timelines).
+- `show_widget` is for the rest: it sits in one soft card the page provides (no frame of the agent's own), with a design kit inside (`.flow`, `.stats`, `.chip`, `.mono`, `.tex` typeset with KaTeX) and themed controls.
+- Every figure gets an id (`fig-1`, …). An agent that works quietly and answers at the end (as Claude Code does) writes one article and puts `{{fig-1}}` on a line where each figure belongs; the page moves the figure there.
 
 The protocol code is in `src/lib/`: `pairing.ts` (keys, pairing, signing), `e2e.ts` (encryption, WebCrypto only), `webacp.ts` (connection and JSON-RPC). That is all an app needs; the rest is the demo's interface:
 

@@ -66,7 +66,8 @@ export type Item =
 	| { kind: 'plan'; id: number; entries: PlanEntry[] }
 	| { kind: 'notice'; id: number; text: string; tone: 'info' | 'error' }
 	| { kind: 'form'; id: number; rpcId?: number | string; spec: FormSpec; values?: Record<string, unknown> | null }
-	| { kind: 'widget'; id: number; title: string; html: string }
+	| { kind: 'widget'; id: number; title: string; html: string; figure?: string }
+	| { kind: 'graph'; id: number; spec: import('./GraphCard.svelte').GraphSpec; figure?: string }
 	| { kind: 'device'; id: number; rpcId?: number | string; request: DeviceAction; outcome?: string }
 	| { kind: 'image'; id: number; src: string; from: 'agent' | 'user' }
 	/** A device too old to update itself: the one command that updates it. */
@@ -761,6 +762,7 @@ export class Chat implements Host {
 	 * for a resume); the channel stays and takes a new agent. */
 	async newChat() {
 		this.queued = [];
+		this.#figures = 0;
 		this.speaker.stop();
 		if (this.busy) this.cancel();
 		this.offerResume = false;
@@ -1049,8 +1051,28 @@ export class Chat implements Host {
 		this.#pending.delete(item.id);
 	}
 
+	#figures = 0;
 	widget(title: string, html: string) {
-		this.items.push({ kind: 'widget', id: nextItemId++, title, html });
+		const figure = `fig-${++this.#figures}`;
+		this.items.push({ kind: 'widget', id: nextItemId++, title, html, figure });
+		return figure;
+	}
+
+	graph(spec: import('./GraphCard.svelte').GraphSpec) {
+		const figure = `fig-${++this.#figures}`;
+		this.items.push({ kind: 'graph', id: nextItemId++, spec, figure });
+		return figure;
+	}
+
+	/** The figures the agent placed in its messages ({{fig-N}}): shown there, not where they were made. */
+	get placedFigures(): Set<string> {
+		const placed = new Set<string>();
+		for (const item of this.items) if (item.kind === 'agent') for (const m of item.text.matchAll(/^[ \t]*\{\{(fig-\d+)\}\}[ \t]*$/gm)) placed.add(m[1]);
+		return placed;
+	}
+
+	figure(id: string) {
+		return this.items.find((i): i is Extract<Item, { kind: 'widget' | 'graph' }> => (i.kind === 'widget' || i.kind === 'graph') && i.figure === id);
 	}
 
 	deviceAction(request: DeviceAction): Promise<ToolResult> {

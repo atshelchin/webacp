@@ -16,6 +16,7 @@
 	import VoiceBubble from '#lib/demo/VoiceBubble.svelte';
 	import VoiceMode from '#lib/demo/VoiceMode.svelte';
 	import UpdateCard from '#lib/demo/UpdateCard.svelte';
+	import GraphCard from '#lib/demo/GraphCard.svelte';
 
 	const chat = new Chat();
 	chat.init();
@@ -67,6 +68,20 @@
 		await navigator.clipboard.writeText(text);
 		copiedId = id;
 		setTimeout(() => (copiedId = 0), 1500);
+	}
+	const placed = $derived(chat.placedFigures);
+	/** An agent message cut into Markdown and the figures it places ({{fig-N}} on a line). */
+	function parts(text: string): { text: string; figure?: string }[] {
+		const out: { text: string; figure?: string }[] = [];
+		let rest = text;
+		for (const m of text.matchAll(/^[ \t]*\{\{(fig-\d+)\}\}[ \t]*$/gm)) {
+			const [before, after] = [rest.slice(0, rest.indexOf(m[0])), rest.slice(rest.indexOf(m[0]) + m[0].length)];
+			if (before.trim()) out.push({ text: before });
+			out.push({ text: '', figure: m[1] });
+			rest = after;
+		}
+		if (rest.trim() || !out.length) out.push({ text: rest });
+		return out;
 	}
 	const statusText = { connecting: 'Connecting…', online: 'Online', offline: 'Offline', closed: 'Not connected' };
 
@@ -196,7 +211,15 @@
 							</div>
 						{:else if item.kind === 'agent'}
 							<div class="agent">
-								<Markdown text={item.text} />
+								{#each parts(item.text) as part, k (k)}
+									{#if part.figure}
+										{@const fig = chat.figure(part.figure)}
+										{#if fig?.kind === 'graph'}<div class="placed"><GraphCard spec={fig.spec} /></div>
+										{:else if fig?.kind === 'widget'}<div class="placed"><WidgetFrame title={fig.title} html={fig.html} onreply={(text) => chat.sendFromWidget(fig.title, text)} /></div>{/if}
+									{:else}
+										<Markdown text={part.text} />
+									{/if}
+								{/each}
 								<!-- Once per reply: after its last piece (the next item is the person's). -->
 								{#if chat.items[i + 1] ? chat.items[i + 1].kind === 'user' : !chat.busy}
 								<div class="msg-actions">
@@ -217,10 +240,14 @@
 							<div class="notice {item.tone}">{item.text}</div>
 						{:else if item.kind === 'form'}
 							<FormCard spec={item.spec} answered={item.values} agent={chat.agentName || 'The agent'} onanswer={(v) => chat.answerForm(item, v)} />
+						{:else if item.kind === 'widget' && item.figure && placed.has(item.figure)}
+							<!-- placed in the agent's message -->
 						{:else if item.kind === 'widget'}
 							<WidgetFrame title={item.title} html={item.html} onreply={(text) => chat.sendFromWidget(item.title, text)} />
 						{:else if item.kind === 'device'}
 							<DeviceCard request={item.request} outcome={item.outcome} agent={chat.agentName || 'The agent'} onfinish={(o, r) => chat.finishDevice(item, o, r)} />
+						{:else if item.kind === 'graph' && !(item.figure && placed.has(item.figure))}
+							<GraphCard spec={item.spec} />
 						{:else if item.kind === 'update'}
 							<UpdateCard {chat} device={item.device} version={item.version} why={item.why} />
 						{:else if item.kind === 'image'}
@@ -574,6 +601,9 @@
 	.msg-actions button:hover {
 		background: var(--hover);
 		color: var(--text);
+	}
+	.placed {
+		margin: 18px 0;
 	}
 	.shot {
 		max-width: min(100%, 420px);

@@ -166,6 +166,7 @@ export function languageOf(text: string): string | undefined {
 export function speakable(markdown: string): string {
 	return markdown
 		.replace(/```[\s\S]*?```/g, ' ')
+		.replace(/\{\{fig-\d+\}\}/g, ' ')
 		.replace(/`([^`]*)`/g, '$1')
 		.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
 		.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')

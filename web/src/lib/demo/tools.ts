@@ -33,7 +33,10 @@ export interface Host {
 	/** A form in the conversation; resolves with the values, or null if dismissed. */
 	ask(spec: FormSpec): Promise<Record<string, unknown> | null>;
 	/** An interactive widget in the conversation. */
-	widget(title: string, html: string): void;
+	widget(title: string, html: string): string;
+	/** A function graph the page draws (a semantic component). Both return
+	 * the figure's id, for `{{fig-N}}` in the agent's message. */
+	graph(spec: import('./GraphCard.svelte').GraphSpec): string;
 	/** A card the person must act on (camera, file picker, opening a link). */
 	deviceAction(action: DeviceAction): Promise<ToolResult>;
 	toast(text: string): void;
@@ -61,12 +64,19 @@ export const json = (value: unknown): ToolResult => ({
 
 const object = (properties: Record<string, unknown> = {}, required: string[] = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}) });
 
-export const INSTRUCTIONS = `You are reaching the person through the webacp demo web page. Besides your usual abilities on their computer, you can use the page:
-- show_widget: an interactive mini app (HTML/CSS/JS) shown right in the conversation. Prefer it whenever something is better seen or explored than described: charts, calculators, comparisons, small games, visual explanations, editable tables, previews of UI. In the widget, webacp.reply(text) sends the person's choice back to you as their next message.
+export const INSTRUCTIONS = `You are reaching the person through the webacp demo web page, a chat like ChatGPT. Besides your usual abilities on their computer, you can use the page:
+- show_graph: a function graph the page draws in its own style (curves, implicit curves like y^2 = x^3 + 7, points, lines, labels; the person can pan and zoom). Use it for any plot of a function or curve instead of drawing one yourself.
+- show_widget: a small interactive piece (HTML/CSS/JS) shown right in the conversation, between your paragraphs.
 - ask_user: a form or a set of choices in the conversation, when you need structured answers or a decision.
 - notes_*: the page's own notes app (read, create, update, delete).
 - device tools: the person's browser: device info, location, clipboard, notifications, camera, files, speech, opening links.
-The person sees every call in the conversation.`;
+The person sees every call in the conversation.
+
+How to answer well here (the page renders Markdown, code and LaTeX math with KaTeX: $inline$ and $$display$$). The reply should read like a well-made article with a few interactive figures, not like an app:
+- Figures (show_graph, show_widget) get ids like fig-1. The best way: first make the figures you need, then write your answer as one article and place each figure with {{fig-1}} on its own line exactly where it belongs, with the text that introduces it before and what to notice after. Text you only think is not shown to the person.
+- Explain in the conversation itself: short sections with headings, plain sentences, formulas as LaTeX, small tables, code blocks. That is what reads best.
+- Use show_widget only where interaction or a picture adds something words cannot (a graph to drag, a calculator, a step-through), and keep each one small and about one idea. For a longer explanation, alternate: a paragraph, a small widget, the next paragraph, another small widget. Do not build one big app with tabs, steps or the whole lesson inside it.
+- Inside a widget: no headline, no paragraphs of explanation (they go in the chat), no emoji as icons, no panels, cards or backgrounds of its own; just the control or graphic, with short labels. Draw charts and curves with SVG or canvas in the theme colors.`;
 
 export const TOOLS: PageTool[] = [
 	// ---- interface ---------------------------------------------------------
@@ -75,7 +85,7 @@ export const TOOLS: PageTool[] = [
 		group: 'interface',
 		label: 'Interactive widgets in the conversation',
 		description:
-			'Show an interactive mini app in the conversation: a complete HTML snippet or document with CSS and JavaScript (charts, calculators, games, visual explanations, editable tables, UI previews). It runs in a sandboxed frame with no access to the page, its cookies or storage; it may load libraries from CDNs (e.g. https://cdn.jsdelivr.net). The theme is available as CSS variables: --bg, --panel, --text, --muted, --line, --accent, --ok, --bad. Call webacp.reply(text) from the widget to send the person\'s choice or result back to you as their next message. The frame resizes to its content. The page shows it in a rounded card with 16 px padding: do not add an outer card, border, shadow or background of your own (no box inside the box), start with the content itself (a short heading is fine). Controls are styled already; class="primary" marks the main button. It must work from 320 px wide (phones) up.',
+			'Show an interactive mini app in the conversation: a complete HTML snippet or document with CSS and JavaScript (charts, calculators, games, visual explanations, editable tables, UI previews). It runs in a sandboxed frame with no access to the page, its cookies or storage; it may load libraries from CDNs (e.g. https://cdn.jsdelivr.net). The theme is available as CSS variables: --bg, --panel, --text, --muted, --line, --accent, --ok, --bad. Call webacp.reply(text) from the widget to send the person\'s choice or result back to you as their next message. The frame resizes to its content. The page shows it in a rounded card with 16 px padding: do not add an outer card, border, shadow or background of your own (no box inside the box), and no heading or explanation inside (that goes in your message around it). One idea per widget; several small ones beat one big one; for a plain plot of a function use show_graph. Write the explanation in your message, not in the widget. Controls are styled already; class="primary" marks the main button. Ready-made pieces (use them instead of inventing boxes or emoji): <div class="flow"><span class="node">private key k</span><span class="edge">× G</span><span class="node">public key K</span></div> for steps; <div class="stats"><div><b>2²⁵⁶</b><small>possible keys</small></div></div> for figures; <span class="tex">K = k \\cdot G</span> for a formula (typeset with KaTeX); <span class="chip">label</span>; class="mono" for long hex. Draw custom pictures with SVG in the theme colors. It must work from 320 px wide (phones) up.',
 		inputSchema: object(
 			{
 				title: { type: 'string', description: 'A short title shown above the widget.' },
@@ -84,8 +94,39 @@ export const TOOLS: PageTool[] = [
 			['title', 'html']
 		),
 		async run(args, host) {
-			host.widget(String(args.title ?? 'Widget'), String(args.html ?? ''));
-			return text('The widget is shown in the conversation. If it calls webacp.reply, the reply arrives as the person\'s next message.');
+			const id = host.widget(String(args.title ?? 'Widget'), String(args.html ?? ''));
+			return text(`Shown as figure ${id}. Put {{${id}}} on its own line in your message where it belongs in the explanation (it moves there); otherwise it stays where it is now. If it calls webacp.reply, the reply arrives as the person's next message.`);
+		}
+	},
+	{
+		name: 'show_graph',
+		group: 'interface',
+		label: 'Graphs in the conversation',
+		description:
+			'Plot functions and curves in the conversation, drawn by the page in its own consistent style (grid, axes, colors); the person can drag to pan and scroll or pinch to zoom. `functions`: `fn` is y as a function of x in plain math ("x^3 - 2*x", "sqrt(x^3+7)", "sin(x)"), `implicit` is an expression in x and y that is zero on the curve ("y^2 - x^3 - 7" for y^2 = x^3 + 7). `points` mark labeled points, `lines` draw segments (e.g. a secant through P and Q). Set `x` and `y` ranges to frame the interesting part. Prefer this to drawing a graph in show_widget; use show_widget only when the person must manipulate something the graph cannot.',
+		inputSchema: object(
+			{
+				functions: {
+					type: 'array',
+					items: object({ fn: { type: 'string' }, implicit: { type: 'string' }, label: { type: 'string', description: 'Shown in the legend, e.g. "y² = x³ + 7".' }, color: { type: 'string' } })
+				},
+				points: { type: 'array', items: object({ x: { type: 'number' }, y: { type: 'number' }, label: { type: 'string' }, color: { type: 'string' } }, ['x', 'y']) },
+				lines: {
+					type: 'array',
+					items: object(
+						{ from: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, to: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, label: { type: 'string' }, color: { type: 'string' }, dashed: { type: 'boolean' } },
+						['from', 'to']
+					)
+				},
+				x: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: 'The x range shown, e.g. [-4, 6].' },
+				y: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 },
+				caption: { type: 'string', description: 'One short line under the graph.' }
+			},
+			['functions']
+		),
+		async run(args, host) {
+			const id = host.graph(args as any);
+			return text(`Shown as figure ${id}. Put {{${id}}} on its own line in your message where it belongs in the explanation (it moves there); otherwise it stays where it is now.`);
 		}
 	},
 	{
