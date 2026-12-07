@@ -170,6 +170,8 @@ pub struct Config {
     pub restart: tokio::sync::Notify,
     /// Where each app's own folder goes (§11).
     pub apps_dir: PathBuf,
+    /// Keeping each app's memory after its conversations (§11).
+    pub memory: Option<Arc<workspace::memory::Memory>>,
 }
 
 impl Config {
@@ -315,6 +317,9 @@ async fn run() -> anyhow::Result<()> {
                         busy.push_str(&format!(", {parked} kept for pages that may come back"));
                     }
                     println!("    {}", p.dim(&busy));
+                    if let Some(dir) = state["memory"]["updating"].as_str() {
+                        println!("    {}", p.dim(&format!("going over a conversation for the memory of {}", ui::tilde(std::path::Path::new(dir)))));
+                    }
                     let channels = state["channels"].as_array().cloned().unwrap_or_default();
                     if !channels.is_empty() {
                         println!();
@@ -530,9 +535,11 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         auto_update: config.auto_update.unwrap_or(true),
         restart: tokio::sync::Notify::new(),
         apps_dir,
+        memory: workspace::memory::Memory::new(config.memory.clone()),
     });
     status::spawn_writer(cfg.clone());
     update::spawn(cfg.clone());
+    workspace::memory::spawn(cfg.clone());
     let mut restarting = false;
     let result = tokio::select! {
         result = relay::run(cfg.clone()) => result,

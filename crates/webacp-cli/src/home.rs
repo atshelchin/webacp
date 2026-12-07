@@ -134,9 +134,16 @@ pub struct Config {
     /// Where each app's own folder goes (default `~/webacp-apps`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apps_dir: Option<PathBuf>,
+    /// Keeping each app's memory (`[memory]`).
+    #[serde(default, skip_serializing_if = "crate::home::memory_default")]
+    pub memory: crate::workspace::memory::MemoryConfig,
     /// Text to speech (`[speech]`).
     #[serde(default, skip_serializing_if = "crate::home::speech_default")]
     pub speech: crate::speech::SpeechConfig,
+}
+
+fn memory_default(memory: &crate::workspace::memory::MemoryConfig) -> bool {
+    *memory == crate::workspace::memory::MemoryConfig::default()
 }
 
 fn speech_default(speech: &crate::speech::SpeechConfig) -> bool {

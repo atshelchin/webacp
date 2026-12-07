@@ -391,6 +391,15 @@ impl Channel {
                         "session/load" | "session/resume" => params.get("sessionId").and_then(Value::as_str).map(str::to_owned),
                         _ => None,
                     };
+                    // `_meta.webacp.continues`: the recorded session this one goes on from (§11.4).
+                    let continues = params
+                        .get_mut("_meta")
+                        .and_then(Value::as_object_mut)
+                        .and_then(|meta| meta.remove("webacp"))
+                        .and_then(|webacp| webacp.get("continues").and_then(Value::as_str).map(str::to_owned));
+                    if params.get("_meta").and_then(Value::as_object).is_some_and(Map::is_empty) {
+                        params.remove("_meta");
+                    }
                     let checked = self.session_setup(params);
                     if checked.is_ok() {
                         self.cwd = params.get("cwd").and_then(Value::as_str).map(PathBuf::from);
@@ -400,7 +409,7 @@ impl Channel {
                     {
                         if let Some(dir) = workspace {
                             let load = matches!(method.as_str(), "session/load");
-                            run.recorder.setup(id, dir, known.clone(), load);
+                            run.recorder.setup(id, dir, known.clone(), load, continues.clone());
                         }
                         run.setups.insert(id_key(id), known);
                     }
@@ -446,6 +455,9 @@ impl Channel {
                 "limits": { "agents": self.cfg.max_agents, "runningAgents": self.cfg.running.count() },
                 "speech": { "engine": self.cfg.speech.as_ref().map(crate::speech::Engine::name) },
                 "workspace": self.workspace(),
+                "memory": self.cfg.memory.as_ref().map(|m| json!({
+                    "updating": m.updating().is_some_and(|dir| Some(dir) == self.workspace()),
+                })),
             })),
             "_webacp/workspace" => self.open_workspace(),
             "_webacp/conversations" => match self.workspace() {

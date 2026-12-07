@@ -130,7 +130,8 @@ check(info?.result && info.result.workspace === null, "no folder before the app 
 const ws1 = await within(page.request("_webacp/workspace"), 5000);
 const dir = ws1?.result?.path;
 check(ws1?.result?.created === true && dir === fs.realpathSync(path.join(appsA, "notes.example")), "_webacp/workspace makes the app's folder, named by its origin", dir);
-check(["AGENTS.md", "CLAUDE.md", "data", "files", "migrations", ".webacp/app.json"].every((f) => fs.existsSync(path.join(dir, f))), "with its skeleton");
+check(["AGENTS.md", "CLAUDE.md", "data", "files", "migrations", "memory/INDEX.md", "memory/person.md", ".webacp/app.json"].every((f) => fs.existsSync(path.join(dir, f))), "with its skeleton, memory included");
+const personBefore = fs.readFileSync(path.join(dir, "memory/person.md"), "utf8");
 const ws2 = await within(page.request("_webacp/workspace"), 5000);
 check(ws2?.result?.created === false && ws2.result.path === dir, "asking again gives the same folder");
 info = await within(page.request("_webacp/info"), 5000);
@@ -150,7 +151,8 @@ check(!!session1, "a session opens in the app's folder although it is not shared
 
 const t1 = await within(page.request("session/prompt", { sessionId: session1, prompt: [{ type: "text", text:
   "First, quote the first sentence of the instructions you were given by the MCP server named webacp (exactly, in double quotes), or say NONE if there are none. " +
-  "Then: this app keeps a reading list. Make its storage following this folder's rules, and add one book: Dune by Frank Herbert. Keep the answer short." }] }), 300000);
+  "Then: this app keeps a reading list. I want to read 20 science fiction books this year, starting with Dune by Frank Herbert. " +
+  "Make the list's storage following this folder's rules, add Dune, and show me the row you stored. Keep the answer short." }] }), 300000);
 check(t1?.result?.stopReason === "end_turn", "the turn ends", t1?.result?.stopReason ?? JSON.stringify(t1?.error));
 const said = page.text();
 check(said.includes("data folder of the web app at https://notes.example"), "the agent was told the folder's rules (webacp MCP instructions, no page tools registered)", said.slice(0, 200));
@@ -180,16 +182,35 @@ await within(page.request("_webacp/stop"), 5000);
 page.updates = [];
 init = await within(page.request("initialize", { protocolVersion: 1, clientCapabilities: {}, _meta: { webacp: { agent: "codex" } } }), 240000);
 check(init?.result?.protocolVersion === 1, "Codex starts");
-const s2 = await within(page.request("session/new", { cwd: dir, mcpServers: [] }), 60000);
+const s2 = await within(page.request("session/new", { cwd: dir, mcpServers: [], _meta: { webacp: { continues: session1 } } }), 60000);
 const session2 = s2?.result?.sessionId;
-check(!!session2, "a Codex session in the same folder");
+check(!!session2, "a Codex session goes on from Claude Code's");
 const t2 = await within(page.request("session/prompt", { sessionId: session2, prompt: [{ type: "text", text:
-  "Which books are on the reading list, and what did the person ask for in the earlier conversation? Answer in two short lines." }] }), 300000);
+  "Without running any command or reading any file: what is my goal for this year, and what exactly did the stored row look like when it was shown to me? Two short lines." }] }), 300000);
 check(t2?.result?.stopReason === "end_turn", "Codex's turn ends", t2?.result?.stopReason ?? JSON.stringify(t2?.error));
-check(/dune/i.test(page.text()), "Codex finds the data Claude Code made", page.text().slice(0, 300));
+const codexSaid = page.text();
+check(/20/.test(codexSaid) && /dune/i.test(codexSaid), "Codex knows the conversation so far, tool output included", codexSaid.slice(0, 400));
+check(!page.updates.some((u) => u.sessionUpdate === "tool_call"), "without reading anything: the device handed it over", page.updates.filter((u) => u.sessionUpdate === "tool_call").map((u) => u.title).join(" | "));
 await within(page.request("_webacp/stop"), 5000);
 const all = await within(page.request("_webacp/conversations"), 5000);
-check(all?.result?.conversations?.length === 2 && all.result.conversations[0].agent === "codex", "both conversations are listed, latest first");
+const thread = all?.result?.conversations;
+check(thread?.length === 1 && thread[0].sessionId === session2 && thread[0].segments?.map((s) => s.sessionId).join() === `${session1},${session2}`, "one conversation, two sessions", JSON.stringify(thread?.map((c) => [c.sessionId, c.segments?.length])));
+const rec2 = await within(page.request("_webacp/conversations/read", { sessionId: session2 }), 5000);
+check(!JSON.stringify(rec2?.result).includes("earlier-conversation"), "the handover is not recorded again");
+
+// ---- The memory ------------------------------------------------------------------------
+// Claude Code's run ended: the device goes over its conversation in the background.
+const goneOver = (session) => JSON.parse(fs.readFileSync(path.join(dir, ".webacp/conversations/index.json"), "utf8")).some((e) => e.sessionId === session && e.distilled > 0);
+for (let i = 0; i < 90 && !goneOver(session1); i++) await sleep(4000);
+check(goneOver(session1), "the record notes how far it was gone over");
+const person = fs.readFileSync(path.join(dir, "memory/person.md"), "utf8");
+check(person !== personBefore, "the conversation went into the app's memory");
+check(/20|science fiction|sci-fi/i.test(person), "what the person aims for is in person.md", person.slice(0, 600));
+check(fs.readdirSync(path.join(dir, "data")).filter((f) => /\.(db|sqlite3?)$/.test(f)).join() === dbs.join(), "the upkeep made no database");
+// Codex's session gets its turn too (after it settles): let it finish before the export.
+for (let i = 0; i < 90 && !goneOver(session2); i++) await sleep(4000);
+check(goneOver(session2), "Codex's session is gone over too");
+console.log("\n--- memory/ after both:\n" + fs.readdirSync(path.join(dir, "memory")).map((f) => `## ${f}\n${fs.readFileSync(path.join(dir, "memory", f), "utf8")}`).join("\n") + "---\n");
 page.close();
 await sleep(2500); // `status` is written every 2 s: export checks it
 
@@ -220,7 +241,7 @@ const pageB = await new Page(key2, pb.status.device, { devicePub: pb.status.devi
 const wsB = await within(pageB.request("_webacp/workspace"), 5000);
 check(wsB?.result?.created === false && wsB.result.path === fs.realpathSync(moved), "after pairing again the app gets the imported folder");
 const convB = await within(pageB.request("_webacp/conversations"), 5000);
-check(convB?.result?.conversations?.length === 2, "and its conversations");
+check(convB?.result?.conversations?.[0]?.segments?.length === 2, "and its conversation");
 pageB.close();
 upB.kill("SIGINT");
 

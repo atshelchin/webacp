@@ -257,13 +257,23 @@ impl AgentRun {
             sessions: Vec::new(),
             pending_permissions: HashMap::new(),
             started: Instant::now(),
-            recorder: crate::workspace::Recorder::new(&agent_id),
+            recorder: crate::workspace::Recorder::new(&agent_id, cfg.memory.as_ref().map(|m| m.tx.clone())),
         })
     }
 
     /// Pass a message from the page to the agent.
     pub fn send_from_page(&mut self, message: &Value) {
         self.recorder.page_said(message);
+        // The first prompt of a session that goes on from another: the
+        // conversation so far goes in front (not into the record).
+        if let Some(earlier) = self.recorder.take_handoff(message) {
+            let mut message = message.clone();
+            if let Some(prompt) = message.pointer_mut("/params/prompt").and_then(Value::as_array_mut) {
+                prompt.insert(0, serde_json::json!({ "type": "text", "text": earlier }));
+            }
+            self.send(&message);
+            return;
+        }
         self.send(message);
     }
 

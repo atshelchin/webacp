@@ -52,11 +52,11 @@ webacp up --root ~/code   # or share in this terminal, until Ctrl-C
 
 After the first install everything else can happen in the web app: other apps just pair (no reinstall), folders are browsed, made and shared from the page, and webacp keeps itself up to date.
 
-Settings live in `~/.config/webacp/config.toml`: `relay`, `roots`, `max_agents` (default 4), `require_e2e` (refuse pages that do not encrypt end to end), `lock_roots` (pages may not share more folders), `auto_update` (default true), `apps_dir` (where each app's own folder goes, default `~/webacp-apps`).
+Settings live in `~/.config/webacp/config.toml`: `relay`, `roots`, `max_agents` (default 4), `require_e2e` (refuse pages that do not encrypt end to end), `lock_roots` (pages may not share more folders), `auto_update` (default true), `apps_dir` (where each app's own folder goes, default `~/webacp-apps`), `[memory]` (`enabled`, default true; `agent` and `model` for the upkeep, default Claude Code with Haiku).
 
 ### App folders
 
-An app that wants to keep data asks for its own folder (`_webacp/workspace`) and opens sessions there. There is no database API: the agents create what the app needs (SQLite, files) and describe it in the folder's `AGENTS.md`, so the next agent, maybe another one, knows how to use it. webacp tells every agent working there the folder's rules, records the conversations held there in a form that does not depend on the agent, and packs the whole folder up for another computer (`webacp export` / `import`). See `docs/PROTOCOL.md` §3.11.
+An app that wants to keep data asks for its own folder (`_webacp/workspace`) and opens sessions there. There is no database API: the agents create what the app needs (SQLite, files) and describe it in the folder's `AGENTS.md`, so the next agent, maybe another one, knows how to use it. webacp tells every agent working there the folder's rules, records the conversations held there in a form that does not depend on the agent, hands the whole conversation to the next agent when the person switches (nothing to reread), keeps the app's `memory/` (what conversations taught, about the work and about the person, written to help them go further, not to hold them in place), and packs the whole folder up for another computer (`webacp export` / `import`). See `docs/PROTOCOL.md` §3.11.
 
 ### Agents
 

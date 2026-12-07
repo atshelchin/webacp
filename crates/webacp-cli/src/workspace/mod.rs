@@ -1,0 +1,321 @@
+//! App workspaces (`docs/DESIGN.md` §11): one folder per web app, where the
+//! agents working for that app keep its data, plus a record of its
+//! conversations that does not depend on any one agent.
+//!
+//! webacp offers no database: agents create and evolve the data with their
+//! own tools. webacp only gives each app its folder, tells every agent the
+//! rules of the folder (the `webacp` MCP server's instructions, and an
+//! `AGENTS.md` the agents keep up to date), records the conversations held
+//! there, and packs the folder up to move it to another computer.
+//!
+//! ```text
+//! ~/webacp-apps/notes.example.com/
+//!   AGENTS.md  CLAUDE.md  data/  files/  migrations/
+//!   .webacp/app.json  .webacp/conversations/<session>.jsonl  index.json
+//! ```
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, bail};
+use serde_json::{Value, json};
+
+use crate::home::{Home, now_ms};
+
+pub mod handoff;
+pub mod memory;
+pub mod record;
+
+pub use record::{Recorder, list, read};
+
+/// Where the app folders go unless `apps_dir` says otherwise.
+pub fn default_apps_dir() -> Option<PathBuf> {
+    crate::home::home_dir().map(|home| home.join("webacp-apps"))
+}
+
+pub fn apps_dir(home: &Home) -> anyhow::Result<PathBuf> {
+    match home.config()?.apps_dir {
+        Some(dir) => Ok(dir),
+        None => default_apps_dir().context("no home folder for the app folders: set `apps_dir` in config.toml"),
+    }
+}
+
+/// The folder name of an app: from its origin (`https://notes.example.com`
+/// → `notes.example.com`, `http://localhost:5173` → `http-localhost-5173`),
+/// or `program-<name>` for an app's server, which has no origin.
+pub fn dir_name(origin: Option<&str>, program: &str) -> Option<String> {
+    let name = match origin {
+        Some(origin) => {
+            let (scheme, rest) = origin.split_once("://")?;
+            let host = rest.split(['/', '?', '#']).next()?.replace(':', "-");
+            match scheme {
+                "https" => host,
+                other => format!("{other}-{host}"),
+            }
+        }
+        None => format!("program-{program}"),
+    };
+    let name: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '-' })
+        .collect();
+    let name = name.trim_matches(['-', '.']).to_string();
+    (!name.is_empty() && name != "program").then_some(name)
+}
+
+/// `which` as typed on the command line: a folder name or an origin.
+pub fn dir_name_of(which: &str) -> Option<String> {
+    if which.contains("://") { dir_name(Some(which), "") } else { dir_name(None, which).map(|_| which.to_string()) }
+}
+
+/// Make the app's folder if it is not there yet (skeleton only: the agents
+/// add the rest). `(folder, created)`; the folder is resolved.
+pub fn ensure(apps: &Path, name: &str, origin: Option<&str>, label: &str) -> std::io::Result<(PathBuf, bool)> {
+    let dir = apps.join(name);
+    let created = !dir.join(".webacp").is_dir();
+    if created {
+        std::fs::create_dir_all(dir.join(".webacp/conversations"))?;
+        for sub in ["data", "files", "migrations"] {
+            std::fs::create_dir_all(dir.join(sub))?;
+        }
+        write_new(&dir.join("AGENTS.md"), &agents_md(origin, label))?;
+        // Claude Code reads CLAUDE.md, and follows `@` imports.
+        write_new(&dir.join("CLAUDE.md"), "@AGENTS.md\n")?;
+        let app = json!({ "origin": origin, "name": label, "created": now_ms() });
+        std::fs::write(dir.join(".webacp/app.json"), serde_json::to_string_pretty(&app)?)?;
+    }
+    // Folders made before the memory, and imported ones, get it too.
+    ensure_memory(&dir, origin, label)?;
+    Ok((dir.canonicalize()?, created))
+}
+
+/// The memory's skeleton (`memory/INDEX.md`, `memory/person.md`), where
+/// missing.
+pub fn ensure_memory(dir: &Path, origin: Option<&str>, label: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir.join("memory"))?;
+    let whose = match origin {
+        Some(origin) => format!("the web app at {origin}"),
+        None if !label.is_empty() => format!("the program \"{label}\""),
+        None => "this app".to_string(),
+    };
+    write_new(
+        &dir.join("memory/INDEX.md"),
+        &format!(
+            "# Memory of {whose}\n\n\
+             What its conversations taught, for every agent that works here. One line per file: `- [Title](file.md): what it holds`.\n\n\
+             - [The person](person.md): where they are heading, what they are learning, where they get stuck; their preferences, dated\n"
+        ),
+    )?;
+    write_new(
+        &dir.join("memory/person.md"),
+        "# The person\n\n\
+         What happened, not labels; preferences dated, since they change. This is here to help them go further, not to hold them where they are.\n\n\
+         ## Aiming for\n\n## Learning\n\n## Stuck on, and what got them past it\n\n## Open questions\n\n## Next steps they could take\n\n## Preferences (dated)\n",
+    )
+}
+
+/// Write `text` unless the file is there already (an imported folder, or
+/// one the person made).
+fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => file.write_all(text.as_bytes()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+fn agents_md(origin: Option<&str>, label: &str) -> String {
+    let whose = match origin {
+        Some(origin) => format!("the web app at {origin}"),
+        None => format!("the program \"{label}\""),
+    };
+    format!(
+        "# Data of {whose}\n\
+         \n\
+         This folder belongs to {whose}. The agents working for it keep its data here.\n\
+         Read this file before you touch the data, and keep it up to date when you change anything it describes:\n\
+         the next agent (maybe another one, on another computer) knows only what is written here.\n\
+         \n\
+         ## Layout\n\
+         \n\
+         - `data/`: databases (none yet)\n\
+         - `files/`: files the app keeps (none yet)\n\
+         - `migrations/`: one numbered script per change of a schema or layout (none yet)\n\
+         - `memory/`: what conversations taught (INDEX.md lists it; person.md is about the person)\n\
+         - `.webacp/conversations/`: past conversations, recorded by webacp; read them, do not edit them\n\
+         \n\
+         ## Data\n\
+         \n\
+         (For each database, table and kind of file: what it holds, what its fields mean, how the app uses it.)\n\
+         \n\
+         ## Conventions\n\
+         \n\
+         - Paths are relative to this folder: it may move to another computer.\n\
+         - SQLite: WAL mode (`PRAGMA journal_mode=WAL`), short transactions; several agents may work here at once.\n\
+         \n\
+         ## Changes\n\
+         \n\
+         (One line per change: date, what changed, the migration script.)\n"
+    )
+}
+
+/// What the device tells every agent whose session is in an app folder
+/// (the start of the `webacp` MCP server's instructions).
+pub fn instructions(dir: &Path, origin: Option<&str>, label: &str) -> String {
+    let whose = match origin {
+        Some(origin) => format!("the web app at {origin}"),
+        None => format!("the program \"{label}\""),
+    };
+    format!(
+        "This session works in the data folder of {whose}: {dir}. Its rules:\n\
+         - Read AGENTS.md there before reading or changing any data. It says what is stored where and what it means.\n\
+         - Create what the app needs, when it needs it: databases in data/ (SQLite: WAL mode, short transactions; \
+         other agents may work here at the same time), files in files/.\n\
+         - Before you change a schema or the layout, write a numbered script in migrations/; then update AGENTS.md \
+         (the Data section, and a line under Changes). Another agent, perhaps on another computer, relies on it.\n\
+         - Use paths relative to this folder in everything you write: the folder may move to another computer.\n\
+         - The app's memory is in memory/: INDEX.md lists it, person.md is about the person. Read it before you start. \
+         When you learn something worth keeping (what the person is aiming for, a decision and why, a fact of the domain, \
+         work left open), write it there as you go; webacp also goes over each conversation afterwards.\n\
+         - Use what you know of the person to understand them, not to keep them where they are. Be their mentor: beside \
+         what they are used to, show the next step up; question an assumption worth questioning; when they keep stopping \
+         at the same place, say so, kindly. Follow their preferences on form (length, tone, language); on substance, take \
+         them a step further. They decide.\n\
+         - Earlier conversations of this app are in .webacp/conversations/ (index.json lists them; each .jsonl holds \
+         ACP messages). Read them when the person refers to something said before.",
+        dir = dir.display()
+    )
+}
+
+/// Size of a folder in bytes (not following links).
+pub fn size(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .filter_map(Result::ok)
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => size(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// `webacp export <app> [-o file]`: pack the app's folder.
+pub fn export(home: &Home, which: &str, out: Option<PathBuf>) -> anyhow::Result<()> {
+    let apps = apps_dir(home)?;
+    let name = dir_name_of(which).with_context(|| format!("{which:?} is not an origin or an app folder name"))?;
+    let dir = apps.join(&name);
+    anyhow::ensure!(dir.is_dir(), "no folder for {which} in {} (see `webacp apps`)", apps.display());
+    if let Some(state) = crate::status::read(home) {
+        let origin = read_app(&dir).and_then(|app| app["origin"].as_str().map(str::to_owned));
+        let busy = state["channels"].as_array().into_iter().flatten().any(|ch| {
+            ch["agent"].is_string() && ch["origin"].as_str().is_some_and(|o| dir_name(Some(o), "").as_deref() == Some(name.as_str()) || Some(o) == origin.as_deref())
+        });
+        let remembering = state["memory"]["updating"].as_str().is_some_and(|d| Path::new(d) == dir || dir.canonicalize().is_ok_and(|c| Path::new(d) == c));
+        anyhow::ensure!(!busy && !remembering, "an agent is working in {} now; export when it is done (a database could be half written)", dir.display());
+    }
+    let date = crate::ui::date(now_ms());
+    let out = out.unwrap_or_else(|| PathBuf::from(format!("{name}-{date}.tar.gz")));
+    let status = std::process::Command::new("tar")
+        .arg("-czf")
+        .arg(&out)
+        .arg("-C")
+        .arg(&apps)
+        .arg(&name)
+        .status()
+        .context("running tar")?;
+    anyhow::ensure!(status.success(), "tar failed ({status})");
+    let p = crate::ui::Paint::err();
+    eprintln!("  {} Packed {} into {} ({}).", p.green("✓"), crate::ui::tilde(&dir), out.display(), human_size(std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0)));
+    eprintln!("    {}", p.dim("On the other computer: `webacp import <file>`, then pair the app again."));
+    Ok(())
+}
+
+/// `webacp import <file> [--replace]`: unpack an exported app folder into
+/// `apps_dir`, under the name its origin gives.
+pub fn import(home: &Home, file: &Path, replace: bool) -> anyhow::Result<()> {
+    let apps = apps_dir(home)?;
+    std::fs::create_dir_all(&apps).with_context(|| format!("creating {}", apps.display()))?;
+    let temp = apps.join(format!(".import-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp)?;
+    let outcome = (|| {
+        let status = std::process::Command::new("tar").arg("-xzf").arg(file).arg("-C").arg(&temp).status().context("running tar")?;
+        anyhow::ensure!(status.success(), "tar could not unpack {} ({status})", file.display());
+        let tops: Vec<PathBuf> = std::fs::read_dir(&temp)?.filter_map(Result::ok).map(|e| e.path()).collect();
+        let [top] = tops.as_slice() else { bail!("{} does not hold one app folder (made by `webacp export`?)", file.display()) };
+        let app = read_app(top).with_context(|| format!("{} has no .webacp/app.json (made by `webacp export`?)", file.display()))?;
+        let origin = app["origin"].as_str();
+        let label = app["name"].as_str().unwrap_or_default();
+        let name = dir_name(origin, label).context("the app's origin in .webacp/app.json is not usable")?;
+        let target = apps.join(&name);
+        if target.exists() {
+            anyhow::ensure!(replace, "{} exists; add --replace to put the imported one in its place (the old one is kept beside it)", target.display());
+            let kept = apps.join(format!(".{name}.before-import-{}", now_ms()));
+            std::fs::rename(&target, &kept)?;
+            eprintln!("    {}", crate::ui::Paint::err().dim(&format!("The old folder is now {}.", kept.display())));
+        }
+        std::fs::rename(top, &target)?;
+        Ok((target, origin.map(str::to_owned).unwrap_or_else(|| format!("program {label}"))))
+    })();
+    let _ = std::fs::remove_dir_all(&temp);
+    let (target, who) = outcome?;
+    let p = crate::ui::Paint::err();
+    eprintln!("  {} Imported {who} into {}.", p.green("✓"), crate::ui::tilde(&target));
+    eprintln!("    {}", p.dim("Pair the app with this computer (it shows a code or a QR code); it finds its data here."));
+    Ok(())
+}
+
+fn read_app(dir: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(dir.join(".webacp/app.json")).ok()?).ok()
+}
+
+pub fn human_size(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1_000_000_000 => format!("{:.1} GB", b as f64 / 1e9),
+        b if b >= 1_000_000 => format!("{:.1} MB", b as f64 / 1e6),
+        b if b >= 1_000 => format!("{} KB", b / 1_000),
+        b => format!("{b} B"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_names() {
+        assert_eq!(dir_name(Some("https://notes.example.com"), "").as_deref(), Some("notes.example.com"));
+        assert_eq!(dir_name(Some("https://Notes.Example.com:8443"), "").as_deref(), Some("notes.example.com-8443"));
+        assert_eq!(dir_name(Some("http://localhost:5173"), "").as_deref(), Some("http-localhost-5173"));
+        assert_eq!(dir_name(None, "My Bot").as_deref(), Some("program-my-bot"));
+        assert_eq!(dir_name(None, "../../etc").as_deref(), Some("program-..-..-etc"));
+        assert!(!dir_name(None, "../../etc").unwrap().contains('/'));
+        assert_eq!(dir_name(None, ""), None);
+        assert_eq!(dir_name(Some("not an origin"), ""), None);
+        assert_eq!(dir_name_of("https://a.example").as_deref(), Some("a.example"));
+        assert_eq!(dir_name_of("a.example").as_deref(), Some("a.example"));
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("webacp-ws-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_new_folder_has_its_skeleton_and_keeps_what_is_there() {
+        let apps = temp("ensure");
+        let (dir, created) = ensure(&apps, "a.example", Some("https://a.example"), "A").unwrap();
+        assert!(created);
+        assert!(dir.join("AGENTS.md").is_file() && dir.join("data").is_dir() && dir.join(".webacp/app.json").is_file());
+        assert_eq!(std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(), "@AGENTS.md\n");
+        std::fs::write(dir.join("AGENTS.md"), "mine").unwrap();
+        let (_, again) = ensure(&apps, "a.example", Some("https://a.example"), "A").unwrap();
+        assert!(!again);
+        assert_eq!(std::fs::read_to_string(dir.join("AGENTS.md")).unwrap(), "mine");
+        std::fs::remove_dir_all(&apps).unwrap();
+    }
+
+}
