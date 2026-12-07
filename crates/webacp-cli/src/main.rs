@@ -358,7 +358,7 @@ async fn run() -> anyhow::Result<()> {
                     agents::Availability::MissingCommand(c) => (ui::Dot::Off, p.dim(&format!("`{c}` not found"))),
                 };
                 let custom = if spec.custom { p.dim("  from config.toml") } else { String::new() };
-                println!("  {} {:<14} {:<13} {state}{custom}", p.dot(dot), spec.name, p.dim(&spec.id));
+                println!("  {} {:<17} {:<12} {state}{custom}", p.dot(dot), spec.name, p.dim(&spec.id));
             }
             println!();
             println!("  {}", p.dim(&format!("Add any other ACP agent in {} with [[agents]].", ui::tilde(&home.dir().join("config.toml")))));

@@ -156,7 +156,66 @@ pub fn builtin() -> Vec<AgentSpec> {
         },
         spec("grok", "Grok Build", "grok", &["agent", "stdio"]),
         spec("antigravity", "Antigravity", "agy", &["acp"]),
+        // Tencent's CodeBuddy Code, the standalone CLI (WorkBuddy's bundled
+        // copy only runs inside WorkBuddy: it gets its login from the app).
+        // It needs one login in a terminal (`npx -y @tencent-ai/codebuddy-code`,
+        // then /login); until then `session/new` answers "Authentication
+        // required".
+        AgentSpec {
+            detect: Detect { commands: strings(&["codebuddy", "cbc"]), home_dirs: strings(&[".codebuddy"]), env: Vec::new() },
+            ..spec("codebuddy", "CodeBuddy Code", "npx", &["-y", "@tencent-ai/codebuddy-code", "--acp"])
+        },
+        deepseek_harness(),
     ]
+}
+
+/// Where the DeepSeek Harness app keeps its `dsh` launcher on macOS (used
+/// when `dsh` is not on `PATH`).
+const DSH_IN_APP: &str = "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh";
+
+/// The ACP profile's own route needs `DEEPSEEK_API_KEY`; without one, this
+/// patch points new sessions at the DeepSeek account signed in to the app.
+const DSH_ACCOUNT_PATCH: &str = "# Written by webacp: new ACP sessions use the DeepSeek account signed in to DeepSeek Harness.\n\
+- id: acp\n  config:\n    provider: deepseek-account\n    model: deepseek-flash\n";
+
+/// DeepSeek Harness's ACP server (`dsh --profile acp`). Its sandbox starts
+/// `read-only` here (`DSH_PERMISSION_MODE`; its own default lets writes in
+/// the folder through unasked), so with its `ask` approval policy a change
+/// is a `session/request_permission` the page answers, as with Codex. It
+/// has no ACP modes, and no `session/load` (a page reopens a conversation
+/// through the device's handover instead).
+fn deepseek_harness() -> AgentSpec {
+    let on_path = std::env::var_os("PATH").is_some_and(|path| find_command("dsh", &path).is_some());
+    let command = if !on_path && Path::new(DSH_IN_APP).is_file() { DSH_IN_APP } else { "dsh" };
+    let mut args = vec!["--profile".to_string(), "acp".to_string()];
+    if std::env::var_os("DEEPSEEK_API_KEY").is_none_or(|key| key.is_empty())
+        && let Some(patch) = dsh_account_patch()
+    {
+        args.push("--patch".into());
+        args.push(patch.display().to_string());
+    }
+    AgentSpec {
+        id: "deepseek".into(),
+        name: "DeepSeek Harness".into(),
+        command: command.into(),
+        args,
+        env: vec![("DSH_PERMISSION_MODE".into(), "read-only".into())],
+        ask_mode: None,
+        denied_modes: Vec::new(),
+        detect: Detect::default(),
+        custom: false,
+    }
+}
+
+/// The account patch, written next to webacp's settings.
+fn dsh_account_patch() -> Option<PathBuf> {
+    let dir = crate::home::Home::locate().ok()?.dir().to_path_buf();
+    let file = dir.join("deepseek-harness-account.yml");
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(DSH_ACCOUNT_PATCH) {
+        std::fs::create_dir_all(&dir).ok()?;
+        std::fs::write(&file, DSH_ACCOUNT_PATCH).ok()?;
+    }
+    Some(file)
 }
 
 /// The built-in agents, then the ones in `config.toml` (a custom agent with
