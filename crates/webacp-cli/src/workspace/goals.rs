@@ -38,6 +38,22 @@ fn field<'a>(fields: &'a [(String, String)], key: &str) -> Option<&'a str> {
     fields.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
 }
 
+/// The `Key: value` lines of the section `## <name>`.
+fn section_fields(text: &str, name: &str) -> Vec<(String, String)> {
+    let mut inside = false;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            inside = heading.trim().eq_ignore_ascii_case(name);
+            continue;
+        }
+        if inside && let Some((key, value)) = line.split_once(':') && !key.is_empty() && key.len() <= 24 && !key.starts_with(['-', '*', '|']) {
+            out.push((key.trim().to_lowercase(), value.trim().to_string()));
+        }
+    }
+    out
+}
+
 /// The rows of the table under `## Plan`: (step, who, state, evidence).
 fn plan(text: &str) -> Vec<[String; 4]> {
     let mut rows = Vec::new();
@@ -79,12 +95,13 @@ pub fn list(dir: &Path, params: &Value) -> Value {
     files.sort();
     for path in files {
         let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
-        if !name.ends_with(".md") || name.eq_ignore_ascii_case("README.md") {
+        if !name.ends_with(".md") || name.eq_ignore_ascii_case("README.md") || name.eq_ignore_ascii_case("PROBLEMS.md") {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         let (title, fields) = head(&text);
         let rows = plan(&text);
+        let profile = section_fields(&text, "profile");
         let state_is = |row: &[String; 4], s: &str| row[2].to_lowercase().contains(s);
         let recheck = field(&fields, "recheck").map(|r| {
             let date: String = r.chars().take(10).collect();
@@ -95,6 +112,8 @@ pub fn list(dir: &Path, params: &Value) -> Value {
             "title": if title.is_empty() { name.trim_end_matches(".md").to_string() } else { title },
             "status": field(&fields, "status"),
             "doneWhen": field(&fields, "done when"),
+            "kind": field(&profile, "kind"),
+            "feedback": field(&profile, "feedback"),
             "steps": {
                 "total": rows.len(),
                 "verified": rows.iter().filter(|r| state_is(r, "verified")).count(),
@@ -196,6 +215,13 @@ mod tests {
     fn goals_show_progress_waiting_steps_and_rechecks() {
         let dir = folder("list");
         std::fs::write(dir.join("goals/README.md"), "# Goals\nStatus: not a goal\n").unwrap();
+        std::fs::write(dir.join("goals/PROBLEMS.md"), "# What kind of problem is this?\n").unwrap();
+        std::fs::write(
+            dir.join("goals/sell-ebook.md"),
+            "# Sell 100 copies\nStatus: doing\n\n## Profile\nKind: competition, with a gate (seller account)\nFeedback: weeks; leading: visits, sign-ups; noisy\n\n\
+             ## Plan\n| # | Step | Kind | Who | State | Evidence |\n|---|---|---|---|---|---|\n| 1 | Open a seller account | gate | person | waiting on person | — |\n",
+        )
+        .unwrap();
         std::fs::write(
             dir.join("goals/run-5k.md"),
             "# Run 5 km under 30 minutes\nWhy: health\nDone when: a logged 5 km run under 30:00\nStatus: doing · 2026-12-07\nRecheck: 2026-12-10 (ask about pacing)\n\n\
@@ -207,7 +233,7 @@ mod tests {
         .unwrap();
         let listed = list(&dir, &json!({ "today": "2026-12-12" }));
         let goals = listed["goals"].as_array().unwrap();
-        assert_eq!(goals.len(), 1, "README.md is not a goal");
+        assert_eq!(goals.len(), 2, "README.md and PROBLEMS.md are not goals");
         let g = &goals[0];
         assert_eq!(g["title"], "Run 5 km under 30 minutes");
         assert_eq!(g["status"], "doing · 2026-12-07");
@@ -216,6 +242,10 @@ mod tests {
         assert_eq!(g["waiting"], json!(["Pick a 6-week plan"]));
         assert_eq!(g["toVerify"], json!(["Run 3 times a week"]));
         assert_eq!(g["recheck"]["due"], true);
+        let sell = &goals[1];
+        assert_eq!(sell["kind"], "competition, with a gate (seller account)");
+        assert_eq!(sell["feedback"], "weeks; leading: visits, sign-ups; noisy");
+        assert_eq!(sell["waiting"], json!(["Open a seller account"]), "the Kind column does not shift the others");
         let early = list(&dir, &json!({ "today": "2026-12-08" }));
         assert_eq!(early["goals"][0]["recheck"]["due"], false);
         std::fs::remove_dir_all(&dir).unwrap();

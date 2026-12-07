@@ -99,6 +99,7 @@ pub fn ensure_loop(dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir.join(sub))?;
     }
     write_new(&dir.join("goals/README.md"), include_str!("templates/goals-README.md"))?;
+    write_new(&dir.join("goals/PROBLEMS.md"), include_str!("templates/goals-PROBLEMS.md"))?;
     write_new(&dir.join("proposals/README.md"), include_str!("templates/proposals-README.md"))?;
     write_new(&dir.join("business/GUIDE.md"), include_str!("templates/business-GUIDE.md"))?;
     for (file, text) in [
@@ -204,6 +205,11 @@ pub fn instructions(dir: &Path, origin: Option<&str>, label: &str) -> String {
          - The app's memory is in memory/: INDEX.md lists it, person.md is about the person. Read it before you start. \
          When you learn something worth keeping (what the person is aiming for, a decision and why, a fact of the domain, \
          work left open), write it there as you go; webacp also goes over each conversation afterwards.\n\
+         - Before planning a goal, profile it with the person (goals/PROBLEMS.md): what kind each part is (a standard to \
+         reach, a competition with others, a gate to pass, or an exploration), how long and how noisy its feedback is, who \
+         must do what, the gates and the field. Check the gates first. Choose the approach by kind; for slow feedback set \
+         leading indicators and rechecks; for noisy feedback wait for several results before concluding anything; where the \
+         person's sustained effort is the work, be their coach.\n\
          - Goals: what the person is working toward is in goals/ (README.md there says how). Before you act, find the goal \
          it serves. Take on every step you can; for a step only the person can do, say exactly what you need and mark it \
          'waiting on person'; when they come back, ask how it went first. After acting, log the attempt and its evidence.\n\

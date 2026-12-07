@@ -221,10 +221,15 @@ fn prompt(dir: &Path, origin: Option<&str>, label: &str, later_part: bool, conve
          2. Goals (goals/README.md says how). For each goal this conversation touched: log the attempts with their evidence \
          level; move steps on (a claim without evidence is `self-reported`, never `verified`); note what a step waiting on \
          the person got; set a Recheck date where mastery or a claim should be checked again. A goal the person stated that \
-         has no file yet gets one. Do not change a goal's plan yourself: a new plan is a proposal.\n\
+         has no file yet gets one, with its profile (goals/PROBLEMS.md). Do not change a goal's plan yourself: a new plan is \
+         a proposal.\n\
          \n\
-         3. Progress. Is the person nearer to what each goal says \"done\" is? If attempts keep failing at the same place, or \
-         the same question keeps coming back, say so in the goal's Learned section and propose a different way.\n\
+         3. Progress, judged by the kind of problem (goals/PROBLEMS.md): a standard against its bar; a competition by \
+         relative standing and whether the strategy still holds (judge decisions by what was known then, not only by how \
+         they turned out); an exploration by what was learned; a gate met or not. For slow goals look at the leading \
+         indicators; never conclude from one noisy result. If attempts keep failing at the same place, or the same question \
+         keeps coming back, say so in the goal's Learned section and propose a different way: for a competition, maybe a \
+         different arena where the person's strengths win.\n\
          \n\
          4. Business documents (business/GUIDE.md says how): check them as the guide says; what needs changing becomes a \
          proposal in proposals/ (its README.md says how), carried only by `checked`, `artifact` or `shown` evidence. \
@@ -372,7 +377,11 @@ fn allowed(params: &Value, dir: &Path) -> bool {
     };
     match kind {
         "read" | "search" => paths.iter().all(|p| inside(p, dir)),
-        "edit" | "delete" | "move" | "" => paths.iter().all(|p| WRITABLE.iter().any(|w| inside(p, &dir.join(w)))),
+        "edit" | "delete" | "move" | "" => paths.iter().all(|p| {
+            // The guides in goals/ and proposals/ change by proposal, like business/.
+            let guide = Path::new(p).file_name().is_some_and(|n| n == "README.md" || n == "PROBLEMS.md");
+            !guide && WRITABLE.iter().any(|w| inside(p, &dir.join(w)))
+        }),
         _ => false,
     }
 }
@@ -394,6 +403,8 @@ mod tests {
         assert!(!allowed(&ask("edit", "/apps/a.example/AGENTS.md"), dir));
         assert!(allowed(&ask("edit", "/apps/a.example/goals/run-5k.md"), dir));
         assert!(allowed(&ask("edit", "/apps/a.example/proposals/relax-r2.md"), dir));
+        assert!(!allowed(&ask("edit", "/apps/a.example/goals/PROBLEMS.md"), dir), "the model changes by proposal");
+        assert!(!allowed(&ask("edit", "/apps/a.example/goals/README.md"), dir));
         assert!(!allowed(&ask("edit", "/apps/a.example/business/rules.md"), dir), "the person's commitments: by proposal only");
         assert!(!allowed(&ask("edit", "/apps/a.example/memory/../AGENTS.md"), dir), "no way out with ..");
         assert!(!allowed(&ask("edit", "/elsewhere/memory/x.md"), dir));
@@ -421,5 +432,6 @@ mod tests {
         assert!(text.contains("never labels") && text.contains("help the person grow") && text.contains("secrets"));
         assert!(text.contains("self-reported") && text.contains("proposal") && text.contains("goals/"));
         assert!(text.contains("propose a change to GUIDE.md"), "the guide grows from real use");
+        assert!(text.contains("never conclude from one noisy result") && text.contains("different arena"));
     }
 }

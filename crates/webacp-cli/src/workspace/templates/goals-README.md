@@ -11,12 +11,15 @@ Done when: (concrete, checkable: "a logged 5 km run under 30:00")
 Status: doing · 2026-12-07
 Recheck: 2026-12-14 (what to recheck)
 
+## Profile
+(What kind of problem this is, its feedback, who does what, gates, field, stakes: see PROBLEMS.md.)
+
 ## Plan
-| # | Step | Who | State | Evidence |
-|---|---|---|---|---|
-| 1 | Set up the run log | agent | verified | data/runs.db |
-| 2 | Pick a 6-week plan | agent + person | waiting on person | — |
-| 3 | Run 3 times a week | person | self-reported | — |
+| # | Step | Kind | Who | State | Evidence |
+|---|---|---|---|---|---|
+| 1 | Set up the run log | standard | agent | verified | data/runs.db |
+| 2 | Pick a 6-week plan | standard | agent + person | waiting on person | — |
+| 3 | Run 3 times a week | standard | person | self-reported | — |
 
 ## Attempts
 - 2026-12-07 · what was tried · what came of it · evidence level · where (conversation, data)
@@ -26,6 +29,8 @@ What helped, what did not, and why.
 
 ## Next
 ```
+
+**Kind**: `standard`, `competition`, `gate`, `exploration` (PROBLEMS.md says what each asks for).
 
 **Who**: `agent` (an agent can do it alone), `agent + person` (an agent does it up to the point only the person can act: a login, a judgement, a payment; it says exactly what it needs and goes on afterwards), `person` (done in the world: reading, running, meeting). An agent takes on all it can, and makes the person's part as small and clear as possible.
 

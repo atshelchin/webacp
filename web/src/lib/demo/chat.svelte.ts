@@ -46,7 +46,7 @@ type Recorded = { sessionId: string; agent?: string; title: string; started: num
 /** Text blocks the page adds to a prompt, not written by the person. */
 const PAGE_NOTE = /^\((Voice conversation:|This continues an earlier conversation)/;
 /** The device version this page knows (a device updates itself from 0.1.2 on). */
-const LATEST = '0.3.1';
+const LATEST = '0.3.2';
 /** Since when a device can update itself when a page asks (`_webacp/update`). */
 const SELF_UPDATE = '0.1.2';
 export const atLeast = (version: string | undefined, min: string) => {
@@ -86,7 +86,7 @@ export type Item =
 /** `record`: the file the device keeps this conversation in, in the app's
  * folder (its sessions only). */
 /** A goal in the app's folder, as the device reads it (`_webacp/goals`). */
-export type Goal = { file: string; title: string; status?: string; doneWhen?: string; steps: { total: number; verified: number; selfReported: number }; waiting: string[]; toVerify: string[]; recheck?: { text: string; date: string; due: boolean } | null };
+export type Goal = { file: string; title: string; status?: string; doneWhen?: string; kind?: string; feedback?: string; steps: { total: number; verified: number; selfReported: number }; waiting: string[]; toVerify: string[]; recheck?: { text: string; date: string; due: boolean } | null };
 /** A proposed change to the person's plans or rules (`_webacp/proposals`). */
 export type Proposal = { file: string; title: string; status: string; date?: string; changes?: string; why?: string; evidence?: string; note?: string; text: string };
 export type HistoryEntry = { sessionId: string; agent: string; agentName: string; cwd: string; title: string; updated: number; record?: string; segments?: string[] };
@@ -796,7 +796,7 @@ export class Chat implements Host {
 		const params = {
 			protocolVersion: 1,
 			clientCapabilities: {},
-			clientInfo: { name: 'webacp-demo', version: '0.3.1' },
+			clientInfo: { name: 'webacp-demo', version: '0.3.2' },
 			_meta: { webacp: { agent: agentId } }
 		};
 		const init = await conn.request('initialize', params).catch(async (error) => {

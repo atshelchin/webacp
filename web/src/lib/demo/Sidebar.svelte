@@ -33,6 +33,7 @@
 						<span class="goal-title" title={goal.doneWhen ?? ''}>{goal.title}</span>
 						{#if goal.steps.total}<span class="count" title="Steps verified">{goal.steps.verified}/{goal.steps.total}</span>{/if}
 					</div>
+					{#if goal.kind}<div class="line kind" title={goal.feedback ?? ''}>{goal.kind}</div>{/if}
 					{#each goal.waiting as step (step)}<div class="line waiting">Your turn: {step}</div>{/each}
 					{#each goal.toVerify as step (step)}<div class="line verify">To check: {step}</div>{/each}
 					{#if goal.recheck?.due}<div class="line due">Recheck: {goal.recheck.text.replace(/^\d{4}-\d{2}-\d{2}\s*/, '')}</div>{/if}
