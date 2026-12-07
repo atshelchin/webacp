@@ -205,7 +205,7 @@ export const KIT_SCENES = `
       var size = b.getSize(new THREE.Vector3()), mid = b.getCenter(new THREE.Vector3());
       var r = Math.max(size.x, size.y, size.z) || 1;
       controls.target.copy(mid);
-      camera.position.copy(mid).add(new THREE.Vector3(0.75, 0.55, 1).normalize().multiplyScalar(r * 2.1));
+      camera.position.copy(mid).add(new THREE.Vector3(0.75, 0.55, 1).normalize().multiplyScalar(r * 2.5));
       camera.near = r / 100; camera.far = r * 100; camera.updateProjectionMatrix();
       home = camera.position.toArray(); if (ground) ground.position.y = b.min.y;
     };
@@ -219,6 +219,28 @@ export const KIT_SCENES = `
       /** Call fn(time) every frame (animations). */
       frame: function(fn){ frames.push(fn); loop.wake(); },
       reset: function(){ camera.position.fromArray(home); controls.update(); },
+      /** Build a model from Forma-Pipe code in the browser (forma engine, loaded
+       * on demand) and show it in place of the previous one; returns forma's
+       * observation (throws with its text when the code does not build). For
+       * parametric models: call again when a slider moves. */
+      forma: async function(code, fopts){
+        fopts = fopts || {};
+        var base = 'https://cdn.jsdelivr.net/npm/forma-3d@0.4.5';
+        webacp._forma = webacp._forma || import(base + '/lib/edge.mjs').then(function(f){ return f.loadForma(fetch(base + '/wasm/forma.wasm')); });
+        var engine = await webacp._forma, session = engine.createSession();
+        try {
+          var obs = session.eval(code, { strict: true });
+          if (!obs.ok) throw new Error(obs.text || 'forma could not build the model');
+          var bytes = fopts.scene ? session.exportSceneBytes('glb') : session.exportBytes('glb');
+          if (this._formaModel) { scene.remove(this._formaModel); }
+          var keepView = !!this._formaModel;
+          var home0 = camera.position.toArray(), target0 = controls.target.clone();
+          this._formaModel = await this.model(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), fopts);
+          if (keepView) { camera.position.fromArray(home0); controls.target.copy(target0); }
+          loop.wake();
+          return obs;
+        } finally { session.free(); }
+      },
       /** Show a .glb model (URL, ArrayBuffer or base64), centered and framed.
        * opts.color: a palette slot for the whole model, 'parts' for one slot per
        * part, 'keep' for the model's own materials. Models without materials

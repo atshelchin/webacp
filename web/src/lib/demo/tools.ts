@@ -68,7 +68,7 @@ const object = (properties: Record<string, unknown> = {}, required: string[] = [
 
 export const INSTRUCTIONS = `You are reaching the person through the webacp demo web page, a chat like ChatGPT. Besides your usual abilities on their computer, you can use the page:
 - show_graph / show_chart: a function graph or a data chart the page draws in its own style (see the rich blocks below; the tools do the same).
-- show_model: a 3D model (.glb) in the page's 3D style; make models with the forma engine on this computer (see its description).
+- show_model: a 3D model in the page's 3D style; write it in forma's Forma-Pipe language and the page builds it in the browser (see its description).
 - show_widget: a small interactive piece (HTML/CSS/JS) shown right in the conversation, between your paragraphs.
 - ask_user: a form or a set of choices in the conversation, when you need structured answers or a decision.
 - notes_*: the page's own notes app (read, create, update, delete).
@@ -109,7 +109,7 @@ Build it from the page's design kit (already styled, light and dark; do not rest
 - colors only from the page's CSS variables (--text --muted --line --bg --panel --accent --ok --warn --bad, --c1 … --c6 for data). No other colors, gradients, shadows, emoji icons or custom fonts.
 
 3D and physics, when the idea calls for them (never just to look fancy), through the kit's helpers so every scene shares the page's look (palette, studio light, soft shadows, the same controls, paused off screen, reduced motion respected); do not set up renderers, lights, colors or loops yourself:
-- 3D (three.js), for spatial things (molecules, geometry, products, buildings, terrain, orbits, a model): <div id="scene"></div> then <script type="module">const v = await webacp.three('#scene', { camera: [3, 2.2, 4] }); const { THREE } = v; v.add(new THREE.Mesh(new THREE.SphereGeometry(0.8, 64, 32), v.mat(1))); v.fit(); v.frame((t) => { /* animate */ });</script>. v.mat(1…6 | 'accent' | 'neutral') gives the house material; v.add(obj) adds with shadows; v.fit(obj?) frames it; v.reset(); options: ground (true), autoRotate, fov. Import other three.js parts as 'three' or 'three/addons/…' (the import map is there; do not add your own). A 3D model made on the computer (e.g. with the forma engine: \`npx -y forma-3d …\` exporting .glb) shows with await v.model(base64OrUrl).
+- 3D (three.js), for spatial things (molecules, geometry, products, buildings, terrain, orbits, a model): <div id="scene"></div> then <script type="module">const v = await webacp.three('#scene', { camera: [3, 2.2, 4] }); const { THREE } = v; v.add(new THREE.Mesh(new THREE.SphereGeometry(0.8, 64, 32), v.mat(1))); v.fit(); v.frame((t) => { /* animate */ });</script>. v.mat(1…6 | 'accent' | 'neutral') gives the house material; v.add(obj) adds with shadows; v.fit(obj?) frames it; v.reset(); options: ground (true), autoRotate, fov. Import other three.js parts as 'three' or 'three/addons/…' (the import map is there; do not add your own). To just show a model, use show_model. Inside a widget, await v.forma(code) builds a Forma-Pipe model in the browser and shows it (call it again when a slider changes, for parametric shapes); await v.model(base64OrUrl) shows an existing .glb.
 - 2D physics (matter.js), for real motion (forces, collisions, stacking, springs, draggable bodies, small games): <div id="world"></div> then <script type="module">const w = await webacp.physics('#world'); w.box(120, 40, 60, 60, { color: 2 }); w.ball(200, 20, 24); /* w.Matter, w.engine, w.width, w.height, w.add(body), w.clear() */</script>. Bodies take palette slots (color: 1…6 | 'accent'); dragging works with mouse and touch.
 - d3 (https://cdn.jsdelivr.net/npm/d3@7/+esm) only for custom data drawings the chart blocks cannot do, in the palette.
 - Anything animated: give a reset (and a play/pause when it runs on its own); keep it light enough for a phone.
@@ -198,10 +198,12 @@ export const TOOLS: PageTool[] = [
 		name: 'show_model',
 		group: 'interface',
 		label: '3D models in the conversation',
-		description: `Show a 3D model (.glb) in the conversation, in the page's 3D style (studio light, soft shadow, palette colors; drag to turn, pinch or wheel to zoom, full screen). Give \`file\`: the path of the .glb on this computer (relative to the working folder, or absolute inside a shared folder); this computer hands the file to the page, so do not base64 it yourself. To make a model, use the forma engine on this computer (pure WASM, no install beyond npx): write the shape in its Forma-Pipe language to a .forma file (run \`npx -y forma-3d spec\` for the language; e.g. \`body = revolve([(0,0),(0.38,0),(0.42,0.04),(0.42,0.9),(0.385,0.9),(0.385,0.06),(0,0.06)], segs=64)\` then \`mug = body | add(arc_tube(center=(0.42,0,0.47), rx=0.2, rz=0.25, start=-90, end=90, r=0.045)) | smooth()\`), then \`npx -y forma-3d eval --out model.glb model.forma\` (it exports the last part; combine parts into one, or pass --scene for an assembly of separate parts). It checks the geometry strictly: when it reports an error, fix the shape and run it again. Then call this tool with file: "model.glb". \`color\`: a palette slot c1…c6 for the whole model (default c1), "parts" for one color per part, "keep" for the model's own materials.`,
+		description: `Show a 3D model in the conversation, in the page's 3D style (studio light, soft shadow, palette colors; drag to turn, pinch or wheel to zoom, full screen). Best: give \`forma\`, a model written in the Forma-Pipe language of the forma engine; the page builds it right in the browser (nothing to run on the computer) and answers with forma's report: the parts and their checks, or the error to fix (then fix the code and call again). Learn the language with the forma_spec tool when you need it (no need to run anything on the computer). Example, a mug: \`body = revolve([(0,0),(0.38,0),(0.42,0.04),(0.42,0.9),(0.385,0.9),(0.385,0.06),(0,0.06)], segs=64)\` newline \`mug = body | add(arc_tube(center=(0.42,0,0.47), rx=0.2, rz=0.25, start=-90, end=90, r=0.045)) | smooth()\`. Z is up; the last part is shown (set scene: true to show all named parts together). For a model that already exists as a .glb on this computer, give \`file\` (its path) instead. \`color\`: a palette slot c1…c6 for the whole model (default c1), "parts" for one color per part, "keep" for the model's own materials.`,
 		inputSchema: object(
 			{
-				file: { type: 'string', description: 'Path of the .glb on this computer, e.g. "model.glb".', 'x-webacp-file': true },
+				forma: { type: 'string', description: 'The model in Forma-Pipe (built in the browser).' },
+				scene: { type: 'boolean', description: 'With forma: show all named parts together, not only the last.' },
+				file: { type: 'string', description: 'Or: path of an existing .glb on this computer, e.g. "model.glb".', 'x-webacp-file': true },
 				glb: { type: 'string', description: 'Only if no file can be given: the .glb as base64 (small models).' },
 				title: { type: 'string', description: 'What the model is, e.g. "Mug".' },
 				color: { type: 'string', description: 'c1 … c6, "parts" or "keep".' },
@@ -210,9 +212,23 @@ export const TOOLS: PageTool[] = [
 			[]
 		),
 		async run(args, host) {
+			// Forma code: built here, in the browser; its report goes back to the agent.
+			let report = '';
+			let built = '';
+			if (typeof args.forma === 'string' && args.forma.trim()) {
+				const { buildModel, toBase64 } = await import('./forma.ts');
+				try {
+					const { observation, glb } = await buildModel(args.forma, { scene: !!args.scene });
+					report = observation.text ?? JSON.stringify(observation).slice(0, 4000);
+					if (!observation.ok || !glb) return { content: [{ type: 'text', text: `forma could not build it:\n${report}\nFix the code and call show_model again.` }], isError: true };
+					built = toBase64(glb);
+				} catch (error) {
+					return { content: [{ type: 'text', text: `forma failed: ${error instanceof Error ? error.message : error}` }], isError: true };
+				}
+			}
 			// `file` arrives as {path, bytes, base64}: the computer read it (webacp 0.1.7+).
 			if (typeof args.file === 'string') return { content: [{ type: 'text', text: 'This computer\'s webacp is too old to hand files to the page (it updates itself; or run the install command again). Pass the model as base64 in `glb` instead, if it is small.' }], isError: true };
-			const glb = String((args.file as any)?.base64 ?? args.glb ?? '').replace(/\s+/g, '');
+			const glb = (built || String((args.file as any)?.base64 ?? args.glb ?? '')).replace(/\s+/g, '');
 			if (!/^[A-Za-z0-9+/=]+$/.test(glb) || glb.length < 20) return { content: [{ type: 'text', text: 'The glb must be the .glb file as base64.' }], isError: true };
 			if (glb.length > 2_200_000) return { content: [{ type: 'text', text: 'The model is too large (keep the .glb under about 1.5 MB: fewer segments, or simplify).' }], isError: true };
 			const slot = /^c?([1-6])$/.exec(String(args.color ?? ''))?.[1];
@@ -221,7 +237,22 @@ export const TOOLS: PageTool[] = [
 			const html = `<div class="app"><div id="scene"></div><div class="row between"><span class="small muted">${caption || 'Drag to turn · pinch or scroll to zoom'}</span><button class="sm ghost" id="reset">Reset view</button></div></div>
 <script type="module">const v = await webacp.three('#scene'); await v.model('${glb}', { color: ${color} }); document.getElementById('reset').onclick = () => v.reset();</script>`;
 			const id = host.widget(String(args.title ?? '3D model'), html);
-			return text(`Shown as figure ${id}. Put {{${id}}} on its own line in your message where it belongs (it moves there).`);
+			return text(`Shown as figure ${id}. Put {{${id}}} on its own line in your message where it belongs (it moves there).${report ? `\nforma's report:\n${report}` : ''}`);
+		}
+	},
+	{
+		name: 'forma_spec',
+		group: 'interface',
+		label: 'The 3D modeling language (forma)',
+		description: 'The reference of the Forma-Pipe 3D modeling language (for show_model), from the forma engine in the browser. Without a topic: the whole language (primitives, operations, materials). Topics with more detail: curves, deform, uv, remesh, scene.',
+		inputSchema: object({ topic: { type: 'string', enum: ['curves', 'deform', 'uv', 'remesh', 'scene'] } }),
+		async run(args) {
+			const { formaSpec } = await import('./forma.ts');
+			try {
+				return text(await formaSpec(typeof args.topic === 'string' ? args.topic : undefined));
+			} catch (error) {
+				return { content: [{ type: 'text', text: `Could not load forma: ${error instanceof Error ? error.message : error}` }], isError: true };
+			}
 		}
 	},
 	{
