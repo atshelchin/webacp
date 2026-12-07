@@ -824,6 +824,8 @@ export class Chat implements Host {
 			// A voice message for a device too old to pass it on: update it first.
 			if (messages.some((m) => m.recording) && !this.takesVoice && !(await this.ensureDevice('0.1.1', 'Voice messages'))) return;
 			// A conversation brought back after a reload: reopen its session.
+			// webacp being updated on the computer (it restarts): wait for it.
+			for (let i = 0; i < 300 && this.updating; i++) await sleep(200);
 			// No session yet, or its agent exited (the channel takes a new one).
 			await this.#exclusive(async () => {
 				if (this.phase === 'idle' && this.#restored) {
@@ -836,7 +838,22 @@ export class Chat implements Host {
 			const first = messages[0];
 			this.#remember(first.text || (first.recording ? 'Voice message' : first.attachments.map((a) => a.name).join(', ')));
 			const prompt = messages.flatMap((m) => this.#prompt(m.text, m.attachments, m.recording));
-			const result = await this.#conn!.request('session/prompt', { sessionId: this.sessionId, prompt });
+			let result;
+			try {
+				result = await this.#conn!.request('session/prompt', { sessionId: this.sessionId, prompt });
+			} catch (error) {
+				// The agent went away under us (webacp restarted or updated on the
+				// computer): reopen the same session and send it again, once.
+				if (!/No agent is running/.test(message(error))) throw error;
+				const restored = { sessionId: this.sessionId, agent: this.agentId, cwd: this.cwd };
+				this.phase = 'idle';
+				this.sessionId = '';
+				await this.#exclusive(async () => {
+					await this.#reopen(restored);
+					if (this.phase === 'idle') await this.#startSession();
+				});
+				result = await this.#conn!.request('session/prompt', { sessionId: this.sessionId, prompt });
+			}
 			if (result.stopReason === 'cancelled') this.notice('Stopped.', 'info');
 			else if (result.stopReason !== 'end_turn') this.notice(`Stopped: ${result.stopReason}`, 'info');
 		} catch (error) {

@@ -25,7 +25,7 @@
 <script>(function(){var last=0;window.webacp={reply:function(t){parent.postMessage({webacp:'reply',text:String(t)},'*')},resize:function(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;parent.postMessage({webacp:'resize',height:h},'*')}}};
 addEventListener('load',webacp.resize);
 webacp.tex=function(root){var els=(root||document).querySelectorAll('.tex:not([data-done])');if(!els.length)return;function go(){els.forEach(function(el){el.setAttribute('data-done','');try{katex.render(el.textContent,el,{throwOnError:false,displayMode:el.tagName==='DIV'})}catch(e){}});webacp.resize()}if(window.katex)return go();var css=document.createElement('link');css.rel='stylesheet';css.href='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css';document.head.appendChild(css);var js=document.createElement('script');js.src='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js';js.onload=go;document.head.appendChild(js)};
-addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver(function(){webacp.resize()}).observe(document.documentElement);})();${KIT_JS}<\/script>`;
+addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver(function(){webacp.resize()}).observe(document.documentElement);addEventListener('message',function(e){if(e.source===parent&&e.data&&e.data.webacp==='expand'){document.documentElement.classList.toggle('expanded',!!e.data.on);webacp.resize()}});})();${KIT_JS}<\/script>`;
 		if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + boot);
 		if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}<head>${boot}</head>`);
 		return `<!doctype html><html><head>${boot}</head><body>${html}</body></html>`;
@@ -33,8 +33,21 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 
 	const srcdoc = $derived.by(() => {
 		void nonce; // Reload: a new document, the same code
-		void expanded;
 		return document_();
+	});
+
+	// Full screen: the same frame (its state stays), told to lay out for the room.
+	$effect(() => {
+		const on = expanded;
+		frame?.contentWindow?.postMessage({ webacp: 'expand', on }, '*');
+		if (!on) return;
+		const onKey = (e: KeyboardEvent) => e.key === 'Escape' && (expanded = false);
+		window.addEventListener('keydown', onKey);
+		document.documentElement.style.overflow = 'hidden';
+		return () => {
+			window.removeEventListener('keydown', onKey);
+			document.documentElement.style.overflow = '';
+		};
 	});
 
 	$effect(() => {
@@ -49,21 +62,39 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 	});
 </script>
 
-<div class="widget" class:expanded>
-	{#if expanded}
-		<div class="bar">
-			<span class="title">{title}</span>
-			<button class="act" onclick={() => (expanded = false)} aria-label="Back into the conversation"><Icon name="x" size={18} /></button>
-		</div>
-	{/if}
-	<div class="surface">
-		{#if showCode}
-			<pre class="code">{html}</pre>
-		{:else}
-			{#key srcdoc}
-				<iframe bind:this={frame} {title} sandbox="allow-scripts allow-forms" {srcdoc} style:height={expanded ? '100%' : `${height}px`}></iframe>
-			{/key}
+<!-- The frame never moves or re-renders when expanding or showing the
+     code: a sandboxed app keeps its state. -->
+<div
+	class="widget"
+	class:expanded
+	role="presentation"
+	onclick={(e) => expanded && e.target === e.currentTarget && (expanded = false)}
+>
+	<div class="panel" role={expanded ? 'dialog' : undefined} aria-modal={expanded ? 'true' : undefined} aria-label={expanded ? title : undefined}>
+		{#if expanded}
+			<div class="bar">
+				<span class="title">{title}</span>
+				<div class="bar-actions">
+					<button class="act" onclick={() => nonce++} aria-label="Run it again" title="Run it again"><Icon name="reload" size={16} /></button>
+					<button class="act" class:on={showCode} onclick={() => (showCode = !showCode)} aria-label="Show the code" title={showCode ? 'Show the widget' : 'Show the code'}><Icon name="code" size={16} /></button>
+					<button class="act" onclick={() => (expanded = false)} aria-label="Back into the conversation" title="Close (Esc)"><Icon name="x" size={18} /></button>
+				</div>
+			</div>
 		{/if}
+		<div class="surface">
+			{#if showCode}<pre class="code">{html}</pre>{/if}
+			{#key srcdoc}
+				<iframe
+					bind:this={frame}
+					{title}
+					sandbox="allow-scripts allow-forms"
+					{srcdoc}
+					class:hidden={showCode}
+					style:height={expanded ? '100%' : `${height}px`}
+					onload={() => expanded && frame?.contentWindow?.postMessage({ webacp: 'expand', on: true }, '*')}
+				></iframe>
+			{/key}
+		</div>
 	</div>
 	{#if !expanded}
 		<div class="actions">
@@ -85,37 +116,15 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 		background: var(--bg);
 		overflow: hidden;
 	}
-	.expanded .surface {
+	iframe {
+		display: block;
+		width: 100%;
 		border: none;
-		border-radius: 0;
-		flex: 1;
-		display: flex;
-		flex-direction: column;
+		background: transparent;
+		color-scheme: normal;
 	}
-	.widget.expanded {
-		position: fixed;
-		inset: 0;
-		z-index: 30;
-		display: flex;
-		flex-direction: column;
-		background: var(--bg);
-		padding-top: env(safe-area-inset-top);
-	}
-	.bar {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 10px;
-		padding: 8px 10px 8px 16px;
-		border-bottom: 1px solid var(--line);
-	}
-	.title {
-		font-size: 14px;
-		font-weight: 600;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	iframe.hidden {
+		display: none;
 	}
 	.actions {
 		display: flex;
@@ -126,22 +135,14 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 		all: unset;
 		cursor: pointer;
 		color: var(--muted);
-		padding: 5px;
-		border-radius: 6px;
+		padding: 6px;
+		border-radius: 8px;
 		display: flex;
 	}
 	.act:hover,
 	.act.on {
 		background: var(--hover);
 		color: var(--text);
-	}
-	iframe {
-		display: block;
-		width: 100%;
-		border: none;
-		background: transparent;
-		color-scheme: normal;
-		flex: 1;
 	}
 	.code {
 		margin: 0;
@@ -155,5 +156,96 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 		color: var(--code-fg);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
+	}
+	/* Expanded: an immersive sheet over a dimmed page, sized for reading and
+	   working, not stretched across the whole screen. */
+	.widget.expanded {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		display: grid;
+		place-items: center;
+		padding: 4vh 4vw;
+		background: rgb(10 12 16 / 0.45);
+		backdrop-filter: blur(6px);
+		-webkit-backdrop-filter: blur(6px);
+		animation: fade 0.18s ease-out;
+	}
+	.expanded .panel {
+		width: min(960px, 100%);
+		height: min(92vh, 1100px);
+		display: flex;
+		flex-direction: column;
+		background: var(--bg);
+		border-radius: 20px;
+		overflow: hidden;
+		box-shadow: 0 30px 80px -20px rgb(0 0 0 / 0.45);
+		animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	.expanded .bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 10px 12px 10px 20px;
+		border-bottom: 1px solid var(--line);
+		flex: none;
+	}
+	.expanded .title {
+		font-size: 15px;
+		font-weight: 600;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.bar-actions {
+		display: flex;
+		gap: 2px;
+		flex: none;
+	}
+	.expanded .surface {
+		border: none;
+		border-radius: 0;
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.expanded iframe {
+		flex: 1;
+	}
+	.expanded .code {
+		max-height: none;
+		flex: 1;
+	}
+	@keyframes fade {
+		from {
+			opacity: 0;
+		}
+	}
+	@keyframes rise {
+		from {
+			opacity: 0;
+			transform: translateY(14px) scale(0.985);
+		}
+	}
+	/* Phones: the whole screen. */
+	@media (max-width: 640px) {
+		.widget.expanded {
+			padding: 0;
+			background: var(--bg);
+			backdrop-filter: none;
+		}
+		.expanded .panel {
+			width: 100%;
+			height: 100dvh;
+			border-radius: 0;
+			box-shadow: none;
+			padding-top: env(safe-area-inset-top);
+		}
+		.expanded .bar {
+			padding: 8px 8px 8px 16px;
+		}
 	}
 </style>

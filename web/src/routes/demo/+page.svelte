@@ -19,6 +19,7 @@
 	import GraphCard from '#lib/demo/GraphCard.svelte';
 	import ChartCard from '#lib/demo/ChartCard.svelte';
 	import RichText from '#lib/demo/RichText.svelte';
+	import ImageViewer from '#lib/demo/ImageViewer.svelte';
 
 	const chat = new Chat();
 	chat.init();
@@ -72,6 +73,14 @@
 		setTimeout(() => (copiedId = 0), 1500);
 	}
 	const placed = $derived(chat.placedFigures);
+	/** An image of the conversation, open full screen. */
+	let viewing = $state<{ src: string; alt: string } | null>(null);
+	function openImage(event: MouseEvent) {
+		const img = (event.target as HTMLElement).closest?.('img');
+		if (!img || img.closest('.graph, .diagram, .chart, .widget')) return;
+		event.preventDefault();
+		viewing = { src: img.currentSrc || img.src, alt: img.alt };
+	}
 	const statusText = { connecting: 'Connecting…', online: 'Online', offline: 'Offline', closed: 'Not connected' };
 
 	// Stay at the bottom while the agent writes, unless the reader scrolled up.
@@ -177,7 +186,8 @@
 			{#if phone}<div class="dock"><Composer bind:this={composer} {chat} /></div>{/if}
 		{:else}
 			<div class="scroller" bind:this={scroller} onscroll={onScroll}>
-				<div class="thread" bind:this={content}>
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+				<div class="thread" bind:this={content} onclick={openImage}>
 					{#if chat.checkNotice}<div class="banner"><Icon name="check" size={15} /> {chat.checkNotice} <button class="link" onclick={() => (chat.checkNotice = '')}>Dismiss</button></div>{/if}
 					{#each chat.items as item, i (item.id)}
 						{#if item.kind === 'user'}
@@ -256,6 +266,7 @@
 	{/if}
 </div>
 {#if chat.voiceMode}<VoiceMode {chat} />{/if}
+{#if viewing}<ImageViewer src={viewing.src} alt={viewing.alt} onclose={() => (viewing = null)} />{/if}
 
 <div class="toasts" aria-live="polite">
 	{#each chat.toasts as toast (toast.id)}<div class="toast"><span class="from">From the agent</span>{toast.text}</div>{/each}
@@ -587,6 +598,9 @@
 	}
 	.placed {
 		margin: 18px 0;
+	}
+	.thread :global(img:not(.graph img):not(.diagram img)) {
+		cursor: zoom-in;
 	}
 	.shot {
 		max-width: min(100%, 420px);

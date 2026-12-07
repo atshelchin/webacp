@@ -4,6 +4,7 @@
 	import { PASTE_CARD_CHARS, PASTE_CARD_LINES, formatSize, lineCount, pastedText, readAttachment, type Attachment } from './files.ts';
 	import { MAX_SECONDS, Mic, Recorder, formatSeconds } from './voice.ts';
 	import FolderPicker from './FolderPicker.svelte';
+	import ImageViewer from './ImageViewer.svelte';
 	let { chat, autofocus = false }: { chat: Chat; autofocus?: boolean } = $props();
 	let draft = $state('');
 	let box: HTMLTextAreaElement | undefined = $state();
@@ -14,6 +15,8 @@
 	let camera: HTMLInputElement | undefined = $state();
 	/** On a phone, everything but typing and talking sits in a sheet behind "+". */
 	let sheetOpen = $state(false);
+	/** An attached image, open full screen. */
+	let viewing = $state<{ src: string; alt: string } | null>(null);
 	/** The long model list stays folded until asked for. */
 	let modelsOpen = $state(false);
 	const sheetOptions = $derived([...chat.configOptions].sort((a, b) => Number(a.category === 'model') - Number(b.category === 'model')));
@@ -280,7 +283,7 @@
 			{#each attachments as a (a.id)}
 				<div class="att" title="{a.name} · {formatSize(a.size)}">
 					{#if a.kind === 'image' && a.dataUrl}
-						<img src={a.dataUrl} alt={a.name} />
+						<button class="thumb" onclick={() => (viewing = { src: a.dataUrl!, alt: a.name })} aria-label="View {a.name}"><img src={a.dataUrl} alt={a.name} /></button>
 					{:else if a.pasted}
 						<span class="file-icon pasted"><Icon name="pasted" size={16} /></span>
 						<span class="meta"><span class="name">{a.name}</span><span class="size">Pasted text · {lineCount(a.text)} lines</span></span>
@@ -361,6 +364,8 @@
 	{/if}
 </div>
 
+{#if viewing}<ImageViewer src={viewing.src} alt={viewing.alt} onclose={() => (viewing = null)} />{/if}
+
 <style>
 	.composer {
 		border: 1px solid var(--line);
@@ -407,6 +412,12 @@
 		border-radius: 12px;
 		background: var(--panel);
 		overflow: visible;
+	}
+	.thumb {
+		all: unset;
+		cursor: zoom-in;
+		display: block;
+		border-radius: 11px;
 	}
 	.att img {
 		width: 56px;

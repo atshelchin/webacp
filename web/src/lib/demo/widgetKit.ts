@@ -13,6 +13,13 @@ h1,h2,h3{margin:0;line-height:1.3;font-weight:650}h1{font-size:19px}h2{font-size
 p{margin:0}
 a{color:var(--accent)}
 
+/* expanded (full screen): a centered column with room around it */
+html.expanded body{padding:32px 28px 48px}
+html.expanded body>*{max-width:760px;margin-left:auto;margin-right:auto}
+html.expanded .app{max-width:640px;gap:24px}
+html.expanded .hero .value{font-size:42px}
+@media (max-width:640px){html.expanded body{padding:20px 16px 32px}}
+
 /* layout */
 .app{display:grid;gap:20px;max-width:560px;margin:0 auto}
 .stack{display:grid;gap:12px}.stack.tight{gap:6px}
@@ -53,7 +60,7 @@ button.icon{width:40px;padding:0}
 button.sm{height:32px;padding:0 12px;font-size:13px}
 .input-group{display:flex}
 .input-group>input,.input-group>select{border-radius:var(--r) 0 0 var(--r)}
-.input-group>button{border-radius:0 var(--r) var(--r) 0;margin-left:-1px}
+.input-group>button{border-radius:0 var(--r) var(--r) 0;margin-left:-1px;height:auto;align-self:stretch;padding:0 14px}
 .segmented{display:inline-flex;background:var(--panel);border-radius:var(--r);padding:3px;gap:3px}
 .segmented>button{height:32px;border:0;background:transparent;color:var(--muted);font-size:13.5px;padding:0 12px;border-radius:8px}
 .segmented>button.on,.segmented>button[aria-pressed=true]{background:var(--bg);color:var(--text);box-shadow:0 1px 3px rgb(0 0 0 / .12)}

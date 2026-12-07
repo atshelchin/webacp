@@ -217,7 +217,9 @@ mod tests {
     #[test]
     fn paths_typed_by_people() {
         assert!(expand("relative/path").is_none());
-        assert_eq!(expand("/tmp"), Some(PathBuf::from("/tmp")));
+        // A full path on this system (on Windows "/tmp" is not one).
+        let full = if cfg!(windows) { "C:\\tmp" } else { "/tmp" };
+        assert_eq!(expand(full), Some(PathBuf::from(full)));
         if let Some(home) = crate::home::home_dir() {
             assert_eq!(expand("~"), Some(home.clone()));
             assert_eq!(expand("~/code"), Some(home.join("code")));
