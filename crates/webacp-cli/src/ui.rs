@@ -20,6 +20,11 @@ impl Paint {
         Paint { on: std::env::var_os("NO_COLOR").is_none() && std::io::stderr().is_terminal() }
     }
 
+    /// Whether colors are on.
+    pub fn enabled(self) -> bool {
+        self.on
+    }
+
     fn wrap(self, code: &str, text: &str) -> String {
         if self.on { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_string() }
     }

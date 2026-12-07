@@ -122,6 +122,12 @@ pub struct Config {
     /// Refuse pages that do not encrypt end to end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub require_e2e: bool,
+    /// `false`: do not update by itself (`webacp update` still does).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_update: Option<bool>,
+    /// Pages may not add shared folders (`_webacp/roots/add`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lock_roots: bool,
     /// Agents to add to (or replace in) the built-in list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<crate::agents::CustomAgent>,

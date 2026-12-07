@@ -1,5 +1,6 @@
 <script lang="ts">
-	// An agent-made mini app, in a sandboxed frame: scripts run, but with an
+	// An agent-made mini app, right in the conversation (no frame around it;
+	// a quiet row of actions below, like a reply's), in a sandboxed frame: scripts run, but with an
 	// opaque origin (no `allow-same-origin`), so it cannot reach this page,
 	// its keys, cookies or storage. It talks to the page only through
 	// `webacp.reply(text)` and `webacp.resize()` (postMessage), checked by source.
@@ -19,9 +20,9 @@
 		const vars = VARS.map((v) => `${v}:${style.getPropertyValue(v).trim()}`).join(';');
 		const scheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 		const boot = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>:root{${vars};color-scheme:${scheme}}html,body{margin:0}body{padding:16px;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,-apple-system,'Segoe UI','PingFang SC',sans-serif}
+<style>:root{${vars};color-scheme:${scheme}}*,*::before,*::after{box-sizing:border-box}html,body{margin:0;overflow-x:hidden}img,svg,canvas,video,input,select,textarea{max-width:100%}body{padding:16px;background:transparent;color:var(--text);font:14px/1.55 system-ui,-apple-system,'Segoe UI','PingFang SC',sans-serif}
 button{font:inherit;font-weight:550;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:8px;padding:6px 12px;cursor:pointer}
-button:hover{border-color:var(--accent)}input,select,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+button:hover{border-color:var(--accent)}button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button.primary:hover{filter:brightness(1.08)}:root{accent-color:var(--accent)}input[type=range]{width:100%}h1,h2,h3{margin:0 0 8px;line-height:1.3}h1{font-size:18px}h2{font-size:16px}h3{font-size:14.5px}input,select,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
 table{border-collapse:collapse}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left}</style>
 <script>(function(){var last=0;window.webacp={reply:function(t){parent.postMessage({webacp:'reply',text:String(t)},'*')},resize:function(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;parent.postMessage({webacp:'resize',height:h},'*')}}};
 addEventListener('load',webacp.resize);new ResizeObserver(function(){webacp.resize()}).observe(document.documentElement);})();<\/script>`;
@@ -32,6 +33,7 @@ addEventListener('load',webacp.resize);new ResizeObserver(function(){webacp.resi
 
 	const srcdoc = $derived.by(() => {
 		void nonce; // Reload: a new document, the same code
+		void expanded;
 		return document_();
 	});
 
@@ -47,53 +49,67 @@ addEventListener('load',webacp.resize);new ResizeObserver(function(){webacp.resi
 </script>
 
 <div class="widget" class:expanded>
-	<div class="bar">
-		<span class="title"><Icon name="panel" size={14} /> {title}</span>
-		<div class="actions">
-			<button onclick={() => (showCode = !showCode)} class:on={showCode} title="Show the widget's code">Code</button>
-			<button onclick={() => nonce++} title="Run it again">Reload</button>
-			<button onclick={() => (expanded = !expanded)} title={expanded ? 'Back into the conversation' : 'Larger'}>{expanded ? 'Close' : 'Expand'}</button>
+	{#if expanded}
+		<div class="bar">
+			<span class="title">{title}</span>
+			<button class="act" onclick={() => (expanded = false)} aria-label="Back into the conversation"><Icon name="x" size={18} /></button>
 		</div>
+	{/if}
+	<div class="surface">
+		{#if showCode}
+			<pre class="code">{html}</pre>
+		{:else}
+			{#key srcdoc}
+				<iframe bind:this={frame} {title} sandbox="allow-scripts allow-forms" {srcdoc} style:height={expanded ? '100%' : `${height}px`}></iframe>
+			{/key}
+		{/if}
 	</div>
-	{#if showCode}
-		<pre class="code">{html}</pre>
-	{:else}
-		{#key srcdoc}
-			<iframe bind:this={frame} {title} sandbox="allow-scripts allow-forms" {srcdoc} style:height={expanded ? '100%' : `${height}px`}></iframe>
-		{/key}
+	{#if !expanded}
+		<div class="actions">
+			<button class="act" onclick={() => (expanded = true)} aria-label="Full screen" title="Full screen"><Icon name="expand" size={15} /></button>
+			<button class="act" onclick={() => nonce++} aria-label="Run it again" title="Run it again"><Icon name="reload" size={15} /></button>
+			<button class="act" class:on={showCode} onclick={() => (showCode = !showCode)} aria-label="Show the code" title={showCode ? 'Show the widget' : 'Show the code'}><Icon name="code" size={15} /></button>
+		</div>
 	{/if}
 </div>
 
 <style>
 	.widget {
+		position: relative;
+	}
+	/* One soft card, from the page: the widget draws no frame of its own. */
+	.surface {
 		border: 1px solid var(--line);
-		border-radius: 14px;
-		overflow: hidden;
+		border-radius: 16px;
 		background: var(--bg);
-		box-shadow: var(--shadow);
+		overflow: hidden;
+	}
+	.expanded .surface {
+		border: none;
+		border-radius: 0;
+		flex: 1;
+		display: flex;
+		flex-direction: column;
 	}
 	.widget.expanded {
 		position: fixed;
-		inset: 4vh 4vw;
+		inset: 0;
 		z-index: 30;
 		display: flex;
 		flex-direction: column;
-		box-shadow: var(--shadow-lg);
+		background: var(--bg);
+		padding-top: env(safe-area-inset-top);
 	}
 	.bar {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: 10px;
-		padding: 8px 10px 8px 14px;
+		padding: 8px 10px 8px 16px;
 		border-bottom: 1px solid var(--line);
-		background: var(--panel);
 	}
 	.title {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		font-size: 13.5px;
+		font-size: 14px;
 		font-weight: 600;
 		min-width: 0;
 		overflow: hidden;
@@ -102,18 +118,19 @@ addEventListener('load',webacp.resize);new ResizeObserver(function(){webacp.resi
 	}
 	.actions {
 		display: flex;
-		gap: 4px;
+		gap: 2px;
+		margin-top: 4px;
 	}
-	.actions button {
+	.act {
 		all: unset;
 		cursor: pointer;
-		font-size: 12.5px;
 		color: var(--muted);
-		padding: 3px 8px;
+		padding: 5px;
 		border-radius: 6px;
+		display: flex;
 	}
-	.actions button:hover,
-	.actions button.on {
+	.act:hover,
+	.act.on {
 		background: var(--hover);
 		color: var(--text);
 	}
@@ -121,7 +138,8 @@ addEventListener('load',webacp.resize);new ResizeObserver(function(){webacp.resi
 		display: block;
 		width: 100%;
 		border: none;
-		background: var(--bg);
+		background: transparent;
+		color-scheme: normal;
 		flex: 1;
 	}
 	.code {
@@ -136,9 +154,5 @@ addEventListener('load',webacp.resize);new ResizeObserver(function(){webacp.resi
 		color: var(--code-fg);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
-	}
-	.expanded .code {
-		max-height: none;
-		flex: 1;
 	}
 </style>

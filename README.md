@@ -38,7 +38,8 @@ It installs `webacp`, asks you to confirm the website (and shows a six-digit che
 ```sh
 webacp status             # device, relay, folders, paired apps, what is running now
 webacp agents             # which agents this computer has
-webacp link               # QR code: use this computer from your phone or another browser, no new install
+webacp link               # QR code for an app to scan: use this computer from your phone or another browser, no new install
+webacp update             # update now (it also updates itself)
 webacp apps               # paired web apps and programs
 webacp revoke <origin>    # unpair; open pages are cut off at once
 webacp service install    # share in the background from login on (launchd / systemd / Task Scheduler)
@@ -47,7 +48,9 @@ webacp logs -f            # the background service's log
 webacp up --root ~/code   # or share in this terminal, until Ctrl-C
 ```
 
-Settings live in `~/.config/webacp/config.toml`: `relay`, `roots`, `max_agents` (default 4), `require_e2e` (refuse pages that do not encrypt end to end).
+After the first install everything else can happen in the web app: other apps just pair (no reinstall), folders are browsed, made and shared from the page, and webacp keeps itself up to date.
+
+Settings live in `~/.config/webacp/config.toml`: `relay`, `roots`, `max_agents` (default 4), `require_e2e` (refuse pages that do not encrypt end to end), `lock_roots` (pages may not share more folders), `auto_update` (default true).
 
 ### Agents
 

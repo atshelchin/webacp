@@ -58,7 +58,7 @@ impl Status {
             "device": cfg.device,
             "relay": cfg.relay,
             "connected": self.connected.load(Ordering::SeqCst),
-            "roots": cfg.roots,
+            "roots": cfg.roots(),
             "channels": self.channels.lock().unwrap().values().cloned().collect::<Vec<_>>(),
             "running": cfg.running.count(),
             "parked": cfg.lot.len(),

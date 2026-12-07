@@ -169,7 +169,7 @@ pub fn label(origin: &Option<String>, name: &str) -> String {
 /// `webacp link`: show a QR code (and link) that opens the web app on
 /// another device and pairs it with this one; wait for it, then pair as
 /// `webacp pair` does. Returns whether it was paired.
-pub async fn link(home: &Home, relay: &str, app: &str, yes: bool) -> anyhow::Result<bool> {
+pub async fn link(home: &Home, relay: &str, app: Option<&str>, yes: bool) -> anyhow::Result<bool> {
     let identity = home.identity()?;
     let base = http_base(relay);
     let http = client();
@@ -187,17 +187,22 @@ pub async fn link(home: &Home, relay: &str, app: &str, yes: bool) -> anyhow::Res
     let invite: serde_json::Value = response.json().await?;
     let id = invite["id"].as_str().context("the relay sent no invitation")?.to_string();
 
-    let mut url = format!("{}#join={id}", app.trim_end_matches('/'));
-    if relay != crate::DEFAULT_RELAY {
-        url.push_str(&format!("&relay={relay}"));
-    }
+    let relay_part = if relay != crate::DEFAULT_RELAY { format!("&relay={}", query_escape(relay)) } else { String::new() };
+    // What the QR code says: an invitation any app can scan, or a link.
+    let invitation = format!("webacp:join?invite={id}{relay_part}");
+    let link = format!("{}#join={id}{relay_part}", app.unwrap_or("https://webacp.dev/demo").trim_end_matches('/'));
     let p = crate::ui::Paint::err();
     eprintln!();
-    eprintln!("{}", qr(&url));
-    eprintln!("  {}", p.bold("Scan with the phone, tablet or computer you want to use"));
-    eprintln!("  {}", p.dim("or open this link in its browser:"));
+    eprintln!("{}", qr(if app.is_some() { &link } else { &invitation }, p.enabled()));
     eprintln!();
-    eprintln!("  {}", p.cyan(&url));
+    if app.is_some() {
+        eprintln!("  {}", p.bold("Scan it with the phone or tablet you want to use, or open the link there:"));
+    } else {
+        eprintln!("  {}", p.bold("Scan it in the web app you want to use"));
+        eprintln!("  {}", p.dim("(in webacp.dev/demo: Add a computer → Scan QR code), or open this link on that device:"));
+    }
+    eprintln!();
+    eprintln!("  {}", p.cyan(&link));
     eprintln!();
     eprintln!("  {}", p.dim("Waiting for it (10 minutes)… Ctrl-C to stop."));
 
@@ -219,22 +224,62 @@ pub async fn link(home: &Home, relay: &str, app: &str, yes: bool) -> anyhow::Res
     }
 }
 
-/// `text` as a QR code drawn with half blocks, for a terminal.
-fn qr(text: &str) -> String {
-    use qrcode::render::unicode::Dense1x2;
-    match qrcode::QrCode::new(text.as_bytes()) {
-        Ok(code) => code
-            .render::<Dense1x2>()
-            .dark_color(Dense1x2::Light)
-            .light_color(Dense1x2::Dark)
-            .quiet_zone(true)
-            .build()
-            .lines()
-            .map(|line| format!("  {line}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Err(_) => String::from("  (the link is too long for a QR code)"),
+/// `text` as a QR code for a terminal, two modules per character. With
+/// colors, explicitly black on white with a quiet zone, so it scans on dark
+/// and light terminals alike (a code drawn in the terminal's own colors
+/// comes out inverted on one of them).
+fn qr(text: &str, color: bool) -> String {
+    let Ok(code) = qrcode::QrCode::new(text.as_bytes()) else {
+        return String::from("  (the invitation is too long for a QR code)");
+    };
+    let width = code.width();
+    let dark: Vec<bool> = code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect();
+    const QUIET: usize = 2;
+    let size = width + 2 * QUIET;
+    let at = |x: usize, y: usize| -> bool {
+        x >= QUIET && y >= QUIET && x < QUIET + width && y < QUIET + width && dark[(y - QUIET) * width + (x - QUIET)]
+    };
+    let mut out = Vec::new();
+    for y in (0..size).step_by(2) {
+        let mut line = String::from("  ");
+        let mut last = None;
+        for x in 0..size {
+            let (top, bottom) = (at(x, y), y + 1 < size && at(x, y + 1));
+            if color {
+                // ▀: the top module in the foreground, the bottom one behind
+                // (black 16, white 231); a new code only when they change.
+                let pair = (if top { 16 } else { 231 }, if bottom { 16 } else { 231 });
+                if last != Some(pair) {
+                    line.push_str(&format!("\x1b[38;5;{};48;5;{}m", pair.0, pair.1));
+                    last = Some(pair);
+                }
+                line.push('▀');
+            } else {
+                // No colors: dark modules as ink, for paper-like backgrounds.
+                line.push(match (top, bottom) {
+                    (true, true) => '█',
+                    (true, false) => '▀',
+                    (false, true) => '▄',
+                    (false, false) => ' ',
+                });
+            }
+        }
+        if color {
+            line.push_str("\x1b[0m");
+        }
+        out.push(line);
     }
+    out.join("\n")
+}
+
+/// `text` safe in a URL query value.
+fn query_escape(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 pub fn list(home: &Home) -> anyhow::Result<()> {

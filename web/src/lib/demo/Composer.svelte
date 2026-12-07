@@ -3,6 +3,7 @@
 	import type { Chat } from './chat.svelte.ts';
 	import { PASTE_CARD_CHARS, PASTE_CARD_LINES, formatSize, lineCount, pastedText, readAttachment, type Attachment } from './files.ts';
 	import { MAX_SECONDS, Mic, Recorder, formatSeconds } from './voice.ts';
+	import FolderPicker from './FolderPicker.svelte';
 	let { chat, autofocus = false }: { chat: Chat; autofocus?: boolean } = $props();
 	let draft = $state('');
 	let box: HTMLTextAreaElement | undefined = $state();
@@ -202,6 +203,10 @@
 	ondrop={onDrop}
 >
 	{#if dragging}<div class="drop">Drop files to attach</div>{/if}
+	{#if folderOpen}
+		<button class="scrim" aria-label="Close" onclick={() => (folderOpen = false)}></button>
+		<FolderPicker {chat} onclose={() => (folderOpen = false)} />
+	{/if}
 	{#if chat.queued.length}
 		<div class="queued" aria-label="Waiting to be sent">
 			{#each chat.queued as q (q.id)}
@@ -260,25 +265,15 @@
 				<Icon name="paperclip" size={16} />
 			</button>
 			<div class="folder">
-				<button class="chip" onclick={() => (folderOpen = !folderOpen)} disabled={chat.phase !== 'idle'} title={chat.cwd}>
+				<button class="chip" onclick={() => (folderOpen = !folderOpen)} disabled={chat.status !== 'online'} title={chat.cwd}>
 					<Icon name="folder" size={14} />{shortCwd || 'Folder'}
 				</button>
-				{#if folderOpen}
-					<div class="popover">
-						<div class="pop-label">Work in (must be inside a folder your computer shares)</div>
-						<input bind:value={chat.cwd} list="webacp-roots" spellcheck="false" />
-						<datalist id="webacp-roots">
-							{#each chat.info?.roots ?? [] as root (root)}<option value={root}></option>{/each}
-						</datalist>
-						<button class="done" onclick={() => (folderOpen = false)}>Done</button>
-					</div>
-				{/if}
 			</div>
 			{#each chat.configOptions as option (option.id)}
 				<label class="chip select" title={option.name}>
 					<Icon name={option.category === 'model' ? 'model' : 'effort'} size={14} />
 					<span class="shown">{(option.category === 'thought_level' ? `${option.name}: ` : '') + (option.options.find((o) => o.value === option.currentValue)?.name ?? option.currentValue)}</span>
-					<select value={option.currentValue} onchange={(e) => chat.setOption(option.id, e.currentTarget.value)} aria-label={option.name} disabled={chat.busy}>
+					<select value={option.currentValue} onchange={(e) => chat.setOption(option.id, e.currentTarget.value)} aria-label={option.name}>
 						{#each option.options as o (o.value)}<option value={o.value} title={o.description}>{option.category === 'thought_level' ? `${option.name}: ${o.name}` : o.name}</option>{/each}
 					</select>
 				</label>
@@ -456,6 +451,7 @@
 		font-weight: 500;
 		cursor: pointer;
 		max-width: 220px;
+		white-space: nowrap;
 	}
 	.chip:hover:not(:disabled) {
 		background: var(--hover);
@@ -491,33 +487,17 @@
 	.chip.select:has(select:focus-visible) {
 		outline: 2px solid var(--accent);
 	}
-	.folder {
-		position: relative;
-	}
-	.popover {
-		position: absolute;
-		bottom: 40px;
-		left: 0;
-		width: min(420px, 80vw);
-		background: var(--bg);
-		border: 1px solid var(--line);
-		border-radius: 14px;
-		box-shadow: var(--shadow-lg);
-		padding: 12px;
-		display: grid;
-		gap: 8px;
+	.scrim {
+		all: unset;
+		position: fixed;
+		inset: 0;
 		z-index: 5;
 	}
-	.pop-label {
-		font-size: 12px;
-		color: var(--muted);
-	}
-	.popover input {
-		font-family: var(--mono);
-		font-size: 12.5px;
-	}
-	.done {
-		justify-self: end;
+	@media (max-width: 640px) {
+		.scrim {
+			background: rgba(0, 0, 0, 0.32);
+			z-index: 29;
+		}
 	}
 	.actions {
 		display: flex;
@@ -667,17 +647,6 @@
 		}
 		.chip.select .shown {
 			max-width: 120px;
-		}
-		.folder .popover {
-			position: fixed;
-			left: 12px;
-			right: 12px;
-			bottom: auto;
-			top: 72px;
-			width: auto;
-		}
-		.popover input {
-			font-size: 16px;
 		}
 		.q-note {
 			display: none;

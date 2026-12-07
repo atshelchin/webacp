@@ -40,7 +40,14 @@ try {
     $actual = (Get-FileHash (Join-Path $WebacpTmp $WebacpArchive) -Algorithm SHA256).Hash.ToLower()
     if ($expected -ne $actual) { throw 'webacp: the download does not match its checksum' }
     Expand-Archive (Join-Path $WebacpTmp $WebacpArchive) -DestinationPath $WebacpTmp -Force
-    Copy-Item (Join-Path $WebacpTmp 'webacp.exe') (Join-Path $WebacpDir 'webacp.exe') -Force
+    # A running webacp.exe (the background service) cannot be overwritten,
+    # but it can be moved aside.
+    $current = Join-Path $WebacpDir 'webacp.exe'
+    if (Test-Path $current) {
+        Remove-Item (Join-Path $WebacpDir 'webacp.old.exe') -Force -ErrorAction SilentlyContinue
+        Move-Item $current (Join-Path $WebacpDir 'webacp.old.exe') -Force
+    }
+    Copy-Item (Join-Path $WebacpTmp 'webacp.exe') $current -Force
 } finally {
     Remove-Item $WebacpTmp -Recurse -Force -ErrorAction SilentlyContinue
 }
@@ -53,6 +60,13 @@ if (-not (($userPath -split ';') -contains $WebacpDir)) {
 }
 $WebacpExe = Join-Path $WebacpDir 'webacp.exe'
 Write-Host "Installed $(& $WebacpExe --version) to $WebacpExe"
+
+# An update: restart the background service on the new version.
+$task = schtasks /Query /TN webacp /XML 2>$null | Out-String
+if ($LASTEXITCODE -eq 0 -and $task.Contains($WebacpExe)) {
+    & $WebacpExe service install | Out-Null
+    Write-Host "Restarted the background service."
+}
 
 if (-not $WebacpPair) {
     Write-Host "Next: run 'webacp pair <code>' with the code the web app shows you."

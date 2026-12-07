@@ -1,7 +1,9 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
+	import QrScanner from './QrScanner.svelte';
 	import type { Chat } from './chat.svelte.ts';
 	let { chat }: { chat: Chat } = $props();
+	let scanning = $state(false);
 	let copied = $state('');
 	let os = $state<'unix' | 'windows'>(navigator.userAgent.includes('Windows') ? 'windows' : 'unix');
 
@@ -41,16 +43,20 @@
 			<p class="hint">It installs <code>webacp</code> (no sudo), shows a check code, and asks you to confirm. Already installed? <code>{chat.commands.installed}</code></p>
 			<div class="waiting"><span class="pulse"></span>Waiting for your computer · code <strong>{chat.pairCode}</strong> · valid 10 minutes</div>
 		</div>
-		<p class="hint qr-hint"><Icon name="qr" size={14} /> On a phone? If webacp is already on your computer, run <code>webacp link</code> there and scan its QR code with this device instead.</p>
+		<button class="scan" onclick={() => (scanning = true)}><Icon name="scan" size={16} /> Already set up? Scan the QR code from <code>webacp link</code></button>
 	{:else}
 		{#if chat.pairNote}<p class="note">{chat.pairNote}</p>{/if}
 		<button class="start" onclick={() => chat.beginPairing(chat.adding)} disabled={chat.pairState === 'starting'}>
 			{chat.pairState === 'starting' ? 'Preparing…' : 'Connect your computer'}
 		</button>
-		<p class="hint qr-hint"><Icon name="qr" size={14} /> Already have webacp on a computer? Run <code>webacp link</code> on it and scan the QR code with this device.</p>
+		<button class="scan" onclick={() => (scanning = true)}><Icon name="scan" size={16} /> Scan a QR code</button>
+		<p class="hint qr-hint">Already have webacp on a computer? Run <code>webacp link</code> there and scan the code it shows.</p>
 	{/if}
 	{#if chat.adding}<button class="link" onclick={() => chat.cancelPairing()}>Cancel</button>{/if}
 </div>
+{#if scanning}
+	<QrScanner onclose={() => (scanning = false)} onresult={(invite, relay) => ((scanning = false), chat.join(invite, relay))} />
+{/if}
 
 <style>
 	.pair {
@@ -178,6 +184,24 @@
 		gap: 6px;
 		flex-wrap: wrap;
 		margin: 6px 0 0;
+	}
+	.scan {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		align-self: center;
+		background: transparent;
+		border: 1px solid var(--line);
+		color: var(--text);
+		border-radius: 999px;
+		padding: 9px 16px;
+		font-size: 14px;
+		margin-top: 10px;
+		flex-wrap: wrap;
+	}
+	.scan:hover {
+		background: var(--hover);
 	}
 	.note {
 		color: var(--bad);

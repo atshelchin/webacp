@@ -6,6 +6,9 @@ A ChatGPT-style web app that uses the agents on your computers through webacp, w
 - signed connections, end-to-end encrypted;
 - a chat with the agent: streamed Markdown with code highlighting and math, collapsible thoughts, tool rows, a plan checklist, permission cards answered in the page (1–9 on the keyboard);
 - attachments: pick, paste or drop images and files; long pasted text becomes a card;
+- folders from the page: browse, make, share another (no need to log in to the computer); the device updates itself when the page needs a newer one;
+- reconnects by itself (backoff, network back, tab visible) and takes the agent back, so a dropped connection does not end the conversation;
+- scan the QR code of `webacp link` with the camera (or a photo of it) to use a computer that is already set up;
 - keep writing while the agent works: messages queue up (or "Send now" stops the turn); ↑ / ↓ bring back earlier prompts, and the unsent draft;
 - voice: record a voice message (16 kHz WAV; the device hands it to the agent to transcribe locally), "Read aloud" on every reply, and a voice conversation that listens, sends when you pause, and speaks the reply as it streams, with the computer's own voice (`_webacp/speak`) or the browser's;
 - made for phones first: the composer at the bottom, one row of chips, no zoom on focus, the keyboard taken into account, drawers with a backdrop;

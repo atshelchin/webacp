@@ -72,6 +72,14 @@ chmod 755 "$BIN_DIR/webacp.new"
 mv -f "$BIN_DIR/webacp.new" "$BIN_DIR/webacp"
 say "Installed $("$BIN_DIR/webacp" --version) to $BIN_DIR/webacp"
 
+# An update: restart the background service on the new version (only one
+# that runs this very binary).
+for unit in "$HOME/Library/LaunchAgents/dev.webacp.up.plist" "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/webacp.service"; do
+	if [ -f "$unit" ] && grep -q "$BIN_DIR/webacp" "$unit"; then
+		"$BIN_DIR/webacp" service install >/dev/null 2>&1 && say "Restarted the background service."
+	fi
+done
+
 case ":$PATH:" in
 	*":$BIN_DIR:"*) ;;
 	*) say "Note: $BIN_DIR is not on your PATH. Add it with: export PATH=\"$BIN_DIR:\$PATH\"" ;;

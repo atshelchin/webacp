@@ -75,7 +75,7 @@ export const TOOLS: PageTool[] = [
 		group: 'interface',
 		label: 'Interactive widgets in the conversation',
 		description:
-			'Show an interactive mini app in the conversation: a complete HTML snippet or document with CSS and JavaScript (charts, calculators, games, visual explanations, editable tables, UI previews). It runs in a sandboxed frame with no access to the page, its cookies or storage; it may load libraries from CDNs (e.g. https://cdn.jsdelivr.net). The theme is available as CSS variables: --bg, --panel, --text, --muted, --line, --accent, --ok, --bad. Call webacp.reply(text) from the widget to send the person\'s choice or result back to you as their next message. The frame resizes to its content.',
+			'Show an interactive mini app in the conversation: a complete HTML snippet or document with CSS and JavaScript (charts, calculators, games, visual explanations, editable tables, UI previews). It runs in a sandboxed frame with no access to the page, its cookies or storage; it may load libraries from CDNs (e.g. https://cdn.jsdelivr.net). The theme is available as CSS variables: --bg, --panel, --text, --muted, --line, --accent, --ok, --bad. Call webacp.reply(text) from the widget to send the person\'s choice or result back to you as their next message. The frame resizes to its content. The page shows it in a rounded card with 16 px padding: do not add an outer card, border, shadow or background of your own (no box inside the box), start with the content itself (a short heading is fine). Controls are styled already; class="primary" marks the main button. It must work from 320 px wide (phones) up.',
 		inputSchema: object(
 			{
 				title: { type: 'string', description: 'A short title shown above the widget.' },

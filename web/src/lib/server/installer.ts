@@ -1,7 +1,9 @@
 // `GET /install.sh` and `GET /install.ps1` on webacp.dev: the installers in
 // ../scripts with the download repository, the public relay and (from
 // `?pair=`) the pairing code filled in, so one pasted line installs and
-// pairs. A self-hosted relay serves the same files itself.
+// pairs. `?relay=wss://…` pairs through another relay (a self-hosted one)
+// while the binaries still come from here. A self-hosted relay also serves
+// the same files itself.
 import sh from '../../../../scripts/install.sh?raw';
 import ps1 from '../../../../scripts/install.ps1?raw';
 
@@ -22,10 +24,17 @@ export function pairingCode(typed: string | null): string {
 	return `${code.slice(0, 4)}-${code.slice(4)}`;
 }
 
+/** A relay address safe to put into the scripts, or the public relay. */
+export function relayAddress(given: string | null): string {
+	if (!given) return RELAY;
+	const ok = /^wss?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~/-]*)?$/.test(given) && given.length <= 200;
+	return ok ? given.replace(/\/$/, '') : RELAY;
+}
+
 export function installer(kind: 'sh' | 'ps1', url: URL): Response {
 	const body = (kind === 'sh' ? sh : ps1)
 		.replaceAll('__WEBACP_REPO__', REPO)
-		.replaceAll('__WEBACP_RELAY__', RELAY)
+		.replaceAll('__WEBACP_RELAY__', relayAddress(url.searchParams.get('relay')))
 		.replaceAll('__WEBACP_PAIR__', pairingCode(url.searchParams.get('pair')));
 	return new Response(body, {
 		headers: {

@@ -51,6 +51,8 @@ fn passed_env() -> Vec<(String, String)> {
         .collect()
 }
 
+/// Install the service, or replace and restart the one installed (so it
+/// picks up a new binary or a new relay).
 pub fn install(home: &Home) -> anyhow::Result<String> {
     let exe = exe()?;
     let log = log_path(home);
@@ -128,7 +130,8 @@ fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
     );
     std::fs::write(&unit, text)?;
     run(Command::new("systemctl").args(["--user", "daemon-reload"]))?;
-    run(Command::new("systemctl").args(["--user", "enable", "--now", "webacp.service"]))?;
+    run(Command::new("systemctl").args(["--user", "enable", "webacp.service"]))?;
+    run(Command::new("systemctl").args(["--user", "restart", "webacp.service"]))?;
     let lingering = std::env::var("USER")
         .ok()
         .and_then(|user| Command::new("loginctl").args(["show-user", &user, "-p", "Linger"]).output().ok())
@@ -144,9 +147,47 @@ fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
 fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
     let action = format!("conhost.exe --headless \"{}\" up --log-file \"{}\"", exe.display(), log.display());
     run(Command::new("schtasks").args(["/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED", "/TN", "webacp", "/TR", &action]))?;
+    let _ = Command::new("schtasks").args(["/End", "/TN", "webacp"]).output();
     run(Command::new("schtasks").args(["/Run", "/TN", "webacp"]))?;
     Ok("scheduled task webacp (at logon)".into())
 }
+
+/// Whether the installed background service is this webacp: this binary,
+/// and the same settings folder (`WEBACP_HOME`). Only that one may be
+/// restarted on its behalf, never another installation's.
+pub fn runs_this() -> bool {
+    let Some(text) = definition() else { return false };
+    let Ok(exe) = exe() else { return false };
+    let same_exe = text.contains(&*exe.to_string_lossy());
+    let same_home = match std::env::var("WEBACP_HOME") {
+        Ok(home) => text.contains(&home),
+        Err(_) => !text.contains("WEBACP_HOME"),
+    };
+    same_exe && same_home
+}
+
+/// The service's definition (plist, unit, task XML), if one is installed.
+fn definition() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME")?;
+        std::fs::read_to_string(PathBuf::from(home).join(format!("Library/LaunchAgents/{LABEL}.plist"))).ok()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        std::fs::read_to_string(base.join("systemd/user/webacp.service")).ok()
+    }
+    #[cfg(windows)]
+    {
+        let output = Command::new("schtasks").args(["/Query", "/TN", "webacp", "/XML"]).output().ok()?;
+        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+}
+
 
 pub fn uninstall() -> anyhow::Result<String> {
     uninstall_impl()

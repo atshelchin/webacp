@@ -46,7 +46,9 @@ irm "https://webacp.dev/install.ps1?pair=K7QM-2XPD" | iex         # Windows：�
 webacp pair K7QM-2XPD                                             # 已经装过
 ```
 
-自己部署的 relay 也提供同样的安装脚本：把 `https://webacp.dev` 换成 `https://<你的 relay>`；已经装过时用 `webacp pair <码> --relay wss://<你的 relay>`。
+用自己部署的 relay 时，安装命令照样来自 webacp.dev，只是多带一个 `relay` 参数：`curl -fsSL "https://webacp.dev/install.sh?pair=<码>&relay=wss%3A%2F%2F<你的 relay>" | sh`；已经装过时用 `webacp pair <码> --relay wss://<你的 relay>`。（自己的 relay 也提供同样的安装脚本，地址换成 `https://<你的 relay>` 即可。）
+
+**已经装过 webacp 的电脑**不需要重装：每个新的应用配对一次（`webacp pair <码>`，或者扫 `webacp link` 的二维码，见 2.2.1），正在运行的 webacp 立刻就能接受这个应用的连接。一台电脑同时只连一个 relay：和另一个 relay 上的应用配对时，它会改用那个 relay，之前通过旧 relay 配对的应用需要重新配对。
 
 设备上会显示你的 origin 和 `name`，用户确认后才配对。页面每 2 秒查询一次结果：
 
@@ -81,12 +83,13 @@ SHA-256("webacp/pair-check/v1\n" + 你的公钥 + "\n" + devicePub)
    {"device":"<设备 ID>","pub":"<设备公钥>","ts":…,"sig":"<签名>"}
    → {"id":"<邀请 ID>","expires":…}
    ```
-2. 设备把下面的链接显示成二维码（`--app` 指定你的页面，默认 `https://webacp.dev/demo`）：
+2. 设备把邀请显示成二维码，**由接入的应用自己扫**（演示页：Add a computer → Scan QR code），所以任何应用都能用，不限于 webacp.dev：
    ```
-   <你的页面>#join=<邀请 ID>                        // 公共 relay
-   <你的页面>#join=<邀请 ID>&relay=wss://<relay>    // 自己部署的 relay
+   webacp:join?invite=<邀请 ID>                          // 公共 relay
+   webacp:join?invite=<邀请 ID>&relay=<URL 编码的 relay>  // 自己部署的 relay
    ```
-   用 `#` 片段，是为了让邀请 ID 不出现在服务器日志里。页面读到后应当立刻把它从地址栏里去掉。
+   应用用摄像头扫码（`BarcodeDetector`，不支持时用 jsQR 之类的库；演示页见 `web/src/lib/demo/QrScanner.svelte`），解析出 `invite` 和 `relay`。
+   `webacp link --app <你的页面>` 则把二维码做成链接，供手机相机直接打开：`<你的页面>#join=<邀请 ID>[&relay=…]`。用 `#` 片段，是为了让邀请 ID 不出现在服务器日志里；页面读到后应当立刻把它从地址栏里去掉。终端里也总会显示这个链接。
 3. 页面照常 `POST /v1/pair`，只是多带一个 `invite` 字段：
    ```
    POST https://<relay>/v1/pair
@@ -248,6 +251,7 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 - `parked`：这个页面之前留下、还在等它回来的 agent（3.7）。
 - `limits`：设备同时运行 agent 的上限，以及当前的数量（不含等待续接的）。
 - `name`：设备的名字。
+- `lockRoots`、`autoUpdate`（0.1.2 起）：页面能否增删共享目录（3.9）、设备是否自动更新（3.10）。
 - `speech`（0.1.1 起）：`{"engine":"say"}` 之类，设备能用来朗读的引擎；`null` 表示没有（3.8）。没有这个字段，说明设备版本太旧，不支持语音。
 
 ### 3.2 注册页面提供的工具（可选）
@@ -312,6 +316,8 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 - 在 `session/new` 的参数里带上之前选过的值（agent 不认识时忽略）；
 - 用 `session/set_config_option {sessionId, configId, value}` 修改，agent 回答最新的全部选项；
 - 留意 `session/update` 里的 `config_option_update`，agent 自己改了选项时会发。
+
+**断线重连。** 页面的连接断开时（手机休眠、换网络、relay 重启），应当自动重连：先快后慢（1、2、4…秒，最多 30 秒），网络恢复（`online` 事件）或页面重新可见时立即重连。重连后用 `_webacp/resume` 接回原来的 agent（3.7），对话照常继续，用户不需要做任何事。
 
 **连续发送。** ACP 的 agent 一次只处理一个 `session/prompt`。agent 还在忙时用户又发了消息，页面应当先把它排队，等这一轮的结果回来后再发（多条可以合成一个 `prompt`）；想立刻发送，就先 `session/cancel`。演示页就是这样做的。
 
@@ -396,6 +402,37 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备会把�
 - `text` 最多 4000 个字符。一般一次发一句：边生成边朗读，第一句很快就能听到。
 - 朗读在后台进行，不会耽误 agent 消息的转发。设备没有朗读引擎时返回 `-32002`，页面可以改用浏览器自己的 `speechSynthesis`。
 
+### 3.9 目录（0.1.2 起）
+
+首次安装之后，换目录都在页面上完成，不需要登录到电脑上：
+
+```json
+→ {"method":"_webacp/folders","params":{"path":"/Users/lin/projects"}}       // 不给 path：列出共享的目录
+← {"result":{"path":"/Users/lin/projects","parent":"/Users/lin","folders":[{"name":"site","path":"/Users/lin/projects/site"}]}}
+→ {"method":"_webacp/folders/create","params":{"parent":"/Users/lin/projects","name":"new-idea"}}
+← {"result":{"name":"new-idea","path":"/Users/lin/projects/new-idea"}}
+→ {"method":"_webacp/roots/add","params":{"path":"~/work"}}                  // 再共享一个目录，保存到设备的 config.toml
+← {"result":{"roots":["/Users/lin/projects","/Users/lin/work"],"added":"/Users/lin/work"}}
+→ {"method":"_webacp/roots/remove","params":{"path":"/Users/lin/work"}}
+```
+
+- `folders` 只列出共享目录里面的子目录（默认不含隐藏目录，`hidden: true` 才列出），最多 1000 个。
+- 设备主人可以设 `lock_roots = true`，禁止页面增删共享目录（`_webacp/info` 的 `lockRoots`），这时 `roots/*` 返回 `-32001`。
+- 会话的 `cwd` 照旧必须在共享目录之内（第 6 节）。
+
+### 3.10 更新（0.1.2 起）
+
+设备会自己更新：启动一分钟后、之后每六小时检查一次 GitHub 上的最新版本，没有 agent 在运行时下载、核对 SHA-256、替换自己，然后原地重启（页面会断开再自动连上）。`config.toml` 里 `auto_update = false` 可以关掉自动更新。
+
+页面需要设备的新功能时，可以立即请它更新：
+
+```json
+→ {"jsonrpc":"2.0","id":10,"method":"_webacp/update"}
+← {"jsonrpc":"2.0","id":10,"result":{"updated":true,"version":"0.1.3"}}    // 随后设备重启，连接恢复后 _webacp/info 里是新版本
+```
+
+其他页面的 agent 正在运行时返回 `-32001`。0.1.2 之前的设备没有这个方法：只能在电脑上运行一次 `curl -fsSL https://webacp.dev/install.sh | sh`（Windows：`irm https://webacp.dev/install.ps1 | iex`），之后就会自己更新。
+
 ## 4. webacp 的方法一览
 
 | 方法 | 方向 | 类型 | 用途 |
@@ -408,6 +445,9 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备会把�
 | `_webacp/tools/cancel` | 设备 → 浏览器 | 通知 | agent 取消了某次页面工具调用：`{id}`（3.6） |
 | `_webacp/resume` | 浏览器 → 设备 | 请求 | 接回这个页面留下的 agent（3.7） |
 | `_webacp/stop` | 浏览器 → 设备 | 请求 | 结束这个频道的 agent，不保留等续接（3.4） |
+| `_webacp/folders` / `folders/create` | 浏览器 → 设备 | 请求 | 浏览、新建共享目录里的目录（3.9） |
+| `_webacp/roots/add` / `roots/remove` | 浏览器 → 设备 | 请求 | 增删共享目录（3.9） |
+| `_webacp/update` | 浏览器 → 设备 | 请求 | 立即更新到最新版本并重启（3.10） |
 | `_webacp/speak` | 浏览器 → 设备 | 请求 | 用这台电脑的声音朗读：`{text, voice?}` → `{mimeType, data, engine}`（3.8） |
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |

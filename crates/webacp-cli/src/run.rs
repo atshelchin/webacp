@@ -168,7 +168,7 @@ impl AgentRun {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .current_dir(&cfg.roots[0])
+            .current_dir(&cfg.roots()[0])
             .kill_on_drop(true);
         for (name, value) in &env.extra {
             cmd.env(name, value);

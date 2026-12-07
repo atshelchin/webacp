@@ -38,7 +38,7 @@ use crate::mcp::{ToolCall, valid_tool_name};
 use crate::run::{AgentRun, id_key};
 
 /// JSON-RPC error codes.
-const INVALID_PARAMS: i64 = -32602;
+pub const INVALID_PARAMS: i64 = -32602;
 const METHOD_NOT_FOUND: i64 = -32601;
 /// Refused by the device's policy (cwd outside the roots, denied mode, …).
 pub const POLICY_DENIED: i64 = -32001;
@@ -303,6 +303,10 @@ impl Channel {
             self.speak(id, message.get("params").cloned().unwrap_or(Value::Null));
             return;
         }
+        if method == "_webacp/update" {
+            self.update(id);
+            return;
+        }
         if method.starts_with("_webacp/") {
             let params = message.get("params").cloned().unwrap_or(Value::Null);
             let outcome = self.local(&method, &params).await;
@@ -374,7 +378,9 @@ impl Channel {
                     entry["available"] = json!(spec.available(&self.cfg.env.path));
                     entry
                 }).collect::<Vec<_>>(),
-                "roots": self.cfg.roots,
+                "roots": self.cfg.roots(),
+                "lockRoots": self.cfg.lock_roots,
+                "autoUpdate": self.cfg.auto_update,
                 "running": self.run.as_ref().map(AgentRun::summary),
                 "parked": self.info.key.as_deref().map(|key| self.cfg.lot.list(key)).unwrap_or_default(),
                 "limits": { "agents": self.cfg.max_agents, "runningAgents": self.cfg.running.count() },
@@ -407,6 +413,10 @@ impl Channel {
                 Ok(json!({ "registered": count }))
             }
             "_webacp/resume" => self.resume(params).await,
+            "_webacp/folders" => crate::folders::list(&self.cfg, params),
+            "_webacp/folders/create" => crate::folders::create(&self.cfg, params),
+            "_webacp/roots/add" => crate::folders::add_root(&self.cfg, params),
+            "_webacp/roots/remove" => crate::folders::remove_root(&self.cfg, params),
             // The page is done with this agent (a new conversation): end it
             // now instead of parking it for a resume.
             "_webacp/stop" => {
@@ -448,6 +458,28 @@ impl Channel {
                     tracing::warn!("speech failed: {text}");
                     Err((AGENT_UNAVAILABLE, text))
                 }
+            };
+            let _ = late.send((id, outcome));
+        });
+    }
+
+    /// `_webacp/update` → `{updated, version}`: the latest release, now
+    /// (then `up` restarts into it and the page reconnects). Refused while
+    /// agents of other pages run.
+    fn update(&mut self, id: Option<Value>) {
+        let Some(id) = id else { return };
+        let others = self.cfg.running.count().saturating_sub(usize::from(self.run.is_some()));
+        if others > 0 {
+            self.reply_error(&id, POLICY_DENIED, &format!("{others} agent(s) of other pages are running on this computer: update when they are done"));
+            return;
+        }
+        let cfg = self.cfg.clone();
+        let late = self.late_tx.clone();
+        tokio::spawn(async move {
+            let outcome = match crate::update::update_now(&cfg).await {
+                Ok(Some(version)) => Ok(json!({ "updated": true, "version": version })),
+                Ok(None) => Ok(json!({ "updated": false, "version": env!("CARGO_PKG_VERSION") })),
+                Err(error) => Err((AGENT_UNAVAILABLE, format!("Could not update: {error:#}"))),
             };
             let _ = late.send((id, outcome));
         });
@@ -585,7 +617,7 @@ impl Channel {
             .get("cwd")
             .and_then(Value::as_str)
             .ok_or((INVALID_PARAMS, "`cwd` is required".to_string()))?;
-        let resolved = inside_roots(Path::new(cwd), &self.cfg.roots).ok_or_else(|| {
+        let resolved = inside_roots(Path::new(cwd), &self.cfg.roots()).ok_or_else(|| {
             (POLICY_DENIED, format!("{cwd:?} is not inside a folder this device shares (see `_webacp/info` roots)"))
         })?;
         params.insert("cwd".into(), json!(resolved));

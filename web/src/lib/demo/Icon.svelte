@@ -11,6 +11,7 @@
 		ChevronDown,
 		ChevronRight,
 		ClipboardPaste,
+		Code,
 		Copy,
 		File,
 		FileText,
@@ -20,6 +21,7 @@
 		ListChecks,
 		Lock,
 		LockOpen,
+		Maximize2,
 		Menu,
 		Mic,
 		MicOff,
@@ -32,6 +34,8 @@
 		Pencil,
 		Plus,
 		QrCode,
+		RotateCw,
+		ScanLine,
 		Search,
 		ShieldCheck,
 		Sparkles,
@@ -82,7 +86,11 @@
 		speaker: Volume2,
 		play: Play,
 		pause: Pause,
-		clock: Clock
+		clock: Clock,
+		code: Code,
+		reload: RotateCw,
+		expand: Maximize2,
+		scan: ScanLine
 	} as const;
 
 	export type IconName = keyof typeof icons;

@@ -15,6 +15,7 @@
 	import DeviceCard from '#lib/demo/DeviceCard.svelte';
 	import VoiceBubble from '#lib/demo/VoiceBubble.svelte';
 	import VoiceMode from '#lib/demo/VoiceMode.svelte';
+	import UpdateCard from '#lib/demo/UpdateCard.svelte';
 
 	const chat = new Chat();
 	chat.init();
@@ -130,7 +131,7 @@
 					<Icon name="chevron-down" size={15} />
 				</label>
 				<div class="spacer"></div>
-				<span class="status {chat.status}" title="Your computer: {chat.device?.name ?? ''}"><i></i>{statusText[chat.status]}</span>
+				<span class="status {chat.status}" class:reconnecting={chat.reconnecting && chat.status !== 'online'} title="Your computer: {chat.device?.name ?? ''}"><i></i>{chat.reconnecting && chat.status !== 'online' ? 'Reconnecting…' : statusText[chat.status]}</span>
 				<span class="badge" class:on={chat.encrypted} title={chat.encrypted ? 'Only this page and your computer can read the messages; the relay forwards ciphertext.' : 'Not end-to-end encrypted'}>
 					<Icon name={chat.encrypted ? 'lock' : 'unlock'} size={13} />{chat.encrypted ? 'Encrypted' : 'Not encrypted'}
 				</span>
@@ -174,7 +175,7 @@
 			<div class="scroller" bind:this={scroller} onscroll={onScroll}>
 				<div class="thread" bind:this={content}>
 					{#if chat.checkNotice}<div class="banner"><Icon name="check" size={15} /> {chat.checkNotice} <button class="link" onclick={() => (chat.checkNotice = '')}>Dismiss</button></div>{/if}
-					{#each chat.items as item (item.id)}
+					{#each chat.items as item, i (item.id)}
 						{#if item.kind === 'user'}
 							<div class="user">
 								{#if item.attachments?.length}
@@ -196,10 +197,13 @@
 						{:else if item.kind === 'agent'}
 							<div class="agent">
 								<Markdown text={item.text} />
+								<!-- Once per reply: after its last piece (the next item is the person's). -->
+								{#if chat.items[i + 1] ? chat.items[i + 1].kind === 'user' : !chat.busy}
 								<div class="msg-actions">
 									<button onclick={() => copyMessage(item.id, item.text)} aria-label="Copy the reply" title="Copy"><Icon name={copiedId === item.id ? 'check' : 'copy'} size={15} /></button>
 									<button class:on={chat.speakingId === item.id} onclick={() => chat.readAloud(item)} aria-label={chat.speakingId === item.id ? 'Stop reading' : 'Read aloud'} title={chat.speakingId === item.id ? 'Stop reading' : 'Read aloud'}><Icon name={chat.speakingId === item.id ? 'stop' : 'speaker'} size={15} /></button>
 								</div>
+								{/if}
 							</div>
 						{:else if item.kind === 'thought'}
 							<Thought text={item.text} started={item.started} ended={item.ended} />
@@ -217,10 +221,13 @@
 							<WidgetFrame title={item.title} html={item.html} onreply={(text) => chat.sendFromWidget(item.title, text)} />
 						{:else if item.kind === 'device'}
 							<DeviceCard request={item.request} outcome={item.outcome} agent={chat.agentName || 'The agent'} onfinish={(o, r) => chat.finishDevice(item, o, r)} />
+						{:else if item.kind === 'update'}
+							<UpdateCard {chat} device={item.device} version={item.version} why={item.why} />
 						{:else if item.kind === 'image'}
 							<div class={item.from}><img class="shot" src={item.src} alt="" /></div>
 						{/if}
 					{/each}
+					{#if chat.updating}<div class="working"><span class="dots"><i></i><i></i><i></i></span> Updating webacp on {chat.info?.name ?? 'your computer'}…</div>{/if}
 					{#if chat.phase === 'starting'}<div class="working"><span class="dots"><i></i><i></i><i></i></span> Starting {chat.agent?.name ?? 'the agent'}…</div>
 					{:else if chat.busy && !chat.waitingPermissions.length}<div class="working"><span class="dots"><i></i><i></i><i></i></span></div>{/if}
 				</div>
@@ -717,9 +724,18 @@
 			width: min(340px, 90vw);
 			z-index: 10;
 		}
+		/* Only when something is wrong. */
 		.status {
 			display: none;
 		}
+		.status.offline,
+		.status.reconnecting {
+			display: inline-flex;
+		}
+	}
+	.status.reconnecting i {
+		background: var(--warn);
+		animation: blink 1.2s infinite ease-in-out;
 	}
 	@media (max-width: 640px) {
 		header {

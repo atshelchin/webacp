@@ -3,6 +3,7 @@
 mod agents;
 mod channel;
 mod e2e;
+mod folders;
 mod home;
 mod mcp;
 mod pairing;
@@ -13,6 +14,7 @@ mod shell_env;
 mod speech;
 mod status;
 mod ui;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -50,9 +52,11 @@ enum Cmd {
         /// wss://relay.webacp.dev)
         #[arg(long, env = "WEBACP_RELAY")]
         relay: Option<String>,
-        /// The web app the code opens
-        #[arg(long, default_value = "https://webacp.dev/demo")]
-        app: String,
+        /// Make the QR code a link to this web app (`<app>#join=…`), for
+        /// a phone's camera; by default it is a `webacp:join?…` invitation
+        /// that the app itself scans
+        #[arg(long)]
+        app: Option<String>,
         /// Do not ask (pair, and do not start sharing)
         #[arg(long)]
         yes: bool,
@@ -86,6 +90,8 @@ enum Cmd {
     },
     /// Show this device, its settings, and what it is doing now
     Status,
+    /// Update webacp to the latest release (it also does this by itself)
+    Update,
     /// List the agents this computer can serve
     Agents,
     /// List the web apps paired with this device
@@ -122,8 +128,10 @@ pub struct Config {
     pub name: String,
     pub identity: home::Identity,
     pub home: Home,
-    /// Resolved (absolute, symlink-free) folders; never empty.
-    pub roots: Vec<PathBuf>,
+    /// Resolved (absolute, symlink-free) folders; never empty. Pages may
+    /// add folders (`_webacp/roots/add`) unless `lock_roots`.
+    pub roots: std::sync::RwLock<Vec<PathBuf>>,
+    pub lock_roots: bool,
     pub env: shell_env::ShellEnv,
     pub agents: Vec<agents::AgentSpec>,
     pub mcp: Arc<mcp::Hub>,
@@ -136,6 +144,17 @@ pub struct Config {
     /// Text to speech on this computer, if it has a way.
     pub speech: Option<speech::Engine>,
     pub speech_voice: Option<String>,
+    /// Look for new releases and update by itself.
+    pub auto_update: bool,
+    /// Rung when a new binary is in place: `up` restarts into it.
+    pub restart: tokio::sync::Notify,
+}
+
+impl Config {
+    /// The shared folders now.
+    pub fn roots(&self) -> Vec<PathBuf> {
+        self.roots.read().unwrap().clone()
+    }
 }
 
 /// Agent processes a device runs at once, by default.
@@ -181,19 +200,17 @@ async fn run() -> anyhow::Result<()> {
     match cli.command {
         Cmd::Pair { code, relay, yes } => {
             let relay = relay_or_config(relay, &home)?;
-            if !pairing::pair(&home, &relay, &code, yes, false).await? || yes {
+            if !pairing::pair(&home, &relay, &code, yes, false).await? || already_sharing(&home, &relay) || yes {
                 return Ok(());
             }
             after_pairing(home, relay).await
         }
         Cmd::Link { relay, app, yes } => {
             let relay = relay_or_config(relay, &home)?;
-            if !pairing::link(&home, &relay, &app, yes).await? || yes {
+            if !pairing::link(&home, &relay, app.as_deref(), yes).await? || yes {
                 return Ok(());
             }
-            // Already sharing (a service, or `up` elsewhere): nothing more to do.
-            if status::read(&home).is_some() {
-                eprintln!("This computer is already sharing: the other device can use it now.");
+            if already_sharing(&home, &relay) {
                 return Ok(());
             }
             after_pairing(home, relay).await
@@ -230,6 +247,21 @@ async fn run() -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Logs { follow, lines } => service::logs(&home, lines, follow).await,
+        Cmd::Update => {
+            let p = ui::Paint::err();
+            let latest = update::latest().await?;
+            if !update::newer(&latest, env!("CARGO_PKG_VERSION")) {
+                eprintln!("  {} webacp {} is the latest.", p.green("✓"), env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            update::install(&latest).await?;
+            eprintln!("  {} Updated webacp {} → {latest}.", p.green("✓"), env!("CARGO_PKG_VERSION"));
+            if service::runs_this() {
+                service::install(&home)?;
+                eprintln!("    {}", p.dim("Restarted the background service."));
+            }
+            Ok(())
+        }
         Cmd::Status => {
             let p = ui::Paint::out();
             let identity = home.identity()?;
@@ -312,6 +344,31 @@ async fn run() -> anyhow::Result<()> {
         }
         Cmd::McpStdio { .. } => unreachable!(),
     }
+}
+
+/// After a pairing, when this computer is already sharing (the service, or
+/// `up` elsewhere): the new app can use it at once, nothing to set up. If
+/// the app is on another relay, the running copy moves there.
+fn already_sharing(home: &Home, relay: &str) -> bool {
+    let Some(state) = status::read(home) else { return false };
+    let p = ui::Paint::err();
+    let current = state["relay"].as_str().unwrap_or_default();
+    if current == relay {
+        eprintln!("  {}", p.dim("This computer is already sharing: the app can use it now."));
+        return true;
+    }
+    eprintln!();
+    eprintln!("  {} This computer was sharing through {current}; it now uses {relay}.", p.yellow("!"));
+    eprintln!("    {}", p.dim(&format!("Apps paired through {current} need to pair again (a computer uses one relay).")));
+    if service::runs_this() {
+        match service::install(home) {
+            Ok(_) => eprintln!("  {} Restarted the background service on the new relay.", p.green("✓")),
+            Err(error) => eprintln!("  Could not restart the service ({error:#}): run `webacp service install`."),
+        }
+    } else {
+        eprintln!("    Restart `webacp up` to use the new relay.");
+    }
+    true
 }
 
 /// After a pairing: offer to share now and from every login on (a
@@ -429,7 +486,8 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         name: hostname(),
         identity,
         home,
-        roots,
+        roots: std::sync::RwLock::new(roots),
+        lock_roots: config.lock_roots,
         env,
         agents,
         mcp,
@@ -440,8 +498,12 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         require_e2e: config.require_e2e,
         speech,
         speech_voice: config.speech.voice.clone(),
+        auto_update: config.auto_update.unwrap_or(true),
+        restart: tokio::sync::Notify::new(),
     });
     status::spawn_writer(cfg.clone());
+    update::spawn(cfg.clone());
+    let mut restarting = false;
     let result = tokio::select! {
         result = relay::run(cfg.clone()) => result,
         signal = stop_signal() => {
@@ -449,8 +511,18 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
             eprintln!("stopping");
             Ok(())
         }
+        _ = cfg.restart.notified() => {
+            restarting = true;
+            Ok(())
+        }
     };
     cfg.running.end_all();
     status::remove(&cfg.home);
+    if restarting {
+        tracing::info!("restarting into the new version");
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await; // let the last replies out
+        update::restart()?;
+        return Ok(()); // Windows: the new process runs on its own
+    }
     result
 }

@@ -33,7 +33,20 @@ export type DeviceInfo = {
 	parked: Parked[];
 	/** Since 0.1.1: the computer's text-to-speech (and voice messages are saved for agents). */
 	speech?: { engine: string | null };
+	/** Since 0.1.2: pages may not add shared folders. */
+	lockRoots?: boolean;
 };
+/** The device version this page knows (a device updates itself from 0.1.2 on). */
+const LATEST = '0.1.2';
+/** Since when a device can update itself when a page asks (`_webacp/update`). */
+const SELF_UPDATE = '0.1.2';
+export const atLeast = (version: string | undefined, min: string) => {
+	const parts = (v: string) => v.split('.').map((n) => parseInt(n, 10) || 0);
+	const [a, b] = [parts(version ?? '0'), parts(min)];
+	for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+	return true;
+};
+export type FolderList = { path: string | null; parent: string | null; folders: { name: string; path: string }[]; truncated?: boolean; home?: string };
 /** A message written while the agent was busy, sent when its turn ends. */
 export type Queued = { id: number; text: string; attachments: Attachment[]; recording?: Recording };
 export type Mode = { id: string; name: string; description?: string };
@@ -55,7 +68,9 @@ export type Item =
 	| { kind: 'form'; id: number; rpcId?: number | string; spec: FormSpec; values?: Record<string, unknown> | null }
 	| { kind: 'widget'; id: number; title: string; html: string }
 	| { kind: 'device'; id: number; rpcId?: number | string; request: DeviceAction; outcome?: string }
-	| { kind: 'image'; id: number; src: string; from: 'agent' | 'user' };
+	| { kind: 'image'; id: number; src: string; from: 'agent' | 'user' }
+	/** A device too old to update itself: the one command that updates it. */
+	| { kind: 'update'; id: number; device: string; version: string; why: string };
 
 export type HistoryEntry = { sessionId: string; agent: string; agentName: string; cwd: string; title: string; updated: number };
 
@@ -116,6 +131,9 @@ export class Chat implements Host {
 	/** What the person sent before, newest last (↑ / ↓ in the composer). */
 	prompts = $state<string[]>(loadJson('webacp.prompts', []));
 
+	/** Folders sessions ran in lately, newest first. */
+	recentFolders = $state<string[]>(loadJson('webacp.folders', []));
+
 	// ---- Voice -------------------------------------------------------------
 	/** Whose voice reads replies: the computer's (`_webacp/speak`) or this browser's. */
 	voiceOut = $state<'computer' | 'browser'>((localStorage.getItem('webacp.voiceOut') as 'computer' | 'browser') ?? 'computer');
@@ -133,6 +151,7 @@ export class Chat implements Host {
 
 	constructor() {
 		setInterval(() => this.refreshPresence(), 20_000);
+		this.#watchNetwork();
 		this.speaker.onchange = (speaking) => {
 			this.speaking = speaking;
 			if (!speaking) {
@@ -143,6 +162,37 @@ export class Chat implements Host {
 		this.speaker.onerror = (error) => console.warn('speech on the computer failed:', error);
 	}
 
+	// ---- Folders ------------------------------------------------------------
+	/** The subfolders of `path` (inside the shared folders), or the shared folders. */
+	listFolders(path?: string | null): Promise<FolderList> {
+		return this.#conn!.request('_webacp/folders', path ? { path } : {});
+	}
+
+	async createFolder(parent: string, name: string): Promise<string> {
+		const made = await this.#conn!.request('_webacp/folders/create', { parent, name });
+		return made.path;
+	}
+
+	/** Share another folder of the computer (saved there). */
+	async addRoot(path: string): Promise<string> {
+		const result = await this.#conn!.request('_webacp/roots/add', { path });
+		if (this.info) this.info.roots = result.roots;
+		return result.added;
+	}
+
+	/** Work in `path`: a new conversation when one is going on elsewhere. */
+	async useFolder(path: string) {
+		if (path === this.cwd) return;
+		if (this.phase !== 'idle' || this.sessionId || this.items.length) await this.newChat();
+		this.cwd = path;
+		localStorage.setItem(`webacp.cwd.${this.device?.id ?? ''}`, path);
+	}
+
+	#rememberFolder(path: string) {
+		this.recentFolders = [path, ...this.recentFolders.filter((f) => f !== path)].slice(0, 8);
+		localStorage.setItem('webacp.folders', JSON.stringify(this.recentFolders));
+	}
+
 	/** The computer's speech engine, if it has one (and the device is new enough). */
 	get speechEngine(): string | null {
 		return this.info?.speech?.engine ?? null;
@@ -150,7 +200,41 @@ export class Chat implements Host {
 
 	/** Whether the device saves voice messages for agents that do not take audio. */
 	get takesVoice(): boolean {
-		return !!this.promptCaps.audio || !!this.info?.speech || this.phase === 'idle';
+		return !!this.promptCaps.audio || atLeast(this.info?.version, '0.1.1');
+	}
+
+	/** Bring the device up to `min` for `why`: it updates itself when it can
+	 * (from 0.1.2 on); an older one gets a card with the command, once. */
+	updating = $state(false);
+	#updateTried = new Set<string>();
+	async ensureDevice(min: string, why: string): Promise<boolean> {
+		const info = this.info;
+		if (!info || atLeast(info.version, min)) return true;
+		if (!atLeast(info.version, SELF_UPDATE)) {
+			if (!this.items.some((i) => i.kind === 'update')) this.items.push({ kind: 'update', id: nextItemId++, device: info.name, version: info.version, why });
+			return false;
+		}
+		return this.#selfUpdate(min);
+	}
+
+	async #selfUpdate(min: string): Promise<boolean> {
+		const before = this.info?.version;
+		this.updating = true;
+		try {
+			const result = await this.#conn!.request('_webacp/update');
+			if (!result.updated) return atLeast(before, min);
+			// The device restarts into the new version; wait for it to come back.
+			for (let i = 0; i < 240; i++) {
+				await sleep(250);
+				if (this.status === 'online' && this.info && this.info.version !== before) return atLeast(this.info.version, min);
+			}
+			return false;
+		} catch (error) {
+			this.notice(`Could not update webacp on ${this.info?.name ?? 'your computer'}: ${message(error)}`, 'error');
+			return false;
+		} finally {
+			this.updating = false;
+		}
 	}
 
 	setVoiceOut(choice: 'computer' | 'browser') {
@@ -246,6 +330,15 @@ export class Chat implements Host {
 		if (this.device) await this.connect();
 		this.refreshPresence();
 		if (invite) this.beginPairing(!!this.device, invite);
+	}
+
+	/** Pair through an invitation scanned from `webacp link`'s QR code. */
+	async join(invite: string, relay?: string) {
+		if (relay && relay !== this.relay) {
+			this.relay = relay;
+			await this.init(); // this relay's own pairing (keys, devices)
+		}
+		await this.beginPairing(!!this.device, invite);
 	}
 
 	async refreshPresence() {
@@ -354,9 +447,47 @@ export class Chat implements Host {
 	}
 
 	/** A fresh channel to the current device (one channel runs one agent). */
-	async connect() {
+	// ---- Staying connected ---------------------------------------------------
+	#retry = 0;
+	#retryTimer: ReturnType<typeof setTimeout> | undefined;
+	/** The session going on when the connection dropped: taken back on reconnect. */
+	#lost = '';
+	reconnecting = $state(false);
+
+	/** Reconnect after a dropped connection: soon, then less often (≤ 30 s). */
+	#scheduleReconnect() {
+		clearTimeout(this.#retryTimer);
+		const wait = Math.min(30_000, 1000 * 2 ** this.#retry++);
+		this.reconnecting = true;
+		this.#retryTimer = setTimeout(() => this.reconnect(), wait);
+	}
+
+	/** Reconnect now, keeping the conversation (the device kept its agent). */
+	reconnect() {
+		clearTimeout(this.#retryTimer);
+		if (!this.device || this.status === 'online' || this.status === 'connecting') return;
+		this.connect(true);
+	}
+
+	#watchNetwork() {
+		const now = () => this.status === 'closed' && this.reconnecting && this.reconnect();
+		window.addEventListener('online', now);
+		document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && now());
+	}
+
+	async connect(keep = false) {
 		this.#conn?.close();
-		this.#resetSession();
+		if (keep) {
+			if (this.sessionId) this.#lost = this.sessionId;
+			this.info = null;
+			this.phase = 'idle';
+			this.sessionId = '';
+			this.busy = false;
+			this.encrypted = false;
+		} else {
+			this.#lost = '';
+			this.#resetSession();
+		}
 		const target = this.device;
 		if (!this.pairing || !target) return;
 		const current = this.#snapshot();
@@ -368,7 +499,11 @@ export class Chat implements Host {
 				if (this.#conn !== mine) return;
 				this.status = next;
 				this.encrypted = mine.encrypted;
-				if (next === 'online') this.online[target.id] = true;
+				if (next === 'online') {
+					this.online[target.id] = true;
+					this.#retry = 0;
+					this.reconnecting = false;
+				}
 				if (next === 'online') this.#loadInfo(); // again after a device restart: it may be a newer version
 				if (next === 'closed') {
 					this.phase = 'idle';
@@ -380,8 +515,9 @@ export class Chat implements Host {
 						this.pairNote = `${target.name ?? target.id}: ${detail.reason}`;
 						this.pairState = 'ended';
 						this.#dropDevice(target.id);
-					} else if (detail && detail.code !== 1000 && detail.code !== 1005) {
-						this.notice(`Disconnected (${detail.code}${detail.reason ? `: ${detail.reason}` : ''})`, 'error');
+					} else if (detail?.code !== 1000) {
+						// Dropped (network, sleep, relay): come back by itself.
+						this.#scheduleReconnect();
 					}
 				}
 			},
@@ -419,8 +555,31 @@ export class Chat implements Host {
 		try {
 			const loaded = await this.#conn!.request<DeviceInfo>('_webacp/info');
 			this.info = loaded;
+			// webacp restarted on the computer (an update, a reboot): the agent is gone.
+			if (this.phase === 'ready' && !(loaded as any).running) {
+				this.phase = 'idle';
+				this.sessionId = '';
+				this.busy = false;
+				this.#dropPermissions();
+			}
+			// Back after a dropped connection: take the agent back, as if nothing happened.
+			if (this.#lost && this.phase === 'idle') {
+				const lost = this.#lost;
+				this.#lost = '';
+				const parked = loaded.parked?.find((p) => p.sessions.includes(lost));
+				if (parked) this.resume(parked, true);
+				else if (this.items.length) this.notice(`The agent on ${loaded.name} had ended meanwhile: your next message starts a new session.`, 'info');
+			}
+			// An older device that can update itself: now, while nothing runs.
+			const id = this.device?.id ?? '';
+			if (!atLeast(loaded.version, LATEST) && atLeast(loaded.version, SELF_UPDATE) && this.phase === 'idle' && !this.#updateTried.has(id)) {
+				this.#updateTried.add(id);
+				this.#selfUpdate(LATEST);
+			}
 			if (!loaded.agents.some((a) => a.id === this.agentId && a.available)) this.agentId = loaded.agents.find((a) => a.available)?.id ?? '';
 			if (this.phase === 'idle') this.#cachedOptions();
+			const kept = localStorage.getItem(`webacp.cwd.${this.device?.id ?? ''}`);
+			if (!this.cwd && kept && loaded.roots.some((r) => kept.startsWith(r))) this.cwd = kept;
 			if (!this.cwd || !loaded.roots.some((r) => this.cwd.startsWith(r))) this.cwd = loaded.roots[0] ?? '';
 		} catch (error) {
 			this.notice(message(error), 'error');
@@ -449,7 +608,7 @@ export class Chat implements Host {
 		const init = await conn.request('initialize', {
 			protocolVersion: 1,
 			clientCapabilities: {},
-			clientInfo: { name: 'webacp-demo', version: '0.1.1' },
+			clientInfo: { name: 'webacp-demo', version: '0.1.2' },
 			_meta: { webacp: { agent: agentId } }
 		});
 		this.agentName = this.info?.agents.find((a) => a.id === agentId)?.name ?? init.agentInfo?.title ?? agentId;
@@ -475,6 +634,7 @@ export class Chat implements Host {
 			}
 			this.phase = 'ready';
 			localStorage.setItem('webacp.agent', this.agentId);
+			this.#rememberFolder(this.cwd);
 		} catch (error) {
 			this.phase = 'idle';
 			throw error;
@@ -510,11 +670,10 @@ export class Chat implements Host {
 		this.offerResume = false;
 		this.#sentences.reset();
 		try {
+			// A voice message for a device too old to pass it on: update it first.
+			if (messages.some((m) => m.recording) && !this.takesVoice && !(await this.ensureDevice('0.1.1', 'Voice messages'))) return;
 			// No session yet, or its agent exited (the channel takes a new one).
 			if (this.phase === 'idle') await this.#startSession();
-			if (messages.some((m) => m.recording) && !this.takesVoice) {
-				throw new Error('Voice messages need webacp 0.1.1 or later on your computer: run the install command again to update it.');
-			}
 			const first = messages[0];
 			this.#remember(first.text || (first.recording ? 'Voice message' : first.attachments.map((a) => a.name).join(', ')));
 			const prompt = messages.flatMap((m) => this.#prompt(m.text, m.attachments, m.recording));
@@ -522,12 +681,15 @@ export class Chat implements Host {
 			if (result.stopReason === 'cancelled') this.notice('Stopped.', 'info');
 			else if (result.stopReason !== 'end_turn') this.notice(`Stopped: ${result.stopReason}`, 'info');
 		} catch (error) {
-			this.notice(message(error), 'error');
+			// A dropped connection is not the person's problem: it reconnects
+			// and takes the agent back, with what it wrote meanwhile.
+			if (!(this.reconnecting && /Connection closed/.test(message(error)))) this.notice(message(error), 'error');
 		} finally {
 			this.#closeThought();
 			this.#speakStream(true);
 			this.busy = false;
 		}
+		if (this.#pendingOptions.size && this.phase === 'ready') await this.#applyPendingOptions();
 		if (this.queued.length && this.status === 'online') {
 			const next = this.queued;
 			this.queued = [];
@@ -660,6 +822,11 @@ export class Chat implements Host {
 		const previous = option?.currentValue;
 		if (option) option.currentValue = value;
 		if (!this.sessionId || this.phase !== 'ready') return;
+		// During a reply: for the next message (applied when the turn ends).
+		if (this.busy) {
+			this.#pendingOptions.set(configId, value);
+			return;
+		}
 		try {
 			const result = await this.#conn!.request('session/set_config_option', { sessionId: this.sessionId, configId, value });
 			this.#takeOptions(result?.configOptions);
@@ -667,6 +834,14 @@ export class Chat implements Host {
 			if (option && previous !== undefined) option.currentValue = previous;
 			this.notice(message(error), 'error');
 		}
+	}
+
+	#pendingOptions = new Map<string, string>();
+
+	async #applyPendingOptions() {
+		const pending = [...this.#pendingOptions];
+		this.#pendingOptions.clear();
+		for (const [configId, value] of pending) await this.setOption(configId, value);
 	}
 
 	async setMode(id: string) {
@@ -706,10 +881,12 @@ export class Chat implements Host {
 	}
 
 	/** Take back the agent this page left running (after a reload). */
-	async resume(parked: Parked) {
+	/** Take back the agent this page left running. `quiet`: after a dropped
+	 * connection, keeping the transcript. */
+	async resume(parked: Parked, quiet = false) {
 		if (this.phase !== 'idle') return;
 		this.phase = 'starting';
-		this.items = [];
+		if (!quiet) this.items = [];
 		try {
 			await this.#conn!.request('_webacp/tools/register', this.#registration());
 			const resumed = await this.#conn!.request('_webacp/resume', { run: parked.run });
@@ -720,7 +897,8 @@ export class Chat implements Host {
 			this.modes = null;
 			this.phase = 'ready';
 			if (this.info) this.info.parked = [];
-			this.notice(`Picked up ${this.agentName} where you left it. What it wrote meanwhile follows.`, 'info');
+			if (!quiet) this.notice(`Picked up ${this.agentName} where you left it. What it wrote meanwhile follows.`, 'info');
+			this.offerResume = false;
 		} catch (error) {
 			this.phase = 'idle';
 			this.notice(message(error), 'error');

@@ -118,15 +118,29 @@ export async function presence(pairing: Pairing, device: string): Promise<boolea
 
 /** Where the installers are: webacp.dev for the public relay; a
  * self-hosted relay serves them itself. */
-export const installBase = (relay: string) =>
-	relay.replace(/\/$/, '') === 'wss://relay.webacp.dev' ? 'https://webacp.dev' : httpBase(relay);
+const PUBLIC_RELAY = 'wss://relay.webacp.dev';
+const isLocal = (relay: string) => /^wss?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(relay);
+
+/** Where the installers come from: webacp.dev, or a relay on this machine
+ * while developing (it serves them too). */
+export const installBase = (relay: string) => (isLocal(relay) ? httpBase(relay) : 'https://webacp.dev');
+
+/** The commands that update an installed webacp (its settings stay). */
+export function updateCommands(relay: string) {
+	const http = installBase(relay.replace(/\/$/, ''));
+	return { unix: `curl -fsSL ${http}/install.sh | sh`, windows: `irm ${http}/install.ps1 | iex` };
+}
 
 /** The commands that install webacp and pair, for each platform. */
 export function installCommands(relay: string, code: string) {
+	relay = relay.replace(/\/$/, '');
 	const http = installBase(relay);
+	// Another relay than the public one travels with the command.
+	const other = relay !== PUBLIC_RELAY && !isLocal(relay);
+	const query = `pair=${code}${other ? `&relay=${encodeURIComponent(relay)}` : ''}`;
 	return {
-		unix: `curl -fsSL "${http}/install.sh?pair=${code}" | sh`,
-		windows: `irm "${http}/install.ps1?pair=${code}" | iex`,
-		installed: relay.replace(/\/$/, '') === 'wss://relay.webacp.dev' ? `webacp pair ${code}` : `webacp pair ${code} --relay ${relay}`
+		unix: `curl -fsSL "${http}/install.sh?${query}" | sh`,
+		windows: `irm "${http}/install.ps1?${query}" | iex`,
+		installed: relay === PUBLIC_RELAY ? `webacp pair ${code}` : `webacp pair ${code} --relay ${relay}`
 	};
 }
