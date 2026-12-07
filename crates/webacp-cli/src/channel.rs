@@ -730,7 +730,19 @@ impl Channel {
                 tracing::info!(channel = self.channel(), ended, "ended runs this page left parked");
             }
         }
-        let mut run = AgentRun::start(&self.cfg, spec, self.info.key.clone(), self.tools.clone())
+        // `_meta.webacp.cwd`: the folder the page will work in, for the
+        // process to start in (inside a shared folder or the app's own).
+        let dir = params
+            .get("_meta")
+            .and_then(|meta| meta.get("webacp"))
+            .and_then(|webacp| webacp.get("cwd"))
+            .and_then(Value::as_str)
+            .and_then(|cwd| {
+                let mut allowed = self.cfg.roots();
+                allowed.extend(self.workspace());
+                inside_roots(Path::new(cwd), &allowed)
+            });
+        let mut run = AgentRun::start(&self.cfg, spec, self.info.key.clone(), self.tools.clone(), dir.as_deref())
             .map_err(|e| (AGENT_UNAVAILABLE, e))?;
         self.cfg.mcp.set_instructions(run.slot, self.instructions.clone());
         tracing::info!(channel = self.channel(), run = run.id, agent = run.spec.id, "agent started");

@@ -5,6 +5,7 @@
 //! (`docs/PROTOCOL.md`, `_webacp/resume`).
 
 use std::collections::{HashMap, VecDeque};
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -158,7 +159,10 @@ pub struct AgentRun {
 
 impl AgentRun {
     /// Start `spec`'s process. `tools` are the page tools registered so far.
-    pub fn start(cfg: &Arc<Config>, spec: AgentSpec, owner: Option<String>, tools: Vec<Value>) -> Result<AgentRun, String> {
+    /// `dir`: the folder its process starts in (checked by the caller),
+    /// else the first shared folder. Some agents run shell commands there
+    /// rather than in the session's `cwd`.
+    pub fn start(cfg: &Arc<Config>, spec: AgentSpec, owner: Option<String>, tools: Vec<Value>, dir: Option<&Path>) -> Result<AgentRun, String> {
         let mut running = cfg.running.claim(cfg.max_agents).ok_or_else(|| {
             format!("This device is at its limit of {} running agent(s); close a session elsewhere first", cfg.max_agents)
         })?;
@@ -170,7 +174,7 @@ impl AgentRun {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .current_dir(&cfg.roots()[0])
+            .current_dir(dir.map(Path::to_path_buf).unwrap_or_else(|| cfg.roots()[0].clone()))
             .kill_on_drop(true);
         for (name, value) in &env.extra {
             cmd.env(name, value);

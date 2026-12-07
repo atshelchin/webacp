@@ -285,6 +285,8 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 ← {"jsonrpc":"2.0","id":3,"result":{"protocolVersion":1,"agentInfo":{"name":"@agentclientprotocol/claude-agent-acp","title":"Claude Agent","version":"0.115.0"},"agentCapabilities":{…}}}
 ```
 
+`_meta.webacp.cwd`（可选，0.3.3 起）：接下来会话要用的目录。它在共享目录或这个应用自己的目录里时，agent 进程就在这个目录里启动；否则从第一个共享目录启动。有些 agent（实测 CodeBuddy Code）执行 shell 命令时用的是进程所在的目录，而不是会话的 `cwd`，所以相对路径会落到别处。
+
 第一次启动通过 npx 安装的 agent（Claude Code、Codex）时，`npx` 要先下载包，实测要 **2 分钟左右**。之后的启动只需几秒。界面上要有"正在启动"的状态。
 
 ### 3.4 会话、提示、取消

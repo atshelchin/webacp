@@ -161,7 +161,11 @@ pub fn builtin() -> Vec<AgentSpec> {
         // It needs one login in a terminal (`npx -y @tencent-ai/codebuddy-code`,
         // then /login); until then `session/new` answers "Authentication
         // required".
+        // Its modes are Claude Code's and more (`auto`, `dontAsk`,
+        // `fullAccess`); `default` ("Always Ask") asks on each tool's first
+        // use, set here in case the person changed their own default.
         AgentSpec {
+            ask_mode: Some("default".into()),
             detect: Detect { commands: strings(&["codebuddy", "cbc"]), home_dirs: strings(&[".codebuddy"]), env: Vec::new() },
             ..spec("codebuddy", "CodeBuddy Code", "npx", &["-y", "@tencent-ai/codebuddy-code", "--acp"])
         },

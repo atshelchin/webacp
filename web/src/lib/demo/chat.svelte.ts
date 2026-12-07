@@ -797,7 +797,8 @@ export class Chat implements Host {
 			protocolVersion: 1,
 			clientCapabilities: {},
 			clientInfo: { name: 'webacp-demo', version: '0.3.2' },
-			_meta: { webacp: { agent: agentId } }
+			// The folder it will work in: its process starts there (0.3.3+).
+			_meta: { webacp: { agent: agentId, ...(this.cwd ? { cwd: this.cwd } : {}) } }
 		};
 		const init = await conn.request('initialize', params).catch(async (error) => {
 			// An agent left on the channel (a start that overlapped): end it, once.

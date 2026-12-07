@@ -201,7 +201,8 @@ pub fn instructions(dir: &Path, origin: Option<&str>, label: &str) -> String {
          other agents may work here at the same time), files in files/.\n\
          - Before you change a schema or the layout, write a numbered script in migrations/; then update AGENTS.md \
          (the Data section, and a line under Changes). Another agent, perhaps on another computer, relies on it.\n\
-         - Use paths relative to this folder in everything you write: the folder may move to another computer.\n\
+         - Use paths relative to this folder in everything you write: the folder may move to another computer. In shell \
+         commands, cd into this folder first or use its full path: your process may have started elsewhere.\n\
          - The app's memory is in memory/: INDEX.md lists it, person.md is about the person. Read it before you start. \
          When you learn something worth keeping (what the person is aiming for, a decision and why, a fact of the domain, \
          work left open), write it there as you go; webacp also goes over each conversation afterwards.\n\

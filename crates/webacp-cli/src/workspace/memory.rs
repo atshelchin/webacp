@@ -172,7 +172,7 @@ async fn distill(cfg: &Arc<Config>, dir: &Path, session: &str, agent: &str) -> R
         .cloned()
         .ok_or_else(|| Retry("no agent to do it".into()))?;
     let model = memory.config.model.clone().or_else(|| (spec.id == "claude").then(|| "haiku".to_string()));
-    let run = AgentRun::start(cfg, spec, None, Vec::new()).map_err(Retry)?;
+    let run = AgentRun::start(cfg, spec, None, Vec::new(), Some(dir)).map_err(Retry)?;
     tracing::info!(folder = %dir.display(), session, agent = run.spec.id, "going over a conversation for the app's memory");
     let mut driver = Driver { run, next: 0, said: String::new(), dir: dir.to_path_buf() };
     let outcome = tokio::time::timeout(RUN_LIMIT, driver.go(dir, model.as_deref(), &prompt)).await;
