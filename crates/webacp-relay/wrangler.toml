@@ -1,0 +1,33 @@
+name = "webacp-relay"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-11-01"
+
+[build]
+command = "worker-build --release"
+
+[[routes]]
+pattern = "relay.webacp.dev"
+custom_domain = true
+
+[vars]
+# Where the installers download webacp from: GitHub releases of owner/name.
+GITHUB_REPO = "atshelchin/webacp"
+
+[observability]
+enabled = true
+
+[[durable_objects.bindings]]
+name = "DEVICE"
+class_name = "Device"
+
+[[durable_objects.bindings]]
+name = "PAIRING"
+class_name = "Pairing"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Device"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Pairing"]

@@ -1,0 +1,618 @@
+//! One browser channel: a thin ACP proxy between the page and one agent run
+//! (`docs/DESIGN.md` §5).
+//!
+//! Almost every message passes through unchanged. The device steps in at
+//! a few points only:
+//!
+//! - `_webacp/*` requests from the page are answered here.
+//! - `initialize` starts the agent and declares no `fs` / `terminal`
+//!   client capabilities: the page cannot reach this machine's files, so
+//!   the agent uses its own tools for them.
+//! - Session setup (`session/new`, `load`, `resume`, `fork`): the `cwd`
+//!   must lie inside a configured root; the page's `mcpServers` are dropped
+//!   (a stdio server would be a command run on this machine) and the
+//!   device's own endpoint for page tools is put in; the agent's asking
+//!   mode is set unless the page chose one.
+//! - Mode changes into a mode the device denies are refused.
+//! - Permission requests the page leaves unanswered are cancelled after
+//!   [`crate::run::PERMISSION_TIMEOUT`].
+//! - When the page goes away the run is parked; `_webacp/resume` from the
+//!   same browser key takes it back, with what the agent said meanwhile.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+use tokio::sync::{mpsc, oneshot};
+use webacp_proto as proto;
+
+use crate::Config;
+use crate::agents::{MODE_CONFIG_ID, find_command};
+use crate::e2e;
+use crate::mcp::{ToolCall, valid_tool_name};
+use crate::run::{AgentRun, id_key};
+
+/// JSON-RPC error codes.
+const INVALID_PARAMS: i64 = -32602;
+const METHOD_NOT_FOUND: i64 = -32601;
+/// Refused by the device's policy (cwd outside the roots, denied mode, …).
+pub const POLICY_DENIED: i64 = -32001;
+/// No agent: not started, failed to start, exited, or over the limit.
+pub const AGENT_UNAVAILABLE: i64 = -32002;
+/// This device requires end-to-end encryption, or the handshake failed.
+pub const E2E_REQUIRED: i64 = -32004;
+
+pub struct ChannelHandle {
+    tx: mpsc::UnboundedSender<String>,
+}
+
+impl ChannelHandle {
+    /// Pass one payload from the page.
+    pub fn send(&self, payload: &str) {
+        let _ = self.tx.send(payload.to_string());
+    }
+}
+
+/// Start the channel's task. Dropping the handle ends the channel; its run
+/// is parked for the page to resume, or ended.
+pub fn spawn(cfg: Arc<Config>, info: proto::ChannelInfo, out: mpsc::UnboundedSender<String>) -> ChannelHandle {
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let channel = info.channel;
+        tracing::info!(channel, origin = info.origin.as_deref().unwrap_or("-"), "page connected");
+        cfg.status.open(channel, info.origin.clone());
+        let (cancels_tx, cancels) = mpsc::unbounded_channel();
+        let mut state = Channel {
+            info,
+            cfg: cfg.clone(),
+            out,
+            run: None,
+            tools: Vec::new(),
+            tool_calls: HashMap::new(),
+            next_id: 0,
+            cancels_tx,
+            after_reply: Vec::new(),
+            e2e: None,
+        };
+        state.run_loop(rx, cancels).await;
+        if let Some(run) = state.run.take() {
+            if run.owner.is_some() && !run.sessions.is_empty() {
+                cfg.lot.park(run);
+            } else {
+                run.shutdown().await;
+            }
+        }
+        cfg.status.close(channel);
+        tracing::info!(channel, "page gone");
+    });
+    ChannelHandle { tx }
+}
+
+struct Channel {
+    info: proto::ChannelInfo,
+    cfg: Arc<Config>,
+    out: mpsc::UnboundedSender<String>,
+    run: Option<AgentRun>,
+    /// The page tools registered on this channel.
+    tools: Vec<Value>,
+    /// Device → page `_webacp/tools/call` requests (id → waiter).
+    tool_calls: HashMap<String, oneshot::Sender<Result<Value, String>>>,
+    next_id: u64,
+    cancels_tx: mpsc::UnboundedSender<String>,
+    /// Messages to send right after the answer to the current `_webacp/*`
+    /// request (what a resumed run said while parked).
+    after_reply: Vec<String>,
+    /// Set once the page and the device agreed on keys: every message
+    /// after that is encrypted, both ways.
+    e2e: Option<e2e::Session>,
+}
+
+type Refusal = (i64, String);
+
+enum RunEvent {
+    /// A line from the agent; `None` when it exited.
+    Line(Option<String>),
+    Call(ToolCall),
+}
+
+impl Channel {
+    fn channel(&self) -> u32 {
+        self.info.channel
+    }
+
+    async fn run_loop(&mut self, mut from_page: mpsc::UnboundedReceiver<String>, mut cancels: mpsc::UnboundedReceiver<String>) {
+        let mut sweep = tokio::time::interval(Duration::from_secs(10));
+        loop {
+            tokio::select! {
+                payload = from_page.recv() => match payload {
+                    Some(payload) => self.on_page_message(&payload).await,
+                    None => return,
+                },
+                event = async {
+                    match self.run.as_mut() {
+                        Some(run) => tokio::select! {
+                            line = run.lines.recv() => RunEvent::Line(line),
+                            Some(call) = run.calls.recv() => RunEvent::Call(call),
+                        },
+                        None => std::future::pending().await,
+                    }
+                } => match event {
+                    RunEvent::Line(Some(line)) => self.on_agent_line(line),
+                    RunEvent::Line(None) => self.agent_exited().await,
+                    RunEvent::Call(call) => self.call_tool(call),
+                },
+                Some(id) = cancels.recv() => self.tool_cancelled(&id),
+                _ = sweep.tick() => self.expire_permissions(),
+            }
+        }
+    }
+
+    fn send_to_page(&mut self, message: &str) {
+        let sealed;
+        let message = match &mut self.e2e {
+            Some(session) => {
+                sealed = session.seal(message);
+                sealed.as_str()
+            }
+            None => message,
+        };
+        if message.len() > proto::MAX_PAYLOAD {
+            // The relay would close the device's whole connection.
+            tracing::warn!(channel = self.channel(), bytes = message.len(), "dropped a message too large for the relay");
+            let id = serde_json::from_str::<Value>(message).ok().and_then(|m| m.get("id").cloned());
+            let notice = json!({ "jsonrpc": "2.0", "method": "_webacp/message_dropped",
+                                 "params": { "bytes": message.len(), "id": id } });
+            let _ = self.out.send(proto::encode(self.channel(), &notice.to_string()));
+            return;
+        }
+        let _ = self.out.send(proto::encode(self.channel(), message));
+    }
+
+    fn reply(&mut self, id: &Value, result: Value) {
+        self.send_to_page(&json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string());
+    }
+
+    fn reply_error(&mut self, id: &Value, code: i64, message: &str) {
+        self.send_to_page(&json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }).to_string());
+    }
+
+    fn notify_page(&mut self, method: &str, params: Value) {
+        self.send_to_page(&json!({ "jsonrpc": "2.0", "method": method, "params": params }).to_string());
+    }
+
+    fn to_agent(&self, message: &Value) {
+        if let Some(run) = &self.run {
+            run.send(message);
+        }
+    }
+
+    async fn on_page_message(&mut self, payload: &str) {
+        let Ok(message) = serde_json::from_str::<Value>(payload) else {
+            tracing::warn!(channel = self.channel(), "dropped a frame that is not JSON");
+            return;
+        };
+        let method = message.get("method").and_then(Value::as_str);
+        if method == Some(e2e::OFFER) {
+            return self.e2e_offer(&message);
+        }
+        if method == Some(e2e::METHOD) {
+            let Some(session) = &mut self.e2e else {
+                tracing::warn!(channel = self.channel(), "dropped an encrypted frame before any handshake");
+                return;
+            };
+            match session.open(&message["params"]) {
+                Ok(inner) => match serde_json::from_str::<Value>(&inner) {
+                    Ok(inner) => self.on_page_plain(inner).await,
+                    Err(_) => tracing::warn!(channel = self.channel(), "dropped an encrypted frame that is not JSON"),
+                },
+                Err(error) => {
+                    // Out of order or tampered with: nothing after it can be trusted.
+                    tracing::warn!(channel = self.channel(), "ending the channel's encryption: {error}");
+                    self.e2e = None;
+                    let close = proto::Control::Close { channel: self.channel(), reason: Some(format!("end-to-end: {error}")) };
+                    let _ = self.out.send(close.frame());
+                }
+            }
+            return;
+        }
+        if self.e2e.is_some() {
+            tracing::warn!(channel = self.channel(), "dropped a plaintext frame on an encrypted channel");
+            return;
+        }
+        if self.cfg.require_e2e {
+            if let Some(id) = message.get("id") {
+                let id = id.clone();
+                self.reply_error(&id, E2E_REQUIRED, "This device accepts only end-to-end encrypted connections (`_webacp/e2e/offer`)");
+            }
+            return;
+        }
+        self.on_page_plain(message).await;
+    }
+
+    /// `_webacp/e2e/offer`: agree on keys with the page (see `e2e`).
+    fn e2e_offer(&mut self, message: &Value) {
+        // A new offer replaces the keys: the page offers again whenever the
+        // device comes back online, not knowing whether it restarted.
+        let outcome = match &self.info.key {
+            None => Err("this channel has no paired key".to_string()),
+            Some(key) => e2e::accept(&self.cfg.identity, key, &message["params"]),
+        };
+        match outcome {
+            Ok((session, params)) => {
+                // The answer goes in plaintext; everything after it is sealed.
+                self.e2e = None;
+                self.notify_page(e2e::ACCEPT, params);
+                self.e2e = Some(session);
+                tracing::info!(channel = self.channel(), "end-to-end encryption on");
+            }
+            Err(error) => {
+                tracing::warn!(channel = self.channel(), "end-to-end offer refused: {error}");
+                if let Some(id) = message.get("id") {
+                    let id = id.clone();
+                    self.reply_error(&id, E2E_REQUIRED, &error);
+                } else {
+                    self.notify_page("_webacp/e2e/refused", json!({ "reason": error }));
+                }
+            }
+        }
+    }
+
+    async fn on_page_plain(&mut self, mut message: Value) {
+        let id = message.get("id").cloned();
+        let Some(method) = message.get("method").and_then(Value::as_str).map(str::to_owned) else {
+            // A response: to our own tool call, or to an agent request.
+            let Some(id) = id else { return };
+            if let Some(waiter) = id.as_str().and_then(|key| self.tool_calls.remove(key)) {
+                let outcome = match (message.get("result"), message.get("error")) {
+                    (Some(result), _) => Ok(result.clone()),
+                    (None, Some(error)) => Err(error.get("message").and_then(Value::as_str).unwrap_or("error").to_string()),
+                    (None, None) => Err("an empty response".to_string()),
+                };
+                let _ = waiter.send(outcome);
+                return;
+            }
+            if let Some(run) = &mut self.run {
+                run.pending_permissions.remove(&id_key(&id));
+            }
+            self.to_agent(&message);
+            return;
+        };
+
+        if method.starts_with("_webacp/") {
+            let params = message.get("params").cloned().unwrap_or(Value::Null);
+            let outcome = self.local(&method, &params).await;
+            if let Some(id) = &id {
+                match &outcome {
+                    Ok(result) => self.reply(id, result.clone()),
+                    Err((code, text)) => self.reply_error(id, *code, text),
+                }
+            }
+            for line in std::mem::take(&mut self.after_reply) {
+                self.send_to_page(&line);
+            }
+            return;
+        }
+
+        let checked = if method == "initialize" {
+            self.initialize(&mut message)
+        } else if self.run.is_none() {
+            Err((AGENT_UNAVAILABLE, "No agent is running on this channel: send `initialize` (or `_webacp/resume`) first".into()))
+        } else {
+            let params = message.get_mut("params").and_then(Value::as_object_mut);
+            match (method.as_str(), params) {
+                ("session/new" | "session/load" | "session/resume" | "session/fork", Some(params)) => {
+                    let known = match method.as_str() {
+                        "session/load" | "session/resume" => params.get("sessionId").and_then(Value::as_str).map(str::to_owned),
+                        _ => None,
+                    };
+                    let checked = self.session_setup(params);
+                    if checked.is_ok()
+                        && let (Some(id), Some(run)) = (&id, &mut self.run)
+                    {
+                        run.setups.insert(id_key(id), known);
+                    }
+                    checked
+                }
+                ("session/set_mode", Some(params)) => self.check_mode(params.get("modeId").and_then(Value::as_str)),
+                ("session/set_config_option", Some(params))
+                    if params.get("configId").and_then(Value::as_str) == Some(MODE_CONFIG_ID) =>
+                {
+                    self.check_mode(params.get("value").and_then(Value::as_str))
+                }
+                _ => Ok(()),
+            }
+        };
+        match checked {
+            Ok(()) => self.to_agent(&message),
+            Err((code, text)) => {
+                tracing::info!(channel = self.channel(), method, "refused: {text}");
+                if let Some(id) = id {
+                    self.reply_error(&id, code, &text);
+                }
+            }
+        }
+    }
+
+    /// `_webacp/*` methods, answered by the device.
+    async fn local(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
+        match method {
+            "_webacp/info" => Ok(json!({
+                "device": self.cfg.device,
+                "name": self.cfg.name,
+                "version": env!("CARGO_PKG_VERSION"),
+                "agents": self.cfg.agents.iter().map(|spec| {
+                    let mut entry = serde_json::to_value(spec).unwrap_or_default();
+                    entry["available"] = json!(find_command(&spec.command, &self.cfg.env.path).is_some());
+                    entry
+                }).collect::<Vec<_>>(),
+                "roots": self.cfg.roots,
+                "running": self.run.as_ref().map(AgentRun::summary),
+                "parked": self.info.key.as_deref().map(|key| self.cfg.lot.list(key)).unwrap_or_default(),
+                "limits": { "agents": self.cfg.max_agents, "runningAgents": self.cfg.running.count() },
+            })),
+            "_webacp/tools/register" => {
+                let tools = params.get("tools").and_then(Value::as_array).cloned().unwrap_or_default();
+                for tool in &tools {
+                    let name = tool.get("name").and_then(Value::as_str).unwrap_or_default();
+                    if !valid_tool_name(name) {
+                        return Err((INVALID_PARAMS, format!(
+                            "Tool name {name:?}: use 1–48 letters, digits and `_`, no `__`, not ending in `_`"
+                        )));
+                    }
+                    if !tool.get("inputSchema").is_some_and(Value::is_object) {
+                        return Err((INVALID_PARAMS, format!("Tool {name:?} needs an `inputSchema` object")));
+                    }
+                }
+                let count = tools.len();
+                if let Some(run) = &self.run {
+                    self.cfg.mcp.set_tools(run.slot, tools.clone());
+                }
+                self.tools = tools;
+                Ok(json!({ "registered": count }))
+            }
+            "_webacp/resume" => self.resume(params).await,
+            _ => Err((METHOD_NOT_FOUND, format!("Unknown webacp method {method}"))),
+        }
+    }
+
+    /// Take back a run this page left (`_webacp/resume {run?}`); then send
+    /// what the agent said while it was parked.
+    async fn resume(&mut self, params: &Value) -> Result<Value, Refusal> {
+        if self.run.is_some() {
+            return Err((POLICY_DENIED, "This channel already runs an agent".into()));
+        }
+        let Some(key) = self.info.key.clone() else {
+            return Err((POLICY_DENIED, "Nothing to resume".into()));
+        };
+        let id = match params.get("run").and_then(Value::as_u64) {
+            Some(id) => id,
+            None => self.cfg.lot.list(&key).first().and_then(|r| r["run"].as_u64()).ok_or((
+                AGENT_UNAVAILABLE,
+                "No agent of this page is waiting to be resumed (it ended, or more than 5 minutes passed)".to_string(),
+            ))?,
+        };
+        let (run, buffer) = self
+            .cfg
+            .lot
+            .resume(id, &key)
+            .await
+            .ok_or((AGENT_UNAVAILABLE, format!("Run {id} cannot be resumed (it ended, or belongs to another page)")))?;
+        if !self.tools.is_empty() {
+            self.cfg.mcp.set_tools(run.slot, self.tools.clone());
+        }
+        let result = json!({
+            "run": run.summary(),
+            "initialize": run.init_result,
+            "buffered": buffer.len(),
+        });
+        self.cfg.status.set_agent(self.channel(), Some(run.spec.id.clone()));
+        self.run = Some(run);
+        // The answer goes first; the buffered messages right after it.
+        self.after_reply = buffer;
+        Ok(result)
+    }
+
+    fn initialize(&mut self, message: &mut Value) -> Result<(), Refusal> {
+        if self.run.is_some() {
+            return Err((POLICY_DENIED, "This channel already runs an agent: open a new connection for another one".into()));
+        }
+        let params = message
+            .get_mut("params")
+            .and_then(Value::as_object_mut)
+            .ok_or((INVALID_PARAMS, "`initialize` needs params".to_string()))?;
+        let wanted = params
+            .get("_meta")
+            .and_then(|meta| meta.get("webacp"))
+            .and_then(|webacp| webacp.get("agent"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let spec = match &wanted {
+            Some(id) => self
+                .cfg
+                .agents
+                .iter()
+                .find(|spec| &spec.id == id)
+                .cloned()
+                .ok_or_else(|| (AGENT_UNAVAILABLE, format!("No agent {id:?} on this device")))?,
+            None => self
+                .cfg
+                .agents
+                .iter()
+                .find(|spec| find_command(&spec.command, &self.cfg.env.path).is_some())
+                .cloned()
+                .ok_or((AGENT_UNAVAILABLE, "No agent is installed on this device".to_string()))?,
+        };
+
+        // The page cannot serve this machine's files or terminals.
+        let caps = params.entry("clientCapabilities").or_insert_with(|| json!({}));
+        if let Some(caps) = caps.as_object_mut() {
+            caps.insert("fs".into(), json!({ "readTextFile": false, "writeTextFile": false }));
+            caps.insert("terminal".into(), json!(false));
+        }
+
+        let mut run = AgentRun::start(&self.cfg, spec, self.info.key.clone(), self.tools.clone())
+            .map_err(|e| (AGENT_UNAVAILABLE, e))?;
+        tracing::info!(channel = self.channel(), run = run.id, agent = run.spec.id, "agent started");
+        run.init_id = message.get("id").map(id_key);
+        self.cfg.status.set_agent(self.channel(), Some(run.spec.id.clone()));
+        self.run = Some(run);
+        Ok(())
+    }
+
+    fn session_setup(&self, params: &mut Map<String, Value>) -> Result<(), Refusal> {
+        let run = self.run.as_ref().expect("checked by the caller");
+        // cwd: inside a root, after resolving symlinks and `..`.
+        let cwd = params
+            .get("cwd")
+            .and_then(Value::as_str)
+            .ok_or((INVALID_PARAMS, "`cwd` is required".to_string()))?;
+        let resolved = inside_roots(Path::new(cwd), &self.cfg.roots).ok_or_else(|| {
+            (POLICY_DENIED, format!("{cwd:?} is not inside a folder this device shares (see `_webacp/info` roots)"))
+        })?;
+        params.insert("cwd".into(), json!(resolved));
+
+        // MCP servers: only the device's own endpoint for page tools.
+        if let Some(Value::Array(given)) = params.get("mcpServers")
+            && !given.is_empty()
+        {
+            tracing::warn!(channel = self.channel(), count = given.len(), "dropped MCP servers sent by the page");
+        }
+        let mut servers = Vec::new();
+        if self.cfg.mcp.has_tools(run.slot) {
+            let url = self.cfg.mcp.url(run.slot);
+            servers.push(if run.mcp_http {
+                json!({ "type": "http", "name": "webacp", "url": url, "headers": [] })
+            } else {
+                let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "webacp".into());
+                json!({ "name": "webacp", "command": exe, "args": ["mcp-stdio", url], "env": [] })
+            });
+        }
+        params.insert("mcpServers".into(), Value::Array(servers));
+
+        // The permission mode: as asked by the page if allowed, else the
+        // agent's asking mode.
+        let options = params.entry("configOptions").or_insert_with(|| json!([]));
+        let Some(options) = options.as_array_mut() else {
+            return Err((INVALID_PARAMS, "`configOptions` must be an array".into()));
+        };
+        let asked = options
+            .iter()
+            .find(|o| o.get("configId").and_then(Value::as_str) == Some(MODE_CONFIG_ID))
+            .map(|o| o.get("value").and_then(Value::as_str).map(str::to_owned));
+        match asked {
+            Some(mode) => self.check_mode(mode.as_deref())?,
+            None => {
+                if let (Some(ask), true) = (&run.spec.ask_mode, run.takes_options) {
+                    options.push(json!({ "configId": MODE_CONFIG_ID, "value": ask }));
+                }
+            }
+        }
+        if options.is_empty() {
+            params.remove("configOptions");
+        }
+        Ok(())
+    }
+
+    fn check_mode(&self, mode: Option<&str>) -> Result<(), Refusal> {
+        let spec = &self.run.as_ref().expect("checked by the caller").spec;
+        match mode {
+            Some(mode) if spec.denied_modes.iter().any(|m| m == mode) => Err((
+                POLICY_DENIED,
+                format!("This device does not allow {} in mode {mode:?}", spec.name),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    fn on_agent_line(&mut self, line: String) {
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            tracing::debug!(channel = self.channel(), "agent stdout (not JSON): {line}");
+            return;
+        };
+        let forward = self.run.as_mut().is_some_and(|run| run.observe(&message));
+        if forward {
+            self.send_to_page(&line);
+        }
+    }
+
+    async fn agent_exited(&mut self) {
+        let Some(mut run) = self.run.take() else { return };
+        let (code, stderr) = run.exit_report().await;
+        tracing::warn!(channel = self.channel(), run = run.id, agent = run.spec.id, ?code, "agent exited");
+        self.cfg.status.set_agent(self.channel(), None);
+        self.notify_page("_webacp/agent_exited", json!({ "agent": run.spec.id, "code": code, "stderr": stderr }));
+    }
+
+    fn call_tool(&mut self, call: ToolCall) {
+        self.next_id += 1;
+        let id = format!("webacp:{}", self.next_id);
+        self.send_to_page(
+            &json!({ "jsonrpc": "2.0", "id": id, "method": "_webacp/tools/call",
+                     "params": { "name": call.name, "arguments": call.arguments } })
+            .to_string(),
+        );
+        self.tool_calls.insert(id.clone(), call.reply);
+        let cancels = self.cancels_tx.clone();
+        let cancelled = call.cancelled;
+        tokio::spawn(async move {
+            if cancelled.await.is_ok() {
+                let _ = cancels.send(id);
+            }
+        });
+    }
+
+    /// The agent cancelled page tool call `id`: tell the page, stop waiting.
+    fn tool_cancelled(&mut self, id: &str) {
+        if let Some(waiter) = self.tool_calls.remove(id) {
+            let _ = waiter.send(Err("cancelled by the agent".into()));
+            self.notify_page("_webacp/tools/cancel", json!({ "id": id }));
+        }
+    }
+
+    fn expire_permissions(&mut self) {
+        let Some(run) = &mut self.run else { return };
+        for id in run.expire_permissions() {
+            self.notify_page("_webacp/permission_expired", json!({ "id": id }));
+        }
+    }
+}
+
+/// `dir` resolved (symlinks, `..`) if it exists and lies inside one of the
+/// (already resolved) `roots`.
+pub fn inside_roots(dir: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+    if !dir.is_absolute() {
+        return None;
+    }
+    let resolved = dir.canonicalize().ok()?;
+    (resolved.is_dir() && roots.iter().any(|root| resolved.starts_with(root))).then_some(resolved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cwd_must_be_inside_a_root() {
+        let base = std::env::temp_dir().join(format!("webacp-roots-{}", std::process::id()));
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(root.join("project")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let roots = vec![root.canonicalize().unwrap()];
+
+        assert!(inside_roots(&root.join("project"), &roots).is_some());
+        assert!(inside_roots(&root, &roots).is_some());
+        assert!(inside_roots(&outside, &roots).is_none());
+        assert!(inside_roots(&root.join("project/../../outside"), &roots).is_none(), "`..` escapes");
+        assert!(inside_roots(Path::new("relative"), &roots).is_none());
+        assert!(inside_roots(&root.join("missing"), &roots).is_none());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+            assert!(inside_roots(&root.join("link"), &roots).is_none(), "symlinks escape");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+}

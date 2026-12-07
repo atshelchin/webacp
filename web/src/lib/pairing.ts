@@ -1,0 +1,125 @@
+// Pairing this page with devices, and signing requests (docs/PROTOCOL.md §2).
+// One Ed25519 key pair per relay, non-extractable and kept in IndexedDB:
+// scripts on this page can use it, nobody can copy the private key. The
+// same key pairs with any number of devices.
+
+import { b64url } from './e2e.ts';
+
+export interface Device {
+	id: string;
+	/** The computer's name, as the device gave it. */
+	name?: string;
+	/** The device's Ed25519 public key: needed for end-to-end encryption. */
+	pub?: string;
+}
+
+export interface Pairing {
+	relay: string;
+	keys: CryptoKeyPair;
+	/** The public key, base64url (32 bytes). */
+	key: string;
+	devices: Device[];
+	/** The device this page uses now. */
+	current?: string;
+}
+
+export type PairingStatus =
+	| { status: 'pending'; expires: number }
+	| { status: 'approved'; device: string; devicePub?: string; deviceName?: string }
+	| { status: 'rejected' }
+	| { status: 'expired' };
+
+const DB = 'webacp';
+const STORE = 'pairings';
+
+function db(): Promise<IDBDatabase> {
+	return new Promise((resolve, reject) => {
+		const open = indexedDB.open(DB, 1);
+		open.onupgradeneeded = () => open.result.createObjectStore(STORE);
+		open.onsuccess = () => resolve(open.result);
+		open.onerror = () => reject(open.error);
+	});
+}
+
+async function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest): Promise<T> {
+	const conn = await db();
+	return new Promise((resolve, reject) => {
+		const request = run(conn.transaction(STORE, mode).objectStore(STORE));
+		request.onsuccess = () => resolve(request.result as T);
+		request.onerror = () => reject(request.error);
+	});
+}
+
+export async function loadPairing(relay: string): Promise<Pairing | undefined> {
+	const stored = await tx<(Pairing & { device?: string }) | undefined>('readonly', (s) => s.get(relay));
+	if (!stored) return undefined;
+	// Stored before pages could pair with several devices.
+	if (!stored.devices) {
+		stored.devices = stored.device ? [{ id: stored.device }] : [];
+		stored.current = stored.device;
+		delete stored.device;
+	}
+	return stored;
+}
+export const savePairing = (pairing: Pairing) => tx('readwrite', (s) => s.put(pairing, pairing.relay));
+export const forgetPairing = (relay: string) => tx('readwrite', (s) => s.delete(relay));
+
+/** `ws://host` → `http://host`, `wss://host` → `https://host`. */
+export const httpBase = (relay: string) => relay.replace(/\/$/, '').replace(/^ws/, 'http');
+
+/** Ask the relay for a pairing code, with this page's key (made if new). */
+export async function startPairing(relay: string, appName: string, existing?: Pairing) {
+	let pairing = existing;
+	if (!pairing) {
+		const keys = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
+		pairing = { relay, keys, key: b64url(await crypto.subtle.exportKey('raw', keys.publicKey)), devices: [] };
+	}
+	const response = await fetch(`${httpBase(relay)}/v1/pair`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ key: pairing.key, name: appName })
+	});
+	const body = await response.json();
+	if (!response.ok) throw new Error(body.error ?? `The relay answered ${response.status}`);
+	return { pairing, code: body.code as string, expires: body.expires as number };
+}
+
+export async function pairingStatus(pairing: Pairing, code: string): Promise<PairingStatus> {
+	const url = `${httpBase(pairing.relay)}/v1/pair/status?code=${encodeURIComponent(code)}&key=${pairing.key}`;
+	const response = await fetch(url);
+	if (response.status === 404) return { status: 'expired' };
+	if (!response.ok) throw new Error(`The relay answered ${response.status}`);
+	return response.json();
+}
+
+/** `device=…&key=…&ts=…&sig=…`, signed now (valid for a few minutes). */
+async function signedQuery(pairing: Pairing, device: string): Promise<string> {
+	const ts = Date.now();
+	const text = `webacp/connect/v1\n${device}\n${ts}`;
+	const sig = b64url(await crypto.subtle.sign('Ed25519', pairing.keys.privateKey, new TextEncoder().encode(text)));
+	return `device=${device}&key=${pairing.key}&ts=${ts}&sig=${sig}`;
+}
+
+export async function connectUrl(pairing: Pairing, device: string): Promise<string> {
+	return `${pairing.relay.replace(/\/$/, '')}/v1/connect?${await signedQuery(pairing, device)}`;
+}
+
+/** Whether `device` is online (`undefined`: the relay would not say). */
+export async function presence(pairing: Pairing, device: string): Promise<boolean | undefined> {
+	try {
+		const response = await fetch(`${httpBase(pairing.relay)}/v1/presence?${await signedQuery(pairing, device)}`);
+		return response.ok ? (await response.json()).online : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** The commands that install webacp and pair, for each platform. */
+export function installCommands(relay: string, code: string) {
+	const http = httpBase(relay);
+	return {
+		unix: `curl -fsSL "${http}/install.sh?pair=${code}" | sh`,
+		windows: `irm "${http}/install.ps1?pair=${code}" | iex`,
+		installed: `webacp pair ${code} --relay ${relay}`
+	};
+}

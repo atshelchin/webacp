@@ -1,0 +1,83 @@
+# webacp
+
+Use the ACP agents on your own machine (Claude Code, Codex, goose …) from web apps, over a WebSocket relay on Cloudflare.
+
+```
+browser (your app) ⇄ relay (Cloudflare Worker + Durable Object) ⇄ webacp (your machine) ⇄ agent
+```
+
+Site and demo: https://webacp.dev · public relay: `wss://relay.webacp.dev`
+
+Status: **M3**. Pairing, signed connections, revocation, end-to-end encryption, resume after a page reload, several devices per page, app backends, and a background service all work end to end against real agents; the relay is not deployed yet.
+
+- `docs/DESIGN.md` — design and decisions
+- `docs/PROTOCOL.md` — how a web app talks to an agent (no SDK: implement this)
+- `docs/SPIKE-M0.md` — what M0 verified with real agents
+
+## Layout
+
+| Path | What |
+|---|---|
+| `crates/webacp-cli` | the `webacp` command: device client, thin ACP proxy, local MCP endpoint for page tools |
+| `crates/webacp-relay` | the relay (Rust, workers-rs): pairing, signed connections, routing |
+| `crates/webacp-proto` | frame format, signed texts and pairing codes shared by both |
+| `web/` | SvelteKit demo, a reference implementation of the protocol |
+| `scripts/` | the installers the relay serves (`install.sh`, `install.ps1`) |
+
+## Use it
+
+On the computer with your agents, paste the line the web app shows, e.g.
+
+```sh
+curl -fsSL "https://relay.webacp.dev/install.sh?pair=K7QM-2XPD" | sh     # macOS / Linux
+irm "https://relay.webacp.dev/install.ps1?pair=K7QM-2XPD" | iex          # Windows
+```
+
+It installs `webacp`, asks you to confirm the website (and shows a six-digit check code the page shows too), and offers to keep sharing the current folder in the background from login on. Later:
+
+```sh
+webacp status             # device, relay, folders, paired apps, what is running now
+webacp apps               # paired web apps and programs
+webacp revoke <origin>    # unpair; open pages are cut off at once
+webacp service install    # share in the background from login on (launchd / systemd / Task Scheduler)
+webacp service uninstall
+webacp logs -f            # the background service's log
+webacp up --root ~/code   # or share in this terminal, until Ctrl-C
+```
+
+Settings live in `~/.config/webacp/config.toml`: `relay`, `roots`, `max_agents` (default 4), `require_e2e` (refuse pages that do not encrypt end to end).
+
+## Run locally
+
+Needs Rust, Node 22, and `worker-build` 0.9 (`cargo install worker-build --version 0.9.0`).
+
+```sh
+# 1. relay on ws://127.0.0.1:8787
+cd crates/webacp-relay && npm install && npm run dev
+
+# 2. demo page on http://localhost:5280: click "Connect your agent"
+cd web && npm install && npm run dev
+
+# 3. pair with the code the page shows, then share a folder
+cargo run -p webacp-cli -- pair <code> --relay ws://127.0.0.1:8787
+```
+
+`RUST_LOG=webacp=debug` shows each agent's stderr. `WEBACP_HOME=<dir>` keeps a separate identity (handy for testing several devices).
+
+## Release and deploy
+
+- Binaries: push a tag `v*`; `.github/workflows/release.yml` builds the five targets and publishes them as a GitHub release. The relay's installers download from the latest release of `GITHUB_REPO` (`crates/webacp-relay/wrangler.toml`).
+- Relay (`relay.webacp.dev`): `cd crates/webacp-relay && npx wrangler deploy`.
+- Site (`webacp.dev`): `cd web && npm run deploy`.
+
+## Checks
+
+```sh
+cargo test && cargo clippy --all-targets      # CLI + protocol
+cargo clippy -p webacp-relay --target wasm32-unknown-unknown
+cd crates/webacp-relay && worker-build --release
+cd web && npm run check
+shellcheck -s sh scripts/install.sh
+```
+
+End-to-end tests against a local relay and real agents: `tests/e2e/README.md`.

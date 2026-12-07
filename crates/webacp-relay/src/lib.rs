@@ -1,0 +1,448 @@
+//! The webacp relay (`docs/DESIGN.md` §2, §4, §7; `docs/PROTOCOL.md`).
+//!
+//! - One [`Device`] Durable Object per device, named by the device id. The
+//!   device and every browser that uses it hold a WebSocket to it; it routes
+//!   frames by channel number and never parses an ACP message. It keeps the
+//!   device's pairings (`grant:<browser key>`). WebSocket Hibernation keeps
+//!   an idle device (almost) free.
+//! - One [`Pairing`] Durable Object per pairing code, for its ten minutes.
+//!
+//! Signatures are checked in the Worker before a request reaches an object;
+//! the objects check pairings and origins.
+
+mod pairing;
+mod scripts;
+
+use serde::{Deserialize, Serialize};
+use webacp_proto::auth;
+use webacp_proto::{self as proto, ChannelInfo, Control};
+use worker::*;
+
+pub use pairing::Pairing;
+
+#[event(fetch)]
+async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    let url = req.url()?;
+    let path = url.path().to_string();
+    if req.method() == Method::Options {
+        return cors(Response::empty()?.with_status(204));
+    }
+    match (req.method(), path.as_str()) {
+        (Method::Get, "/") => Response::ok("webacp relay\n"),
+        (Method::Get, "/install.sh" | "/install.ps1") => scripts::serve(&url, &env),
+        (Method::Get, "/v1/device") => connect_device(req, &env, &url).await,
+        (Method::Get, "/v1/connect") => connect_browser(req, &env, &url).await,
+        (Method::Get, "/v1/presence") => cors(presence(&env, &url).await?),
+        (_, p) if p.starts_with("/v1/pair") => cors(pairing::route(req, &env, &url).await?),
+        (Method::Post, "/v1/revoke") => revoke(req, &env).await,
+        _ => Response::error("Not found", 404),
+    }
+}
+
+pub(crate) fn query(url: &Url, name: &str) -> Option<String> {
+    url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned())
+}
+
+pub(crate) fn now_ms() -> u64 {
+    Date::now().as_millis()
+}
+
+/// The response with CORS headers, on a fresh header set (a Durable
+/// Object's response has immutable headers).
+pub(crate) fn cors(response: Response) -> Result<Response> {
+    let headers = Headers::new();
+    for (name, value) in response.headers() {
+        headers.set(&name, &value)?;
+    }
+    headers.set("Access-Control-Allow-Origin", "*")?;
+    headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")?;
+    headers.set("Access-Control-Allow-Headers", "content-type")?;
+    headers.set("Access-Control-Max-Age", "86400")?;
+    Ok(response.with_headers(headers))
+}
+
+pub(crate) fn json_error(message: &str, status: u16) -> Result<Response> {
+    Ok(Response::from_json(&serde_json::json!({ "error": message }))?.with_status(status))
+}
+
+/// `count` bytes from the runtime's CSPRNG (`crypto.getRandomValues`).
+pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
+    let array = js_sys::Uint8Array::new_with_length(N as u32);
+    let crypto = js_sys::Reflect::get(&js_sys::global(), &"crypto".into()).expect("crypto");
+    let get = js_sys::Reflect::get(&crypto, &"getRandomValues".into()).expect("getRandomValues");
+    js_sys::Function::from(get).call1(&crypto, &array).expect("random values");
+    let mut out = [0u8; N];
+    array.copy_to(&mut out);
+    out
+}
+
+pub(crate) fn device_stub(env: &Env, device: &str) -> Result<Stub> {
+    env.durable_object("DEVICE")?.id_from_name(device)?.get_stub()
+}
+
+/// An internal request to a Durable Object (never reachable from outside:
+/// the Worker forwards only the public paths).
+pub(crate) fn internal(path: &str, body: &impl Serialize) -> Result<Request> {
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post)
+        .with_body(Some(serde_json::to_string(body)?.into()));
+    Request::new_with_init(&format!("https://internal{path}"), &init)
+}
+
+/// `GET /v1/device?id&pub&ts&sig`: the device, signed with its key.
+async fn connect_device(req: Request, env: &Env, url: &Url) -> Result<Response> {
+    let (Some(id), Some(public), Some(ts), Some(sig)) =
+        (query(url, "id"), query(url, "pub"), query(url, "ts"), query(url, "sig"))
+    else {
+        return Response::error("id, pub, ts and sig are required", 400);
+    };
+    let ts: u64 = ts.parse().unwrap_or(0);
+    if !auth::fresh(ts, now_ms()) {
+        return Response::error("The timestamp is too far from the relay's clock", 401);
+    }
+    if !auth::verify_device(&id, &public, &auth::device_connect_text(&id, ts), &sig) {
+        return Response::error("Bad device signature", 401);
+    }
+    device_stub(env, &id)?.fetch_with_request(req).await
+}
+
+/// `GET /v1/connect?device&key&ts&sig`: a browser, signed with its key. The
+/// device's object then checks the pairing and the origin.
+async fn connect_browser(req: Request, env: &Env, url: &Url) -> Result<Response> {
+    let (Some(device), Some(key), Some(ts), Some(sig)) =
+        (query(url, "device"), query(url, "key"), query(url, "ts"), query(url, "sig"))
+    else {
+        return refuse_socket(4001, "device, key, ts and sig are required");
+    };
+    if !proto::valid_device_id(&device) || !auth::valid_key(&key) {
+        return refuse_socket(4001, "Malformed device id or key");
+    }
+    let ts: u64 = ts.parse().unwrap_or(0);
+    if !auth::fresh(ts, now_ms()) {
+        return refuse_socket(4002, "The timestamp is too far from the relay's clock: check this computer's clock");
+    }
+    if !auth::verify(&key, &auth::browser_connect_text(&device, ts), &sig) {
+        return refuse_socket(4001, "Bad signature");
+    }
+    device_stub(env, &device)?.fetch_with_request(req).await
+}
+
+/// `GET /v1/presence?device&key&ts&sig` (signed like a connection): whether
+/// the device is online, for a page paired with it. Lets a page list its
+/// devices without opening a channel to each.
+async fn presence(env: &Env, url: &Url) -> Result<Response> {
+    let (Some(device), Some(key), Some(ts), Some(sig)) =
+        (query(url, "device"), query(url, "key"), query(url, "ts"), query(url, "sig"))
+    else {
+        return json_error("device, key, ts and sig are required", 400);
+    };
+    let ts: u64 = ts.parse().unwrap_or(0);
+    if !proto::valid_device_id(&device) || !auth::fresh(ts, now_ms()) || !auth::verify(&key, &auth::browser_connect_text(&device, ts), &sig) {
+        return json_error("Bad or stale signature", 401);
+    }
+    device_stub(env, &device)?
+        .fetch_with_request(internal("/internal/presence", &serde_json::json!({ "key": key }))?)
+        .await
+}
+
+/// Accept a WebSocket only to close it with a reason a page can read
+/// (an HTTP error before the upgrade reaches the page as a bare 1006).
+pub(crate) fn refuse_socket(code: u16, reason: &str) -> Result<Response> {
+    let pair = WebSocketPair::new()?;
+    pair.server.accept()?;
+    let reason = truncate(reason, 120);
+    pair.server.send_with_str(proto::closed_notification(code, reason))?;
+    pair.server.close(Some(code), Some(reason))?;
+    Response::from_websocket(pair.client)
+}
+
+#[derive(Deserialize)]
+struct RevokeRequest {
+    device: String,
+    #[serde(rename = "pub")]
+    public: String,
+    key: String,
+    ts: u64,
+    sig: String,
+}
+
+/// `POST /v1/revoke`: the device ends a pairing.
+async fn revoke(mut req: Request, env: &Env) -> Result<Response> {
+    let Ok(body) = req.json::<RevokeRequest>().await else {
+        return json_error("Malformed request", 400);
+    };
+    if !auth::fresh(body.ts, now_ms()) {
+        return json_error("The timestamp is too far from the relay's clock", 401);
+    }
+    let text = auth::revoke_text(&body.device, &body.key, body.ts);
+    if !auth::verify_device(&body.device, &body.public, &text, &body.sig) {
+        return json_error("Bad device signature", 401);
+    }
+    device_stub(env, &body.device)?
+        .fetch_with_request(internal("/internal/revoke", &serde_json::json!({ "key": body.key }))?)
+        .await
+}
+
+/// A pairing as the relay keeps it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Grant {
+    pub key: String,
+    /// None: a program (an app's server), which connects without an Origin.
+    pub origin: Option<String>,
+    pub name: String,
+    pub created: u64,
+}
+
+/// What each accepted socket is, kept across hibernation.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "role", rename_all = "snake_case")]
+enum Peer {
+    Device,
+    Browser(ChannelInfo),
+}
+
+const DEVICE_TAG: &str = "device";
+const BROWSER_TAG: &str = "browser";
+
+fn channel_tag(channel: u32) -> String {
+    format!("ch:{channel}")
+}
+
+fn key_tag(key: &str) -> String {
+    format!("key:{key}")
+}
+
+#[durable_object]
+pub struct Device {
+    state: State,
+}
+
+impl DurableObject for Device {
+    fn new(state: State, _env: Env) -> Self {
+        Self { state }
+    }
+
+    async fn fetch(&self, mut req: Request) -> Result<Response> {
+        match req.path().as_str() {
+            "/internal/grant" => {
+                let grant: Grant = req.json().await?;
+                self.state.storage().put(&format!("grant:{}", grant.key), &grant).await?;
+                Response::ok("")
+            }
+            "/internal/presence" => {
+                let body: serde_json::Value = req.json().await?;
+                let key = body["key"].as_str().unwrap_or_default();
+                let grant: Option<Grant> = self.state.storage().get(&format!("grant:{key}")).await?;
+                if grant.is_none() {
+                    return json_error("Not paired with this device", 403);
+                }
+                Response::from_json(&serde_json::json!({ "online": self.device(None).is_some() }))
+            }
+            "/internal/revoke" => {
+                let body: serde_json::Value = req.json().await?;
+                let key = body["key"].as_str().unwrap_or_default().to_string();
+                let existed = self.state.storage().delete(&format!("grant:{key}")).await?;
+                for ws in self.state.get_websockets_with_tag(&key_tag(&key)) {
+                    close_browser(&ws, 4003, "The device revoked this pairing");
+                }
+                Response::from_json(&serde_json::json!({ "revoked": existed }))
+            }
+            path => {
+                if !req
+                    .headers()
+                    .get("Upgrade")?
+                    .is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
+                {
+                    return Response::error("Expected a WebSocket upgrade", 426);
+                }
+                if path == "/v1/device" {
+                    let pair = WebSocketPair::new()?;
+                    self.accept_device(&pair.server)?;
+                    return Response::from_websocket(pair.client);
+                }
+                self.connect_browser(&req).await
+            }
+        }
+    }
+
+    async fn websocket_message(
+        &self,
+        ws: WebSocket,
+        message: WebSocketIncomingMessage,
+    ) -> Result<()> {
+        let WebSocketIncomingMessage::String(text) = message else {
+            return Ok(());
+        };
+        match ws.deserialize_attachment::<Peer>()? {
+            Some(Peer::Device) => self.on_device_frame(&text),
+            Some(Peer::Browser(info)) => {
+                match self.device(None) {
+                    Some(device) => device.send_with_str(proto::encode(info.channel, &text))?,
+                    None => ws.send_with_str(proto::status_notification(false))?,
+                }
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    async fn websocket_close(
+        &self,
+        ws: WebSocket,
+        _code: usize,
+        _reason: String,
+        _was_clean: bool,
+    ) -> Result<()> {
+        self.gone(&ws);
+        Ok(())
+    }
+
+    async fn websocket_error(&self, ws: WebSocket, _error: Error) -> Result<()> {
+        self.gone(&ws);
+        Ok(())
+    }
+}
+
+impl Device {
+    /// The device's socket, other than `except` (a socket that is closing
+    /// is still listed while its close handler runs).
+    fn device(&self, except: Option<&WebSocket>) -> Option<WebSocket> {
+        self.state
+            .get_websockets_with_tag(DEVICE_TAG)
+            .into_iter()
+            .find(|ws| Some(ws) != except)
+    }
+
+    fn browsers(&self) -> Vec<(WebSocket, ChannelInfo)> {
+        self.state
+            .get_websockets_with_tag(BROWSER_TAG)
+            .into_iter()
+            .filter_map(|ws| match ws.deserialize_attachment::<Peer>() {
+                Ok(Some(Peer::Browser(info))) => Some((ws, info)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn accept_device(&self, server: &WebSocket) -> Result<()> {
+        // A device that reconnects replaces its old socket.
+        for old in self.state.get_websockets_with_tag(DEVICE_TAG) {
+            let _ = old.serialize_attachment(Option::<Peer>::None);
+            let _ = old.close(Some(4000), Some("replaced by a new connection"));
+        }
+        self.state.accept_websocket_with_tags(server, &[DEVICE_TAG]);
+        server.serialize_attachment(Peer::Device)?;
+        let browsers = self.browsers();
+        let channels = browsers.iter().map(|(_, info)| info.clone()).collect();
+        server.send_with_str(Control::Sync { channels }.frame())?;
+        for (browser, _) in browsers {
+            let _ = browser.send_with_str(proto::status_notification(true));
+        }
+        Ok(())
+    }
+
+    /// A browser whose signature the Worker checked: it must be paired with
+    /// this device, from the same origin.
+    async fn connect_browser(&self, req: &Request) -> Result<Response> {
+        let url = req.url()?;
+        let key = query(&url, "key").unwrap_or_default();
+        let origin = req.headers().get("Origin")?;
+        let grant: Option<Grant> = self.state.storage().get(&format!("grant:{key}")).await?;
+        let Some(grant) = grant else {
+            return refuse_socket(4003, "This browser is not paired with the device");
+        };
+        if origin != grant.origin {
+            return refuse_socket(4003, "The pairing belongs to another website");
+        }
+
+        let pair = WebSocketPair::new()?;
+        let server = &pair.server;
+        let channel = self.free_channel();
+        let info = ChannelInfo { channel, origin, key: Some(key.clone()) };
+        self.state.accept_websocket_with_tags(
+            server,
+            &[BROWSER_TAG, &channel_tag(channel), &key_tag(&key)],
+        );
+        server.serialize_attachment(Peer::Browser(info.clone()))?;
+        let device = self.device(None);
+        if let Some(device) = &device {
+            device.send_with_str(Control::Open(info).frame())?;
+        }
+        server.send_with_str(proto::status_notification(device.is_some()))?;
+        Response::from_websocket(pair.client)
+    }
+
+    /// A random channel number not in use (never [`proto::CONTROL`]).
+    fn free_channel(&self) -> u32 {
+        loop {
+            let channel = u32::from_le_bytes(random_bytes::<4>());
+            if channel != proto::CONTROL
+                && self.state.get_websockets_with_tag(&channel_tag(channel)).is_empty()
+            {
+                return channel;
+            }
+        }
+    }
+
+    fn on_device_frame(&self, frame: &str) -> Result<()> {
+        let Some((channel, payload)) = proto::decode(frame) else {
+            return Ok(());
+        };
+        if channel == proto::CONTROL {
+            if let Ok(Control::Close { channel, reason }) = serde_json::from_str(payload) {
+                for browser in self.state.get_websockets_with_tag(&channel_tag(channel)) {
+                    let reason = reason.as_deref().unwrap_or("closed by the device");
+                    close_browser(&browser, 4004, reason);
+                }
+            }
+            return Ok(());
+        }
+        // A channel whose browser is gone: drop the frame.
+        for browser in self.state.get_websockets_with_tag(&channel_tag(channel)) {
+            browser.send_with_str(payload)?;
+        }
+        Ok(())
+    }
+
+    fn gone(&self, ws: &WebSocket) {
+        let peer = ws.deserialize_attachment::<Peer>().ok().flatten();
+        // Answer the peer's close; a socket this side already closed must
+        // not be closed again.
+        if ws.as_ref().ready_state() == web_sys::WebSocket::OPEN {
+            let _ = ws.close(Some(1000), Some("bye"));
+        }
+        match peer {
+            Some(Peer::Device) => {
+                if self.device(Some(ws)).is_none() {
+                    for (browser, _) in self.browsers() {
+                        let _ = browser.send_with_str(proto::status_notification(false));
+                    }
+                }
+            }
+            Some(Peer::Browser(info)) => {
+                if let Some(device) = self.device(None) {
+                    let close = Control::Close { channel: info.channel, reason: None };
+                    let _ = device.send_with_str(close.frame());
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+/// Close a browser's socket, saying why first (see
+/// [`proto::closed_notification`]).
+fn close_browser(ws: &WebSocket, code: u16, reason: &str) {
+    let reason = truncate(reason, 120);
+    let _ = ws.send_with_str(proto::closed_notification(code, reason));
+    let _ = ws.close(Some(code), Some(reason));
+}
+
+/// A close reason must fit in a control frame (123 bytes).
+pub(crate) fn truncate(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}

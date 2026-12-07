@@ -1,0 +1,62 @@
+# webacp installer for Windows (x86-64; ARM64 runs it under emulation).
+#
+#   irm "https://<relay>/install.ps1?pair=<code>" | iex
+#
+# A webacp relay serves this file with the values below filled in: the
+# GitHub repository the binaries come from, the relay's own address, and the
+# pairing code from the web page. Without a code it only installs.
+# Installs into %LOCALAPPDATA%\webacp\bin and adds it to your PATH; no
+# administrator rights needed.
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$WebacpRepo  = if ($env:WEBACP_REPO)  { $env:WEBACP_REPO }  else { '__WEBACP_REPO__' }
+$WebacpRelay = if ($env:WEBACP_RELAY) { $env:WEBACP_RELAY } else { '__WEBACP_RELAY__' }
+$WebacpPair  = if ($env:WEBACP_PAIR)  { $env:WEBACP_PAIR }  else { '__WEBACP_PAIR__' }
+if ($WebacpRepo.StartsWith('__'))  { $WebacpRepo = '' }
+if ($WebacpRelay.StartsWith('__')) { $WebacpRelay = '' }
+if ($WebacpPair.StartsWith('__'))  { $WebacpPair = '' }
+
+if ($env:WEBACP_DOWNLOAD_BASE) {
+    $WebacpBase = $env:WEBACP_DOWNLOAD_BASE
+} elseif ($WebacpRepo) {
+    $WebacpBase = "https://github.com/$WebacpRepo/releases/latest/download"
+} else {
+    throw 'webacp: this relay does not say where to download webacp from (GITHUB_REPO is not set)'
+}
+if (-not [Environment]::Is64BitOperatingSystem) { throw 'webacp: a 64-bit Windows is required' }
+
+$WebacpTarget = 'x86_64-pc-windows-msvc'
+$WebacpArchive = "webacp-$WebacpTarget.zip"
+$WebacpDir = Join-Path $env:LOCALAPPDATA 'webacp\bin'
+$WebacpTmp = Join-Path ([IO.Path]::GetTempPath()) ("webacp-" + [Guid]::NewGuid())
+New-Item -ItemType Directory -Force -Path $WebacpDir, $WebacpTmp | Out-Null
+try {
+    Write-Host "Downloading webacp ($WebacpTarget)..."
+    Invoke-WebRequest "$WebacpBase/$WebacpArchive" -OutFile (Join-Path $WebacpTmp $WebacpArchive) -UseBasicParsing
+    Invoke-WebRequest "$WebacpBase/$WebacpArchive.sha256" -OutFile (Join-Path $WebacpTmp "$WebacpArchive.sha256") -UseBasicParsing
+    $expected = ((Get-Content (Join-Path $WebacpTmp "$WebacpArchive.sha256") -Raw).Trim() -split '\s+')[0].ToLower()
+    $actual = (Get-FileHash (Join-Path $WebacpTmp $WebacpArchive) -Algorithm SHA256).Hash.ToLower()
+    if ($expected -ne $actual) { throw 'webacp: the download does not match its checksum' }
+    Expand-Archive (Join-Path $WebacpTmp $WebacpArchive) -DestinationPath $WebacpTmp -Force
+    Copy-Item (Join-Path $WebacpTmp 'webacp.exe') (Join-Path $WebacpDir 'webacp.exe') -Force
+} finally {
+    Remove-Item $WebacpTmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+if (-not (($userPath -split ';') -contains $WebacpDir)) {
+    [Environment]::SetEnvironmentVariable('Path', (($userPath, $WebacpDir) -ne '' -join ';'), 'User')
+    $env:Path = "$env:Path;$WebacpDir"
+    Write-Host "Added $WebacpDir to your PATH (new terminals pick it up)."
+}
+$WebacpExe = Join-Path $WebacpDir 'webacp.exe'
+Write-Host "Installed $(& $WebacpExe --version) to $WebacpExe"
+
+if (-not $WebacpPair) {
+    Write-Host "Next: run 'webacp pair <code>' with the code the web app shows you."
+    return
+}
+$WebacpArgs = @('pair', $WebacpPair)
+if ($WebacpRelay) { $WebacpArgs += @('--relay', $WebacpRelay) }
+& $WebacpExe @WebacpArgs

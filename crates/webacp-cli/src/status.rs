@@ -1,0 +1,96 @@
+//! What a running `webacp up` is doing, for `webacp status`: it writes
+//! `state.json` in its home folder every [`WRITE_EVERY`]; a file older than
+//! [`STALE_AFTER`] means nothing is running.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::Config;
+use crate::home::{Home, now_ms};
+
+const WRITE_EVERY: Duration = Duration::from_secs(2);
+const STALE_AFTER_MS: u64 = 10_000;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChannelStatus {
+    pub origin: Option<String>,
+    pub agent: Option<String>,
+    pub since: u64,
+}
+
+#[derive(Default)]
+pub struct Status {
+    connected: AtomicBool,
+    channels: Mutex<BTreeMap<u32, ChannelStatus>>,
+}
+
+impl Status {
+    pub fn set_connected(&self, connected: bool) {
+        self.connected.store(connected, Ordering::SeqCst);
+    }
+
+    pub fn open(&self, channel: u32, origin: Option<String>) {
+        self.channels
+            .lock()
+            .unwrap()
+            .insert(channel, ChannelStatus { origin, agent: None, since: now_ms() });
+    }
+
+    pub fn set_agent(&self, channel: u32, agent: Option<String>) {
+        if let Some(entry) = self.channels.lock().unwrap().get_mut(&channel) {
+            entry.agent = agent;
+        }
+    }
+
+    pub fn close(&self, channel: u32) {
+        self.channels.lock().unwrap().remove(&channel);
+    }
+
+    fn snapshot(&self, cfg: &Config) -> Value {
+        json!({
+            "pid": std::process::id(),
+            "updated": now_ms(),
+            "device": cfg.device,
+            "relay": cfg.relay,
+            "connected": self.connected.load(Ordering::SeqCst),
+            "roots": cfg.roots,
+            "channels": self.channels.lock().unwrap().values().cloned().collect::<Vec<_>>(),
+            "running": cfg.running.count(),
+            "parked": cfg.lot.len(),
+            "maxAgents": cfg.max_agents,
+        })
+    }
+}
+
+/// Keep `state.json` current while `up` runs; removed on a clean stop.
+pub fn spawn_writer(cfg: Arc<Config>) {
+    tokio::spawn(async move {
+        let path = cfg.home.dir().join("state.json");
+        let mut tick = tokio::time::interval(WRITE_EVERY);
+        loop {
+            tick.tick().await;
+            let text = cfg.status.snapshot(&cfg).to_string();
+            let temp = path.with_extension("json.tmp");
+            if std::fs::write(&temp, text).is_ok() {
+                let _ = std::fs::rename(&temp, &path);
+            }
+        }
+    });
+}
+
+pub fn remove(home: &Home) {
+    let _ = std::fs::remove_file(home.dir().join("state.json"));
+}
+
+/// The state of a running `up`, if one is running.
+pub fn read(home: &Home) -> Option<Value> {
+    let text = std::fs::read_to_string(home.dir().join("state.json")).ok()?;
+    let state: Value = serde_json::from_str(&text).ok()?;
+    let updated = state["updated"].as_u64()?;
+    (now_ms().saturating_sub(updated) < STALE_AFTER_MS).then_some(state)
+}

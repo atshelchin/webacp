@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/webacp-proto", "crates/webacp-cli", "crates/webacp-relay"]
+# The relay only builds for wasm32 (worker-build runs it); a plain
+# `cargo build` / `cargo test` at the root covers the CLI and the protocol.
+default-members = ["crates/webacp-proto", "crates/webacp-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+webacp-proto = { path = "crates/webacp-proto" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+# Only the CLI binary is stripped: wasm-bindgen needs the relay's
+# `target_features` section.
+[profile.release.package.webacp-cli]
+strip = true

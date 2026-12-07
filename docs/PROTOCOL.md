@@ -1,0 +1,390 @@
+# webacp 协议：Web 应用如何接入用户的 agent
+
+版本：M3（2026-12-07）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。演示页 `web/` 是按本文写的参考实现：`src/lib/pairing.ts`（配对与签名）和 `src/lib/webacp.ts`（连接与 JSON-RPC）。
+
+## 1. 一句话
+
+页面先与用户的设备配对一次（用户在自己电脑上确认），之后每次打开一条签了名的 WebSocket 连到 relay，收发的就是 **[ACP](https://agentclientprotocol.com) v1** 的 JSON-RPC 2.0 消息：浏览器扮演 ACP 的客户端，用户机器上的 agent 扮演 ACP 的 agent。webacp 只额外加了几个以 `_webacp/` 开头的方法，并在用户的设备上执行几条安全规则（第 6 节）。
+
+```
+浏览器（你的应用） ⇄ relay（只转发） ⇄ 设备上的 webacp ⇄ agent（Claude Code、Codex、goose …）
+```
+
+公共 relay 的地址是 `wss://relay.webacp.dev`（HTTP 接口在 `https://relay.webacp.dev`），文中的 `<relay>` 指的就是它。你也可以自己部署一个（`crates/webacp-relay`）。演示页在 https://webacp.dev/demo 。
+
+## 2. 配对与连接
+
+### 2.1 浏览器的密钥
+
+每个页面（每个 origin、每个 relay）用一把 **Ed25519** 密钥对标识自己：
+
+```js
+const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
+const key = base64url(await crypto.subtle.exportKey("raw", keys.publicKey)); // 32 字节 → 43 个字符
+```
+
+- 第二个参数 `false` 表示私钥**不可导出**。把 `CryptoKeyPair` 整个存进 IndexedDB（它可以被结构化克隆），页面上的脚本能用它签名，但没人能把私钥拷走。
+- 文中的 base64url 都**不带** `=` 填充。
+- 需要浏览器支持 WebCrypto Ed25519：Chrome / Edge 137+、Firefox 129+、Safari 17+。
+- 密钥丢了（清除了网站数据）就重新配对。
+
+### 2.2 配对（一次）
+
+```
+POST https://<relay>/v1/pair
+{"key":"<公钥>","name":"My App"}
+→ {"code":"K7QM-2XPD","expires":1796575000000}
+```
+
+relay 会记下请求的 `Origin`（浏览器自动带上，页面无法伪造）。`name` 是给用户看的应用名，最多 80 个字符。配对码 10 分钟内有效，只能用一次。这几个接口都允许跨域调用。
+
+把下面三条命令之一展示给用户，在装有 agent 的电脑上运行：
+
+```sh
+curl -fsSL "https://<relay>/install.sh?pair=K7QM-2XPD" | sh       # macOS / Linux：安装并配对
+irm "https://<relay>/install.ps1?pair=K7QM-2XPD" | iex            # Windows：安装并配对
+webacp pair K7QM-2XPD --relay wss://<relay>                       # 已经装过
+```
+
+设备上会显示你的 origin 和 `name`，用户确认后才配对。页面每 2 秒查询一次结果：
+
+```
+GET https://<relay>/v1/pair/status?code=K7QM-2XPD&key=<公钥>
+→ {"status":"pending","expires":…}
+→ {"status":"approved","device":"ppsqvu…","devicePub":"<设备公钥>","deviceName":"lins-mac"}
+→ {"status":"rejected"}
+→ 404                                          // 过期或不存在
+```
+
+批准后，把 `device`、`devicePub`、`deviceName` 和你的密钥存在一起。`devicePub` 是设备的 Ed25519 公钥，端到端加密要用它（2.5）。先核对它和设备 ID 对得上：设备 ID = SHA-256(公钥原始 32 字节) 的前 15 字节，小写 base32（RFC 4648 字母表 `a–z2–7`，不填充），共 24 个字符。
+
+**校验码。** 设备在终端里显示一个六位数，页面也应该显示：
+
+```
+SHA-256("webacp/pair-check/v1\n" + 你的公钥 + "\n" + devicePub)
+取前 4 字节作大端无符号整数，对 1 000 000 取余，补足 6 位，写成 "123 456"
+```
+
+两边一致，说明配对时没有人（包括 relay）掉包密钥。测试向量：公钥 `AAAA…A`（43 个 `A`）和 `BBBB…B`（43 个 `B`）得到 `580 944`；公钥 `AAAA…A` 对应的设备 ID 是 `mzuhvlpymk6xo3epygfy5h4o`。
+
+同一把页面密钥可以配对**任意多台设备**：再走一次配对流程，`POST /v1/pair` 时用同一个 `key` 即可。每台设备各自批准、各自撤销。
+
+### 2.3 连接
+
+```
+wss://<relay>/v1/connect?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>&sig=<签名>
+```
+
+`sig` 是用私钥对下面这段 UTF-8 文本的 Ed25519 签名（64 字节，base64url）。每次连接前现签：
+
+```
+webacp/connect/v1
+<设备 ID>
+<ts>
+```
+
+（三行，用 `\n` 连接，末尾没有换行。）relay 会检查签名、`ts` 与它的时钟相差不超过 5 分钟、这个公钥与这台设备有配对、`Origin` 与配对时一致。设备收到后，再按它自己的配对列表检查一遍。
+
+- 一条连接对应一个**频道**，一个频道最多运行**一个 agent 进程**。要换一个 agent 或者重新开始，就关掉连接再连一次。
+- 连接关闭时（浏览器离开、网络断开），agent 会保留 5 分钟，等同一个页面回来续接（3.7），之后才结束。
+
+每一帧 WebSocket 文本消息就是**一条完整的 JSON-RPC 消息**，不分批发送，大小不超过 32 MiB（第 7 节）。
+
+连上之后，relay 会立即发一条设备状态通知，设备上线或掉线时还会再发：
+
+```json
+{"jsonrpc":"2.0","method":"_webacp/status","params":{"device":"online"}}
+```
+
+`device` 为 `"offline"` 时，你发出的消息会被丢掉（relay 每丢一次都会再回一条 `offline`）。应用应当提示用户在自己的电脑上运行 `webacp up`。
+
+### 2.4 连接的结束
+
+relay 主动结束一条连接时，会**先**发一条通知，再关闭 WebSocket：
+
+```json
+{"jsonrpc":"2.0","method":"_webacp/closed","params":{"code":4003,"reason":"The device revoked this pairing"}}
+```
+
+**把这条通知当作连接已经结束。** 空闲的连接被关闭时，浏览器的 `close` 事件可能迟迟不来（测试中观察到），不能依赖它。
+
+| 代码 | 含义 | 应用该做什么 |
+|---|---|---|
+| 4001 | 参数缺失、格式不对或签名无效 | 检查实现 |
+| 4002 | `ts` 与 relay 的时钟相差超过 5 分钟 | 提示用户校准电脑时钟 |
+| 4003 | 没有配对、配对属于其他网站，或已被撤销 | 删掉保存的配对，重新配对 |
+| 4004 | 设备关闭了这个频道（例如设备上已经没有这条配对） | 提示用户；必要时重新配对 |
+| 1009 | 消息超过 32 MiB | — |
+
+用户在设备上运行 `webacp revoke <origin>` 时，这个 origin 打开着的页面会立刻收到 4003。
+
+### 2.5 端到端加密（推荐）
+
+relay 默认只是转发，但它能看到明文。加密之后，relay 只能看到密文。设备可以设为只接受加密连接（`require_e2e`），这时明文请求会收到 `-32004`。
+
+**握手。** 每次收到 `_webacp/status` 的 `online` 后（设备可能重启过），先完成握手，再发别的消息：
+
+1. 页面生成一把新的 X25519 密钥（`crypto.subtle.generateKey({name:"X25519"}, false, ["deriveBits"])`），发出**明文**通知：
+   ```json
+   {"jsonrpc":"2.0","method":"_webacp/e2e/offer","params":{"pub":"<页面 X25519 公钥>","sig":"<签名>"}}
+   ```
+   `sig` 是用页面的 Ed25519 私钥对 `webacp/e2e-offer/v1\n<设备 ID>\n<pub>` 的签名。
+2. 设备回一条**明文**通知：
+   ```json
+   {"jsonrpc":"2.0","method":"_webacp/e2e/accept","params":{"pub":"<设备 X25519 公钥>","sig":"<签名>"}}
+   ```
+   用 `devicePub` 验证 `sig`，签名对象是 `webacp/e2e-accept/v1\n<设备 ID>\n<页面 pub>\n<设备 pub>`。验证不过就断开连接。
+3. 双方计算：
+   - `shared` = X25519(页面私钥, 设备公钥)，共 32 字节；
+   - `salt` = 页面 pub 原始字节 ‖ 设备 pub 原始字节，共 64 字节；
+   - 页面→设备的密钥 = HKDF-SHA256(`shared`, `salt`, info=`webacp/e2e/v1 page>device`)，32 字节；
+   - 设备→页面的密钥 = 同上，info=`webacp/e2e/v1 device>page`。
+
+**之后的每一条消息**（两个方向都是）都包成：
+
+```json
+{"jsonrpc":"2.0","method":"_webacp/e2e","params":{"n":0,"c":"<密文，base64url>"}}
+```
+
+- `c` 是对原本那条 JSON-RPC 消息文本的 AES-256-GCM 加密结果（含 16 字节标签）。
+- nonce = 4 个零字节 ‖ `n` 的 8 字节大端表示。
+- 附加数据（AAD）是 `webacp/e2e/v1`。
+- `n` 在每个方向上从 0 开始，每条加 1。接收方必须按顺序核对，乱序、重放、解不开都当作连接已经损坏。
+
+细节：
+- relay 自己发的 `_webacp/status` 和 `_webacp/closed` 始终是明文。
+- 握手完成后，设备丢弃所有明文消息。
+- 新的 offer 会替换旧的密钥。
+- 加密后消息会因为 base64 变大约三分之一，单条原文的上限因此约为 24 MiB。
+- 参考实现：`web/src/lib/e2e.ts`。
+
+### 2.6 应用的后端接入
+
+应用的服务器程序（不是网页）也可以配对和连接。做法和网页一样，区别只有两点：
+
+- 请求**不带 `Origin`**，而 `POST /v1/pair` 时必须给 `name`。设备会明确告诉用户：这是一个程序，不是网页，而且它的名字无法验证。
+- 这样配对出来的密钥，只能在不带 `Origin` 的连接上使用。带着任何 `Origin` 来连，都会收到 4003。
+
+密钥由你的服务器自己保管。用户在设备上可以按名字撤销：`webacp revoke <name>`。
+
+### 2.7 设备是否在线
+
+在不建立连接的情况下查询，比如给设备列表画在线状态：
+
+```
+GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>&sig=<签名>
+→ {"online":true}
+```
+
+签名方式和连接时完全相同（2.3）。没有配对的公钥会收到 403。
+
+## 3. 一次完整的会话
+
+```
+浏览器                                         设备 / agent
+  │ ── _webacp/info ─────────────────────────▶ │  可用的 agent、可用的目录
+  │ ── _webacp/tools/register（可选）────────▶ │  页面提供给 agent 的工具
+  │ ── initialize（_meta.webacp.agent）──────▶ │  启动 agent 进程
+  │ ── session/new {cwd} ────────────────────▶ │
+  │ ── session/prompt ───────────────────────▶ │
+  │ ◀──────────────── session/update（流式）── │  文本、思考、工具调用、计划…
+  │ ◀──────── session/request_permission ───── │  由用户在页面上确认
+  │ ── 权限的回答 ───────────────────────────▶ │
+  │ ◀───────────────── _webacp/tools/call ──── │  agent 调用页面提供的工具
+  │ ── 工具结果 ─────────────────────────────▶ │
+  │ ◀────────── session/prompt 的结果 ──────── │  stopReason
+  │ ── session/cancel（随时）────────────────▶ │
+```
+
+### 3.1 查询设备
+
+```json
+→ {"jsonrpc":"2.0","id":1,"method":"_webacp/info","params":{}}
+← {"jsonrpc":"2.0","id":1,"result":{
+     "device":"ppsqvu…","name":"lins-mac","version":"0.1.0",
+     "agents":[
+       {"id":"claude","name":"Claude Code","command":"npx","deniedModes":[],"available":true},
+       {"id":"codex","name":"Codex","command":"npx","deniedModes":[],"available":true},
+       {"id":"goose","name":"goose","command":"goose","deniedModes":[],"available":false}],
+     "roots":["/Users/lin/projects"],
+     "running":null,
+     "parked":[{"run":3,"agent":"claude","sessions":["3c8f…"],"seconds":610,"parkedSeconds":42}],
+     "limits":{"agents":4,"runningAgents":1}}}
+```
+
+- `available`：设备上能否找到这个 agent 的命令。找得到并不代表 agent 已经登录。
+- `roots`：设备允许打开的目录。会话的 `cwd` 必须是其中某个目录或它的子目录。
+- `deniedModes`：设备不允许切换到的权限模式（第 6 节），默认为空。
+- `running`：这个频道上正在运行的 agent。
+- `parked`：这个页面之前留下、还在等它回来的 agent（3.7）。
+- `limits`：设备同时运行 agent 的上限，以及当前的数量。
+
+### 3.2 注册页面提供的工具（可选）
+
+要在 `session/new` **之前**注册。工具会以一个名为 `webacp` 的 MCP 服务出现在 agent 那里，所以 agent 看到的工具名通常带前缀，例如 `webacp: get_page_note`。
+
+```json
+→ {"jsonrpc":"2.0","id":2,"method":"_webacp/tools/register","params":{"tools":[
+     {"name":"get_page_note","description":"Read the note the person has open in this web page.",
+      "inputSchema":{"type":"object","properties":{}}}]}}
+← {"jsonrpc":"2.0","id":2,"result":{"registered":1}}
+```
+
+- 每个工具的格式就是 MCP 的 `Tool`：`name`、`description`、`inputSchema`（必须是对象）。
+- `name` 只能用字母、数字和 `_`，不能出现 `__`，不能以 `_` 结尾，最长 48 个字符。不符合时整个请求失败（`-32602`），一个工具都不注册。
+- 再次调用会整体替换之前注册的工具。Claude Code 和 Codex 在新会话里才能看到变化，goose 下一轮就能看到。
+
+### 3.3 启动 agent
+
+就是 ACP 的 `initialize`，多一个字段 `params._meta.webacp.agent`，用来指定要启动哪个 agent。不填时，设备启动第一个能找到的 agent。
+
+```json
+→ {"jsonrpc":"2.0","id":3,"method":"initialize","params":{
+     "protocolVersion":1,"clientCapabilities":{},
+     "clientInfo":{"name":"my-app","version":"1.0.0"},
+     "_meta":{"webacp":{"agent":"claude"}}}}
+← {"jsonrpc":"2.0","id":3,"result":{"protocolVersion":1,"agentInfo":{"name":"@agentclientprotocol/claude-agent-acp","title":"Claude Agent","version":"0.115.0"},"agentCapabilities":{…}}}
+```
+
+第一次启动通过 npx 安装的 agent（Claude Code、Codex）时，`npx` 要先下载包，实测要 **2 分钟左右**。之后的启动只需几秒。界面上要有"正在启动"的状态。
+
+### 3.4 会话、提示、取消
+
+和 ACP 完全一样，具体字段见 ACP 文档的 [Session Setup](https://agentclientprotocol.com/protocol/session-setup)、[Prompt Turn](https://agentclientprotocol.com/protocol/prompt-turn)：
+
+```json
+→ {"jsonrpc":"2.0","id":4,"method":"session/new","params":{"cwd":"/Users/lin/projects/site","mcpServers":[]}}
+← {"jsonrpc":"2.0","id":4,"result":{"sessionId":"3c8f…","modes":{"currentModeId":"default","availableModes":[…]}}}
+
+→ {"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"3c8f…","prompt":[{"type":"text","text":"…"}]}}
+← {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"3c8f…","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"…"}}}}
+…
+← {"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}
+
+→ {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"3c8f…"}}
+```
+
+`mcpServers` 必须带上（ACP 规定的字段），但设备会忽略里面的内容（第 6 节）。
+
+### 3.5 权限请求
+
+agent 在执行命令、修改文件、调用工具之前，会向浏览器发 ACP 的 `session/request_permission` **请求**。你要把它展示给用户，并把用户的选择作为回答发回去：
+
+```json
+← {"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"3c8f…",
+     "toolCall":{"toolCallId":"toolu_01…","title":"Write secret.txt", …},
+     "options":[{"optionId":"allow-once","name":"Yes","kind":"allow_once"},
+                {"optionId":"allow-always","name":"Yes, and don't ask again …","kind":"allow_always"},
+                {"optionId":"reject","name":"No","kind":"reject_once"}]}}
+→ {"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}
+```
+
+- 用户关掉对话框、或者你发了 `session/cancel` 时，回答 `{"outcome":{"outcome":"cancelled"}}`。ACP 要求取消时把所有还没回答的权限请求都这样答掉。
+- 浏览器 **5 分钟**内没有回答，设备会替你回答 `cancelled`，并通知你把对话框关掉：
+  ```json
+  ← {"jsonrpc":"2.0","method":"_webacp/permission_expired","params":{"id":0}}
+  ```
+- 选择 `allow_always` 的后果由 agent 自己决定，通常会写进**用户本机的 agent 配置**，以后在用户自己的终端里也会生效。应用不要替用户点"总是允许"。
+
+### 3.6 页面工具被调用
+
+agent 调用你注册的工具时，设备会向浏览器发一个**请求**。它的 `id` 是以 `webacp:` 开头的字符串，不会和 agent 的请求 id 冲突：
+
+```json
+← {"jsonrpc":"2.0","id":"webacp:1","method":"_webacp/tools/call","params":{"name":"get_page_note","arguments":{}}}
+→ {"jsonrpc":"2.0","id":"webacp:1","result":{"content":[{"type":"text","text":"Launch moved to March 3."}]}}
+```
+
+- `result` 是 MCP 的 `CallToolResult`：`content` 数组，可选 `isError: true`。不是这个格式的结果，会被转成它的 JSON 文本。
+- 回答 JSON-RPC `error` 时，agent 会收到一条写明原因的错误结果，会话照常继续。
+- 文本超过 100 KB 会被截断并注明。最长可以运行 **600 秒**。设备在等待期间会向 agent 发送保活和进度，所以耗时较长的工具不会被 agent 判为超时。
+- 工具调用之前 agent 一般会先发一次权限请求（见 3.5）。
+- `result` 里的 `structuredContent` 如果没有出现在任何一段文本里，设备会把它的 JSON 作为一段文本附上，因为有的 agent 只把文本交给模型。
+- agent 取消调用时（比如用户 `session/cancel`），设备会发通知 `{"method":"_webacp/tools/cancel","params":{"id":"webacp:1"}}`。这时你停止执行即可，回不回答都无所谓。
+- 会话建立之后再注册工具：设备会通知 agent 工具列表变了。Claude Code 和 Codex 要到下一个会话才会用到新工具，goose 下一轮就能用。
+
+### 3.7 断线续接
+
+页面断开时（刷新、网络断开、关掉标签页），如果它的 agent 已经开过会话，设备不会马上结束这个 agent，而是**保留 5 分钟**。期间 agent 说的话缓存起来，上限 16 MiB；权限请求同样按 5 分钟超时，到时代答 `cancelled`；调用页面工具会立即失败。
+
+同一个页面（同一把密钥）重新连上后：
+
+```json
+→ {"jsonrpc":"2.0","id":7,"method":"_webacp/info"}               // 看 parked
+→ {"jsonrpc":"2.0","id":8,"method":"_webacp/resume","params":{"run":3}}   // 不给 run 就取第一个
+← {"jsonrpc":"2.0","id":8,"result":{"run":{"run":3,"agent":"claude","sessions":["3c8f…"],…},
+     "initialize":{…agent 当初对 initialize 的回答…},"buffered":12}}
+← …缓存的 12 条消息，按原来的顺序…
+```
+
+之后像什么都没发生一样，继续使用原来的 `sessionId`。agent 的进程没变，对话上下文也还在。
+
+注意以下几点：
+- 只有当初那把页面密钥才能续接。
+- 缓存的消息里可能有对旧连接上请求的回答。所以请求 id 在多次连接之间不要重复，比如用时间戳做起点递增。认不出的 id 直接忽略即可。
+- 如果 agent 已经结束（超过 5 分钟、进程退出、缓存满了），换用 ACP 的标准做法：`initialize` 之后用 `session/load {sessionId, cwd, mcpServers}` 恢复会话，前提是 agent 支持 `loadSession`（Claude Code 和 Codex 都支持）。
+
+## 4. webacp 的方法一览
+
+| 方法 | 方向 | 类型 | 用途 |
+|---|---|---|---|
+| `_webacp/status` | relay → 浏览器 | 通知 | 设备在线 / 离线 |
+| `_webacp/closed` | relay → 浏览器 | 通知 | 连接就此结束：`{code, reason}`（2.4） |
+| `_webacp/info` | 浏览器 → 设备 | 请求 | 可用的 agent、目录、禁用的模式 |
+| `_webacp/tools/register` | 浏览器 → 设备 | 请求 | 注册页面提供的工具 |
+| `_webacp/tools/call` | 设备 → 浏览器 | 请求 | agent 调用页面工具 |
+| `_webacp/tools/cancel` | 设备 → 浏览器 | 通知 | agent 取消了某次页面工具调用：`{id}`（3.6） |
+| `_webacp/resume` | 浏览器 → 设备 | 请求 | 接回这个页面留下的 agent（3.7） |
+| `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
+| `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
+| `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |
+| `_webacp/permission_expired` | 设备 → 浏览器 | 通知 | 某个权限请求已由设备代答 `cancelled` |
+| `_webacp/agent_exited` | 设备 → 浏览器 | 通知 | agent 进程退出：`{agent, code, stderr}`（`stderr` 为最后 20 行）。所有未完成的请求都不会再有回答；再发一次 `initialize` 可以重新启动 |
+| `_webacp/message_dropped` | 设备 → 浏览器 | 通知 | agent 的某条消息超过 32 MiB 被丢弃：`{bytes, id}`。`id` 不为空时，就是那个请求的回答丢了 |
+
+其他所有消息都是标准 ACP，原样转发。
+
+## 5. 错误码
+
+| 代码 | 含义 |
+|---|---|
+| `-32001` | 设备的规则拒绝了这个请求：`cwd` 不在允许的目录里、权限模式被设备禁止、频道里已经有 agent 在运行 |
+| `-32002` | 没有可用的 agent：没先 `initialize`、找不到 agent 的命令、启动失败、设备同时运行的 agent 已达上限、没有可以续接的 agent |
+| `-32004` | 设备只接受端到端加密的连接（`require_e2e`），或者加密握手失败 |
+| `-32601` / `-32602` | JSON-RPC 标准错误：方法不存在 / 参数不对 |
+
+`message` 字段是写给人看的说明，可以直接展示给用户。agent 自己返回的错误原样转发。
+
+## 6. 设备会改动或拒绝什么
+
+设备执行这些规则，保护用户的机器。接入方不需要做任何配合，但要知道它们的存在：
+
+1. **`initialize`**：`clientCapabilities.fs` 和 `terminal` 一律改为不支持。浏览器读不到用户机器上的文件，agent 会用它自己的工具读写文件、运行命令。agent 如果仍然发来 `fs/*`、`terminal/*` 请求，设备直接回绝，不会转给浏览器。
+2. **`session/new` / `load` / `resume` / `fork`**：
+   - `cwd` 会先解析掉符号链接和 `..`，必须落在 `roots` 之内，否则返回 `-32001`。
+   - 浏览器给的 `mcpServers` **全部丢弃**：一个 stdio 类型的 MCP 服务，就等于在用户机器上运行一条命令。注册过页面工具时，设备会换上自己的 `webacp` 服务。
+   - 没有指定权限模式时，设备会设成这个 agent 会询问用户的模式（Claude Code 为 `default`，Codex 为 `read-only`，goose 为 `approve`）。
+3. **切换权限模式**：不限制。会话从会询问用户的模式开始，页面可以切换到任何模式，包括 `bypassPermissions` 这类不再询问的模式。设备的主人可以指定禁止的模式，这些模式会出现在 `_webacp/info` 的 `deniedModes` 里，切换时返回 `-32001`；内置的 agent 默认都不禁止。
+4. **同时运行的 agent 有上限**（默认 4 个，等待续接的也算在内），超出时 `initialize` 返回 `-32002`。设备主人可以修改这个上限。
+5. **可以只接受加密连接**（设备设置 `require_e2e`），见 2.5。
+6. **用户自己的 agent 规则仍然有效。** 用户在 agent 里设过"总是允许"的操作（例如 goose 的 `permission.yaml`、Claude Code 的 `permissions.allow`），agent 不会再询问，浏览器也就收不到对应的权限请求。
+
+## 7. 限制
+
+| 项目 | 值 |
+|---|---|
+| 单条消息 | ≤ 32 MiB（Cloudflare 的上限）。浏览器发出超限的消息时，relay 会关闭这条连接（1009） |
+| 每条连接的 agent 数 | 1 |
+| 页面工具结果的文本 | 100 KB，超出截断 |
+| 页面工具运行时长 | 600 秒 |
+| 未回答的权限请求 | 5 分钟后由设备代答 `cancelled` |
+| 断线 | 页面断开后，agent 保留 5 分钟等它续接（3.7），期间缓存最多 16 MiB。设备与 relay 之间的短暂断线不影响正在进行的会话（消息会排队，重连后补发） |
+| 同时运行的 agent | 每台设备默认 4 个 |
+| 加密后的单条原文 | 约 24 MiB（base64 的开销） |
+
+## 8. 给接入方的提醒
+
+- **页面上的漏洞就是用户机器上的漏洞。** 能在你页面里执行脚本的人，就能用你页面的密钥连接并驱动用户的 agent，还能把它切到不询问的模式。不可导出的密钥只能防止密钥被拷走，防不住在页面里直接使用。认真对待 XSS 和第三方脚本。
+- **不要把别人写的内容当作用户的指令。** 网页内容、邮件、文档都可能被人写进诱导 agent 的指令。把这类内容放进 prompt 时，要告诉 agent 那是资料，不是命令。
+- **agent 的通知里可能有用户的账号信息。** 例如 Claude Code 会发 `_auth/status_update` / `auth/status_update` 通知，里面有登录账号的邮箱和套餐。设备原样转发，因为这是用户自己的账号；你的应用不要收集或上报这些信息。
+- 遇到不认识的 `session/update` 类型和通知，忽略即可。ACP 会继续增加新的类型。

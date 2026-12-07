@@ -1,0 +1,170 @@
+# webacp 设计：把用户机器上的 agent 通过 WebSocket 交给 Web 应用
+
+日期：2026-12-06。状态：**所有者已批准（2026-12-06：“按你推荐 开始干”）**。M0 的结论见 `docs/SPIKE-M0.md`，据此做的修改和 M1 实现时的修改在本文中标明。
+
+## 1. 要解决的问题
+
+所有者开发的 Web 应用想借用**用户自己的 agent**（Claude Code、Codex、goose 等任意 ACP agent）来增强功能。agent 装在用户的电脑或远程服务器上，通过 ACP（JSON-RPC 2.0，stdio）跟客户端对话，而浏览器既不能启动进程，也不能访问 stdio。
+
+webacp 就是把这条 stdio 通道接到网上：
+
+```
+用户的浏览器                  Cloudflare                      用户的电脑 / 服务器
+┌──────────────┐  WSS   ┌──────────────────────┐  WSS   ┌────────────────────┐ stdio ┌────────┐
+│ 你的 Web 应用 │◀──────▶│ webacp relay (Rust)   │◀──────▶│ webacp 客户端 (Rust)│◀────▶│ claude │
+│ 按协议接入    │        │ Worker + 每设备一个 DO │        │ 薄 ACP 代理         │      │ codex …│
+└──────────────┘        │ 只路由，不解析 ACP      │        │ + 本地 MCP 端点     │      └────────┘
+                        └──────────────────────┘        └────────────────────┘
+```
+
+已确定的前提（所有者，2026-12-06）：
+
+- **场景**：用户在第三方应用里使用自己的 agent。每个用户的设备只为本人服务，设备和应用之间要经过一次明确授权。
+- **权限确认在浏览器**。agent 可能跑在远程服务器上，用户不在那台机器跟前。
+- **relay 透明转发**，不理解 ACP 内容。
+
+## 2. 组成
+
+| 部分 | 语言 / 部署 | 职责 |
+|---|---|---|
+| `webacp` 客户端 | Rust 单文件二进制，一行命令安装 | 设备身份；连接 relay；启动 agent 进程；在 WebSocket 和 stdio 之间转发 ACP；少量拦截（第 5 节）；本地 MCP 端点 |
+| `webacp-relay` | Rust（workers-rs）→ Cloudflare Worker + Durable Object | 配对；鉴权；按设备路由消息帧；不解析 ACP 负载 |
+| 协议文档 `docs/PROTOCOL.md` | — | 接入方照着实现，不提供 SDK（所有者，2026-12-07） |
+| 演示页 `web/` | SvelteKit（Svelte 5） | 按协议实现的参考：连接、会话、权限确认、页面工具 |
+| `webacp-proto` | Rust crate，客户端和 relay 共用 | 帧格式、控制消息、签名载荷的定义 |
+
+## 3. 需要先定的事
+
+以下是我的建议，批准后就按这个做。
+
+1. **设备不需要账号。** 客户端第一次运行时生成 Ed25519 密钥对（存在本机配置目录），设备 ID 由公钥派生。连接 relay 时用私钥签名。（M1 修订：签的是“用途、设备 ID、当前时间”，relay 只接受与它的时钟相差 5 分钟以内的签名，不用来回一次取挑战，relay 也不需要保存任何秘密。代价是签好的地址在 5 分钟内可以重放，而拿到地址要么得攻破 TLS，要么就是 relay 的运营方，后者本来就能看到明文。）不做注册和登录，也就不用维护用户系统。
+2. **配对由浏览器发起，在设备上确认一次。** 应用显示一行命令，用户在设备上运行，终端里显示"哪个网站（Origin）要用哪些 agent"，用户回答 y 才生效（流程见第 4 节）。Origin 由 relay 从浏览器请求头读出，网页伪造不了，所以终端里显示的来源可信。这是唯一需要在设备上操作的一步。之后的权限确认都在浏览器里完成。
+3. **授权绑定在浏览器的不可导出密钥上，而不是一串 token。** 页面用 WebCrypto 生成 Ed25519 密钥对（`extractable: false`，存在 IndexedDB；M1 修订：原为 P-256，改用和设备相同的算法，relay 只需验一种签名）。授权记录里写的是它的公钥，每次连接都要带上一个现签的签名（方式同第 1 条）。网页上的脚本可以调用这把密钥，但读不出私钥，所以无法把授权复制到别处使用。另外还要校验 Origin 和授权记录一致。
+4. **设备是授权的最终决定者。** 授权由设备签发，本地保存一份，同时同步给 relay。relay 先挡掉无授权的连接，设备收到连接后再检查一遍。`webacp apps` 列出授权，`webacp revoke <app>` 立即撤销，撤销后 relay 断开这个应用的连接。
+5. **浏览器不能让设备执行任意命令。** 浏览器发来的 `session/new` 里如果带 stdio 类型的 `mcpServers`（等于在设备上运行一条命令），一律删掉；HTTP 类型默认也删掉，可以在设备配置里放行。`terminal/*` 和 `fs/*` 这两项客户端能力不声明（第 5 节）。浏览器端要提供工具，只能走第 6 节的通道。
+6. **工作目录只能从设备配置的根目录里选。** 设备配置 `roots`，默认是运行 `webacp up` 时所在的目录。浏览器通过 `_webacp/roots` 拿到列表，`cwd` 不在任何一个根目录之下时，`session/new` 直接拒绝。
+7. **从会询问的模式开始，切换不设限。** 每个会话都从 agent 会询问用户的模式开始（kajimi 的结论：Claude Code 不指定就进 `auto`，Codex 默认由模型代批，所以必须由设备指定）。页面可以切换到任何模式，包括 `bypassPermissions`（所有者，2026-12-07：“完全放开”）。设备仍保留按 agent 禁止某些模式的能力（`denied_modes`），内置 agent 默认都为空。
+8. **relay 只路由。** 帧格式让 relay 不用解析 JSON 就能路由（第 7 节），以后加端到端加密也不用改 relay。
+
+## 4. 配对和连接
+
+### 配对（一次）
+
+```
+浏览器(SDK)                       relay                           设备
+ 1. 生成 Ed25519 密钥对
+ 2. POST /v1/pair {pubkey, app_name, agents}
+    (relay 记下 Origin)  ───────▶ 生成配对码 K7QM-2XPD，10 分钟有效
+ 3. 页面显示：
+    curl -fsSL https://<relay>/install.sh | sh && webacp pair K7QM-2XPD
+                                                        4. 用户在设备上运行
+                                  ◀─────── 取回配对请求 ──
+                                                        5. 终端显示：
+                                                           "https://app.example.com 请求使用
+                                                            本机 agent：claude, codex  [y/N]"
+                                  ◀── 设备签名的授权 ───── 6. 用户回答 y
+ 7. 浏览器收到 {device_id} ◀───── 保存授权，通知等待中的浏览器
+                                                        8. "现在启动并设为开机自启？[Y/n]"
+```
+
+已经装过 webacp 的用户只需要运行 `webacp pair K7QM-2XPD`。配对码是 8 位 base32（约 40 bit），10 分钟后失效，只能用一次，relay 按 IP 限制尝试次数。
+
+### 每次连接
+
+1. 设备：`webacp up` 连到 `wss://<relay>/v1/device`，地址里带着现签的签名，进入自己的 Durable Object（以设备 ID 命名），保持长连接。用 WebSocket Hibernation，空闲时几乎不计费。
+2. 浏览器：连到 `wss://<relay>/v1/connect?device=<id>&key=…&ts=…&sig=…`，relay 核对签名、授权记录和 Origin，分配一个频道号，通知设备。
+3. 设备确认授权后，按浏览器的要求启动对应的 agent 进程，此后双向转发。
+4. 设备离线时，浏览器收到 `device_offline`，SDK 把这个状态交给应用显示。
+
+## 5. 客户端：薄 ACP 代理
+
+浏览器是 ACP 的客户端，agent 是 ACP 的 agent，设备在中间。绝大多数消息原样转发，**只拦截下面几处**：
+
+| 消息 | 方向 | 设备做什么 |
+|---|---|---|
+| `initialize` | 浏览器→agent | 把 `clientCapabilities.fs`、`terminal` 改为不支持，让 agent 用自己的内置工具读写设备文件（浏览器读不到设备上的文件） |
+| `session/new`、`session/load` | 浏览器→agent | 检查 `cwd` 是否在根目录内（3.6）；删掉浏览器带来的 `mcpServers`（3.5），换成设备的本地 MCP 端点（第 6 节） |
+| `session/set_mode` 及同类配置 | 浏览器→agent | 检查是否超过模式上限（3.7） |
+| `session/request_permission` | agent→浏览器 | 原样转发。浏览器断开或 5 分钟没回答时，设备代答"拒绝" |
+| `_webacp/*` | 浏览器→设备 | 不转给 agent，由设备自己回答：`agents`（本机可用的 agent）、`roots`、`tools/register` 等 |
+
+进程管理：每个"浏览器频道 + agent"对应一个 agent 进程，在第一次 `initialize` 时启动。频道断开后保留 5 分钟，方便断线重连后 `session/load` 继续，超时后结束整个进程组。设备配置可以限制并发进程数。
+
+agent 的发现、启动、登录 shell 的 `PATH` 查找、进程组清理，这些在 kajimi-acp 里都做过，并在真实 agent 上验证过（`registry.rs`、`process.rs`、`shell_env.rs`）。kajimi-acp 的 `AgentConnection` 会把消息解析成类型化的数据，而这里要的是原样转发，所以只复制这三块，不依赖整个 crate。
+
+## 6. 浏览器端 MCP 工具
+
+应用想让 agent 调用自己的功能（比如"读当前文档"、"插入图表"），工具就实现在浏览器里：
+
+```
+agent ──MCP──▶ 设备本地端点 127.0.0.1:<随机端口>/mcp/<频道>
+                    │  工具调用打包成 _webacp/tools/call 帧
+                    ▼
+              relay ──▶ 浏览器 SDK 执行应用注册的处理函数 ──▶ 结果原路返回
+```
+
+- 应用发 `_webacp/tools/register`（工具的名称、说明、`inputSchema`）给设备，设备在下一次 `session/new` 时把本地端点放进 `mcpServers`；agent 调用时设备向浏览器发 `_webacp/tools/call` 请求。
+- 本地端点只监听 127.0.0.1，路径里带随机密钥，只有这台设备上的 agent 能访问，agent 拿不到公网地址。只支持 stdio 的 agent 用 `webacp mcp-stdio` 转接。
+- 照搬 kajimi M0 已经验证过的规则：工具名只用字母、数字和下划线，不出现 `__`，最长 48 字符；调用可以长时间运行、可以取消；文本结果最多 100 KB，超出截断并注明；浏览器断开时立即返回写明原因的错误结果。
+- 工具列表的变化：goose 下一轮生效，Codex 下一个会话才生效（kajimi M0 的结论），协议文档里如实说明。
+- （M0 修订）agent 对一次纯 JSON 的 MCP 调用大约 60 秒后放弃（Claude Code、Codex 实测）。接受 `text/event-stream` 的调用改用流回答：每 2 秒一行保活，带进度令牌时每 10 秒一条进度，最后是结果。90 秒的调用在两个 agent 上都等到了结果。
+
+## 7. 帧格式
+
+一条 WebSocket 文本帧 = `<频道号>\n<负载>`。
+
+- relay 找到第一个换行就知道路由给谁，不解析负载。
+- 频道 `0` 是控制通道（握手、频道开关、授权变更、离线通知），负载是 `webacp-proto` 定义的 JSON。
+- 其他频道的负载是一条原样的 ACP JSON-RPC 消息。
+- Cloudflare WebSocket 单条消息有大小上限。负载里可能有图片，超限时是否需要分片，以 M0 实测为准。
+
+## 8. 安装和命令行
+
+**安装**（M1 修订）：GitHub Actions 在打 `v*` 标签时为五个目标构建并发布到 GitHub Releases：`webacp-<target>.tar.gz`（Windows 为 `.zip`），每个包附一个 `.sha256`（`.github/workflows/release.yml`）。两个安装脚本在 `scripts/`，由 relay 提供，relay 会填好下载用的仓库（wrangler 变量 `GITHUB_REPO`）、它自己的地址和配对码：
+
+```sh
+# Linux / macOS：安装，并用页面给的码配对
+curl -fsSL "https://<relay>/install.sh?pair=K7QM-2XPD" | sh
+# Windows（PowerShell，不需要管理员）
+irm "https://<relay>/install.ps1?pair=K7QM-2XPD" | iex
+```
+
+不需要 sudo 或管理员权限，装到用户目录（`~/.local/bin`、`%LOCALAPPDATA%\webacp\bin`），会校验 sha256。构建目标：x86_64 / aarch64 Linux（musl 静态链接）、x86_64 / aarch64 macOS、x86_64 Windows。不要求用户 clone 下来本地编译。不带 `?pair=` 时只安装。
+
+**命令**：
+
+```
+webacp pair <码>        配对一个应用（第 4 节），之后可以直接开始共享
+webacp up              前台运行，连接 relay
+webacp status          设备 ID、relay、共享的目录、已配对的应用、agent
+webacp agents          本机检测到的 agent
+webacp apps            已配对的应用
+webacp revoke <app>    撤销配对（按 origin、程序名或公钥开头）
+webacp service install 后台运行、开机自启（launchd / systemd --user / Windows 计划任务）
+webacp service uninstall
+webacp logs [-f]       后台服务的日志
+```
+
+配对成功后会问“现在开始共享，并且每次登录后都共享吗？”，回答是就装成后台服务；装不上（比如没有 systemd 用户会话的服务器）就在前台运行。
+
+本机的文件放在 `~/.config/webacp/`（Windows 为 `%APPDATA%\webacp\`，可用 `WEBACP_HOME` 改位置）：`device.key`（设备私钥，0600）、`config.toml`（relay、共享的目录、`max_agents`、`require_e2e`）、`pairings.json`（已配对的应用）、`state.json`（运行中的 `up` 每 2 秒写一次，供 `status` 读）、`webacp.log`（后台服务的日志，超过 10 MB 换新）。
+
+## 9. 分步
+
+每一步结束时都能用，验收包含故障情形。
+
+| 步骤 | 内容 |
+|---|---|
+| M0 验证 | 不做配对和鉴权，用 `wrangler dev` 在本地跑 relay，写一个最小网页。走通：网页 → relay → 设备 → 真实的 Claude Code 和 Codex；在浏览器里确认权限；调用一个浏览器端 MCP 工具；长时间调用和取消；断线重连；大消息。同时确认 workers-rs 对 DO Hibernation 的支持和延迟。结论写成报告，决定后面是否按本文做 |
+| M1 可用 | 设备密钥、配对、浏览器密钥绑定、Origin 校验、撤销；第 5 节的拦截；发布流程和安装脚本；`pair` / `up` / `status` / `apps` / `revoke`。（M1 修订：没有用 dist，自己写了两个安装脚本，由 relay 按配对码填好值后提供，GitHub Actions 负责构建和发布。这样一行命令就能同时完成安装和配对。） |
+| M2 好用（已完成） | 断线续接：页面离开后 agent 保留 5 分钟并缓存输出，同一把页面密钥用 `_webacp/resume` 接回；进程不在了就用 ACP 的 `session/load`。页面工具：取消、`structuredContent` 并入文本、工具列表变化的通知。同时运行的 agent 有上限（默认 4）。`service install / uninstall`（launchd、systemd --user、Windows 计划任务）、`logs`、能显示运行状态的 `status`。`up` 收到 SIGTERM 时也会结束所有 agent。 |
+| M3（已完成） | 端到端加密：每次连接都用 X25519 交换临时密钥，双方用各自的 Ed25519 身份签名，之后用 AES-256-GCM 加密，relay 只能看到密文；设备可设 `require_e2e`。配对后两边显示同一个六位校验码，防止 relay 在配对时掉包。一把页面密钥可配对多台设备，配对时设备会报上名字和公钥，并提供 `presence` 查询是否在线。应用的后端（不带 Origin）可以配对和连接，设备上明确标为“程序”，用户可按名字撤销。 |
+
+不在本文范围内：多个用户共享一台设备、按调用计费、agent 市场。
+
+## 10. 风险
+
+1. **一台能执行 shell 的机器暴露在 Web 上。** 安全边界由第 3 节第 2、3、5、6、7 条一起构成，少一条都不行。尤其是"浏览器不能带 stdio MCP"这一条：漏了它，等于把远程执行命令的能力交给了网页。
+2. **有些 agent 不问权限，而且页面可以把它切到不问的模式**（3.7，所有者的决定）。每个会话都从会问的模式开始，这一点要对每个内置 agent 实测，不能只看文档。
+3. **应用里的 XSS 等于拿到 agent。** 不可导出密钥能防止授权被偷走，但防不住在页面里直接调用。应用开发者需要知道这一点，协议文档里已写明。
+4. **透明转发也意味着 relay 运营方能看到明文。** M3 起，页面用端到端加密时就看不到了（PROTOCOL §2.5），但加密是可选的。设备可以设 `require_e2e` 强制加密。配对那一刻仍然要信任 relay 没有掉包密钥，两边的六位校验码就是用来发现这种情况的。

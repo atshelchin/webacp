@@ -1,0 +1,9 @@
+// webacp.dev: the site and the demo, as a Cloudflare Worker with static
+// assets. `npm run build` (adapter-cloudflare) writes the Worker and points
+// `wrangler deploy` at it.
+{
+	"name": "webacp-site",
+	"compatibility_date": "2026-11-01",
+	"routes": [{ "pattern": "webacp.dev", "custom_domain": true }],
+	"observability": { "enabled": true }
+}

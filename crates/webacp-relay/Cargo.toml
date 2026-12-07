@@ -1,0 +1,16 @@
+[package]
+name = "webacp-relay"
+description = "The webacp relay: a Cloudflare Worker that routes frames between browsers and devices."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Must match the worker-build version that wrangler runs (0.9.x).
+worker = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+webacp-proto.workspace = true
