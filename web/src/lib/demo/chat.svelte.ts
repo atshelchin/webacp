@@ -85,6 +85,10 @@ export type Item =
 
 /** `record`: the file the device keeps this conversation in, in the app's
  * folder (its sessions only). */
+/** A goal in the app's folder, as the device reads it (`_webacp/goals`). */
+export type Goal = { file: string; title: string; status?: string; doneWhen?: string; steps: { total: number; verified: number; selfReported: number }; waiting: string[]; toVerify: string[]; recheck?: { text: string; date: string; due: boolean } | null };
+/** A proposed change to the person's plans or rules (`_webacp/proposals`). */
+export type Proposal = { file: string; title: string; status: string; date?: string; changes?: string; why?: string; evidence?: string; note?: string; text: string };
 export type HistoryEntry = { sessionId: string; agent: string; agentName: string; cwd: string; title: string; updated: number; record?: string; segments?: string[] };
 type Restored = { sessionId: string; agent: string; cwd: string; record?: string };
 
@@ -134,6 +138,9 @@ export class Chat implements Host {
 	items = $state<Item[]>([]);
 	busy = $state(false);
 	history = $state<HistoryEntry[]>([]);
+	/** The app's goals and the proposals waiting for the person (its own folder). */
+	goals = $state<Goal[]>([]);
+	proposals = $state<Proposal[]>([]);
 
 	// ---- Page tools --------------------------------------------------------
 	notes = new Notes();
@@ -914,6 +921,7 @@ export class Chat implements Host {
 			this.#speakStream(true);
 			this.busy = false;
 		}
+		if (this.inAppFolder) this.loadLoop();
 		if (this.#pendingOptions.size && this.phase === 'ready') await this.#applyPendingOptions();
 		if (this.queued.length && this.status === 'online') {
 			const next = this.queued;
@@ -1447,6 +1455,7 @@ export class Chat implements Host {
 	async #loadRecorded() {
 		const folder = this.info?.workspace;
 		if (!folder || this.status !== 'online') return;
+		this.loadLoop();
 		let recorded: Recorded[];
 		try {
 			recorded = (await this.#conn!.request<{ conversations: Recorded[] }>('_webacp/conversations')).conversations;
@@ -1471,6 +1480,34 @@ export class Chat implements Host {
 		history.sort((a, b) => b.updated - a.updated);
 		this.history = history.slice(0, 100);
 		localStorage.setItem(this.#historyKey(), JSON.stringify(this.history));
+	}
+
+	/** The goals and proposals in the app's folder (devices from 0.3.0 on). */
+	async loadLoop() {
+		if (!this.info?.workspace || this.status !== 'online') return;
+		const today = new Date().toLocaleDateString('sv'); // YYYY-MM-DD, local
+		try {
+			const [goals, proposals] = await Promise.all([
+				this.#conn!.request<{ goals: Goal[] }>('_webacp/goals', { today }),
+				this.#conn!.request<{ proposals: Proposal[] }>('_webacp/proposals')
+			]);
+			this.goals = goals.goals;
+			this.proposals = proposals.proposals;
+		} catch {
+			// An older device: no goal loop.
+		}
+	}
+
+	/** The person's answer on a proposal; an agent applies an approved one
+	 * in the next conversation. */
+	async answerProposal(proposal: Proposal, answer: 'approved' | 'declined', note = '') {
+		try {
+			await this.#conn!.request('_webacp/proposals/answer', { file: proposal.file, answer, ...(note ? { note } : {}) });
+			this.toast(answer === 'approved' ? `Approved: the agent applies it in your next conversation here.` : 'Declined.');
+		} catch (error) {
+			this.notice(message(error), 'error');
+		}
+		await this.loadLoop();
 	}
 
 	#forgottenKey() {

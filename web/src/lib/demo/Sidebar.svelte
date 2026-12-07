@@ -25,6 +25,32 @@
 		</button>
 	</div>
 
+	{#if chat.inAppFolder && (chat.goals.length || chat.proposals.some((p) => p.status === 'open'))}
+		<section class="loop" aria-label="This app's goals">
+			{#each chat.goals as goal (goal.file)}
+				<div class="goal">
+					<div class="goal-head">
+						<span class="goal-title" title={goal.doneWhen ?? ''}>{goal.title}</span>
+						{#if goal.steps.total}<span class="count" title="Steps verified">{goal.steps.verified}/{goal.steps.total}</span>{/if}
+					</div>
+					{#each goal.waiting as step (step)}<div class="line waiting">Your turn: {step}</div>{/each}
+					{#each goal.toVerify as step (step)}<div class="line verify">To check: {step}</div>{/each}
+					{#if goal.recheck?.due}<div class="line due">Recheck: {goal.recheck.text.replace(/^\d{4}-\d{2}-\d{2}\s*/, '')}</div>{/if}
+				</div>
+			{/each}
+			{#each chat.proposals.filter((p) => p.status === 'open') as proposal (proposal.file)}
+				<div class="proposal">
+					<div class="p-title" title={proposal.text}>Proposal: {proposal.title}</div>
+					{#if proposal.why}<div class="line">{proposal.why}</div>{/if}
+					<div class="p-actions">
+						<button class="link" onclick={() => chat.answerProposal(proposal, 'approved')}>Approve</button>
+						<button class="link muted" onclick={() => chat.answerProposal(proposal, 'declined')}>Decline</button>
+					</div>
+				</div>
+			{/each}
+		</section>
+	{/if}
+
 	<nav class="history" aria-label="Conversations">
 		{#each groups as group (group.label)}
 			<div class="group">{group.label}</div>
@@ -145,6 +171,63 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		cursor: pointer;
+	}
+	.loop {
+		margin: 4px 10px 8px;
+		padding: 10px;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		font-size: 13px;
+		max-height: 40vh;
+		overflow-y: auto;
+	}
+	.goal-head {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+	}
+	.goal-title,
+	.p-title {
+		flex: 1;
+		min-width: 0;
+		font-weight: 550;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.count {
+		color: var(--muted);
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+	.line {
+		color: var(--muted);
+		font-size: 12.5px;
+		margin-top: 3px;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+	.line.waiting {
+		color: var(--accent);
+	}
+	.p-actions {
+		display: flex;
+		gap: 12px;
+		margin-top: 4px;
+	}
+	.p-actions .link {
+		color: var(--accent);
+		font-weight: 550;
+	}
+	.p-actions .link.muted {
+		color: var(--muted);
+		font-weight: 400;
 	}
 	.kept {
 		display: inline-flex;
