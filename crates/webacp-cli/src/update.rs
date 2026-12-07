@@ -42,12 +42,51 @@ fn repo() -> String {
     std::env::var("WEBACP_REPO").unwrap_or_else(|_| REPO.to_string())
 }
 
+/// The proxy settings of the person's login shell (a background service
+/// does not inherit them, and GitHub may only be reachable through one).
+static SHELL_PROXY: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+
+const PROXY_VARS: &[&str] = &["https_proxy", "http_proxy", "all_proxy", "no_proxy"];
+
+/// Remember the shell's proxy variables (`up` calls this with the login
+/// shell's environment).
+pub fn use_shell_proxy(extra: &[(std::ffi::OsString, std::ffi::OsString)]) {
+    let found: Vec<(String, String)> = extra
+        .iter()
+        .filter_map(|(name, value)| {
+            let name = name.to_str()?.to_ascii_lowercase();
+            PROXY_VARS.contains(&name.as_str()).then(|| (name, value.to_string_lossy().into_owned()))
+        })
+        .collect();
+    if !found.is_empty() {
+        tracing::info!(vars = found.len(), "using the login shell's proxy for updates");
+    }
+    let _ = SHELL_PROXY.set(found);
+}
+
 fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .user_agent(concat!("webacp/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .expect("an HTTP client")
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(180))
+        .user_agent(concat!("webacp/", env!("CARGO_PKG_VERSION")));
+    // reqwest reads proxies from this process's environment; add the shell's
+    // when this process has none (a service started by launchd or systemd).
+    let own = PROXY_VARS.iter().any(|v| std::env::var_os(v).is_some() || std::env::var_os(v.to_uppercase()).is_some());
+    if !own && let Some(vars) = SHELL_PROXY.get() {
+        let get = |name: &str| vars.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
+        let no_proxy = get("no_proxy").and_then(|v| reqwest::NoProxy::from_string(&v));
+        if let Some(url) = get("https_proxy").or_else(|| get("all_proxy"))
+            && let Ok(proxy) = reqwest::Proxy::https(&url)
+        {
+            builder = builder.proxy(proxy.no_proxy(no_proxy.clone()));
+        }
+        if let Some(url) = get("http_proxy").or_else(|| get("all_proxy"))
+            && let Ok(proxy) = reqwest::Proxy::http(&url)
+        {
+            builder = builder.proxy(proxy.no_proxy(no_proxy));
+        }
+    }
+    builder.build().expect("an HTTP client")
 }
 
 /// Whether version `a` is newer than `b` (`x.y.z`, a leading `v` ignored).
@@ -80,9 +119,8 @@ pub async fn install(version: &str) -> anyhow::Result<()> {
     let exe = installed_exe()?;
     let archive = if cfg!(windows) { format!("webacp-{target}.zip") } else { format!("webacp-{target}.tar.gz") };
     let base = format!("https://github.com/{}/releases/download/v{version}", repo());
-    let http = client();
-    let bytes = http.get(format!("{base}/{archive}")).send().await?.error_for_status()?.bytes().await?;
-    let sums = http.get(format!("{base}/{archive}.sha256")).send().await?.error_for_status()?.text().await?;
+    let bytes = download(&format!("{base}/{archive}")).await?;
+    let sums = String::from_utf8_lossy(&download(&format!("{base}/{archive}.sha256")).await?).into_owned();
     let expected = sums.split_whitespace().next().unwrap_or("").to_lowercase();
     let actual = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
     if expected != actual {
@@ -103,6 +141,30 @@ pub async fn install(version: &str) -> anyhow::Result<()> {
     replace(&fresh, &exe)?;
     let _ = std::fs::remove_dir_all(&work);
     Ok(())
+}
+
+/// A release file: with the system's curl when it has one (it goes through
+/// proxies the way the installer does, which also works where an HTTP
+/// library stalls), else with reqwest.
+async fn download(url: &str) -> anyhow::Result<Vec<u8>> {
+    let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let mut command = tokio::process::Command::new(curl);
+    command.args(["-fsSL", "--retry", "2", "--connect-timeout", "20", "--max-time", "300", url]);
+    // The shell's proxy, for a service that does not have it.
+    if let Some(vars) = SHELL_PROXY.get() {
+        for (name, value) in vars {
+            if std::env::var_os(name).is_none() && std::env::var_os(name.to_uppercase()).is_none() {
+                command.env(name, value);
+            }
+        }
+    }
+    command.stdin(std::process::Stdio::null()).kill_on_drop(true);
+    match command.output().await {
+        Ok(output) if output.status.success() => return Ok(output.stdout),
+        Ok(output) => bail!("downloading {url}: {}", String::from_utf8_lossy(&output.stderr).trim()),
+        Err(_) => {} // no curl: reqwest below
+    }
+    Ok(client().get(url).send().await?.error_for_status()?.bytes().await?.to_vec())
 }
 
 /// Put `fresh` where `exe` is, safely for a running binary.
@@ -147,10 +209,12 @@ pub fn spawn(cfg: Arc<Config>) {
         tokio::time::sleep(FIRST_CHECK).await;
         loop {
             if cfg.running.count() == 0 {
-                match update_now(&cfg).await {
-                    Ok(Some(_)) => return,
-                    Ok(None) => {}
-                    Err(error) => tracing::warn!("update check failed: {error:#}"),
+                // Never stuck: a whole update gets ten minutes at most.
+                match tokio::time::timeout(Duration::from_secs(600), update_now(&cfg)).await {
+                    Ok(Ok(Some(_))) => return,
+                    Ok(Ok(None)) => {}
+                    Ok(Err(error)) => tracing::warn!("update check failed: {error:#}"),
+                    Err(_) => tracing::warn!("update check gave up after ten minutes"),
                 }
                 tokio::time::sleep(EVERY).await;
             } else {

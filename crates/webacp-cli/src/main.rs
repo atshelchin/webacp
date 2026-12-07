@@ -250,6 +250,7 @@ async fn run() -> anyhow::Result<()> {
         }
         Cmd::Logs { follow, lines } => service::logs(&home, lines, follow).await,
         Cmd::Update => {
+            update::use_shell_proxy(&shell_env::capture().await.extra);
             let p = ui::Paint::err();
             let latest = update::latest().await?;
             if !update::newer(&latest, env!("CARGO_PKG_VERSION")) {
@@ -453,6 +454,7 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
     let identity = home.identity()?;
     let config = home.config()?;
     let env = shell_env::capture().await;
+    update::use_shell_proxy(&env.extra);
     let agents = agents::all(&config.agents);
     let mcp = mcp::Hub::start().await?;
     let pairings = home.pairings()?;

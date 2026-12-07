@@ -45,7 +45,11 @@ fn run(cmd: &mut Command) -> anyhow::Result<()> {
 /// tasks run with the user's own environment).
 #[cfg(unix)]
 fn passed_env() -> Vec<(String, String)> {
-    ["HOME", "SHELL", "USER", "LANG", "WEBACP_HOME", "WEBACP_RELAY"]
+    [
+        "HOME", "SHELL", "USER", "LANG", "WEBACP_HOME", "WEBACP_RELAY",
+        // A network that needs a proxy for GitHub (updates).
+        "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy", "no_proxy",
+    ]
         .iter()
         .filter_map(|name| std::env::var(name).ok().map(|v| (name.to_string(), v)))
         .collect()
