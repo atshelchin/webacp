@@ -187,6 +187,27 @@ fn agents_md(origin: Option<&str>, label: &str) -> String {
     )
 }
 
+/// What the device tells an agent whose session works elsewhere (in a
+/// project folder, `cwd`) for an app that has a data folder: the app's data
+/// goes there, not into the project folder.
+pub fn instructions_elsewhere(dir: &Path, cwd: &Path, origin: Option<&str>, label: &str) -> String {
+    let whose = match origin {
+        Some(origin) => format!("The web app at {origin}"),
+        None => format!("The program \"{label}\""),
+    };
+    format!(
+        "{whose} keeps its own data in its data folder: {dir}. This session works in {cwd}, which holds the person's \
+         project files, not the app's data. When the person asks you to keep something for the app (a record, an entry, a \
+         setting, anything the app should remember), store it in the data folder, never in {cwd}: read its AGENTS.md first; \
+         databases go in data/ (SQLite: WAL mode, short transactions; other agents may use them too), files in files/; describe \
+         what you add in its AGENTS.md; use its full path, and cd into it in shell commands. Not in your own memory or notes \
+         either: other agents, and this app, read only the data folder. Only if the person tells you to keep it somewhere \
+         else, do that. The app's memory (memory/) and the person's goals (goals/) are in that folder too.",
+        dir = dir.display(),
+        cwd = cwd.display()
+    )
+}
+
 /// What the device tells every agent whose session is in an app folder
 /// (the start of the `webacp` MCP server's instructions).
 pub fn instructions(dir: &Path, origin: Option<&str>, label: &str) -> String {
@@ -198,7 +219,8 @@ pub fn instructions(dir: &Path, origin: Option<&str>, label: &str) -> String {
         "This session works in the data folder of {whose}: {dir}. Its rules:\n\
          - Read AGENTS.md there before reading or changing any data. It says what is stored where and what it means.\n\
          - Create what the app needs, when it needs it: databases in data/ (SQLite: WAL mode, short transactions; \
-         other agents may work here at the same time), files in files/.\n\
+         other agents may work here at the same time), files in files/. The app's records belong here, not in your own \
+         memory or notes: other agents read only this folder.\n\
          - Before you change a schema or the layout, write a numbered script in migrations/; then update AGENTS.md \
          (the Data section, and a line under Changes). Another agent, perhaps on another computer, relies on it.\n\
          - Use paths relative to this folder in everything you write: the folder may move to another computer. In shell \
@@ -330,6 +352,13 @@ pub fn human_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_elsewhere_is_told_where_the_app_data_goes() {
+        let text = instructions_elsewhere(Path::new("/h/webacp-apps/a.example"), Path::new("/code/site"), Some("https://a.example"), "");
+        assert!(text.contains("/h/webacp-apps/a.example") && text.contains("never in /code/site") && text.contains("AGENTS.md"));
+        assert!(text.starts_with("The web app at https://a.example"));
+    }
 
     #[test]
     fn folder_names() {

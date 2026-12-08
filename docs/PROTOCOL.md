@@ -464,6 +464,7 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备把音�
 
 - 每个应用一个目录，默认在 `~/webacp-apps/` 下，按 origin 命名（`https://notes.example.com` → `notes.example.com`，`http://localhost:5173` → `http-localhost-5173`；应用的后端为 `program-<名字>`）。第一次调用时建好骨架：`AGENTS.md`、`CLAUDE.md`、`data/`、`files/`、`migrations/`、`.webacp/`。目录已存在时 `created` 为 `false`。`_webacp/info` 的 `workspace` 是这个目录（还没有时为 `null`）。
 - 这个目录即使不在共享目录里，也可以当会话的 `cwd`；别的应用的目录不行（`-32001`）。`x-webacp-file` 参数同样可以取这里的文件。
+- **规矩怎么到达 agent（0.3.5 起）**：设备把它们放进每个会话**第一条提示**的最前面（`<webacp-context>`，不进对话记录），同时也作为 `webacp` MCP 服务的说明。不是每个 agent 都读 MCP 服务的说明（实测 Codex 不读），而第一条提示每个 agent 都会读。会话**不在**这个应用的目录里时（比如开在一个项目目录），设备照样告诉 agent：这个应用的数据目录在哪里；用户要它记下来的东西（记录、条目、设置）放进那里的 `data/` 并登记在 `AGENTS.md`，不放进当前的项目目录，也不放进 agent 自己的记忆或笔记；除非用户另有交代。目录不存在时设备先建好。
 - 会话开在这个目录里时，设备**总是**给 agent 接上 `webacp` MCP 服务（没注册页面工具也接），并在它的说明开头写上目录的规矩：先读 `AGENTS.md`；库放 `data/`、文件放 `files/`；改结构先写 `migrations/` 再更新 `AGENTS.md`；只用相对路径；以前的对话在 `.webacp/conversations/`。页面自己的 `instructions` 接在后面。
 - 设备会记下在这个目录里进行的对话，与 agent 无关，换了 agent、换了电脑都在：
 

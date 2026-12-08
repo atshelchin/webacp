@@ -35,4 +35,10 @@ node --experimental-strip-types tests/e2e/loop.mjs target/debug/webacp /tmp/weba
 node --experimental-strip-types tests/e2e/problems.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
 ```
 
+```sh
+# an app's data lands in its own folder even when the session works in a
+# project folder (Claude Code, Codex, CodeBuddy Code)
+node --experimental-strip-types tests/e2e/app-data.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts claude codex codebuddy
+```
+
 Each test makes its own `WEBACP_HOME` folders and removes them; `sessions.mjs` imports the demo's own `e2e.ts`, so it checks the page code that ships.

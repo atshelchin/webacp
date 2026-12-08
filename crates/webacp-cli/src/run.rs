@@ -148,6 +148,10 @@ pub struct AgentRun {
     /// Setup requests in flight (id key → the session id, known for
     /// load/resume, learned from the answer for new/fork).
     pub setups: HashMap<String, Option<String>>,
+    /// What a setup request's session is told in its first prompt (setup id
+    /// key → text), then by session id (`app_context`).
+    pub setup_context: HashMap<String, String>,
+    context: HashMap<String, String>,
     /// Sessions opened in this run.
     pub sessions: Vec<String>,
     /// Agent → browser permission requests not yet answered.
@@ -262,6 +266,8 @@ impl AgentRun {
             init_id: None,
             init_result: None,
             setups: HashMap::new(),
+            setup_context: HashMap::new(),
+            context: HashMap::new(),
             sessions: Vec::new(),
             pending_permissions: HashMap::new(),
             started: Instant::now(),
@@ -273,17 +279,29 @@ impl AgentRun {
     /// Pass a message from the page to the agent.
     pub fn send_from_page(&mut self, message: &Value) {
         self.recorder.page_said(message);
-        // The first prompt of a session that goes on from another: the
-        // conversation so far goes in front (not into the record).
-        if let Some(earlier) = self.recorder.take_handoff(message) {
-            let mut message = message.clone();
-            if let Some(prompt) = message.pointer_mut("/params/prompt").and_then(Value::as_array_mut) {
-                prompt.insert(0, serde_json::json!({ "type": "text", "text": earlier }));
-            }
-            self.send(&message);
+        // A session's first prompt gets, in front (not in the record): where
+        // the app keeps its data and the rules of its folder (not every agent
+        // reads the MCP server's instructions: Codex does not), then the
+        // conversation so far when it goes on from another session.
+        let session = (message.get("method").and_then(Value::as_str) == Some("session/prompt"))
+            .then(|| message.pointer("/params/sessionId").and_then(Value::as_str).map(str::to_owned))
+            .flatten();
+        let context = session.as_ref().and_then(|s| self.context.remove(s));
+        let earlier = self.recorder.take_handoff(message);
+        if context.is_none() && earlier.is_none() {
+            self.send(message);
             return;
         }
-        self.send(message);
+        let mut message = message.clone();
+        if let Some(prompt) = message.pointer_mut("/params/prompt").and_then(Value::as_array_mut) {
+            if let Some(earlier) = earlier {
+                prompt.insert(0, serde_json::json!({ "type": "text", "text": earlier }));
+            }
+            if let Some(context) = context {
+                prompt.insert(0, serde_json::json!({ "type": "text", "text": format!("<webacp-context>\n{context}\n</webacp-context>") }));
+            }
+        }
+        self.send(&message);
     }
 
     pub fn send(&self, message: &Value) {
@@ -315,14 +333,18 @@ impl AgentRun {
                     self.mcp_http = caps["mcpCapabilities"]["http"].as_bool() == Some(true);
                     self.init_result = message.get("result").cloned();
                     tracing::info!(run = self.id, takes_options = self.takes_options, mcp_http = self.mcp_http, "agent initialized");
-                } else if let Some(known) = self.setups.remove(&key)
-                    && message.get("result").is_some()
-                {
-                    let session = known.or_else(|| message["result"]["sessionId"].as_str().map(str::to_owned));
-                    if let Some(session) = session
-                        && !self.sessions.contains(&session)
-                    {
-                        self.sessions.push(session);
+                } else if let Some(known) = self.setups.remove(&key) {
+                    let context = self.setup_context.remove(&key);
+                    if message.get("result").is_some() {
+                        let session = known.or_else(|| message["result"]["sessionId"].as_str().map(str::to_owned));
+                        if let Some(session) = session {
+                            if let Some(context) = context {
+                                self.context.insert(session.clone(), context);
+                            }
+                            if !self.sessions.contains(&session) {
+                                self.sessions.push(session);
+                            }
+                        }
                     }
                 }
             }

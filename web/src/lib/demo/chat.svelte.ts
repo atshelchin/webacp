@@ -765,6 +765,17 @@ export class Chat implements Host {
 			if (!loaded.agents.some((a) => a.id === this.agentId && a.available)) this.agentId = loaded.agents.find((a) => a.available)?.id ?? '';
 			if (this.phase === 'idle') this.#cachedOptions();
 			const kept = localStorage.getItem(`webacp.cwd.${this.device?.id ?? ''}`);
+			// Nothing chosen yet on this device: work in the app's own folder,
+			// where what the person asks to keep belongs (0.2+ devices).
+			if (!this.cwd && !kept && 'workspace' in loaded) {
+				try {
+					const made = await this.#conn!.request<{ path: string }>('_webacp/workspace');
+					loaded.workspace = made.path;
+					this.cwd = made.path;
+				} catch {
+					// An app that cannot have a folder: the shared folders below.
+				}
+			}
 			const usable = (path: string) => loaded.roots.some((r) => path.startsWith(r)) || (!!loaded.workspace && path.startsWith(loaded.workspace));
 			if (!this.cwd && kept && usable(kept)) this.cwd = kept;
 			if (!this.cwd || !usable(this.cwd)) this.cwd = loaded.roots[0] ?? '';

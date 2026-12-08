@@ -404,12 +404,15 @@ impl Channel {
                     if checked.is_ok() {
                         self.cwd = params.get("cwd").and_then(Value::as_str).map(PathBuf::from);
                     }
-                    if let Ok(workspace) = &checked
+                    if let Ok((workspace, rules)) = &checked
                         && let (Some(id), Some(run)) = (&id, &mut self.run)
                     {
                         if let Some(dir) = workspace {
                             let load = matches!(method.as_str(), "session/load");
                             run.recorder.setup(id, dir, known.clone(), load, continues.clone());
+                        }
+                        if let Some(rules) = rules {
+                            run.setup_context.insert(id_key(id), rules.clone());
                         }
                         run.setups.insert(id_key(id), known);
                     }
@@ -754,7 +757,7 @@ impl Channel {
 
     /// Check and adjust a setup request; the app folder it opens in, if it
     /// does.
-    fn session_setup(&self, params: &mut Map<String, Value>) -> Result<Option<PathBuf>, Refusal> {
+    fn session_setup(&self, params: &mut Map<String, Value>) -> Result<(Option<PathBuf>, Option<String>), Refusal> {
         let run = self.run.as_ref().expect("checked by the caller");
         // cwd: inside a root or the app's own folder, after resolving
         // symlinks and `..`.
@@ -770,11 +773,23 @@ impl Channel {
         })?;
         let workspace = workspace.filter(|dir| resolved.starts_with(dir));
         params.insert("cwd".into(), json!(resolved));
-        // In the app's folder the agent is always told its rules.
-        if let Some(dir) = &workspace {
-            let (_, origin, label) = self.app().unwrap_or_default();
-            self.cfg.mcp.set_workspace(run.slot, Some(crate::workspace::instructions(dir, origin.as_deref(), &label)));
-        }
+        // Every session of an app is told where the app keeps its data: in
+        // its folder, the folder's rules; elsewhere, that the app's data goes
+        // to its folder, not into the project folder (an agent asked to keep
+        // a record wrote a ledger into the shared folder it worked in).
+        let rules = match (&workspace, self.app()) {
+            (Some(dir), app) => {
+                let (_, origin, label) = app.unwrap_or_default();
+                Some(crate::workspace::instructions(dir, origin.as_deref(), &label))
+            }
+            (None, Some((name, origin, label))) => crate::workspace::ensure(&self.cfg.apps_dir, &name, origin.as_deref(), &label)
+                .map(|(dir, _)| crate::workspace::instructions_elsewhere(&dir, &resolved, origin.as_deref(), &label))
+                .map_err(|e| tracing::warn!(channel = self.channel(), "could not make the app's folder: {e}"))
+                .ok(),
+            (None, None) => None,
+        };
+        let told = rules.is_some();
+        self.cfg.mcp.set_workspace(run.slot, rules.clone());
 
         // MCP servers: only the device's own endpoint for page tools.
         if let Some(Value::Array(given)) = params.get("mcpServers")
@@ -783,7 +798,7 @@ impl Channel {
             tracing::warn!(channel = self.channel(), count = given.len(), "dropped MCP servers sent by the page");
         }
         let mut servers = Vec::new();
-        if self.cfg.mcp.has_tools(run.slot) || workspace.is_some() {
+        if self.cfg.mcp.has_tools(run.slot) || told {
             let url = self.cfg.mcp.url(run.slot);
             servers.push(if run.mcp_http {
                 json!({ "type": "http", "name": "webacp", "url": url, "headers": [] })
@@ -815,7 +830,7 @@ impl Channel {
         if options.is_empty() {
             params.remove("configOptions");
         }
-        Ok(workspace)
+        Ok((workspace, rules))
     }
 
     fn check_mode(&self, mode: Option<&str>) -> Result<(), Refusal> {
