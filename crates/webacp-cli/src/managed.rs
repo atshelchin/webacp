@@ -270,13 +270,10 @@ mod tests {
     #[test]
     fn package_folders_and_commands() {
         let home = Home::at(std::env::temp_dir().join("webacp-managed-names"));
-        assert!(package_dir(&home, "@tencent-ai/codebuddy-code").ends_with("agents/tencent-ai+codebuddy-code"));
+        assert!(package_dir(&home, "@tencent-ai/codebuddy-code").ends_with(Path::new("agents").join("tencent-ai+codebuddy-code")));
         let bin = bin_path(Path::new("/x/1.0.0"), "codebuddy");
-        if cfg!(windows) {
-            assert!(bin.ends_with("node_modules/.bin/codebuddy.cmd"));
-        } else {
-            assert!(bin.ends_with("node_modules/.bin/codebuddy"));
-        }
+        let name = if cfg!(windows) { "codebuddy.cmd" } else { "codebuddy" };
+        assert!(bin.ends_with(Path::new("node_modules").join(".bin").join(name)));
     }
 
     #[test]
@@ -301,7 +298,9 @@ mod tests {
         }
         std::fs::write(base.join("current"), "1.2.0").unwrap();
         let (command, args, guard) = launch(&home, &spec);
-        assert!(command.ends_with(&format!("1.2.0/node_modules/.bin/{}", if cfg!(windows) { "acme.cmd" } else { "acme" })), "{command}");
+        // Compared by path components: Windows separates them with `\`.
+        let expected = Path::new("1.2.0").join("node_modules").join(".bin").join(if cfg!(windows) { "acme.cmd" } else { "acme" });
+        assert!(Path::new(&command).ends_with(&expected), "{command}");
         assert_eq!(args, ["--acp"]);
         assert!(guard.is_some() && in_use(&base.join("1.2.0")));
 
