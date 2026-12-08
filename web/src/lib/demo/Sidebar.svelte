@@ -56,9 +56,10 @@
 		{#each groups as group (group.label)}
 			<div class="group">{group.label}</div>
 			{#each group.entries as entry (entry.sessionId)}
+				{@const live = chat.hub.liveOf(entry.sessionId)}
 				<div class="entry" class:current={entry.sessionId === chat.conversation}>
 					<button class="open" onclick={() => (chat.openHistory(entry), onpick())} title="{entry.agentName} · {entry.record ? 'kept in the app’s folder on your computer' : entry.cwd}"
-						>{#if entry.record}<span class="kept"><Icon name="data" size={12} /></span>{/if}{entry.title}</button
+						>{#if live}<span class="live {live}" title={live === 'waiting' ? 'Waiting for you' : live === 'busy' ? 'Working' : 'Running'}></span>{/if}{#if entry.record}<span class="kept"><Icon name="data" size={12} /></span>{/if}{entry.title}</button
 					>
 					<button class="forget" onclick={() => chat.forgetHistory(entry)} aria-label="Remove from the list"><Icon name="x" size={13} /></button>
 				</div>
@@ -229,6 +230,27 @@
 	.p-actions .link.muted {
 		color: var(--muted);
 		font-weight: 400;
+	}
+	.live {
+		display: inline-block;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		margin-right: 7px;
+		vertical-align: 1px;
+		background: var(--muted);
+	}
+	.live.busy {
+		background: var(--accent);
+		animation: pulse 1.2s ease-in-out infinite;
+	}
+	.live.waiting {
+		background: #e5a00d;
+	}
+	@keyframes pulse {
+		50% {
+			opacity: 0.35;
+		}
 	}
 	.kept {
 		display: inline-flex;

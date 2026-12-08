@@ -101,26 +101,70 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export class Chat implements Host {
-	// ---- Connection ------------------------------------------------------
-	relay = $state(localStorage.getItem('webacp.relay') ?? (import.meta.env.DEV ? 'ws://127.0.0.1:8787' : PUBLIC_RELAY));
+	// ---- Shared by the page's conversations (`Shared`) ----------------------
+	get relay(): string { return this.s.relay; }
+	set relay(value: string) { this.s.relay = value; }
+	get pairing(): Pairing | null { return this.s.pairing; }
+	set pairing(value: Pairing | null) { this.s.pairing = value; }
+	get online(): Record<string, boolean | undefined> { return this.s.online; }
+	set online(value: Record<string, boolean | undefined>) { this.s.online = value; }
+	get pairState(): 'idle' | 'starting' | 'waiting' | 'ended' { return this.s.pairState; }
+	set pairState(value: 'idle' | 'starting' | 'waiting' | 'ended') { this.s.pairState = value; }
+	get pairCode(): string { return this.s.pairCode; }
+	set pairCode(value: string) { this.s.pairCode = value; }
+	get pairNote(): string { return this.s.pairNote; }
+	set pairNote(value: string) { this.s.pairNote = value; }
+	get adding(): boolean { return this.s.adding; }
+	set adding(value: boolean) { this.s.adding = value; }
+	get checkNotice(): string { return this.s.checkNotice; }
+	set checkNotice(value: string) { this.s.checkNotice = value; }
+	get joining(): boolean { return this.s.joining; }
+	set joining(value: boolean) { this.s.joining = value; }
+	get info(): DeviceInfo | null { return this.s.info; }
+	set info(value: DeviceInfo | null) { this.s.info = value; }
+	get offerResume(): boolean { return this.s.offerResume; }
+	set offerResume(value: boolean) { this.s.offerResume = value; }
+	get history(): HistoryEntry[] { return this.s.history; }
+	set history(value: HistoryEntry[]) { this.s.history = value; }
+	get goals(): Goal[] { return this.s.goals; }
+	set goals(value: Goal[]) { this.s.goals = value; }
+	get proposals(): Proposal[] { return this.s.proposals; }
+	set proposals(value: Proposal[]) { this.s.proposals = value; }
+	get toolLog(): { name: string; detail: string; at: string }[] { return this.s.toolLog; }
+	set toolLog(value: { name: string; detail: string; at: string }[]) { this.s.toolLog = value; }
+	get toasts(): { id: number; text: string }[] { return this.s.toasts; }
+	set toasts(value: { id: number; text: string }[]) { this.s.toasts = value; }
+	get prompts(): string[] { return this.s.prompts; }
+	set prompts(value: string[]) { this.s.prompts = value; }
+	get recentFolders(): string[] { return this.s.recentFolders; }
+	set recentFolders(value: string[]) { this.s.recentFolders = value; }
+	get voiceOut(): 'computer' | 'browser' { return this.s.voiceOut; }
+	set voiceOut(value: 'computer' | 'browser') { this.s.voiceOut = value; }
+	get voiceMode(): boolean { return this.s.voiceMode; }
+	set voiceMode(value: boolean) { this.s.voiceMode = value; }
+	get speakingId(): number { return this.s.speakingId; }
+	set speakingId(value: number) { this.s.speakingId = value; }
+	get speaking(): boolean { return this.s.speaking; }
+	set speaking(value: boolean) { this.s.speaking = value; }
+	get updating(): boolean { return this.s.updating; }
+	set updating(value: boolean) { this.s.updating = value; }
+	get enabled(): Record<string, boolean> { return this.s.enabled; }
+	set enabled(value: Record<string, boolean>) { this.s.enabled = value; }
+	get notes() { return this.s.notes; }
+	get speaker() { return this.s.speaker; }
+	get #pairRun() { return this.s.pairRun; }
+	set #pairRun(value: number) { this.s.pairRun = value; }
+	get #choices() { return this.s.choices; }
+	get #updateTried() { return this.s.updateTried; }
+	get #restoreTried() { return this.s.restoreTried; }
+	set #restoreTried(value: boolean) { this.s.restoreTried = value; }
+
+	// ---- Connection (this conversation's own) --------------------------------
 	status = $state<DeviceStatus>('closed');
 	encrypted = $state(false);
 	#conn: WebAcp | null = null;
 
-	// ---- Pairing ---------------------------------------------------------
-	pairing = $state<Pairing | null>(null);
-	online = $state<Record<string, boolean | undefined>>({});
-	pairState = $state<'idle' | 'starting' | 'waiting' | 'ended'>('idle');
-	pairCode = $state('');
-	pairNote = $state('');
-	adding = $state(false);
-	checkNotice = $state('');
-	/** Pairing through a device's QR code (`webacp link`). */
-	joining = $state(false);
-	#pairRun = 0;
-
-	// ---- Device and session ----------------------------------------------
-	info = $state<DeviceInfo | null>(null);
+	// ---- Agent and session ------------------------------------------------
 	agentId = $state(localStorage.getItem('webacp.agent') ?? '');
 	cwd = $state('');
 	phase = $state<'idle' | 'starting' | 'ready'>('idle');
@@ -130,54 +174,32 @@ export class Chat implements Host {
 	/** The session's model / effort selects; before a session, the ones seen
 	 * last time for this agent, with the person's choices. */
 	configOptions = $state<ConfigChoice[]>([]);
-	#choices: Record<string, Record<string, string>> = loadJson('webacp.choices', {});
 	/** What the agent takes in a prompt (`promptCapabilities`). */
 	promptCaps = $state<{ image?: boolean; audio?: boolean; embeddedContext?: boolean }>({});
-	/** Offer a run this page left behind (only right after the page loads). */
-	offerResume = $state(true);
 	items = $state<Item[]>([]);
 	busy = $state(false);
-	history = $state<HistoryEntry[]>([]);
-	/** The app's goals and the proposals waiting for the person (its own folder). */
-	goals = $state<Goal[]>([]);
-	proposals = $state<Proposal[]>([]);
-
-	// ---- Page tools --------------------------------------------------------
-	notes = new Notes();
-	enabled = $state<Record<string, boolean>>(loadEnabled());
-	toolLog = $state<{ name: string; detail: string; at: string }[]>([]);
-	toasts = $state<{ id: number; text: string }[]>([]);
 	/** Messages waiting for the agent to finish its turn. */
 	queued = $state<Queued[]>([]);
-	/** What the person sent before, newest last (↑ / ↓ in the composer). */
-	prompts = $state<string[]>(loadJson('webacp.prompts', []));
-
-	/** Folders sessions ran in lately, newest first. */
-	recentFolders = $state<string[]>(loadJson('webacp.folders', []));
-
-	// ---- Voice -------------------------------------------------------------
-	/** Whose voice reads replies: the computer's (`_webacp/speak`) or this browser's. */
-	voiceOut = $state<'computer' | 'browser'>((localStorage.getItem('webacp.voiceOut') as 'computer' | 'browser') ?? 'computer');
-	/** A voice conversation: replies are spoken, then it listens again. */
-	voiceMode = $state(false);
-	/** The agent message being read aloud (its item id). */
-	speakingId = $state(0);
-	speaking = $state(false);
-	speaker = new Speaker(null);
+	/** The agent and its session are being made ready before the person
+	 * writes (`prepare`): nothing to show for it. */
+	warming = $state(false);
 	#sentences = new Sentences();
 	/** The request a page tool is running for (cards keep it, to be cancelled). */
 	#call: number | string | undefined;
 
-	constructor() {
-		setInterval(() => this.refreshPresence(), 20_000);
+	/** The page's conversations, and what they share. */
+	readonly hub: Hub;
+	readonly s: Shared;
+	#stopEffects: () => void;
+	/** When the person last looked at or wrote in this conversation. */
+	usedAt = Date.now();
+
+	constructor(hub: Hub) {
+		this.hub = hub;
+		this.s = hub.s;
 		this.#watchNetwork();
-		this.speaker.onchange = (speaking) => {
-			this.speaking = speaking;
-			if (!speaking) this.speakingId = 0;
-		};
-		this.speaker.onerror = (error) => console.warn('speech on the computer failed:', error);
 		// Keep the conversation in this browser as it changes (a reload brings it back).
-		$effect.root(() => {
+		this.#stopEffects = $effect.root(() => {
 			$effect(() => {
 				const last = this.items.at(-1) as any;
 				void [this.items.length, last?.text?.length, last?.status, last?.answer, last?.values, last?.outcome];
@@ -227,7 +249,6 @@ export class Chat implements Host {
 	/** During `session/load`: hide the replay (the page has the transcript),
 	 * or show it and rebuild the figures from the tool calls. */
 	#replay: 'hide' | 'show' | null = null;
-	#restoreTried = false;
 
 	#scheduleSave() {
 		clearTimeout(this.#saveTimer);
@@ -353,9 +374,72 @@ export class Chat implements Host {
 	/** Work in `path`: a new conversation when one is going on elsewhere. */
 	async useFolder(path: string) {
 		if (path === this.cwd) return;
-		if (this.phase !== 'idle' || this.sessionId || this.items.length) await this.newChat();
-		this.cwd = path;
 		localStorage.setItem(`webacp.cwd.${this.device?.id ?? ''}`, path);
+		// A conversation going on keeps its folder: the new folder is a new one.
+		if (this.items.length || this.#restored) {
+			await this.hub.newChat({ cwd: path });
+			return;
+		}
+		await this.#unprepare();
+		this.cwd = path;
+		this.prepare();
+	}
+
+	// ---- Made ready before the person writes ---------------------------------------
+	/** Start the agent and open its session now, in the background, so the
+	 * first message goes out at once (only for the conversation on screen,
+	 * still empty). Failures stay quiet: sending tries again and says why. */
+	/** Set while the hub opens a past conversation here: nothing to make ready. */
+	opening = false;
+
+	prepare() {
+		if (this.opening || this.hub.current !== this || this.phase !== 'idle' || this.items.length || this.#restored) return;
+		if (this.status !== 'online' || !this.agentId || !this.cwd || this.updating || !this.agent?.available) return;
+		this.hub.makeRoom(this);
+		this.warming = true;
+		this.#exclusive(() => this.#startSession()).catch(() => {
+			this.warming = false;
+		});
+	}
+
+	/** Undo \`prepare\` (the agent or the folder changed before anything was written). */
+	async #unprepare() {
+		this.warming = false;
+		if (this.items.length || (this.phase === 'idle' && !this.sessionId)) return;
+		await this.#exclusive(async () => {
+			await this.#stopAgent();
+			this.phase = 'idle';
+			this.sessionId = '';
+			this.modes = null;
+		});
+	}
+
+	/** The kept conversation this one shows, before its agent is reopened. */
+	get restoredSession(): string {
+		return this.#restored?.sessionId ?? '';
+	}
+
+	/** Wait until this conversation's connection is up (or say why not). */
+	waitOnline() {
+		return this.#waitOnline();
+	}
+
+	/** Whether this conversation has an agent at work or kept for it. */
+	get live(): boolean {
+		return this.phase !== 'idle' || !!this.sessionId;
+	}
+
+	/** End this conversation's agent and its connection (it leaves the
+	 * page's live conversations; its transcript stays kept). */
+	async retire() {
+		this.warming = false;
+		try {
+			if (this.live && this.status === 'online') await this.#conn?.request('_webacp/stop');
+		} catch {
+			// gone already
+		}
+		this.#conn?.close();
+		this.#stopEffects();
 	}
 
 	#rememberFolder(path: string) {
@@ -375,8 +459,6 @@ export class Chat implements Host {
 
 	/** Bring the device up to `min` for `why`: it updates itself when it can
 	 * (from 0.1.2 on); an older one gets a card with the command, once. */
-	updating = $state(false);
-	#updateTried = new Set<string>();
 	async ensureDevice(min: string, why: string): Promise<boolean> {
 		const info = this.info;
 		if (!info || atLeast(info.version, min)) return true;
@@ -459,7 +541,7 @@ export class Chat implements Host {
 
 	/** In a voice conversation: speak the reply as it streams. */
 	#speakStream(final = false) {
-		if (!this.voiceMode) return;
+		if (!this.voiceMode || this.hub.current !== this) return;
 		const last = this.items.at(-1);
 		if (last?.kind !== 'agent') {
 			if (final) this.#sentences.reset();
@@ -503,6 +585,7 @@ export class Chat implements Host {
 		localStorage.setItem('webacp.relay', this.relay);
 		this.#conn?.close();
 		this.#conn = null;
+		this.info = null;
 		this.status = 'closed';
 		this.pairCode = '';
 		this.pairState = 'idle';
@@ -589,10 +672,15 @@ export class Chat implements Host {
 	}
 
 	/** Drop the current device from this page (pair it again to come back). */
-	async forgetDevice() {
+	forgetDevice() {
+		return this.hub.forgetDevice();
+	}
+
+	async dropCurrentDevice() {
 		this.#pairRun++;
 		this.#conn?.close();
 		this.#conn = null;
+		this.info = null;
 		this.#resetSession();
 		this.status = 'closed';
 		await this.#dropDevice(this.pairing?.current);
@@ -612,8 +700,13 @@ export class Chat implements Host {
 		await this.connect();
 	}
 
-	async selectDevice(id: string) {
+	selectDevice(id: string) {
+		return this.hub.selectDevice(id);
+	}
+
+	async useDevice(id: string) {
 		if (!this.pairing || id === this.pairing.current) return;
+		this.info = null;
 		this.pairing.current = id;
 		await savePairing(this.#snapshot());
 		this.#loadHistory();
@@ -621,7 +714,6 @@ export class Chat implements Host {
 	}
 
 	#resetSession() {
-		this.info = null;
 		this.phase = 'idle';
 		this.sessionId = '';
 		this.modes = null;
@@ -663,7 +755,6 @@ export class Chat implements Host {
 		this.#conn?.close();
 		if (keep) {
 			if (this.sessionId) this.#lost = this.sessionId;
-			this.info = null;
 			this.phase = 'idle';
 			this.sessionId = '';
 			this.busy = false;
@@ -780,6 +871,7 @@ export class Chat implements Host {
 			if (!this.cwd && kept && usable(kept)) this.cwd = kept;
 			if (!this.cwd || !usable(this.cwd)) this.cwd = loaded.roots[0] ?? '';
 			if (loaded.workspace) this.#loadRecorded();
+			this.prepare();
 		} catch (error) {
 			this.notice(message(error), 'error');
 		}
@@ -862,10 +954,14 @@ export class Chat implements Host {
 		text = text.trim();
 		if (!text && !attachments.length && !recording) return;
 		if (text) this.#rememberPrompt(text);
-		if (this.busy || this.phase === 'starting') {
+		this.usedAt = Date.now();
+		if (this.busy) {
 			this.queued.push({ id: nextItemId++, text, attachments, recording });
 			return;
 		}
+		// Made ready in the background and maybe not done yet: \`#turn\` waits
+		// for that start (one agent change at a time) and sends at once.
+		this.warming = false;
 		await this.#turn([{ id: 0, text, attachments, recording }]);
 	}
 
@@ -1002,9 +1098,15 @@ export class Chat implements Host {
 		this.#dropPermissions();
 	}
 
-	/** A new conversation. The agent of the current one is ended (not kept
-	 * for a resume); the channel stays and takes a new agent. */
-	async newChat() {
+	/** A new conversation: the current one goes on in the background (its
+	 * agent keeps working), and a fresh one, made ready at once, is shown. */
+	newChat() {
+		return this.hub.newChat();
+	}
+
+	/** Empty this conversation in place: its agent is ended (not kept for a
+	 * resume); the channel stays and takes a new agent. */
+	async reset() {
 		this.#generation++;
 		this.queued = [];
 		this.#figures = 0;
@@ -1024,6 +1126,7 @@ export class Chat implements Host {
 		this.phase = 'idle';
 		this.#cachedOptions();
 		if (running) await this.#exclusive(() => this.#stopAgent());
+		this.prepare();
 	}
 
 	async setAgent(id: string) {
@@ -1047,8 +1150,16 @@ export class Chat implements Host {
 			if (running) await this.#exclusive(() => this.#stopAgent());
 			return;
 		}
-		if (this.phase !== 'idle') await this.newChat();
-		this.#cachedOptions();
+		// Nothing written yet (maybe made ready for the old agent): change in
+		// place; otherwise the other agent starts a new conversation.
+		if (!this.items.length && !this.#restored) {
+			await this.#unprepare();
+			this.#cachedOptions();
+			this.prepare();
+			return;
+		}
+		await this.hub.newChat({ agentId: id });
+		this.agentId = previous; // this conversation keeps its own agent
 	}
 
 	/** The agent's config option selects, kept for the next session too. */
@@ -1120,8 +1231,14 @@ export class Chat implements Host {
 	/** Show a past conversation at once (as this browser kept it); its agent
 	 * is reopened when the person writes. Without a kept copy, the agent's
 	 * replay fills the screen (figures rebuilt from its tool calls). */
-	async openHistory(entry: HistoryEntry) {
+	openHistory(entry: HistoryEntry) {
+		return this.hub.openHistory(entry);
+	}
+
+	/** Show \`entry\` in this conversation (empty, or being replaced). */
+	async openEntry(entry: HistoryEntry) {
 		if (entry.sessionId === this.conversation) return;
+		await this.#unprepare();
 		const generation = ++this.#generation;
 		if (this.busy) this.cancel();
 		this.offerResume = false;
@@ -1575,6 +1692,178 @@ export class Chat implements Host {
 		if (entry.record) localStorage.setItem(this.#forgottenKey(), JSON.stringify([...loadJson<string[]>(this.#forgottenKey(), []), entry.sessionId].slice(-500)));
 		this.history = this.history.filter((h) => h.sessionId !== entry.sessionId);
 		localStorage.setItem(this.#historyKey(), JSON.stringify(this.history));
+	}
+}
+
+
+/** What the page's conversations share: the pairing and the device, the
+ * history, the app's goals, the page tools' data, voice settings. */
+class Shared {
+	relay = $state(localStorage.getItem('webacp.relay') ?? (import.meta.env.DEV ? 'ws://127.0.0.1:8787' : PUBLIC_RELAY));
+	pairing = $state<Pairing | null>(null);
+	online = $state<Record<string, boolean | undefined>>({});
+	pairState = $state<'idle' | 'starting' | 'waiting' | 'ended'>('idle');
+	pairCode = $state('');
+	pairNote = $state('');
+	adding = $state(false);
+	checkNotice = $state('');
+	/** Pairing through a device's QR code (`webacp link`). */
+	joining = $state(false);
+	pairRun = 0;
+	info = $state<DeviceInfo | null>(null);
+	/** The person's model / effort choices, per agent. */
+	choices: Record<string, Record<string, string>> = loadJson('webacp.choices', {});
+	/** Offer a run this page left behind (only right after the page loads). */
+	offerResume = $state(true);
+	history = $state<HistoryEntry[]>([]);
+	/** The app's goals and the proposals waiting for the person (its own folder). */
+	goals = $state<Goal[]>([]);
+	proposals = $state<Proposal[]>([]);
+	notes = new Notes();
+	enabled = $state<Record<string, boolean>>(loadEnabled());
+	toolLog = $state<{ name: string; detail: string; at: string }[]>([]);
+	toasts = $state<{ id: number; text: string }[]>([]);
+	/** What the person sent before, newest last (↑ / ↓ in the composer). */
+	prompts = $state<string[]>(loadJson('webacp.prompts', []));
+	/** Folders sessions ran in lately, newest first. */
+	recentFolders = $state<string[]>(loadJson('webacp.folders', []));
+	/** Whose voice reads replies: the computer's (`_webacp/speak`) or this browser's. */
+	voiceOut = $state<'computer' | 'browser'>((localStorage.getItem('webacp.voiceOut') as 'computer' | 'browser') ?? 'computer');
+	/** A voice conversation: replies are spoken, then it listens again. */
+	voiceMode = $state(false);
+	/** The agent message being read aloud (its item id). */
+	speakingId = $state(0);
+	speaking = $state(false);
+	speaker = new Speaker(null);
+	updating = $state(false);
+	updateTried = new Set<string>();
+	restoreTried = false;
+
+	constructor() {
+		this.speaker.onchange = (speaking) => {
+			this.speaking = speaking;
+			if (!speaking) this.speakingId = 0;
+		};
+		this.speaker.onerror = (error) => console.warn('speech on the computer failed:', error);
+	}
+}
+
+/** The page's conversations. Each one is a \`Chat\` with its own connection
+ * and agent, so several run at once: a new conversation, or another one
+ * opened from the list, leaves the others working in the background. The
+ * device runs a few agents at once (\`limits.agents\`, 4 by default): past
+ * that, the conversation least recently used, and not at work, ends its
+ * agent (its transcript stays kept; writing in it again reopens it). */
+export class Hub {
+	readonly s = new Shared();
+	chats = $state<Chat[]>([]);
+	current = $state() as Chat;
+
+	constructor() {
+		const first = new Chat(this);
+		this.chats = [first];
+		this.current = first;
+		setInterval(() => this.current.refreshPresence(), 20_000);
+	}
+
+	init() {
+		return this.current.init();
+	}
+
+	/** How a conversation in the list is doing on this page, if it is live
+	 * here: waiting for the person (a permission or a form), at work, or
+	 * kept with its agent. */
+	liveOf(sessionId: string): 'waiting' | 'busy' | 'live' | null {
+		const chat = this.chats.find((c) => c.conversation === sessionId);
+		if (!chat || chat === this.current) return null;
+		if (chat.items.some((i) => (i.kind === 'permission' && !i.answer) || (i.kind === 'form' && i.values === undefined) || (i.kind === 'device' && !i.outcome))) return 'waiting';
+		if (chat.busy) return 'busy';
+		return chat.live ? 'live' : null;
+	}
+
+	#show(chat: Chat) {
+		this.current = chat;
+		chat.usedAt = Date.now();
+		chat.prepare();
+	}
+
+	/** A new, empty conversation (the current one goes on in the background). */
+	async newChat(opts: { agentId?: string; cwd?: string } = {}) {
+		const cur = this.current;
+		this.s.offerResume = false;
+		if (!cur.items.length && !cur.restoredSession) {
+			if (opts.agentId && opts.agentId !== cur.agentId) await cur.setAgent(opts.agentId);
+			if (opts.cwd && opts.cwd !== cur.cwd) await cur.useFolder(opts.cwd);
+			cur.prepare();
+			return cur;
+		}
+		localStorage.removeItem(`webacp.last.${cur.device?.id ?? ''}`);
+		const next = new Chat(this);
+		next.agentId = opts.agentId ?? cur.agentId;
+		next.cwd = opts.cwd ?? cur.cwd;
+		this.chats = [...this.chats, next];
+		this.#show(next);
+		await next.connect(); // online → its device info → made ready
+		return next;
+	}
+
+	/** Show a conversation from the list: the live one if it runs here, else
+	 * it is opened in the empty conversation or a new one. */
+	async openHistory(entry: HistoryEntry) {
+		const live = this.chats.find((c) => c.conversation === entry.sessionId);
+		if (live) {
+			this.#show(live);
+			return;
+		}
+		const cur = this.current;
+		if (!cur.items.length && !cur.restoredSession) {
+			await cur.openEntry(entry);
+			return;
+		}
+		const next = new Chat(this);
+		next.agentId = entry.agent;
+		next.cwd = entry.cwd;
+		next.opening = true;
+		this.chats = [...this.chats, next];
+		this.current = next;
+		try {
+			await next.connect();
+			await next.waitOnline().catch(() => {});
+			await next.openEntry(entry);
+		} finally {
+			next.opening = false;
+		}
+	}
+
+	/** Before \`keep\` starts an agent: end the agent of the conversation used
+	 * least recently (not at work, not on screen) while the device is full. */
+	makeRoom(keep: Chat) {
+		const max = (this.s.info as any)?.limits?.agents ?? 4;
+		let live = this.chats.filter((c) => c !== keep && c.live);
+		while (live.length >= max) {
+			const idle = live.filter((c) => !c.busy && c !== this.current).sort((a, b) => a.usedAt - b.usedAt);
+			const victim = idle[0];
+			if (!victim) break;
+			victim.retire();
+			this.chats = this.chats.filter((c) => c !== victim);
+			live = live.filter((c) => c !== victim);
+		}
+	}
+
+	async #dropOthers() {
+		const others = this.chats.filter((c) => c !== this.current);
+		this.chats = [this.current];
+		await Promise.all(others.map((c) => c.retire()));
+	}
+
+	async selectDevice(id: string) {
+		await this.#dropOthers();
+		await this.current.useDevice(id);
+	}
+
+	async forgetDevice() {
+		await this.#dropOthers();
+		await this.current.dropCurrentDevice();
 	}
 }
 

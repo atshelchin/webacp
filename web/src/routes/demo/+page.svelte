@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Chat } from '#lib/demo/chat.svelte.ts';
+	import { Hub } from '#lib/demo/chat.svelte.ts';
 	import Icon from '#lib/demo/Icon.svelte';
 	import Markdown from '#lib/demo/Markdown.svelte';
 	import Thought from '#lib/demo/Thought.svelte';
@@ -21,9 +21,11 @@
 	import RichText from '#lib/demo/RichText.svelte';
 	import ImageViewer from '#lib/demo/ImageViewer.svelte';
 
-	const chat = new Chat();
-	chat.init();
-	if (import.meta.env.DEV) (window as any).chat = chat; // for poking at it in the console
+	// Several conversations run at once; the page shows one of them.
+	const hub = new Hub();
+	hub.init();
+	const chat = $derived(hub.current);
+	if (import.meta.env.DEV) (window as any).hub = hub; // for poking at it in the console
 
 	const narrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches;
 	let sidebarOpen = $state(!narrow);
@@ -58,7 +60,9 @@
 	let composer: ReturnType<typeof Composer> | undefined = $state();
 
 	const paired = $derived(!!chat.device && !chat.adding);
-	const empty = $derived(chat.items.length === 0 && chat.phase !== 'starting');
+	// Made ready in the background before the person writes: still an empty conversation.
+	const starting = $derived(chat.phase === 'starting' && !chat.warming);
+	const empty = $derived(chat.items.length === 0 && !starting);
 	const parked = $derived(chat.phase === 'idle' && chat.offerResume ? chat.info?.parked?.[0] : undefined);
 	const suggestions = [
 		'Make an interactive chart of the file types in this folder.',
@@ -135,7 +139,7 @@
 			<button class="icon-button" onclick={() => (sidebarOpen = !sidebarOpen)} aria-label="Toggle the sidebar"><Icon name="menu" size={18} /></button>
 			{#if paired}
 				<label class="agent-pick">
-					<select value={chat.agentId} onchange={(e) => chat.setAgent(e.currentTarget.value)} disabled={!chat.info || chat.phase === 'starting'} aria-label="Agent">
+					<select value={chat.agentId} onchange={(e) => chat.setAgent(e.currentTarget.value)} disabled={!chat.info || starting} aria-label="Agent">
 						{#each chat.info?.agents ?? [] as agent (agent.id)}
 							<option value={agent.id} disabled={!agent.available}>{agent.name}{agent.available ? '' : ' (not installed)'}</option>
 						{/each}
@@ -248,7 +252,7 @@
 						{/if}
 					{/each}
 					{#if chat.updating}<div class="working"><span class="dots"><i></i><i></i><i></i></span> Updating webacp on {chat.info?.name ?? 'your computer'}…</div>{/if}
-					{#if chat.phase === 'starting'}<div class="working"><span class="dots"><i></i><i></i><i></i></span> Starting {chat.agent?.name ?? 'the agent'}…</div>
+					{#if starting}<div class="working"><span class="dots"><i></i><i></i><i></i></span> Starting {chat.agent?.name ?? 'the agent'}…</div>
 					{:else if chat.busy && !chat.waitingPermissions.length}<div class="working"><span class="dots"><i></i><i></i><i></i></span></div>{/if}
 				</div>
 			</div>

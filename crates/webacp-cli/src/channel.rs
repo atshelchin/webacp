@@ -725,9 +725,17 @@ impl Channel {
             caps.insert("terminal".into(), json!(false));
         }
 
-        // A new agent rather than a resume: this page is done with the ones
-        // it left parked.
-        if let Some(key) = &self.info.key {
+        // `_meta.webacp.endParked`: this page is done with the agents it left
+        // parked. Not by default: a page may run several conversations, each
+        // on its own connection, and one starting must not end another's
+        // agent waiting to be resumed (they end by themselves after 5 min).
+        let end_parked = params
+            .get("_meta")
+            .and_then(|meta| meta.get("webacp"))
+            .and_then(|webacp| webacp.get("endParked"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if end_parked && let Some(key) = &self.info.key {
             let ended = self.cfg.lot.end_owned(key);
             if ended > 0 {
                 tracing::info!(channel = self.channel(), ended, "ended runs this page left parked");

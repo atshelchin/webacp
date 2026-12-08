@@ -86,7 +86,12 @@ pub fn chain(conversations: &Path, session: &str) -> Vec<Value> {
 /// `segments`, its sessions oldest first.
 pub fn list(dir: &Path) -> Value {
     let conversations = dir.join(".webacp/conversations");
-    let index = read_index(&conversations);
+    // A session opened but never written in (a page made it ready before
+    // the person wrote) has no record yet: not a conversation.
+    let index: Vec<Value> = read_index(&conversations)
+        .into_iter()
+        .filter(|e| e["file"].as_str().is_some_and(|f| conversations.join(f).is_file()))
+        .collect();
     let root_of = |entry: &Value| -> String {
         let mut id = entry["sessionId"].as_str().unwrap_or_default().to_string();
         for _ in 0..1000 {
@@ -505,6 +510,13 @@ mod tests {
         let segments: Vec<&str> = conversations[0]["segments"].as_array().unwrap().iter().map(|s| s["sessionId"].as_str().unwrap()).collect();
         assert_eq!(segments, ["s1", "s2"]);
         assert_eq!(chain(&dir.join(".webacp/conversations"), "s2").len(), 2);
+
+        // A session opened and never written in is not listed.
+        let mut empty = Recorder::new("claude", None);
+        empty.setup(&json!(11), &dir, None, false, None);
+        empty.agent_said(&json!({ "jsonrpc": "2.0", "id": 11, "result": { "sessionId": "s9" } }));
+        drop(empty);
+        assert_eq!(list(&dir)["conversations"].as_array().unwrap().len(), 1, "no empty conversation");
 
         // A session that names an unknown one is not linked.
         let mut other = Recorder::new("claude", None);
