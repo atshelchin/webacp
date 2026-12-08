@@ -1,6 +1,6 @@
 # webacp 协议：Web 应用如何接入用户的 agent
 
-版本：0.3.3（2026-12-07）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。演示页 `web/` 是按本文写的参考实现：`src/lib/pairing.ts`（配对与签名）和 `src/lib/webacp.ts`（连接与 JSON-RPC）。
+版本：0.3.4（2026-12-08）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。演示页 `web/` 是按本文写的参考实现：`src/lib/pairing.ts`（配对与签名）和 `src/lib/webacp.ts`（连接与 JSON-RPC）。
 
 ## 1. 一句话
 
@@ -287,7 +287,7 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 
 `_meta.webacp.cwd`（可选，0.3.3 起）：接下来会话要用的目录。它在共享目录或这个应用自己的目录里时，agent 进程就在这个目录里启动；否则从第一个共享目录启动。有些 agent（实测 CodeBuddy Code）执行 shell 命令时用的是进程所在的目录，而不是会话的 `cwd`，所以相对路径会落到别处。
 
-第一次启动通过 npx 安装的 agent（Claude Code、Codex）时，`npx` 要先下载包，实测要 **2 分钟左右**。之后的启动只需几秒。界面上要有"正在启动"的状态。
+以 npm 包发布的 agent（Claude Code、Codex 的适配器，CodeBuddy Code）由设备自己安装并保持最新（0.3.4 起）：`webacp up` 启动后几秒就在后台装好，之后每 6 小时查一次新版本，在后台装到新的版本目录里，下一个会话起用新版本，正在跑的会话不受影响。所以启动一个 agent 通常只要零点几秒到一两秒。设备刚装上、包还没装好时，会先用 `npx` 启动：第一次可能要下载，最长约 2 分钟，界面上要有"正在启动"的状态。
 
 ### 3.4 会话、提示、取消
 
