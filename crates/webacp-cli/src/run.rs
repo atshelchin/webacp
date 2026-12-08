@@ -155,6 +155,8 @@ pub struct AgentRun {
     pub started: Instant,
     /// Records the conversations held in an app folder (§11).
     pub recorder: crate::workspace::Recorder,
+    /// The installed version folder this run uses (kept while it runs).
+    _using: Option<crate::managed::InUse>,
 }
 
 impl AgentRun {
@@ -167,10 +169,12 @@ impl AgentRun {
             format!("This device is at its limit of {} running agent(s); close a session elsewhere first", cfg.max_agents)
         })?;
         let env = &cfg.env;
-        let program = find_command(&spec.command, &env.path)
-            .ok_or_else(|| format!("`{}` is not installed on this device (searched PATH)", spec.command))?;
+        // An npm agent runs the version webacp installed, when it has one.
+        let (command, args, using) = crate::managed::launch(&cfg.home, &spec);
+        let program = find_command(&command, &env.path)
+            .ok_or_else(|| format!("`{command}` is not installed on this device (searched PATH)"))?;
         let mut cmd = Command::new(program);
-        cmd.args(&spec.args)
+        cmd.args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -262,6 +266,7 @@ impl AgentRun {
             pending_permissions: HashMap::new(),
             started: Instant::now(),
             recorder: crate::workspace::Recorder::new(&agent_id, cfg.memory.as_ref().map(|m| m.tx.clone())),
+            _using: using,
         })
     }
 

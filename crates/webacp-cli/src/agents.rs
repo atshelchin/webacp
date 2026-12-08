@@ -41,6 +41,10 @@ pub struct AgentSpec {
     /// Added in `config.toml`, not built in.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub custom: bool,
+    /// Published as an npm package: webacp installs it and keeps it current
+    /// (`crate::managed`); `command`/`args` (`npx`) serve until it is.
+    #[serde(skip)]
+    pub npm: Option<crate::managed::NpmAgent>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -111,6 +115,27 @@ pub const MODE_CONFIG_ID: &str = "mode";
 const OPENCODE_ASK_PERMISSION: &str = r#"{"bash":{"*":"ask"},"edit":{"*":"ask"},"external_directory":{"*":"ask"}}"#;
 const OPENCODE_ASK_CONFIG: &str = r#"{"permission":{"bash":{"*":"ask"},"edit":{"*":"ask"},"external_directory":{"*":"ask"}}}"#;
 
+fn npm(package: &str, bin: &str, args: &[&str]) -> crate::managed::NpmAgent {
+    crate::managed::NpmAgent { package: package.into(), bin: bin.into(), args: args.iter().map(|a| (*a).into()).collect() }
+}
+
+/// A spec for tests.
+#[cfg(test)]
+pub fn test_spec(id: &str, command: &str, args: &[&str]) -> AgentSpec {
+    AgentSpec {
+        id: id.into(),
+        name: id.into(),
+        command: command.into(),
+        args: args.iter().map(|a| (*a).into()).collect(),
+        env: Vec::new(),
+        ask_mode: None,
+        denied_modes: Vec::new(),
+        detect: Detect::default(),
+        custom: false,
+        npm: None,
+    }
+}
+
 pub fn builtin() -> Vec<AgentSpec> {
     let spec = |id: &str, name: &str, command: &str, args: &[&str]| AgentSpec {
         id: id.into(),
@@ -122,6 +147,7 @@ pub fn builtin() -> Vec<AgentSpec> {
         denied_modes: Vec::new(),
         detect: Detect::default(),
         custom: false,
+        npm: None,
     };
     let strings = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
     vec![
@@ -132,6 +158,7 @@ pub fn builtin() -> Vec<AgentSpec> {
         AgentSpec {
             ask_mode: Some("default".into()),
             detect: Detect { commands: strings(&["claude"]), home_dirs: strings(&[".claude"]), env: strings(&["ANTHROPIC_API_KEY"]) },
+            npm: Some(npm("@agentclientprotocol/claude-agent-acp", "claude-agent-acp", &[])),
             ..spec("claude", "Claude Code", "npx", &["-y", "@agentclientprotocol/claude-agent-acp"])
         },
         // codex-acp's own default `agent` lets a model approve for the
@@ -141,6 +168,7 @@ pub fn builtin() -> Vec<AgentSpec> {
             env: vec![("INITIAL_AGENT_MODE".into(), "read-only".into())],
             ask_mode: Some("read-only".into()),
             detect: Detect { commands: strings(&["codex"]), home_dirs: strings(&[".codex"]), env: strings(&["OPENAI_API_KEY"]) },
+            npm: Some(npm("@agentclientprotocol/codex-acp", "codex-acp", &[])),
             ..spec("codex", "Codex", "npx", &["-y", "@agentclientprotocol/codex-acp"])
         },
         AgentSpec {
@@ -167,6 +195,7 @@ pub fn builtin() -> Vec<AgentSpec> {
         AgentSpec {
             ask_mode: Some("default".into()),
             detect: Detect { commands: strings(&["codebuddy", "cbc"]), home_dirs: strings(&[".codebuddy"]), env: Vec::new() },
+            npm: Some(npm("@tencent-ai/codebuddy-code", "codebuddy", &["--acp"])),
             ..spec("codebuddy", "CodeBuddy Code", "npx", &["-y", "@tencent-ai/codebuddy-code", "--acp"])
         },
         deepseek_harness(),
@@ -208,6 +237,7 @@ fn deepseek_harness() -> AgentSpec {
         denied_modes: Vec::new(),
         detect: Detect::default(),
         custom: false,
+        npm: None,
     }
 }
 
@@ -237,6 +267,7 @@ pub fn all(custom: &[CustomAgent]) -> Vec<AgentSpec> {
             denied_modes: Vec::new(),
             detect: Detect::default(),
             custom: true,
+            npm: None,
         };
         match agents.iter_mut().find(|a| a.id == c.id) {
             Some(existing) => *existing = spec,

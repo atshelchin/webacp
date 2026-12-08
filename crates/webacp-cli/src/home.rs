@@ -34,6 +34,12 @@ impl Home {
         Ok(Home { dir })
     }
 
+    /// A home at `dir` (tests).
+    #[cfg(test)]
+    pub fn at(dir: PathBuf) -> Home {
+        Home { dir }
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }

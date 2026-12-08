@@ -5,6 +5,7 @@ mod channel;
 mod e2e;
 mod folders;
 mod home;
+mod managed;
 mod mcp;
 mod pairing;
 mod relay;
@@ -358,6 +359,10 @@ async fn run() -> anyhow::Result<()> {
                     agents::Availability::MissingCommand(c) => (ui::Dot::Off, p.dim(&format!("`{c}` not found"))),
                 };
                 let custom = if spec.custom { p.dim("  from config.toml") } else { String::new() };
+                let custom = match spec.npm.as_ref().and_then(|npm| managed::installed(&home, npm)) {
+                    Some(found) => format!("{custom}{}", p.dim(&format!("  {} (kept up to date by webacp)", found.version))),
+                    None => custom,
+                };
                 println!("  {} {:<17} {:<12} {state}{custom}", p.dot(dot), spec.name, p.dim(&spec.id));
             }
             println!();
@@ -539,6 +544,7 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
     });
     status::spawn_writer(cfg.clone());
     update::spawn(cfg.clone());
+    managed::spawn(cfg.clone());
     workspace::memory::spawn(cfg.clone());
     let mut restarting = false;
     let result = tokio::select! {

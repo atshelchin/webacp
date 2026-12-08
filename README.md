@@ -73,6 +73,8 @@ webacp finds these by itself (their command on `PATH`, their settings folder, or
 | CodeBuddy Code | `npx -y @tencent-ai/codebuddy-code --acp` (log in once in a terminal: run it without `--acp`, then `/login`; WorkBuddy's bundled copy only runs inside WorkBuddy) | `default` (Always Ask) |
 | DeepSeek Harness | `dsh --profile acp` (on macOS, from the app when `dsh` is not on `PATH`); without `DEEPSEEK_API_KEY`, sessions use the DeepSeek account signed in to the app | sandbox `read-only`: it asks before changes |
 
+Agents published as npm packages (Claude Code's and Codex's adapters, CodeBuddy Code) are installed by webacp in `~/.config/webacp/agents/` and kept up to date in the background, so a session starts in about a second instead of waiting for `npx` to check for, and download, a new version (measured: 159 s for CodeBuddy Code the morning after a release). Until one is installed, it starts through `npx`. `webacp agents` shows the installed versions.
+
 Add any other ACP agent in `config.toml`:
 
 ```toml
