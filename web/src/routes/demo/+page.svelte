@@ -14,7 +14,7 @@
 	import WidgetFrame from '#lib/demo/WidgetFrame.svelte';
 	import DeviceCard from '#lib/demo/DeviceCard.svelte';
 	import VoiceBubble from '#lib/demo/VoiceBubble.svelte';
-	import VoiceMode from '#lib/demo/VoiceMode.svelte';
+	import VoiceBar from '#lib/demo/VoiceBar.svelte';
 	import UpdateCard from '#lib/demo/UpdateCard.svelte';
 	import GraphCard from '#lib/demo/GraphCard.svelte';
 	import ChartCard from '#lib/demo/ChartCard.svelte';
@@ -222,7 +222,7 @@
 					{:else}
 						<p class="sub">It works in <code title={chat.cwd}>{shortCwd || '…'}</code> on {chat.info?.name ?? 'your computer'}, and asks before it acts.</p>
 					{/if}
-					{#if !phone}<div class="hero-composer"><Composer bind:this={composer} {chat} autofocus /></div>{/if}
+					{#if !phone}<div class="hero-composer">{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer bind:this={composer} {chat} autofocus />{/if}</div>{/if}
 					<div class="suggestions">
 						{#each suggestions as s (s)}
 							<button onclick={() => composer?.fill(s)} disabled={chat.status !== 'online'}>{s}</button>
@@ -230,7 +230,7 @@
 					</div>
 				</div>
 			</div>
-			{#if phone}<div class="dock"><Composer bind:this={composer} {chat} /></div>{/if}
+			{#if phone}<div class="dock">{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer bind:this={composer} {chat} />{/if}</div>{/if}
 		{:else}
 			<div class="scroller" bind:this={scroller} onscroll={onScroll}>
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -303,7 +303,7 @@
 			</div>
 			{#if !atBottom}<button class="to-bottom" onclick={toBottom} aria-label="Jump to the latest"><Icon name="arrow-down" size={16} /></button>{/if}
 			<div class="dock">
-				<Composer {chat} />
+				{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer {chat} />{/if}
 				<p class="fine">Runs on your computer. The agent asks before commands and file changes; you answer here.</p>
 			</div>
 		{/if}
@@ -314,7 +314,6 @@
 		<button class="backdrop" aria-label="Close" onclick={() => ((sidebarOpen = false), (toolsOpen = false))}></button>
 	{/if}
 </div>
-{#if chat.voiceMode}<VoiceMode {chat} />{/if}
 {#if viewing}<ImageViewer src={viewing.src} alt={viewing.alt} onclose={() => (viewing = null)} />{/if}
 
 <div class="toasts" aria-live="polite">
