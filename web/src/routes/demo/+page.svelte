@@ -254,15 +254,8 @@
 								{/if}
 								{#if item.audio}<VoiceBubble url={item.audio.url} seconds={item.audio.seconds} />{/if}
 								{#if item.text}<div class="bubble">{item.text}</div>{/if}
-								{#if item.segments && item.segments.length > 1}
-									<div class="speaker-segments" aria-label="Who spoke">
-										{#each item.segments as seg, si (si)}
-											<div class="seg" class:main={seg.main}>
-												<span class="who">{seg.main ? 'You' : 'Other voice'}</span>
-												<span class="said">{seg.main && seg.text ? seg.text : '(left out)'}</span>
-											</div>
-										{/each}
-									</div>
+								{#if item.segments && item.segments.some((s) => !s.main)}
+									<div class="speaker-segments" aria-label="Other voices" title="Only the main speaker is kept; these stretches were other voices"><span class="ignored">Also heard other voices — left out</span></div>
 								{/if}
 							</div>
 						{:else if item.kind === 'agent'}
@@ -654,26 +647,8 @@
 		margin-top: 6px;
 		font-size: 12.5px;
 	}
-	.seg {
-		display: flex;
-		gap: 8px;
-		align-items: baseline;
+	.speaker-segments .ignored {
 		color: var(--faint);
-	}
-	.seg.main {
-		color: var(--muted);
-	}
-	.seg .who {
-		flex: none;
-		font-weight: 550;
-	}
-	.seg.main .who {
-		color: var(--accent);
-	}
-	.seg .said {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.bubble {
 		max-width: 75%;
