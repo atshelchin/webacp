@@ -123,6 +123,18 @@ fn ensure_voice_python() -> Result<PathBuf, String> {
     Ok(py)
 }
 
+/// A Python with sherpa_onnx, prepared once and kept: each message reuses it
+/// instead of re-checking the environment.
+fn voice_python() -> Result<PathBuf, String> {
+    static CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    if let Some(py) = CACHE.get() {
+        return Ok(py.clone());
+    }
+    let py = ensure_voice_python()?;
+    let _ = CACHE.set(py.clone());
+    Ok(py)
+}
+
 fn venv_python(venv: &std::path::Path) -> PathBuf {
     if cfg!(windows) { venv.join("Scripts/python.exe") } else { venv.join("bin/python") }
 }
@@ -175,7 +187,7 @@ fn default_stt_model() -> String {
 /// Speak through the resident sherpa-onnx helper (a 16-bit WAV). The model is
 /// downloaded on first use.
 async fn speak_sherpa(model: &str, text: &str, voice: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
-    let python = tokio::task::spawn_blocking(ensure_voice_python).await.map_err(|e| e.to_string())??;
+    let python = tokio::task::spawn_blocking(voice_python).await.map_err(|e| e.to_string())??;
     let id = model.to_string();
     let dir = tokio::task::spawn_blocking(move || crate::models::ensure(&id)).await.map_err(|e| e.to_string())??;
     let out = scratch_dir("speak")?.join(format!("sherpa-{}-{}.wav", std::process::id(), unique()));
@@ -228,7 +240,7 @@ vits = sherpa_onnx.OfflineTtsVitsModelConfig(
     model=onnx, tokens=os.path.join(d, "tokens.txt"),
     data_dir=os.path.join(d, "espeak-ng-data") if os.path.isdir(os.path.join(d, "espeak-ng-data")) else "",
     lexicon=lexicon if os.path.exists(lexicon) else "")
-tts = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.OfflineTtsModelConfig(vits=vits, num_threads=2)))
+tts = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.OfflineTtsModelConfig(vits=vits, num_threads=min(os.cpu_count() or 4, 8))))
 send({"ready": True})
 for line in sys.stdin:
     req = json.loads(line)
@@ -258,7 +270,7 @@ if not os.path.exists(onnx):
     onnx = os.path.join(d, "model.onnx")
 if not os.path.exists(onnx):
     onnx = next(os.path.join(d, f) for f in os.listdir(d) if f.endswith(".onnx"))
-rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(model=onnx, tokens=os.path.join(d, "tokens.txt"), num_threads=2, use_itn=True)
+rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(model=onnx, tokens=os.path.join(d, "tokens.txt"), num_threads=min(os.cpu_count() or 4, 8), use_itn=True)
 tag = re.compile(r"<[|][^|]*[|]>")
 def recognize(sr, x):
     s = rec.create_stream(); s.accept_waveform(sr, x); rec.decode_stream(s); r = s.result
@@ -940,7 +952,7 @@ impl Stt {
                 Transcript { text: answer["text"].as_str().unwrap_or("").trim().to_string(), language: answer["language"].as_str().map(str::to_owned), ..Default::default() }
             }
             SttEngine::Sherpa { model_dir, diarization } => {
-                let python = tokio::task::spawn_blocking(ensure_voice_python).await.map_err(|e| e.to_string())??;
+                let python = tokio::task::spawn_blocking(voice_python).await.map_err(|e| e.to_string())??;
                 let worker = sherpa_stt_worker(python, model_dir.clone(), diarization.clone());
                 let answer = worker.ask(&json!({ "path": wav }), wait_ready, Duration::from_secs(120)).await?;
                 let segments = answer["segments"]
