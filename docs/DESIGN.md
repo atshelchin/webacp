@@ -288,6 +288,16 @@ webacp import notes.example.com-2026-12-07.tar.gz
 - **实测**（无头 Chrome，`scratchpad/pw/parallel.mjs`）：页面一就绪 agent 就在后台启动，页面不显示 "Starting…"；准备好之后发出的第一句不再等启动；Claude 写长故事时新建对话、换成 Codex 发一句，两个同时在跑，第一个的 agent 没被停；切回去，故事已在后台写完（约 450 词）。
 - **剩下的等待在模型那边。** 同一句"写 350 词的故事"直接发给 Claude Code，34 秒后才出第一个字、39 秒写完，输出 3842 个 token（故事本身约 600），其余是模型动笔前的思考，没有通过 ACP 实时传出来。想快，在页面上调低思考强度或换更快的模型。
 
+### 11.6.2 多个浏览器标签页（0.3.7）
+
+11.6.1 是"一个页面里多个对话"；这一节是"同一个应用开多个浏览器标签页"，每个标签页是一个自己的对话、后台并行。协议、relay 和设备端都不变：relay 给每条 WebSocket 连接分配独立 `channel`，设备给每个 `channel` 起一个 `AgentRun`，所以并行本来就有；要补的是页面之间别串味。
+
+- **每个标签页自己的东西**：侧栏的"当前对话"指针存在 `sessionStorage`（`webacp.current.<device>`），刷新只恢复本标签页的对话；`webacp.last.<device>` 留作全新标签页的兜底。新建对话、清空、打开历史都只动本标签页的指针。
+- **所有标签页共享的东西**：对话列表存在 `webacp.history.<device>`，经 `BroadcastChannel` 广播、`storage` 事件兜底，写进 `web/src/lib/demo/history-sync.ts`。合并规则确定：同一 session 取 `updated` 新的，同一毫秒按内容定序；删除用墓碑（连同 `webacp.forgotten.<device>`），所以别的标签页的旧列表不会把它带回来。写回前比对 JSON，幂等、不回环。配对、设备记录、IndexedDB 的 transcript 本来就是同源共享，不改。
+- **恢复不续接进程**：刷新后设 `#restored`，下一条消息走 `session/load` 或设备记录，agent 重新起。设备的 parked 池按整把配对密钥共享（`run.rs` 的 `Lot`），按 sessionId 认领会抢走别的标签页留下的 agent，所以多个标签页不做自动 resume（手动点 "Pick it up" 仍是用户自己的选择）。旧的 parked agent 5 分钟后自己结束；**不要**为了清理发 `endParked`，那会结束这把密钥下所有标签页留下的 agent（`channel.rs` 的 `initialize` 按 key 处理它）。
+- **上限是整台电脑的**：默认 4 个 agent 同时跑（设备配置 `max_agents`），几个标签页加起来超过就返回 `-32002`。页面 `prepare` 失败时明确提示，不再静默；要同时跑更多，改 `max_agents`。
+- **已知边界**：同一个 session 在两个标签页同时打开，会各自 `session/load`、各自往同一份设备记录追加，先避免这样用。`webacp.agent` / `webacp.cwd.<device>` 仍是共享偏好（最后写入生效），只影响新对话的默认值，不影响各自正在跑的会话。
+
 ### 11.7 不做
 
 agent 自己的会话存档不迁移（格式各家不同，路径写死），以 11.4 的记录为准。不加密目录里的文件：在用户自己的电脑上，和其他文件一样。

@@ -386,6 +386,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 - 页面可以同时开几条连接、各跑一个对话（0.3.6 起）。所以一条连接 `initialize` 新 agent 时，设备**不再**结束这把密钥留下的其他 agent：它们可能属于另一个还没来得及续接的对话。不要它们了，就在 `initialize` 里带 `_meta.webacp.endParked: true`；否则它们 5 分钟后自己结束。
 - 缓存的消息里可能有对旧连接上请求的回答。所以请求 id 在多次连接之间不要重复，比如用时间戳做起点递增。认不出的 id 直接忽略即可。
 - 如果 agent 已经结束（超过 5 分钟、进程退出、缓存满了），换用 ACP 的标准做法：`initialize` 之后用 `session/load {sessionId, cwd, mcpServers}` 恢复会话，前提是 agent 支持 `loadSession`（Claude Code 和 Codex 都支持）。
+- 同一个应用开在多个浏览器标签页时，每个标签页是自己的连接、自己的对话。那张 `parked` 表按整把密钥共享，几个标签页看到的是同一份：**不要**按 sessionId 去认领它，否则会接走别的标签页留下的 agent。页面要从记录恢复就直接 `session/load` 或读 `_webacp/conversations`，agent 重新起；也不要发 `endParked`，那会结束这把密钥下所有标签页的 agent。这条是页面行为的建议，协议本身不变。
 
 ### 3.8 语音
 

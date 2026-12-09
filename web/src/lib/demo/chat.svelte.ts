@@ -22,6 +22,7 @@ import { INSTRUCTIONS, TOOLS, type DeviceAction, type FormSpec, type Host, type 
 import { dataOf, type Attachment } from './files.ts';
 import { Sentences, Speaker, type Recording } from './voice.ts';
 import { dropTranscript, loadTranscript, saveTranscript } from './transcripts.ts';
+import { HistorySync, type SyncState } from './history-sync.ts';
 import { placedIn } from './blocks.ts';
 
 export type AgentInfo = { id: string; name: string; available: boolean; deniedModes: string[] };
@@ -249,6 +250,8 @@ export class Chat implements Host {
 	/** During `session/load`: hide the replay (the page has the transcript),
 	 * or show it and rebuild the figures from the tool calls. */
 	#replay: 'hide' | 'show' | null = null;
+	/** Throttle the "agent limit" notice: every tab tries to prepare. */
+	#limitNoticeAt = 0;
 
 	#scheduleSave() {
 		clearTimeout(this.#saveTimer);
@@ -259,7 +262,11 @@ export class Chat implements Host {
 		const device = this.device?.id;
 		if (!device || !this.sessionId || !this.items.length || this.#replay) return;
 		saveTranscript(device, this.sessionId, { items: $state.snapshot(this.items) as unknown[], figures: this.#figures, saved: Date.now() });
-		localStorage.setItem(`webacp.last.${device}`, JSON.stringify({ sessionId: this.sessionId, agent: this.agentId, cwd: this.cwd }));
+		const current = { sessionId: this.sessionId, agent: this.agentId, cwd: this.cwd, record: this.history.find((h) => h.sessionId === this.sessionId)?.record };
+		// This tab's pointer, restored on refresh; the global key is only a
+		// fallback for a brand-new tab that has no pointer of its own.
+		sessionStorage.setItem(`webacp.current.${device}`, JSON.stringify(current));
+		localStorage.setItem(`webacp.last.${device}`, JSON.stringify(current));
 	}
 
 	/** A kept transcript, with what can no longer be answered closed. */
@@ -282,14 +289,20 @@ export class Chat implements Host {
 		return { items, figures: kept.figures ?? 0 };
 	}
 
-	/** After a reload: the last conversation on this device, as it was; its
-	 * agent taken back if it still runs. */
+	/** After a reload: this tab's conversation, as it was. Its agent is not
+	 * taken back: the parked pool belongs to the pairing key, shared with
+	 * every other tab, so resuming by sessionId here could steal another
+	 * tab's agent. The next message reopens the session (or reads the
+	 * device's record) and starts a new agent. */
 	async #restoreLast(loaded: DeviceInfo) {
 		if (this.#restoreTried || this.items.length || this.phase !== 'idle' || this.sessionId) return;
 		this.#restoreTried = true;
 		const device = this.device?.id ?? '';
-		const last = loadJson<{ sessionId: string; agent: string; cwd: string } | null>(`webacp.last.${device}`, null);
+		const pointer = `webacp.current.${device}`;
+		const current = loadSessionJson<Restored | null>(pointer, null);
+		const last = current?.sessionId ? current : loadJson<Restored | null>(`webacp.last.${device}`, null);
 		if (!last?.sessionId) return;
+		if (!current?.sessionId) sessionStorage.setItem(pointer, JSON.stringify(last));
 		const kept = await this.#transcript(last.sessionId);
 		if (!kept || this.items.length) return;
 		this.items = kept.items;
@@ -298,9 +311,7 @@ export class Chat implements Host {
 		if (last.cwd) this.cwd = last.cwd;
 		this.agentName = loaded.agents.find((a) => a.id === last.agent)?.name ?? last.agent;
 		this.offerResume = false;
-		const parked = loaded.parked?.find((p) => p.sessions.includes(last.sessionId));
-		if (parked) await this.resume(parked, true);
-		else this.#restored = last;
+		this.#restored = last;
 	}
 
 	/** Reopen a kept conversation whose agent ended, for the next message. */
@@ -397,8 +408,14 @@ export class Chat implements Host {
 		if (this.status !== 'online' || !this.agentId || !this.cwd || this.updating || !this.agent?.available) return;
 		this.hub.makeRoom(this);
 		this.warming = true;
-		this.#exclusive(() => this.#startSession()).catch(() => {
+		this.#exclusive(() => this.#startSession()).catch((error: unknown) => {
 			this.warming = false;
+			// The device's agent limit is global to the computer: another tab
+			// may hold the last slot. Say so instead of failing quietly.
+			if (Date.now() - this.#limitNoticeAt > 10_000) {
+				this.#limitNoticeAt = Date.now();
+				this.notice(message(error), 'info');
+			}
 		});
 	}
 
@@ -1112,6 +1129,7 @@ export class Chat implements Host {
 		this.#figures = 0;
 		this.#restored = null;
 		this.#continues = '';
+		sessionStorage.removeItem(`webacp.current.${this.device?.id ?? ''}`);
 		localStorage.removeItem(`webacp.last.${this.device?.id ?? ''}`);
 		this.speaker.stop();
 		if (this.busy) this.cancel();
@@ -1262,7 +1280,10 @@ export class Chat implements Host {
 		this.phase = 'idle';
 		const restored: Restored = { sessionId: entry.sessionId, agent: entry.agent, cwd: entry.cwd, record: entry.record };
 		this.#restored = restored;
-		if (this.device) localStorage.setItem(`webacp.last.${this.device.id}`, JSON.stringify(restored));
+		if (this.device) {
+			sessionStorage.setItem(`webacp.current.${this.device.id}`, JSON.stringify(restored));
+			localStorage.setItem(`webacp.last.${this.device.id}`, JSON.stringify(restored));
+		}
 		if (running) this.#exclusive(() => this.#stopAgent());
 		if (kept) return;
 		// Recorded on the computer: shown from the record, no agent needed.
@@ -1607,8 +1628,7 @@ export class Chat implements Host {
 			history.push({ sessionId: r.sessionId, agent, agentName: this.info?.agents.find((a) => a.id === agent)?.name ?? agent, cwd: folder, title: r.title || 'Conversation', updated: r.updated, record: r.file, segments });
 		}
 		history.sort((a, b) => b.updated - a.updated);
-		this.history = history.slice(0, 100);
-		localStorage.setItem(this.#historyKey(), JSON.stringify(this.history));
+		this.history = this.#commitHistory(history, [...forgotten]).entries;
 	}
 
 	/** The goals and proposals in the app's folder (devices from 0.3.0 on). */
@@ -1682,16 +1702,19 @@ export class Chat implements Host {
 			...(this.inAppFolder ? { record: recordFile(this.sessionId) } : {})
 		};
 		entry.updated = Date.now();
-		this.history = [entry, ...this.history.filter((h) => h.sessionId !== entry.sessionId)].slice(0, 50);
-		localStorage.setItem(this.#historyKey(), JSON.stringify(this.history));
+		this.history = this.#commitHistory([entry, ...this.history.filter((h) => h.sessionId !== entry.sessionId)]).entries;
+	}
+
+	/** The one way out for changes to the list shared by every tab. */
+	#commitHistory(entries: HistoryEntry[], forgotten: string[] = []): SyncState<HistoryEntry> {
+		return this.s.sync.publish(this.pairing?.current ?? '', entries, forgotten);
 	}
 
 	forgetHistory(entry: HistoryEntry) {
 		if (this.device) dropTranscript(this.device.id, entry.sessionId);
-		// The computer keeps its record; this list stops showing it.
-		if (entry.record) localStorage.setItem(this.#forgottenKey(), JSON.stringify([...loadJson<string[]>(this.#forgottenKey(), []), entry.sessionId].slice(-500)));
-		this.history = this.history.filter((h) => h.sessionId !== entry.sessionId);
-		localStorage.setItem(this.#historyKey(), JSON.stringify(this.history));
+		// The computer keeps its record; every tab's list stops showing it.
+		const forgotten = entry.record ? [...loadJson<string[]>(this.#forgottenKey(), []), entry.sessionId] : [];
+		this.history = this.#commitHistory(this.history.filter((h) => h.sessionId !== entry.sessionId), forgotten).entries;
 	}
 }
 
@@ -1738,6 +1761,9 @@ class Shared {
 	updating = $state(false);
 	updateTried = new Set<string>();
 	restoreTried = false;
+	/** The list is shared by every tab of this app; the pointer to "this
+	 * tab's conversation" is not (it lives in sessionStorage, see Chat). */
+	readonly sync = new HistorySync<HistoryEntry>();
 
 	constructor() {
 		this.speaker.onchange = (speaking) => {
@@ -1745,6 +1771,17 @@ class Shared {
 			if (!speaking) this.speakingId = 0;
 		};
 		this.speaker.onerror = (error) => console.warn('speech on the computer failed:', error);
+		$effect.root(() => {
+			let unwatch: (() => void) | null = null;
+			let watched = '';
+			$effect(() => {
+				const key = this.pairing?.current ?? '';
+				if (key === watched) return;
+				unwatch?.();
+				watched = key;
+				unwatch = key ? this.sync.watch(key, (state) => { this.history = state.entries; }) : null;
+			});
+		});
 	}
 }
 
@@ -1797,6 +1834,7 @@ export class Hub {
 			cur.prepare();
 			return cur;
 		}
+		sessionStorage.removeItem(`webacp.current.${cur.device?.id ?? ''}`);
 		localStorage.removeItem(`webacp.last.${cur.device?.id ?? ''}`);
 		const next = new Chat(this);
 		next.agentId = opts.agentId ?? cur.agentId;
@@ -1873,6 +1911,14 @@ const recordFile = (sessionId: string) => `${sessionId.replace(/[^A-Za-z0-9._-]/
 function loadJson<T>(key: string, fallback: T): T {
 	try {
 		return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback;
+	} catch {
+		return fallback;
+	}
+}
+
+function loadSessionJson<T>(key: string, fallback: T): T {
+	try {
+		return JSON.parse(sessionStorage.getItem(key) ?? 'null') ?? fallback;
 	} catch {
 		return fallback;
 	}
