@@ -62,8 +62,14 @@ $WebacpExe = Join-Path $WebacpDir 'webacp.exe'
 Write-Host "Installed $(& $WebacpExe --version) to $WebacpExe"
 
 # An update: restart the background service on the new version.
+# A missing task makes schtasks write to stderr; with the preference above
+# that would end the script here (Windows PowerShell 5.1), before the pairing
+# below. So this one command runs with errors only reported.
+$ErrorActionPreference = 'Continue'
 $task = schtasks /Query /TN webacp /XML 2>$null | Out-String
-if ($LASTEXITCODE -eq 0 -and $task.Contains($WebacpExe)) {
+$taskFound = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = 'Stop'
+if ($taskFound -and $task.IndexOf($WebacpExe, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
     & $WebacpExe service install | Out-Null
     Write-Host "Restarted the background service."
 }
