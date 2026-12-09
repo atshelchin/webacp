@@ -223,6 +223,9 @@ export class Chat implements Host {
 	 * writes (`prepare`): nothing to show for it. */
 	warming = $state(false);
 	#sentences = new Sentences();
+	/** Characters already spoken in this reply (a voice conversation reads the
+	 * gist, about half a minute; the rest is in the chat). */
+	#spokenChars = 0;
 	/** The request a page tool is running for (cards keep it, to be cancelled). */
 	#call: number | string | undefined;
 
@@ -684,8 +687,17 @@ export class Chat implements Host {
 			if (final) this.#sentences.reset();
 			return;
 		}
-		for (const sentence of this.#sentences.take(last.text, final)) this.speaker.say(sentence);
-		if (final) this.#sentences.reset();
+		for (const sentence of this.#sentences.take(last.text, final)) {
+			// A voice reply reads its gist: about half a minute, then the rest is
+			// left in the chat (the person is listening, not reading).
+			if (this.#spokenChars >= 320) break;
+			this.#spokenChars += sentence.length;
+			this.speaker.say(sentence);
+		}
+		if (final) {
+			this.#sentences.reset();
+			this.#spokenChars = 0;
+		}
 	}
 
 	get device(): Device | undefined {
