@@ -69,7 +69,7 @@ export type ConfigChoice = { id: string; name: string; category?: string; curren
 const CHIP_CATEGORIES = ['model', 'thought_level'];
 
 export type Item =
-	| { kind: 'user'; id: number; text: string; attachments?: { name: string; kind: Attachment['kind']; src?: string; pasted?: string }[]; audio?: { url: string; seconds: number; data?: string; mime?: string } }
+	| { kind: 'user'; id: number; text: string; attachments?: { name: string; kind: Attachment['kind']; src?: string; pasted?: string }[]; audio?: { url: string; seconds: number; data?: string; mime?: string }; segments?: { start: number; end: number; speaker: number; text: string; main: boolean }[] }
 	| { kind: 'agent'; id: number; text: string }
 	| { kind: 'thought'; id: number; text: string; started: number; ended?: number }
 	| { kind: 'tool'; id: number; callId: string; title: string; status: string; toolKind?: string; content: any[]; rawInput?: unknown }
@@ -660,10 +660,15 @@ export class Chat implements Host {
 
 	/** The device transcribed the latest voice message: its words show under
 	 * the voice bubble (the message's text), and name the conversation. */
-	#voiceTranscript(text: string) {
+	#voiceTranscript(params: any) {
+		const text = String(params?.text ?? '');
 		const item = this.items.findLast((i) => i.kind === 'user' && !!i.audio && !i.text);
 		if (!item || item.kind !== 'user' || !text.trim()) return;
 		item.text = text.trim();
+		const segs = Array.isArray(params?.segments) ? params.segments : [];
+		if (segs.length) {
+			item.segments = segs.map((s: any) => ({ start: Number(s.start) || 0, end: Number(s.end) || 0, speaker: Number(s.speaker) || 0, text: String(s.text ?? ''), main: !!s.main }));
+		}
 		const entry = this.history.find((h) => h.sessionId === this.sessionId);
 		if (entry && !entry.titleBy && entry.title === 'Voice message') {
 			const next: HistoryEntry = { ...($state.snapshot(entry) as HistoryEntry), title: item.text.replace(/\s+/g, ' ').slice(0, 60) };
@@ -967,7 +972,7 @@ export class Chat implements Host {
 				if (method === 'session/update') this.#onUpdate(params.update);
 				else if (method === '_webacp/permission_expired') this.#expirePermission(params.id);
 				else if (method === '_webacp/tools/cancel') this.#cancelCall(params.id);
-				else if (method === '_webacp/voice/transcript') this.#voiceTranscript(String(params.text ?? ''));
+				else if (method === '_webacp/voice/transcript') this.#voiceTranscript(params);
 				else if (method === '_webacp/agent_exited') {
 					this.phase = 'idle';
 					this.busy = false;
