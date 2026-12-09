@@ -20,7 +20,6 @@
 	let turns = new Turns();
 	let heard = $state(false);
 	let frame = 0;
-	let wasBusy = false;
 
 	// A form, a device request or a widget answer the person must give in the chat.
 	const needsChat = $derived(chat.items.some((i) => (i.kind === 'form' && i.values === undefined && i.rpcId !== undefined) || (i.kind === 'device' && !i.outcome && i.rpcId !== undefined)));
@@ -62,45 +61,42 @@
 	}
 
 	async function send() {
-		if (!recorder) return;
+		if (!recorder || !mic?.stream) return;
 		const current = recorder;
-		recorder = null;
-		phase = 'sending';
+		// Keep listening right away: the person can go on, or talk over the reply.
+		recorder = new Recorder(mic.stream);
+		turns = new Turns();
+		heard = false;
+		phase = 'listening';
 		try {
-			const recording = await current.finish();
-			wasBusy = false;
-			phase = 'waiting';
-			chat.send('', [], recording);
+			chat.send('', [], await current.finish());
 		} catch (error) {
 			problem = error instanceof Error ? error.message : String(error);
-			listen();
 		}
 	}
 
 	function loop() {
 		const now = mic?.level() ?? 0;
 		level = level * 0.6 + now * 0.4;
-		if (phase === 'listening' && recorder) {
+		// Talking over the agent's voice stops it; the person keeps the floor.
+		if (chat.speaking && now > 0.12) chat.speaker.stop();
+		if (recorder) {
 			if (turns.feed(now)) send();
 			heard = turns.heard;
-			if (recorder && recorder.seconds > 120) send();
-		} else if (phase === 'waiting') {
-			if (chat.busy || chat.speaking) wasBusy = true;
-			// The turn is over and the reply has been said: listen again.
-			else if (wasBusy && !needsChat) listen();
+			if (recorder.seconds > 120) send();
 		}
 		frame = requestAnimationFrame(loop);
 	}
 
 	function tapMic() {
 		if (chat.speaking) {
-			chat.speaker.stop(); // interrupt; listening resumes when the turn ends
-			if (!chat.busy) listen();
-		} else if (phase === 'listening' && heard) {
-			send();
-		} else if (phase === 'sending' || phase === 'waiting') {
+			chat.speaker.stop();
+		} else if (chat.busy) {
+			// Stop the agent, keep listening.
 			chat.speaker.stop();
 			chat.cancel();
+		} else if (recorder && heard) {
+			send();
 		}
 	}
 
@@ -131,10 +127,9 @@
 		if (phase === 'error') return 'The microphone is not available';
 		if (phase === 'starting') return 'Starting the microphone…';
 		if (phase === 'muted') return 'Muted';
+		if (chat.speaking) return 'Speaking — talk to interrupt';
+		if (chat.busy) return working || 'Thinking…';
 		if (needsChat) return 'Waiting for you in the chat';
-		if (chat.speaking) return 'Speaking — tap to interrupt';
-		if (phase === 'sending' || (phase === 'waiting' && chat.phase === 'starting')) return 'Sending…';
-		if (phase === 'waiting') return chat.busy ? working || 'Thinking…' : '…';
 		return heard ? 'Listening — pause or tap to send' : 'Listening…';
 	});
 	const bars = $derived([0.5, 1, 0.7].map((f) => 0.3 + Math.min(level, 1) * 0.7 * f));
