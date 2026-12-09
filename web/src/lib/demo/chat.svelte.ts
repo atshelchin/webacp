@@ -206,6 +206,14 @@ export class Chat implements Host {
 				void [this.items.length, last?.text?.length, last?.status, last?.answer, last?.values, last?.outcome];
 				this.#scheduleSave();
 			});
+			// The address bar names the conversation on screen, so a copied link
+			// opens it. Replaced, not pushed: the back button stays the person's.
+			$effect(() => {
+				if (this.hub.current !== this) return;
+				const id = this.conversation;
+				const hash = id ? `#c=${encodeURIComponent(id)}` : '';
+				if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
+			});
 		});
 	}
 
@@ -217,6 +225,9 @@ export class Chat implements Host {
 	/** The recorded session the next one goes on from: the device hands the
 	 * new agent the whole conversation so far (`_meta.webacp.continues`). */
 	#continues = '';
+	/** A conversation named in the address (`#c=…`), opened once the device's
+	 * list is here. */
+	#openTarget = '';
 
 	/** The conversation on screen (its agent may not be running yet). */
 	get conversation(): string {
@@ -594,11 +605,15 @@ export class Chat implements Host {
 	async init() {
 		const join = new URLSearchParams(location.hash.slice(1));
 		const invite = join.get('join');
-		if (invite) {
-			history.replaceState(null, '', location.pathname + location.search);
+		const open = join.get('c') ?? '';
+		if (invite || open) {
+			// Keep #c (the conversation to open); a join code is used and dropped.
+			const keep = open ? `#c=${encodeURIComponent(open)}` : '';
+			history.replaceState(null, '', location.pathname + location.search + keep);
 			const relay = join.get('relay');
 			if (relay && /^wss?:\/\//.test(relay)) this.relay = relay;
 		}
+		this.#openTarget = open;
 		localStorage.setItem('webacp.relay', this.relay);
 		this.#conn?.close();
 		this.#conn = null;
@@ -887,11 +902,31 @@ export class Chat implements Host {
 			const usable = (path: string) => loaded.roots.some((r) => path.startsWith(r)) || (!!loaded.workspace && path.startsWith(loaded.workspace));
 			if (!this.cwd && kept && usable(kept)) this.cwd = kept;
 			if (!this.cwd || !usable(this.cwd)) this.cwd = loaded.roots[0] ?? '';
-			if (loaded.workspace) this.#loadRecorded();
-			this.prepare();
+			if (loaded.workspace) {
+				// The address names a conversation: wait for the device's list
+				// before looking for it there.
+				if (this.#openTarget) await this.#loadRecorded();
+				else this.#loadRecorded();
+			}
+			if (this.#openTarget) await this.#openFromUrl();
+			else this.prepare();
 		} catch (error) {
 			this.notice(message(error), 'error');
 		}
+	}
+
+	/** Open the conversation the address names (`#c=…`). */
+	async #openFromUrl() {
+		const target = this.#openTarget;
+		this.#openTarget = '';
+		if (!target) return;
+		const entry = this.history.find((h) => h.sessionId === target);
+		if (entry) {
+			await this.hub.openHistory(entry);
+			return;
+		}
+		this.notice('That conversation is not on this device yet (or it has not synced).', 'info');
+		this.prepare();
 	}
 
 	// ---- Sessions --------------------------------------------------------------

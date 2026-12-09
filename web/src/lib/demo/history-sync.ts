@@ -116,7 +116,10 @@ export class HistorySync<E extends SyncEntry = SyncEntry> {
 	}
 
 	#post(message: Message<E>) {
-		this.#bc?.postMessage(message);
+		if (!this.#bc) return;
+		// The page's list is `$state`: its entries are proxies, which the
+		// structured clone BroadcastChannel uses refuses. Send plain copies.
+		this.#bc.postMessage(JSON.parse(JSON.stringify(message)) as Message<E>);
 	}
 
 	#notify(key: string, state: SyncState<E>) {
