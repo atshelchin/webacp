@@ -39,10 +39,25 @@ md.renderer.rules.fence = (tokens, idx) => {
 	return `<div class="code"><div class="code-head"><span>${escape(label || 'text')}</span><button type="button" class="copy-code">Copy</button></div><pre><code class="hljs">${body}</code></pre></div>`;
 };
 
+/** A link to a file on the person's computer (an absolute path, a Windows
+ * path, or file://): opened on the device by the page, not navigated to. */
+const isLocalPath = (href: string) => /^\/(?!\/)/.test(href) || /^[A-Za-z]:[\\/]/.test(href) || href.startsWith('file://');
+const localPath = (href: string) => (href.startsWith('file://') ? decodeURIComponent(href.slice('file://'.length)) : href);
+
+// Let `file:` and Windows paths through as links (they become buttons).
+const defaultValidate = md.validateLink.bind(md);
+md.validateLink = (url: string) => /^[A-Za-z]:[\\/]/.test(url) || url.startsWith('file://') || defaultValidate(url);
+
 const defaultLink = md.renderer.rules.link_open ?? ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
-	tokens[idx].attrSet('target', '_blank');
-	tokens[idx].attrSet('rel', 'noopener noreferrer');
+	const href = String(tokens[idx].attrGet('href') ?? '');
+	if (isLocalPath(href)) {
+		tokens[idx].attrSet('data-webacp-file', localPath(href));
+		tokens[idx].attrSet('href', '#');
+	} else {
+		tokens[idx].attrSet('target', '_blank');
+		tokens[idx].attrSet('rel', 'noopener noreferrer');
+	}
 	return defaultLink(tokens, idx, options, env, self);
 };
 

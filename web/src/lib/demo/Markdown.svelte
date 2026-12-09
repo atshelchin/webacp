@@ -1,10 +1,23 @@
 <script lang="ts">
 	import { copyCodeButtons, renderMarkdown } from './markdown.ts';
-	let { text }: { text: string } = $props();
+	import type { Chat } from './chat.svelte.ts';
+	let { text, chat }: { text: string; chat?: Chat } = $props();
 	const html = $derived(renderMarkdown(text));
+	/** A link to a file on the computer opens it on the device instead. */
+	function fileLinks(node: HTMLElement) {
+		const onClick = (event: MouseEvent) => {
+			const link = (event.target as HTMLElement).closest('a[data-webacp-file]');
+			const path = link?.getAttribute('data-webacp-file');
+			if (!link || !path || !chat) return;
+			event.preventDefault();
+			chat.openFile(path);
+		};
+		node.addEventListener('click', onClick);
+		return { destroy: () => node.removeEventListener('click', onClick) };
+	}
 </script>
 
-<div class="md" use:copyCodeButtons>{@html html}</div>
+<div class="md" use:copyCodeButtons use:fileLinks>{@html html}</div>
 
 <style>
 	.md {

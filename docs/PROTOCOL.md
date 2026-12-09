@@ -504,6 +504,19 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备把音�
   - `answer` 只能是 `approved` 或 `declined`，只能回答状态为 `open` 的提议。设备只改提议文件的状态行（`note` 另起一行），**落实修改是 agent 的事**：规矩要求 agent 在下一次会话里落实已批准的提议，记进 `business/CHANGES.md`，并把状态改成 `applied`。这个人也可以在对话里对提议说"好"来批准；但提议不会在提出的那一轮里被落实，即使修改是他要求的（他亲口给出的新目标、计划和规则除外，那些当场写下）。
 - 换电脑：用户在旧电脑上运行 `webacp export <origin>`，在新电脑上运行 `webacp import <文件>`，再和应用重新配对一次，`_webacp/workspace` 返回的就是搬过来的目录。
 
+### 3.12 打开电脑上的文件（0.3.7 起）
+
+agent 在回复里引用它电脑上的文件时，页面可以把路径变成可点链接。点击后页面请求：
+
+→ {"jsonrpc":"2.0","id":11,"method":"_webacp/file/read","params":{"path":"/Users/lin/report.pdf","preview":true}}
+← {"jsonrpc":"2.0","id":11,"result":{"path":"/Users/lin/report.pdf","name":"report.pdf","mime":"application/pdf","size":184320,"base64":"…"}}
+
+- 只读 `roots` 和这个应用自己的 `workspace` 里的文件；路径先 `canonicalize`（解析 `..` 和符号链接），落在别处就拒绝。
+- 只给普通文件。文本类（`text/*`、`application/json`）放在 `text`，其他放在 `base64`；`mime` 按扩展名给。
+- `preview: true` 时最多 2 MB，否则沿用 16 MB；超过就报错（不截断）。
+- 页面据 `mime` 处理：图片、文本就地显示，其他下载。
+- 不认识这个方法的旧设备返回 `-32601`；页面提示更新 webacp。
+
 ## 4. webacp 的方法一览
 
 | 方法 | 方向 | 类型 | 用途 |

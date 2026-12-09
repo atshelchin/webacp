@@ -21,6 +21,7 @@
 	import RichText from '#lib/demo/RichText.svelte';
 	import ImageViewer from '#lib/demo/ImageViewer.svelte';
 	import { installGuide } from '#lib/demo/agent-install.ts';
+	import FileCard from '#lib/demo/FileCard.svelte';
 
 	// Several conversations run at once; the page shows one of them.
 	const hub = new Hub();
@@ -291,6 +292,8 @@
 							<UpdateCard {chat} device={item.device} version={item.version} why={item.why} />
 						{:else if item.kind === 'image'}
 							<div class={item.from}><img class="shot" src={item.src} alt="" /></div>
+						{:else if item.kind === 'file'}
+							<FileCard name={item.name} mime={item.mime} size={item.size} text={item.text} />
 						{/if}
 					{/each}
 					{#if chat.updating}<div class="working"><span class="dots"><i></i><i></i><i></i></span> Updating webacp on {chat.info?.name ?? 'your computer'}…</div>{/if}

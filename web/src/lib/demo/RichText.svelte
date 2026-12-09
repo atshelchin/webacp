@@ -16,7 +16,7 @@
 
 {#each parts as part, k (k)}
 	{#if part.kind === 'markdown'}
-		<Markdown text={part.text} />
+		<Markdown text={part.text} {chat} />
 	{:else if part.kind === 'figure'}
 		{@const fig = chat.figure(part.id)}
 		{#if fig?.kind === 'graph'}<div class="figure"><GraphCard spec={fig.spec} /></div>

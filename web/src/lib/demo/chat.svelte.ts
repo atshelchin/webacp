@@ -82,6 +82,8 @@ export type Item =
 	| { kind: 'chart'; id: number; spec: import('./ChartCard.svelte').ChartSpec; figure?: string }
 	| { kind: 'device'; id: number; rpcId?: number | string; request: DeviceAction; outcome?: string }
 	| { kind: 'image'; id: number; src: string; from: 'agent' | 'user' }
+	/** A text file the agent named, opened by the person: shown as a card. */
+	| { kind: 'file'; id: number; name: string; mime: string; size: number; text: string }
 	/** A device too old to update itself: the one command that updates it. */
 	| { kind: 'update'; id: number; device: string; version: string; why: string };
 
@@ -1710,6 +1712,37 @@ export class Chat implements Host {
 		const id = nextItemId++;
 		this.toasts.push({ id, text });
 		setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), 6000);
+	}
+
+	/** Open a file the agent named (a link in its message): a picture or text
+	 * shown in the conversation, anything else downloaded. Read on the
+	 * computer, inside the folders it shares; nothing outside them. */
+	openFile(path: string) {
+		if (!this.#conn || this.status !== 'online') {
+			this.notice('Your computer is not connected, so the file cannot be opened.', 'info');
+			return;
+		}
+		this.#conn
+			.request<{ path: string; name: string; mime: string; size: number; text?: string; base64?: string }>('_webacp/file/read', { path, preview: true })
+			.then((file) => {
+				if (file.mime.startsWith('image/') && file.base64) {
+					this.items.push({ kind: 'image', id: nextItemId++, src: `data:${file.mime};base64,${file.base64}`, from: 'agent' });
+				} else if (file.text !== undefined) {
+					this.items.push({ kind: 'file', id: nextItemId++, name: file.name, mime: file.mime, size: file.size, text: file.text });
+				} else if (file.base64) {
+					const bytes = Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0));
+					const url = URL.createObjectURL(new Blob([bytes], { type: file.mime }));
+					const a = document.createElement('a');
+					a.href = url;
+					a.download = file.name;
+					a.click();
+					setTimeout(() => URL.revokeObjectURL(url), 10_000);
+				}
+			})
+			.catch((error) => {
+				if (error instanceof RpcError && error.code === -32601) this.notice('Update webacp on your computer to open files.', 'info');
+				else this.notice(message(error), 'error');
+			});
 	}
 
 	/** The agent cancelled a page tool call: close its card, if it has one. */
