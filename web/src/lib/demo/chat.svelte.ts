@@ -2022,7 +2022,12 @@ class Shared {
 			this.speaking = speaking;
 			if (!speaking) this.speakingId = 0;
 		};
-		this.speaker.onerror = (error) => console.warn('speech on the computer failed:', error);
+		this.speaker.onerror = (error) => {
+			console.warn('speech on the computer failed:', error);
+			const id = nextItemId++;
+			this.toasts.push({ id, text: `Speech on the computer failed: ${error}` });
+			setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), 8000);
+		};
 		if (typeof document !== 'undefined') {
 			document.addEventListener('visibilitychange', () => (this.visible = document.visibilityState === 'visible'));
 			window.addEventListener('focus', () => (this.focused = true));

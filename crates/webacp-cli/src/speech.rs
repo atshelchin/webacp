@@ -246,12 +246,16 @@ vits = sherpa_onnx.OfflineTtsVitsModelConfig(
 tts = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.OfflineTtsModelConfig(vits=vits, num_threads=min(os.cpu_count() or 4, 8))))
 send({"ready": True})
 for line in sys.stdin:
-    req = json.loads(line)
-    a = tts.generate(req["text"], sid=int(req.get("voice") or 0))
-    with wave.open(req["out"], "wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(a.sample_rate)
-        w.writeframes(array.array("h", [int(max(-1.0, min(1.0, s)) * 32767) for s in a.samples]).tobytes())
-    send({"ok": True})
+    try:
+        req = json.loads(line)
+        a = tts.generate(req["text"], sid=int(req.get("voice") or 0))
+        with wave.open(req["out"], "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(a.sample_rate)
+            w.writeframes(array.array("h", [int(max(-1.0, min(1.0, s)) * 32767) for s in a.samples]).tobytes())
+        send({"ok": True})
+    except Exception as e:
+        # One bad line must not kill the helper: report it and keep serving.
+        send({"error": str(e)})
 "#;
 
 /// The resident SenseVoice helper: loads once, then turns each `{"path"}` line
@@ -411,7 +415,23 @@ impl Engine {
     /// resident synthesizer when they can; a process per text otherwise.
     pub async fn speak(&self, text: &str, voice: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
         if let Engine::Sherpa { model } = self {
-            return speak_sherpa(model, text, voice).await;
+            match speak_sherpa(model, text, voice).await {
+                Ok(audio) => return Ok(audio),
+                Err(error) => {
+                    // Never leave the person in silence: fall back to the system voice.
+                    tracing::warn!("sherpa-onnx speech failed ({error}); using the system voice");
+                    if cfg!(target_os = "macos") {
+                        return Engine::Say.speak_once(text, voice).await;
+                    }
+                    if cfg!(windows) {
+                        return Engine::Sapi.speak_once(text, voice).await;
+                    }
+                    if let Some(command) = crate::agents::find_command("espeak-ng", &std::env::var_os("PATH").unwrap_or_default()) {
+                        return Engine::Espeak { command }.speak_once(text, voice).await;
+                    }
+                    return Err(error);
+                }
+            }
         }
         if matches!(self, Engine::Say | Engine::Sapi)
             && let Some(worker) = synthesizer()
@@ -593,7 +613,9 @@ impl Worker {
             .args(&args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
+            // Helper errors go to webacp's own stderr (its log), so a speech
+            // failure says why instead of only "stopped".
+            .stderr(std::process::Stdio::inherit())
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| format!("cannot run {}: {e}", self.program.display()))?;
