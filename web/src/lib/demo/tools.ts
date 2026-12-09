@@ -6,6 +6,7 @@
 // Each is a JSON schema plus a function that runs here, in the page.
 
 import type { Notes } from './notes.svelte.ts';
+import * as notifications from './notifications.ts';
 
 export type ToolResult = { content: any[]; isError?: boolean; structuredContent?: unknown };
 
@@ -42,6 +43,8 @@ export interface Host {
 	/** A card the person must act on (camera, file picker, opening a link). */
 	deviceAction(action: DeviceAction): Promise<ToolResult>;
 	toast(text: string): void;
+	/** Name the conversation in the person's list; `locked` = they named it. */
+	setConversationTitle(title: string): 'set' | 'unchanged' | 'locked' | 'none';
 }
 
 export type Group = 'interface' | 'app' | 'device';
@@ -66,6 +69,9 @@ export const json = (value: unknown): ToolResult => ({
 
 const object = (properties: Record<string, unknown> = {}, required: string[] = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}) });
 
+/** A conversation title the agent gave: one line, no control characters, ≤ 80 chars. */
+export const cleanTitle = (value: unknown) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+
 export const INSTRUCTIONS = `You are reaching the person through the webacp demo web page, a chat like ChatGPT. Besides your usual abilities on their computer, you can use the page:
 - show_graph / show_chart: a function graph or a data chart the page draws in its own style (see the rich blocks below; the tools do the same).
 - show_model: a 3D model in the page's 3D style; write it in forma's Forma-Pipe language and the page builds it in the browser (see its description).
@@ -73,6 +79,7 @@ export const INSTRUCTIONS = `You are reaching the person through the webacp demo
 - ask_user: a form or a set of choices in the conversation, when you need structured answers or a decision.
 - notes_*: the page's own notes app (read, create, update, delete).
 - device tools: the person's browser: device info, location, clipboard, notifications, camera, files, speech, opening links.
+- set_conversation_title: name this conversation in the person's list (2–6 words, in their language, specific). Once, when the subject is clear; again only if it clearly changes. Skip it when the person named the conversation themselves. Do not mention the title in your reply.
 The person sees every call in the conversation.
 
 How to answer well here (the page renders Markdown, code and LaTeX math with KaTeX: $inline$ and $$display$$). The reply should read like a well-made article with a few interactive figures, not like an app:
@@ -140,6 +147,23 @@ Example of the shape (a wallet), to adapt, not copy:
 
 export const TOOLS: PageTool[] = [
 	// ---- interface ---------------------------------------------------------
+	{
+		name: 'set_conversation_title',
+		group: 'interface',
+		label: 'Name this conversation',
+		description:
+			'Name this conversation in the person\'s list on the page. Call it once you know what the conversation is about (usually with your first real reply), and again only if the subject clearly changes. 2–6 words, specific, in the person\'s language: "Fixing the CORS error", not "Help". If the person named it themselves, the result says locked: do not call it again for this conversation. Never mention the title in your reply.',
+		inputSchema: object({ title: { type: 'string', description: '2–6 words the person sees in their list.' } }, ['title']),
+		async run(args, host) {
+			const title = cleanTitle(args.title);
+			if (!title) return text('Give a short title: 2–6 words.', true);
+			const outcome = host.setConversationTitle(title);
+			if (outcome === 'locked') return text('The person named this conversation; their title stays. Do not call this again for this conversation.');
+			if (outcome === 'none') return text('There is no conversation to name yet.', true);
+			if (outcome === 'unchanged') return text('The title is already that.');
+			return text(`Named it "${title}".`);
+		}
+	},
 	{
 		name: 'show_widget',
 		group: 'interface',
@@ -456,13 +480,8 @@ export const TOOLS: PageTool[] = [
 		description: 'Show a system notification (useful when a long task finishes); falls back to a toast if notifications are off.',
 		inputSchema: object({ title: { type: 'string' }, body: { type: 'string' } }, ['title']),
 		async run(args, host) {
-			if ('Notification' in window) {
-				const permission = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
-				if (permission === 'granted') {
-					new Notification(String(args.title), { body: args.body ? String(args.body) : undefined });
-					return text('Notified.');
-				}
-			}
+			const note = notifications.show({ title: String(args.title), body: args.body ? String(args.body) : undefined });
+			if (note) return text('Notified.');
 			host.toast([args.title, args.body].filter(Boolean).join(': '));
 			return text('Notifications are off in this browser; showed a toast instead.');
 		}

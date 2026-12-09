@@ -14,6 +14,16 @@ const self = Math.random().toString(36).slice(2);
 export type SyncEntry = { sessionId: string; updated: number };
 export type SyncState<E extends SyncEntry> = { entries: E[]; forgotten: string[] };
 
+export type Resolve<E> = (a: E, b: E) => E;
+export type HistoryOptions<E> = {
+	/** How two states of one session combine. It must be a commutative,
+	 * associative join: the same states merge the same way in any order, any
+	 * number of times. The default keeps the newer one. */
+	resolve?: Resolve<E>;
+	/** Entries kept beyond the newest 100 (the person's own titles). */
+	keep?: (e: E) => boolean;
+};
+
 type Message<E extends SyncEntry> =
 	| { kind: 'state'; key: string; from: string; entries: E[]; forgotten: string[] }
 	| { kind: 'request'; key: string; from: string };
@@ -31,17 +41,23 @@ const read = <T>(key: string, fallback: T): T => {
  * winner for one session; the JSON tiebreak decides same-millisecond writes.
  * Forgetting a conversation is a tombstone, so a peer's older list cannot
  * bring it back (the device's recorded list is filtered by it too). */
-export function mergeHistory<E extends SyncEntry>(entries: E[], forgotten: string[]): SyncState<E> {
+export function mergeHistory<E extends SyncEntry>(entries: E[], forgotten: string[], options: HistoryOptions<E> = {}): SyncState<E> {
 	const gone = new Set(forgotten);
 	const byId = new Map<string, E>();
 	const tie = (e: E) => JSON.stringify(e);
+	const resolve = options.resolve ?? ((a: E, b: E) => (b.updated > a.updated || (b.updated === a.updated && tie(b) > tie(a)) ? b : a));
 	for (const e of entries) {
 		if (gone.has(e.sessionId)) continue;
 		const prev = byId.get(e.sessionId);
-		if (!prev || e.updated > prev.updated || (e.updated === prev.updated && tie(e) > tie(prev))) byId.set(e.sessionId, e);
+		byId.set(e.sessionId, prev ? resolve(prev, e) : e);
 	}
+	const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
+	const kept = sorted.slice(0, 100);
+	// The list keeps the newest 100; the person's own titles are kept a
+	// little past that, so renaming an old conversation does not lose it.
+	if (options.keep) for (const e of sorted.slice(100)) if (kept.length < 120 && options.keep(e)) kept.push(e);
 	return {
-		entries: [...byId.values()].sort((a, b) => b.updated - a.updated).slice(0, 100),
+		entries: kept.sort((a, b) => b.updated - a.updated),
 		forgotten: [...gone].slice(-500)
 	};
 }
@@ -50,8 +66,10 @@ export class HistorySync<E extends SyncEntry = SyncEntry> {
 	#cache = new Map<string, SyncState<E>>();
 	#listeners = new Map<string, Set<(state: SyncState<E>) => void>>();
 	#bc: BroadcastChannel | null = null;
+	#options: HistoryOptions<E>;
 
-	constructor() {
+	constructor(options: HistoryOptions<E> = {}) {
+		this.#options = options;
 		if (typeof BroadcastChannel !== 'undefined') {
 			this.#bc = new BroadcastChannel(CHANNEL);
 			this.#bc.onmessage = (event: MessageEvent<Message<E>>) => this.#onMessage(event.data);
@@ -65,7 +83,7 @@ export class HistorySync<E extends SyncEntry = SyncEntry> {
 					const key = event.key.slice(prefix.length);
 					const local = this.#read(key);
 					const cached = this.#cache.get(key) ?? local;
-					const merged = mergeHistory<E>([...cached.entries, ...local.entries], [...cached.forgotten, ...local.forgotten]);
+					const merged = mergeHistory<E>([...cached.entries, ...local.entries], [...cached.forgotten, ...local.forgotten], this.#options);
 					this.#writeIfChanged(key, merged);
 					this.#cache.set(key, merged);
 					this.#notify(key, merged);
@@ -97,7 +115,7 @@ export class HistorySync<E extends SyncEntry = SyncEntry> {
 	 * pending state, write back only if it changed, and tell the other tabs. */
 	publish(key: string, entries: E[], forgotten: string[]): SyncState<E> {
 		const local = this.#read(key);
-		const merged = mergeHistory<E>([...local.entries, ...entries], [...local.forgotten, ...forgotten]);
+		const merged = mergeHistory<E>([...local.entries, ...entries], [...local.forgotten, ...forgotten], this.#options);
 		this.#writeIfChanged(key, merged);
 		this.#cache.set(key, merged);
 		this.#post({ kind: 'state', key, from: self, entries: merged.entries, forgotten: merged.forgotten });
@@ -135,7 +153,7 @@ export class HistorySync<E extends SyncEntry = SyncEntry> {
 			return;
 		}
 		const cached = this.#cache.get(message.key) ?? this.#read(message.key);
-		const merged = mergeHistory<E>([...cached.entries, ...message.entries], [...cached.forgotten, ...message.forgotten]);
+		const merged = mergeHistory<E>([...cached.entries, ...message.entries], [...cached.forgotten, ...message.forgotten], this.#options);
 		this.#writeIfChanged(message.key, merged);
 		this.#cache.set(message.key, merged);
 		// Do not re-broadcast: peers already have this state, and an echo

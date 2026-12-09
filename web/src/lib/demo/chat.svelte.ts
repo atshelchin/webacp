@@ -23,6 +23,7 @@ import { dataOf, type Attachment } from './files.ts';
 import { Sentences, Speaker, type Recording } from './voice.ts';
 import { dropTranscript, loadTranscript, saveTranscript } from './transcripts.ts';
 import { HistorySync, type SyncState } from './history-sync.ts';
+import { ask as askNotification, show as showNote } from './notifications.ts';
 import { placedIn } from './blocks.ts';
 
 export type AgentInfo = { id: string; name: string; available: boolean; deniedModes: string[] };
@@ -90,8 +91,43 @@ export type Item =
 export type Goal = { file: string; title: string; status?: string; doneWhen?: string; kind?: string; feedback?: string; steps: { total: number; verified: number; selfReported: number }; waiting: string[]; toVerify: string[]; recheck?: { text: string; date: string; due: boolean } | null };
 /** A proposed change to the person's plans or rules (`_webacp/proposals`). */
 export type Proposal = { file: string; title: string; status: string; date?: string; changes?: string; why?: string; evidence?: string; note?: string; text: string };
-export type HistoryEntry = { sessionId: string; agent: string; agentName: string; cwd: string; title: string; updated: number; record?: string; segments?: string[] };
+export type HistoryEntry = {
+	sessionId: string;
+	agent: string;
+	agentName: string;
+	cwd: string;
+	title: string;
+	updated: number;
+	record?: string;
+	segments?: string[];
+	/** Who set the title: absent = the first prompt / device record; `agent` =
+	 * the set_conversation_title tool; `user` = the person renamed it, and no
+	 * automatic source may overwrite it. */
+	titleBy?: 'agent' | 'user';
+	/** When the title was set (ms); only orders titles of the same `titleBy`. */
+	titleAt?: number;
+};
 type Restored = { sessionId: string; agent: string; cwd: string; record?: string };
+
+/** The title's claim as a total order: the person's own title beats an
+ * agent's, which beats the first-prompt one; within a rank the newer wins,
+ * then the text (a deterministic tiebreak). Taking the max keeps the
+ * person's title whichever order two tabs merge in. */
+const titleRank = (e: HistoryEntry) => (e.titleBy === 'user' ? 2 : e.titleBy === 'agent' ? 1 : 0);
+function laterTitle(a: HistoryEntry, b: HistoryEntry): HistoryEntry {
+	if (titleRank(a) !== titleRank(b)) return titleRank(a) > titleRank(b) ? a : b;
+	if ((a.titleAt ?? 0) !== (b.titleAt ?? 0)) return (a.titleAt ?? 0) > (b.titleAt ?? 0) ? a : b;
+	return a.title >= b.title ? a : b;
+}
+/** Two states of one conversation combine field by field: the other fields
+ * take the newer state, the title takes the stronger claim. Commutative and
+ * idempotent, so every tab converges on the person's title. */
+function resolveHistoryEntry(a: HistoryEntry, b: HistoryEntry): HistoryEntry {
+	const newer = b.updated > a.updated || (b.updated === a.updated && JSON.stringify(b) > JSON.stringify(a)) ? b : a;
+	const titled = laterTitle(a, b);
+	return { ...newer, title: titled.title, titleBy: titled.titleBy, titleAt: titled.titleAt };
+}
+const isUserTitle = (e: HistoryEntry) => e.titleBy === 'user';
 
 const PUBLIC_RELAY = 'wss://relay.webacp.dev';
 const APP_NAME = 'webacp demo';
@@ -214,6 +250,24 @@ export class Chat implements Host {
 				const hash = id ? `#c=${encodeURIComponent(id)}` : '';
 				if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
 			});
+			// A conversation waiting for the person while they are elsewhere: a
+			// system notification, after a short grace (clicking the address bar
+			// or Alt-Tabbing should not ring).
+			$effect(() => {
+				const item = this.waitingItem;
+				const on = this.s.notifyOn;
+				const away = this.hub.current !== this || !this.s.visible || !this.s.focused;
+				if (!item || !on || !away) {
+					this.#closeNote();
+					return;
+				}
+				if (this.#noteItem === item.id) return;
+				const id = item.id;
+				const timer = setTimeout(() => {
+					if (this.waitingItem?.id === id && this.s.notifyOn && (this.hub.current !== this || !this.s.visible || !this.s.focused)) this.#showNote(item);
+				}, 1200);
+				return () => clearTimeout(timer);
+			});
 		});
 	}
 
@@ -228,6 +282,9 @@ export class Chat implements Host {
 	/** A conversation named in the address (`#c=…`), opened once the device's
 	 * list is here. */
 	#openTarget = '';
+	/** The notification shown for a waiting card, and that card's item id. */
+	#note: Notification | null = null;
+	#noteItem = 0;
 
 	/** The conversation on screen (its agent may not be running yet). */
 	get conversation(): string {
@@ -468,6 +525,48 @@ export class Chat implements Host {
 		}
 		this.#conn?.close();
 		this.#stopEffects();
+		this.#closeNote();
+	}
+
+	/** Show a system notification for a waiting card (the page is elsewhere). */
+	#showNote(item: Extract<Item, { kind: 'permission' }> | Extract<Item, { kind: 'form' }> | Extract<Item, { kind: 'device' }>) {
+		const body =
+			item.kind === 'permission'
+				? item.title
+				: item.kind === 'form'
+					? (item.spec.title ?? 'A question waits for your answer')
+					: item.request.action === 'camera'
+						? 'Wants to use your camera'
+						: item.request.action === 'files'
+							? 'Asks you to choose files'
+							: 'Wants to open a link';
+		this.#closeNote();
+		const note = showNote({ title: this.title, body, tag: `webacp:${this.conversation}`, onclick: () => { window.focus(); this.hub.reveal(this.conversation); note?.close(); } });
+		if (note) {
+			this.#note = note;
+			this.#noteItem = item.id;
+		}
+	}
+
+	#closeNote() {
+		this.#note?.close();
+		this.#note = null;
+		this.#noteItem = 0;
+	}
+
+	/** Ask for notification permission (from a click in the sidebar) and turn
+	 * on the "a conversation needs you" reminders. */
+	async enableNotifications() {
+		const p = await askNotification();
+		if (p === 'granted') {
+			this.s.notifyOn = true;
+			localStorage.setItem('webacp.notify', 'on');
+			this.toast('Notifications are on: you will hear about a conversation that needs you while you are elsewhere.');
+		} else if (p === 'denied') {
+			this.toast('Notifications are blocked in this browser. The list still shows a yellow dot when a conversation waits.');
+		} else {
+			this.toast('This browser cannot show notifications. The list shows a yellow dot instead.');
+		}
 	}
 
 	#rememberFolder(path: string) {
@@ -564,7 +663,10 @@ export class Chat implements Host {
 		if (!item || item.kind !== 'user' || !text.trim()) return;
 		item.text = text.trim();
 		const entry = this.history.find((h) => h.sessionId === this.sessionId);
-		if (entry?.title === 'Voice message') entry.title = item.text.replace(/\s+/g, ' ').slice(0, 60);
+		if (entry && !entry.titleBy && entry.title === 'Voice message') {
+			const next: HistoryEntry = { ...($state.snapshot(entry) as HistoryEntry), title: item.text.replace(/\s+/g, ' ').slice(0, 60) };
+			this.history = this.#commitHistory([next, ...this.history.filter((h) => h.sessionId !== next.sessionId)]).entries;
+		}
 	}
 
 	/** In a voice conversation: speak the reply as it streams. */
@@ -590,6 +692,21 @@ export class Chat implements Host {
 	}
 	get waitingPermissions() {
 		return this.items.filter((i): i is Extract<Item, { kind: 'permission' }> => i.kind === 'permission' && !i.answer);
+	}
+	/** A card in this conversation that waits for the person (a permission,
+	 * a form, a device action), else undefined. */
+	get waitingItem(): Extract<Item, { kind: 'permission' }> | Extract<Item, { kind: 'form' }> | Extract<Item, { kind: 'device' }> | undefined {
+		return this.items.find(
+			(i) => (i.kind === 'permission' && !i.answer) || (i.kind === 'form' && i.values === undefined) || (i.kind === 'device' && !i.outcome)
+		) as Extract<Item, { kind: 'permission' }> | Extract<Item, { kind: 'form' }> | Extract<Item, { kind: 'device' }> | undefined;
+	}
+	get waiting(): boolean {
+		return !!this.waitingItem;
+	}
+	/** This conversation's title, as the list shows it. */
+	get title(): string {
+		const id = this.conversation;
+		return this.history.find((h) => h.sessionId === id)?.title || 'A conversation';
 	}
 	#snapshot = () => $state.snapshot(this.pairing) as Pairing;
 
@@ -1655,7 +1772,11 @@ export class Chat implements Host {
 			const segments = r.segments?.map((s) => s.sessionId) ?? [r.sessionId];
 			const known = history.find((h) => h.sessionId === r.sessionId);
 			if (known) {
-				Object.assign(known, { record: r.file, segments, title: r.title || known.title });
+				// The record's title is only a fallback: a name the agent or the
+				// person set is kept.
+				known.record = r.file;
+				known.segments = segments;
+				if (!known.titleBy && r.title) known.title = r.title;
 				continue;
 			}
 			if (segments.some((id) => forgotten.has(id))) continue;
@@ -1726,17 +1847,19 @@ export class Chat implements Host {
 		}
 		this.#continued = '';
 		const existing = this.history.find((h) => h.sessionId === this.sessionId);
+		const now = Date.now();
 		const entry: HistoryEntry = existing ?? {
 			sessionId: this.sessionId,
 			agent: this.agentId,
 			agentName: this.agentName,
 			cwd: this.cwd,
 			title: text.replace(/\s+/g, ' ').slice(0, 60),
-			updated: 0,
+			updated: now,
+			titleAt: now,
 			// The device records sessions in the app's folder under this name.
 			...(this.inAppFolder ? { record: recordFile(this.sessionId) } : {})
 		};
-		entry.updated = Date.now();
+		entry.updated = now;
 		this.history = this.#commitHistory([entry, ...this.history.filter((h) => h.sessionId !== entry.sessionId)]).entries;
 	}
 
@@ -1750,6 +1873,34 @@ export class Chat implements Host {
 		// The computer keeps its record; every tab's list stops showing it.
 		const forgotten = entry.record ? [...loadJson<string[]>(this.#forgottenKey(), []), entry.sessionId] : [];
 		this.history = this.#commitHistory(this.history.filter((h) => h.sessionId !== entry.sessionId), forgotten).entries;
+	}
+
+	/** Name the current conversation (the `set_conversation_title` tool).
+	 * `locked`: the person named it, so this changes nothing. */
+	setConversationTitle(title: string): 'set' | 'unchanged' | 'locked' | 'none' {
+		const id = this.conversation;
+		if (!id) return 'none';
+		const entry = this.history.find((h) => h.sessionId === id);
+		if (entry?.titleBy === 'user') return 'locked';
+		if (entry && entry.titleBy === 'agent' && entry.title === title) return 'unchanged';
+		const now = Date.now();
+		const next: HistoryEntry = entry
+			? { ...($state.snapshot(entry) as HistoryEntry), title, titleBy: 'agent', titleAt: now }
+			: { sessionId: id, agent: this.agentId, agentName: this.agentName, cwd: this.cwd, title, updated: now, titleAt: now, titleBy: 'agent', ...(this.inAppFolder ? { record: recordFile(id) } : {}) };
+		this.history = this.#commitHistory([next, ...this.history.filter((h) => h.sessionId !== id)]).entries;
+		// Another tab may have locked it at the same instant: the merge keeps
+		// the person's title, so report what actually happened.
+		return this.history.find((h) => h.sessionId === id)?.titleBy === 'user' ? 'locked' : 'set';
+	}
+
+	/** The person renamed a conversation (`Sidebar`): their title is final. */
+	renameConversation(sessionId: string, title: string) {
+		const text = title.replace(/\s+/g, ' ').trim().slice(0, 80);
+		const entry = this.history.find((h) => h.sessionId === sessionId);
+		if (!entry || !text) return;
+		if (entry.titleBy === 'user' && entry.title === text) return;
+		const next: HistoryEntry = { ...($state.snapshot(entry) as HistoryEntry), title: text, titleBy: 'user', titleAt: Date.now() };
+		this.history = this.#commitHistory([next, ...this.history.filter((h) => h.sessionId !== sessionId)]).entries;
 	}
 }
 
@@ -1796,9 +1947,15 @@ class Shared {
 	updating = $state(false);
 	updateTried = new Set<string>();
 	restoreTried = false;
+	/** Whether the page is visible and focused: a conversation waiting in
+	 * another tab, or with the window in the background, counts as "away". */
+	visible = $state(typeof document !== 'undefined' ? document.visibilityState === 'visible' : true);
+	focused = $state(typeof document !== 'undefined' ? document.hasFocus() : true);
+	/** The person turned on "tell me when a conversation needs me". */
+	notifyOn = $state(localStorage.getItem('webacp.notify') === 'on');
 	/** The list is shared by every tab of this app; the pointer to "this
 	 * tab's conversation" is not (it lives in sessionStorage, see Chat). */
-	readonly sync = new HistorySync<HistoryEntry>();
+	readonly sync = new HistorySync<HistoryEntry>({ resolve: resolveHistoryEntry, keep: isUserTitle });
 
 	constructor() {
 		this.speaker.onchange = (speaking) => {
@@ -1806,6 +1963,14 @@ class Shared {
 			if (!speaking) this.speakingId = 0;
 		};
 		this.speaker.onerror = (error) => console.warn('speech on the computer failed:', error);
+		if (typeof document !== 'undefined') {
+			document.addEventListener('visibilitychange', () => (this.visible = document.visibilityState === 'visible'));
+			window.addEventListener('focus', () => (this.focused = true));
+			window.addEventListener('blur', () => (this.focused = false));
+			window.addEventListener('storage', (event) => {
+				if (event.key === 'webacp.notify') this.notifyOn = event.newValue === 'on';
+			});
+		}
 		$effect.root(() => {
 			let unwatch: (() => void) | null = null;
 			let watched = '';
@@ -1848,7 +2013,7 @@ export class Hub {
 	liveOf(sessionId: string): 'waiting' | 'busy' | 'live' | null {
 		const chat = this.chats.find((c) => c.conversation === sessionId);
 		if (!chat || chat === this.current) return null;
-		if (chat.items.some((i) => (i.kind === 'permission' && !i.answer) || (i.kind === 'form' && i.values === undefined) || (i.kind === 'device' && !i.outcome))) return 'waiting';
+		if (chat.waitingItem) return 'waiting';
 		if (chat.busy) return 'busy';
 		return chat.live ? 'live' : null;
 	}
@@ -1857,6 +2022,21 @@ export class Hub {
 		this.current = chat;
 		chat.usedAt = Date.now();
 		chat.prepare();
+	}
+
+	/** A notification was clicked: bring its conversation forward here. */
+	reveal(sessionId: string): boolean {
+		const chat = this.chats.find((c) => c.conversation === sessionId);
+		if (chat) {
+			this.#show(chat);
+			return true;
+		}
+		const entry = this.s.history.find((h) => h.sessionId === sessionId);
+		if (entry) {
+			void this.openHistory(entry);
+			return true;
+		}
+		return false;
 	}
 
 	/** A new, empty conversation (the current one goes on in the background). */

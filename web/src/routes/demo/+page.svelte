@@ -96,12 +96,15 @@
 		observer.observe(content, { childList: true, subtree: true, characterData: true });
 		return () => observer.disconnect();
 	});
-	// Sending a message always brings the latest into view.
-	let lastUserId = 0;
+	// A new message, or another conversation (a notification click), brings
+	// its latest into view.
+	let lastSeen = '';
 	$effect(() => {
 		const last = chat.items.findLast((i) => i.kind === 'user');
-		if (last && last.id !== lastUserId) {
-			lastUserId = last.id;
+		const key = `${chat.conversation}:${last?.id ?? 0}`;
+		if (key === lastSeen) return;
+		lastSeen = key;
+		if (last || chat.conversation) {
 			atBottom = true;
 			queueMicrotask(() => scroller && (scroller.scrollTop = scroller.scrollHeight));
 		}

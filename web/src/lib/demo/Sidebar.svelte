@@ -1,8 +1,36 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
+	import { permission as notifyPermission, supported as notifySupported } from './notifications.ts';
 	import type { Chat, HistoryEntry } from './chat.svelte.ts';
 	let { chat, onpick = () => {} }: { chat: Chat; onpick?: () => void } = $props();
 	let settings = $state(false);
+	/** The conversation being renamed (by sessionId, and its draft). */
+	let editing = $state<{ id: string; draft: string } | null>(null);
+	/** A one-time nudge to allow notifications, and the current permission. */
+	let notifyHint = $state(localStorage.getItem('webacp.notifyHint') === '1');
+	let notifyState = $state(notifyPermission());
+	const canAskNotify = $derived(notifySupported() && notifyState === 'default' && !notifyHint);
+	const notNow = () => {
+		localStorage.setItem('webacp.notifyHint', '1');
+		notifyHint = true;
+	};
+	async function turnOn() {
+		await chat.enableNotifications();
+		notifyState = notifyPermission();
+		notifyHint = true;
+	}
+	const startEdit = (entry: HistoryEntry) => (editing = { id: entry.sessionId, draft: entry.title });
+	const cancelEdit = () => (editing = null);
+	function commitEdit() {
+		if (!editing) return;
+		const { id, draft } = editing;
+		editing = null;
+		chat.renameConversation(id, draft);
+	}
+	const focusSelect = (node: HTMLInputElement) => {
+		node.focus();
+		node.select();
+	};
 
 	const groups = $derived.by(() => {
 		const startOfDay = new Date().setHours(0, 0, 0, 0);
@@ -24,6 +52,17 @@
 			<Icon name="plus" size={16} /> New chat
 		</button>
 	</div>
+
+	{#if chat.device && canAskNotify}
+		<div class="notify-hint">
+			<div class="nh-title"><Icon name="bell" size={15} /> Get told when a conversation needs you</div>
+			<div class="nh-sub">Even with this app in another tab.</div>
+			<div class="row">
+				<button class="link" onclick={turnOn}>Turn on</button>
+				<button class="link muted" onclick={notNow}>Not now</button>
+			</div>
+		</div>
+	{/if}
 
 	{#if chat.inAppFolder && (chat.goals.length || chat.proposals.some((p) => p.status === 'open'))}
 		<section class="loop" aria-label="This app's goals">
@@ -57,10 +96,18 @@
 			<div class="group">{group.label}</div>
 			{#each group.entries as entry (entry.sessionId)}
 				{@const live = chat.hub.liveOf(entry.sessionId)}
+				{@const ed = editing?.id === entry.sessionId ? editing : null}
 				<div class="entry" class:current={entry.sessionId === chat.conversation}>
-					<button class="open" onclick={() => (chat.openHistory(entry), onpick())} title="{entry.agentName} · {entry.record ? 'kept in the app’s folder on your computer' : entry.cwd}"
-						>{#if live}<span class="live {live}" title={live === 'waiting' ? 'Waiting for you' : live === 'busy' ? 'Working' : 'Running'}></span>{/if}{#if entry.record}<span class="kept"><Icon name="data" size={12} /></span>{/if}{entry.title}</button
-					>
+					{#if ed}
+						<input class="rename" bind:value={ed.draft} use:focusSelect aria-label="Conversation title" spellcheck="false"
+							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitEdit(); } else if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); } }}
+							onblur={commitEdit} />
+					{:else}
+						<button class="open" onclick={() => (chat.openHistory(entry), onpick())} title="{entry.agentName} · {entry.record ? 'kept in the app’s folder on your computer' : entry.cwd}"
+							>{#if live}<span class="live {live}" title={live === 'waiting' ? 'Waiting for you' : live === 'busy' ? 'Working' : 'Running'}></span>{/if}{#if entry.record}<span class="kept"><Icon name="data" size={12} /></span>{/if}{entry.title}</button
+						>
+						<button class="rename-btn" onclick={() => startEdit(entry)} aria-label="Rename this conversation" title="Rename"><Icon name="pencil" size={13} /></button>
+					{/if}
 					<button class="forget" onclick={() => chat.forgetHistory(entry)} aria-label="Remove from the list"><Icon name="x" size={13} /></button>
 				</div>
 			{/each}
@@ -97,6 +144,18 @@
 					</label>
 				{/if}
 				<label>Relay <input bind:value={chat.relay} spellcheck="false" /></label>
+				<label
+					>Notifications
+					{#if notifyState === 'granted'}
+						<span class="hint">On</span>
+					{:else if notifyState === 'denied'}
+						<span class="hint warn">Blocked in this browser</span>
+					{:else if notifyState === 'unsupported'}
+						<span class="hint">Not available here</span>
+					{:else}
+						<button type="button" class="link" onclick={turnOn}>Turn on</button>
+					{/if}
+				</label>
 				<div class="row">
 					<button type="submit" class="secondary small">Use relay</button>
 					{#if chat.device}<button type="button" class="link danger" onclick={() => chat.forgetDevice()}>Forget this computer</button>{/if}
@@ -268,6 +327,61 @@
 	}
 	.entry:hover .forget {
 		visibility: visible;
+	}
+	.rename {
+		all: unset;
+		flex: 1;
+		min-width: 0;
+		margin: 2px 4px;
+		padding: 5px 7px;
+		font-size: 14px;
+		border: 1px solid var(--accent);
+		border-radius: 6px;
+		background: var(--bg);
+		color: var(--text);
+	}
+	.rename-btn {
+		all: unset;
+		cursor: pointer;
+		padding: 4px 6px;
+		color: var(--muted);
+		visibility: hidden;
+		display: flex;
+	}
+	.entry:hover .rename-btn,
+	.entry:focus-within .rename-btn {
+		visibility: visible;
+	}
+	@media (hover: none) {
+		.rename-btn {
+			visibility: visible;
+		}
+	}
+	.notify-hint {
+		margin: 4px 10px 8px;
+		padding: 10px 12px;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		display: grid;
+		gap: 6px;
+		font-size: 13px;
+	}
+	.nh-title {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-weight: 550;
+	}
+	.nh-sub {
+		color: var(--muted);
+		font-size: 12.5px;
+	}
+	.hint {
+		color: var(--muted);
+		font-weight: 400;
+	}
+	.hint.warn {
+		color: var(--warn);
 	}
 	.empty {
 		font-size: 13px;

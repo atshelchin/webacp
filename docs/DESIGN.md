@@ -237,7 +237,7 @@ webacp 第一次创建这个目录时只写 `AGENTS.md` 的骨架、`CLAUDE.md` 
 - 会话的 `cwd` 是应用目录时，记到 `.webacp/conversations/<sessionId>.jsonl`，每行一条：`{"t":<Unix 毫秒>,"from":"page"|"agent","agent":"claude","msg":<ACP 消息>}`。
 - 记的内容：页面发的 `session/prompt`，agent 发的 `session/update`，以及这一轮的结果（`stopReason`）。连续的 `agent_message_chunk` / `agent_thought_chunk` 先合并成一条再写，记录才读得下去：下一个 agent 要读的就是它。
 - `session/load` 时 agent 重放的历史不重复记；`available_commands_update`（agent 的斜杠命令列表）与对话无关，不记。
-- `.webacp/conversations/index.json` 记每个对话的 `{sessionId, agent, title, started, updated}`，标题取第一条提示的前 80 个字。
+- `.webacp/conversations/index.json` 记每个对话的 `{sessionId, agent, title, started, updated}`，标题取第一条提示的前 80 个字；这只是兜底，演示页里 agent 或用户起的名字优先（11.6.3）。
 - **`_webacp/conversations`**（新方法）：列出这个应用的对话；**`_webacp/conversations/read {sessionId, offset?, limit?}`** 分段读出记录。页面不用 agent 也能显示历史。
 
 另外 `usage_update`、`session_info_update`（计费和状态）也不记。
@@ -297,6 +297,24 @@ webacp import notes.example.com-2026-12-07.tar.gz
 - **恢复不续接进程**：刷新后设 `#restored`，下一条消息走 `session/load` 或设备记录，agent 重新起。设备的 parked 池按整把配对密钥共享（`run.rs` 的 `Lot`），按 sessionId 认领会抢走别的标签页留下的 agent，所以多个标签页不做自动 resume（手动点 "Pick it up" 仍是用户自己的选择）。旧的 parked agent 5 分钟后自己结束；**不要**为了清理发 `endParked`，那会结束这把密钥下所有标签页留下的 agent（`channel.rs` 的 `initialize` 按 key 处理它）。
 - **上限是整台电脑的**：默认 4 个 agent 同时跑（设备配置 `max_agents`），几个标签页加起来超过就返回 `-32002`。页面 `prepare` 失败时明确提示，不再静默；要同时跑更多，改 `max_agents`。
 - **已知边界**：同一个 session 在两个标签页同时打开，会各自 `session/load`、各自往同一份设备记录追加，先避免这样用。`webacp.agent` / `webacp.cwd.<device>` 仍是共享偏好（最后写入生效），只影响新对话的默认值，不影响各自正在跑的会话。
+
+### 11.6.3 对话标题（0.3.7）
+
+- **来源与优先级**：`HistoryEntry` 多了 `titleBy`（`agent` / `user`，缺省是第一条提示或设备记录）和 `titleAt`。标题按一个全序取最大：`user` > `agent` > 缺省，同档按时间、再按文本。`history-sync.ts` 的 `resolveHistoryEntry` 对同一条目做字段级合并——其余字段取 `updated` 新的，标题取这个全序最大者。所以任何自动来源都盖不住用户起的名字，且合并可交换、幂等，多个标签页收敛到同一结果。
+- **agent 自己维护**：页面给 agent 一个工具 `set_conversation_title`（走 §3.2 的页面工具，设备只转发，无新协议、无设备改动）。`INSTRUCTIONS` 告诉它：主题明确时起一个（2–6 个词），明显变化才改；用户命名过就返回 `locked`、别再调；不要在回复里提标题。工具和 `notes_*` 一样可在 "Agent access" 里关掉。
+- **用户手动**：侧栏每条对话有个铅笔，点开就地改名；改动写 `titleBy: 'user'`，经 `#commitHistory` 同步到所有标签页。空名字忽略。设备记录的标题不参与覆盖（`#loadRecorded` 只在条目没有 `titleBy` 时用它），所以刷新、重连都不会把用户的名字改回去。
+- **不改 `updated`**：改名只动标题，不动列表排序与分组（`updated` 仍是"最后活动"）。
+- **边界**：锁存在本浏览器的 localStorage（随条目走），换浏览器/隐私窗口看到的是设备记录的首条提示标题。设备端持久化标题需要写文件，超出"零设备改动"，不做。
+
+### 11.6.4 等待通知（0.3.7）
+
+- **什么时候**：某个对话里有等用户操作的卡片（权限请求、`ask_user` 表单、相机/文件/打开链接），而用户不在这个对话——显示的是别的对话（`hub.current !== chat`），或页面不可见 / 窗口失焦。满足时约 1.2 秒后发一条系统通知（点地址栏、Alt-Tab 之类的抖动不会响）。
+- **怎么判断**：`Chat.waitingItem` 把三类等待合成一个谓词，`Hub.liveOf` 与通知共用。`Shared` 用 `$state` 记 `visible`（`visibilitychange`）、`focused`（`focus`/`blur`），因为 `document.hasFocus()` 本身不是响应式的。
+- **去重与关闭**：按卡片 `item.id` 只发一次；回答、超时、取消、切到该对话、回到前台都会关闭。通知的 `tag` 是 `webacp:<sessionId>`，同一对话只留一条。`notifications.ts` 统一封装（`ask` 只在点击手势里调，`show` 不弹权限框），`notify` 页面工具也走它。
+- **权限**：侧栏历史上方一次性提示卡（"Turn on" / "Not now"），设置里也有 `Notifications` 一行（On / Blocked / 不可用）。拒绝或浏览器不支持时降级为 toast + 侧栏的琥珀色"等待"圆点。
+- **点击**：`window.focus()` 后 `Hub.reveal(sessionId)` 切到该对话；同一对话在本标签页 live 就直接显示，否则从历史重开。MVP 只切对话、不滚到具体卡片。
+- **恢复不误报**：`#transcript` 已把重新打开的 permission/form/device 标成过期（`No answer (the page was reloaded)` / `null` / `expired`），刷新后不会冒出死卡、也不会误发通知。
+- **边界**：没有 Service Worker，通知只在页面存活时发（后台标签页仍跑 WebSocket，够用）；浏览器可能对后台页的 `new Notification` 静默或节流，属浏览器策略。
 
 ### 11.7 不做
 
