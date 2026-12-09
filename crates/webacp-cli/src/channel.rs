@@ -134,6 +134,29 @@ type Refusal = (i64, String);
 /// Files a page tool call may carry (base64 makes them a third bigger;
 /// a relay message is at most 32 MiB).
 const MAX_ATTACHED_FILE: u64 = 16_000_000;
+/// A page opening a file to look at it reads at most this much (2 MB).
+const MAX_PREVIEW: u64 = 2_000_000;
+
+/// The content type a page gets for a file, by extension. Text and images it
+/// shows in place; anything else is offered as a download.
+fn mime_of(path: &Path) -> &'static str {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "json" => "application/json",
+        "csv" => "text/csv",
+        "md" | "markdown" => "text/markdown",
+        "html" | "htm" => "text/html",
+        "css" => "text/css",
+        "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "rs" | "go" | "py" | "java" | "c" | "h" | "cpp" | "rb" | "php" | "sh" | "toml" | "yaml" | "yml" | "xml" | "sql" | "txt" | "log" => "text/plain",
+        _ => "application/octet-stream",
+    }
+}
 
 enum RunEvent {
     /// A line from the agent; `None` when it exited.
@@ -534,6 +557,9 @@ impl Channel {
                 tokio::spawn(run.shutdown());
                 Ok(json!({ "stopped": true }))
             }
+            // Open a file the agent named, inside the shared folders: the
+            // page shows pictures and text, downloads the rest.
+            "_webacp/file/read" => self.read_file(params),
             _ => Err((METHOD_NOT_FOUND, format!("Unknown webacp method {method}"))),
         }
     }
@@ -572,6 +598,44 @@ impl Channel {
             };
             let _ = late.send((id, outcome));
         });
+    }
+
+    /// `_webacp/file/read {path, preview?}` → `{path, name, mime, size, text?|base64?}`:
+    /// a file the agent named, inside the shared folders (or this app's own),
+    /// for the page to show or download. Read-only; nothing outside them.
+    fn read_file(&self, params: &Value) -> Result<Value, Refusal> {
+        let raw = params.get("path").and_then(Value::as_str).unwrap_or("").trim();
+        if raw.is_empty() {
+            return Err((INVALID_PARAMS, "`path` is empty".into()));
+        }
+        let path = Path::new(raw);
+        let path = if path.is_absolute() { path.to_path_buf() } else { self.cwd.clone().unwrap_or_default().join(path) };
+        let file = path.canonicalize().map_err(|_| (INVALID_PARAMS, format!("{}: no such file", path.display())))?;
+        let workspace = self.workspace();
+        if !self.cfg.roots().iter().chain(workspace.as_ref()).any(|root| file.starts_with(root)) {
+            return Err((INVALID_PARAMS, format!("{} is not inside a folder this computer shares", file.display())));
+        }
+        let meta = std::fs::metadata(&file).map_err(|e| (INVALID_PARAMS, format!("cannot read {}: {e}", file.display())))?;
+        if !meta.is_file() {
+            return Err((INVALID_PARAMS, format!("{} is not a file", file.display())));
+        }
+        let preview = params.get("preview").and_then(Value::as_bool).unwrap_or(false);
+        let limit = if preview { MAX_PREVIEW } else { MAX_ATTACHED_FILE };
+        let size = meta.len();
+        if size > limit {
+            return Err((INVALID_PARAMS, format!("{} is {} MB; up to {} MB here", file.display(), size / 1_000_000, limit / 1_000_000)));
+        }
+        let data = std::fs::read(&file).map_err(|e| (INVALID_PARAMS, format!("cannot read {}: {e}", file.display())))?;
+        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mime = mime_of(&file);
+        let mut out = json!({ "path": file, "name": name, "mime": mime, "size": size });
+        if mime.starts_with("text/") || mime == "application/json" {
+            out["text"] = json!(String::from_utf8_lossy(&data));
+        } else {
+            use base64::Engine as _;
+            out["base64"] = json!(base64::engine::general_purpose::STANDARD.encode(&data));
+        }
+        Ok(out)
     }
 
     /// `_webacp/update` → `{updated, version}`: the latest release, now
@@ -976,5 +1040,14 @@ mod tests {
             assert!(inside_roots(&root.join("link"), &roots).is_none(), "symlinks escape");
         }
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn file_types_by_extension() {
+        assert_eq!(mime_of(Path::new("a.png")), "image/png");
+        assert_eq!(mime_of(Path::new("report.PDF")), "application/pdf");
+        assert_eq!(mime_of(Path::new("notes.md")), "text/markdown");
+        assert_eq!(mime_of(Path::new("x.rs")), "text/plain");
+        assert_eq!(mime_of(Path::new("blob.bin")), "application/octet-stream");
     }
 }
