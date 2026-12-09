@@ -179,6 +179,11 @@ fn default_tts_model(_language: Option<&str>) -> String {
     "vits-melo-tts-zh_en".to_string()
 }
 
+/// The voice for plain English: VITS on LJSpeech (American, lexicon-based, so
+/// it needs no espeak frontend). Kokoro, Piper and Matcha sound better but
+/// need espeak, which sherpa-onnx's wheels no longer phonemize with.
+const ENGLISH_TTS_MODEL: &str = "vits-ljs";
+
 /// The default sherpa-onnx speech-to-text model: SenseVoice (Chinese, English,
 /// Japanese, Korean, Cantonese; fast, and it reports the language).
 fn default_stt_model() -> String {
@@ -189,21 +194,36 @@ fn default_stt_model() -> String {
 /// downloaded on first use.
 async fn speak_sherpa(model: &str, text: &str, voice: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
     let python = tokio::task::spawn_blocking(voice_python).await.map_err(|e| e.to_string())??;
-    let id = model.to_string();
+    let id = tts_model_for(model, text);
     let dir = tokio::task::spawn_blocking(move || crate::models::ensure(&id)).await.map_err(|e| e.to_string())??;
     let out = scratch_dir("speak")?.join(format!("sherpa-{}-{}.wav", std::process::id(), unique()));
     let request = json!({ "text": text, "voice": voice, "out": out.to_string_lossy() });
-    sherpa_tts_worker(python, dir).ask(&request, Duration::from_secs(600), SPEAK_TIMEOUT).await?;
+    sherpa_tts_worker(&tts_model_for(model, text), python, dir).ask(&request, Duration::from_secs(600), SPEAK_TIMEOUT).await?;
     let audio = std::fs::read(&out).map_err(|e| format!("sherpa-onnx wrote no audio: {e}"))?;
     let _ = std::fs::remove_file(&out);
     Ok(("audio/wav", audio))
 }
 
-/// One resident sherpa-onnx TTS helper for this process (loads its model once).
-fn sherpa_tts_worker(python: PathBuf, model_dir: PathBuf) -> Arc<Worker> {
-    static WORKER: std::sync::OnceLock<Arc<Worker>> = std::sync::OnceLock::new();
-    WORKER
-        .get_or_init(|| Worker::new("the sherpa voice", python, vec!["-c".into(), SHERPA_TTS_WORKER.into(), model_dir.to_string_lossy().into_owned()], None))
+/// The American voice for plain Latin text (a person learning English should
+/// hear English, not accented English); any other text goes to the configured
+/// model, which speaks Chinese and mixed text. A model the person named is
+/// kept whatever the text.
+fn tts_model_for(configured: &str, text: &str) -> String {
+    if configured != default_tts_model(None) {
+        return configured.to_string();
+    }
+    let latin = text.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    let other = text.chars().filter(|c| c.is_alphabetic() && !c.is_ascii_alphabetic()).count();
+    if latin > 0 && other == 0 { ENGLISH_TTS_MODEL.to_string() } else { configured.to_string() }
+}
+
+/// One resident sherpa-onnx TTS helper per model for this process (each loads
+/// its model once).
+fn sherpa_tts_worker(model: &str, python: PathBuf, model_dir: PathBuf) -> Arc<Worker> {
+    static ZH: std::sync::OnceLock<Arc<Worker>> = std::sync::OnceLock::new();
+    static EN: std::sync::OnceLock<Arc<Worker>> = std::sync::OnceLock::new();
+    let slot = if model == ENGLISH_TTS_MODEL { &EN } else { &ZH };
+    slot.get_or_init(|| Worker::new("the sherpa voice", python, vec!["-c".into(), SHERPA_TTS_WORKER.into(), model_dir.to_string_lossy().into_owned()], None))
         .clone()
 }
 
@@ -1319,6 +1339,9 @@ mod tests {
         let (mime, audio) = speak_sherpa(&default_tts_model(None), "Hello, how are you today?", None).await.expect("speech");
         assert_eq!(mime, "audio/wav");
         assert!(audio.len() > 20000, "got {} bytes of English", audio.len());
+        // Plain Chinese goes to the Chinese-and-English model and speaks too.
+        let (_, chinese) = speak_sherpa(&default_tts_model(None), "你好，今天过得怎么样？", None).await.expect("speech");
+        assert!(chinese.len() > 20000, "got {} bytes of Chinese", chinese.len());
     }
 
     #[test]

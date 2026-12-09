@@ -6,7 +6,7 @@ members = ["crates/webacp-proto", "crates/webacp-cli", "crates/webacp-relay"]
 default-members = ["crates/webacp-proto", "crates/webacp-cli"]
 
 [workspace.package]
-version = "0.3.11"
+version = "0.3.12"
 edition = "2024"
 license = "MIT"
 

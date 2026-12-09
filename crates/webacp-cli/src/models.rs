@@ -52,6 +52,13 @@ const MODELS: &[Model] = &[
         file: None,
         sha256: None,
     },
+    Model {
+        id: "vits-ljs",
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-ljs.tar.bz2",
+        folder: "vits-ljs",
+        file: None,
+        sha256: None,
+    },
 ];
 
 /// Whether `id` is a model this build knows how to fetch.
