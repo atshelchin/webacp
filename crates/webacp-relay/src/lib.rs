@@ -212,6 +212,16 @@ fn key_tag(key: &str) -> String {
     format!("key:{key}")
 }
 
+/// Closed sockets can remain tagged until their close event runs. Never pick
+/// one for a send: a replaced device socket may otherwise hide the live one.
+fn open_websockets(state: &State, tag: &str) -> Vec<WebSocket> {
+    state
+        .get_websockets_with_tag(tag)
+        .into_iter()
+        .filter(|ws| ws.as_ref().ready_state() == web_sys::WebSocket::OPEN)
+        .collect()
+}
+
 #[durable_object]
 pub struct Device {
     state: State,
@@ -242,7 +252,7 @@ impl DurableObject for Device {
                 let body: serde_json::Value = req.json().await?;
                 let key = body["key"].as_str().unwrap_or_default().to_string();
                 let existed = self.state.storage().delete(&format!("grant:{key}")).await?;
-                for ws in self.state.get_websockets_with_tag(&key_tag(&key)) {
+                for ws in open_websockets(&self.state, &key_tag(&key)) {
                     close_browser(&ws, 4003, "The device revoked this pairing");
                 }
                 Response::from_json(&serde_json::json!({ "revoked": existed }))
@@ -307,15 +317,13 @@ impl Device {
     /// The device's socket, other than `except` (a socket that is closing
     /// is still listed while its close handler runs).
     fn device(&self, except: Option<&WebSocket>) -> Option<WebSocket> {
-        self.state
-            .get_websockets_with_tag(DEVICE_TAG)
+        open_websockets(&self.state, DEVICE_TAG)
             .into_iter()
             .find(|ws| Some(ws) != except)
     }
 
     fn browsers(&self) -> Vec<(WebSocket, ChannelInfo)> {
-        self.state
-            .get_websockets_with_tag(BROWSER_TAG)
+        open_websockets(&self.state, BROWSER_TAG)
             .into_iter()
             .filter_map(|ws| match ws.deserialize_attachment::<Peer>() {
                 Ok(Some(Peer::Browser(info))) => Some((ws, info)),
@@ -326,7 +334,7 @@ impl Device {
 
     fn accept_device(&self, server: &WebSocket) -> Result<()> {
         // A device that reconnects replaces its old socket.
-        for old in self.state.get_websockets_with_tag(DEVICE_TAG) {
+        for old in open_websockets(&self.state, DEVICE_TAG) {
             let _ = old.serialize_attachment(Option::<Peer>::None);
             let _ = old.close(Some(4000), Some("replaced by a new connection"));
         }
@@ -377,7 +385,7 @@ impl Device {
         loop {
             let channel = u32::from_le_bytes(random_bytes::<4>());
             if channel != proto::CONTROL
-                && self.state.get_websockets_with_tag(&channel_tag(channel)).is_empty()
+                && open_websockets(&self.state, &channel_tag(channel)).is_empty()
             {
                 return channel;
             }
@@ -390,7 +398,7 @@ impl Device {
         };
         if channel == proto::CONTROL {
             if let Ok(Control::Close { channel, reason }) = serde_json::from_str(payload) {
-                for browser in self.state.get_websockets_with_tag(&channel_tag(channel)) {
+                for browser in open_websockets(&self.state, &channel_tag(channel)) {
                     let reason = reason.as_deref().unwrap_or("closed by the device");
                     close_browser(&browser, 4004, reason);
                 }
@@ -398,7 +406,7 @@ impl Device {
             return Ok(());
         }
         // A channel whose browser is gone: drop the frame.
-        for browser in self.state.get_websockets_with_tag(&channel_tag(channel)) {
+        for browser in open_websockets(&self.state, &channel_tag(channel)) {
             browser.send_with_str(payload)?;
         }
         Ok(())

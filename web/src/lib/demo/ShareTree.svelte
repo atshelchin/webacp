@@ -3,7 +3,7 @@
 	// computer's folders (names only), opened level by level, starting from
 	// home and the other disks. Tap a row to select it, the chevron to open
 	// it; a typed path works too. Desktop: arrows move and open, Enter shares.
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import Icon from './Icon.svelte';
 	import type { Chat } from './chat.svelte.ts';
 	let { chat, onshared, onback }: { chat: Chat; onshared: (path: string) => void; onback: () => void } = $props();
@@ -16,6 +16,7 @@
 	let problem = $state('');
 	let sharing = $state(false);
 	let unsupported = $state(false);
+	let tree: HTMLDivElement;
 
 	const isPath = $derived(/^(\/|~|[A-Za-z]:\\)/.test(filter.trim()));
 	/** The visible rows, depth first; the filter keeps matches and the way to them. */
@@ -103,6 +104,9 @@
 		selected = null;
 		filter = '';
 		if (!place.open) await toggle(place);
+		await tick();
+		const row = Array.from(tree.querySelectorAll<HTMLElement>('.row-wrap')).find((el) => el.dataset.path === place.path);
+		if (row) tree.scrollTo({ top: tree.scrollTop + row.getBoundingClientRect().top - tree.getBoundingClientRect().top, behavior: 'smooth' });
 	}
 
 	const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -147,12 +151,12 @@
 		</div>
 	{/if}
 
-	<div class="tree" role="tree" aria-label="Folders on your computer" tabindex="-1" onkeydown={onKey}>
+	<div class="tree" role="tree" aria-label="Folders on your computer" tabindex="-1" onkeydown={onKey} bind:this={tree}>
 		{#if isPath}
 			<button class="row" onclick={() => share(filter.trim())}><Icon name="plus" size={16} /><span class="name">Share {filter.trim()}</span></button>
 		{:else}
 			{#each rows as node (node.path)}
-				<div class="row-wrap" class:selected={node.path === selected} style:--depth={node.depth} role="treeitem" aria-expanded={node.open} aria-selected={node.path === selected}>
+				<div class="row-wrap" class:selected={node.path === selected} style:--depth={node.depth} role="treeitem" aria-expanded={node.open} aria-selected={node.path === selected} data-path={node.path}>
 					<button class="twisty" class:open={node.open} onclick={() => toggle(node)} aria-label={node.open ? 'Close' : 'Open'} tabindex="-1">
 						{#if node.loading}<span class="spin"></span>{:else}<Icon name="chevron-right" size={14} />{/if}
 					</button>
