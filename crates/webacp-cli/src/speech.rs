@@ -175,7 +175,8 @@ pub async fn prepare_voice_env() {
 
 /// The default sherpa-onnx TTS model: an English Piper voice, small and clear.
 fn default_tts_model(_language: Option<&str>) -> String {
-    "vits-zh-hf-fanchen-C".to_string()
+    // MeloTTS: one model that speaks both Chinese and English (and mixed text).
+    "vits-melo-tts-zh_en".to_string()
 }
 
 /// The default sherpa-onnx speech-to-text model: SenseVoice (Chinese, English,
@@ -236,10 +237,12 @@ onnx = os.path.join(d, "model.onnx")
 if not os.path.exists(onnx):
     onnx = os.path.join(d, next(f for f in os.listdir(d) if f.endswith(".onnx")))
 lexicon = os.path.join(d, "lexicon.txt")
+_dict = os.path.join(d, "dict")
 vits = sherpa_onnx.OfflineTtsVitsModelConfig(
     model=onnx, tokens=os.path.join(d, "tokens.txt"),
     data_dir=os.path.join(d, "espeak-ng-data") if os.path.isdir(os.path.join(d, "espeak-ng-data")) else "",
-    lexicon=lexicon if os.path.exists(lexicon) else "")
+    lexicon=lexicon if os.path.exists(lexicon) else "",
+    dict_dir=_dict if os.path.isdir(_dict) else "")
 tts = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.OfflineTtsModelConfig(vits=vits, num_threads=min(os.cpu_count() or 4, 8))))
 send({"ready": True})
 for line in sys.stdin:
@@ -1289,10 +1292,11 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn sherpa_speaks() {
-        // Manual: needs python3 with sherpa-onnx and the model in the data dir.
-        let (mime, audio) = speak_sherpa("vits-zh-hf-fanchen-C", "你好，这是本地语音。", None).await.expect("speech");
+        // Manual: python3 + sherpa-onnx + the model in the data dir. The default
+        // (MeloTTS) must speak English too, not only Chinese.
+        let (mime, audio) = speak_sherpa(&default_tts_model(None), "Hello, how are you today?", None).await.expect("speech");
         assert_eq!(mime, "audio/wav");
-        assert!(audio.len() > 2000, "got {} bytes", audio.len());
+        assert!(audio.len() > 20000, "got {} bytes of English", audio.len());
     }
 
     #[test]

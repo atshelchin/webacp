@@ -45,6 +45,13 @@ const MODELS: &[Model] = &[
         file: Some("3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"),
         sha256: None,
     },
+    Model {
+        id: "vits-melo-tts-zh_en",
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-melo-tts-zh_en.tar.bz2",
+        folder: "vits-melo-tts-zh_en",
+        file: None,
+        sha256: None,
+    },
 ];
 
 /// Whether `id` is a model this build knows how to fetch.
