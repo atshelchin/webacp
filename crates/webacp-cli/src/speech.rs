@@ -108,6 +108,12 @@ fn default_tts_model(_language: Option<&str>) -> String {
     "vits-zh-hf-fanchen-C".to_string()
 }
 
+/// The default sherpa-onnx speech-to-text model: SenseVoice (Chinese, English,
+/// Japanese, Korean, Cantonese; fast, and it reports the language).
+fn default_stt_model() -> String {
+    "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17".to_string()
+}
+
 /// Speak through the resident sherpa-onnx helper (a 16-bit WAV). The model is
 /// downloaded on first use.
 async fn speak_sherpa(python: &std::path::Path, model: &str, text: &str, voice: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
@@ -156,6 +162,43 @@ for line in sys.stdin:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(a.sample_rate)
         w.writeframes(array.array("h", [int(max(-1.0, min(1.0, s)) * 32767) for s in a.samples]).tobytes())
     send({"ok": True})
+"#;
+
+/// The resident SenseVoice helper: loads once, then turns each `{"path"}` line
+/// into `{"text","language"}`. stdout is kept for the protocol.
+const SHERPA_STT_WORKER: &str = r#"
+import sys, json, os, re, wave
+import numpy as np
+prot = sys.stdout
+sys.stdout = sys.stderr
+def send(o):
+    prot.write(json.dumps(o, ensure_ascii=False) + chr(10)); prot.flush()
+import sherpa_onnx
+d = sys.argv[1]
+onnx = os.path.join(d, "model.int8.onnx")
+if not os.path.exists(onnx):
+    onnx = os.path.join(d, "model.onnx")
+if not os.path.exists(onnx):
+    onnx = next(os.path.join(d, f) for f in os.listdir(d) if f.endswith(".onnx"))
+rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(model=onnx, tokens=os.path.join(d, "tokens.txt"), num_threads=2, use_itn=True)
+tag = re.compile(r"<[|][^|]*[|]>")
+send({"ready": True})
+for line in sys.stdin:
+    try:
+        path = json.loads(line)["path"]
+        with wave.open(path, "rb") as w:
+            sr = w.getframerate()
+            data = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+        s = rec.create_stream()
+        s.accept_waveform(sr, data)
+        rec.decode_stream(s)
+        r = s.result
+        raw = getattr(r, "lang", None) or ""
+        m = re.search(r"<[|]([^|]*)[|]>", raw)
+        lang = (m.group(1) if m else raw.strip()) or None
+        send({"text": tag.sub("", r.text).strip(), "language": lang})
+    except Exception as e:
+        send({"error": str(e)})
 "#;
 
 impl Engine {
@@ -610,6 +653,8 @@ enum SttEngine {
     Python { python: PathBuf, backend: &'static str, model: String },
     /// whisper.cpp's `whisper-cli`, a process per message (it loads fast).
     WhisperCpp { cli: PathBuf, model: PathBuf },
+    /// sherpa-onnx (SenseVoice) through a resident Python helper, local model.
+    Sherpa { python: PathBuf, model_dir: PathBuf },
 }
 
 /// The resident speech-to-text worker (a Python helper that loads the model
@@ -701,14 +746,20 @@ impl Stt {
             SttEngine::Python { backend: "mlx", .. } => "mlx-whisper",
             SttEngine::Python { .. } => "faster-whisper",
             SttEngine::WhisperCpp { .. } => "whisper.cpp",
+            SttEngine::Sherpa { .. } => "sherpa-onnx",
         })
     }
 
     fn worker(&self, engine: &SttEngine) -> Option<&Arc<Worker>> {
-        let SttEngine::Python { python, backend, model } = engine else { return None };
-        Some(self.worker.get_or_init(|| {
-            Worker::new("the speech model", python.clone(), vec!["-I".into(), "-c".into(), STT_WORKER.into(), (*backend).into(), model.clone()], None)
-        }))
+        match engine {
+            SttEngine::Python { python, backend, model } => Some(self.worker.get_or_init(|| {
+                Worker::new("the speech model", python.clone(), vec!["-I".into(), "-c".into(), STT_WORKER.into(), (*backend).into(), model.clone()], None)
+            })),
+            SttEngine::Sherpa { python, model_dir } => Some(self.worker.get_or_init(|| {
+                Worker::new("the speech model", python.clone(), vec!["-c".into(), SHERPA_STT_WORKER.into(), model_dir.to_string_lossy().into_owned()], None)
+            })),
+            SttEngine::WhisperCpp { .. } => None,
+        }
     }
 
     /// Load the model ahead (a page entering a voice conversation).
@@ -725,8 +776,8 @@ impl Stt {
         let engine = self.engine().await.ok_or("no speech to text on this computer")?.clone();
         let began = Instant::now();
         let transcript = match &engine {
-            SttEngine::Python { .. } => {
-                let worker = self.worker(&engine).expect("a Python engine has a worker");
+            SttEngine::Python { .. } | SttEngine::Sherpa { .. } => {
+                let worker = self.worker(&engine).expect("a worker engine has a worker");
                 let answer = worker.ask(&json!({ "path": wav }), wait_ready, Duration::from_secs(60)).await?;
                 Transcript {
                     text: answer["text"].as_str().unwrap_or("").trim().to_string(),
@@ -758,6 +809,20 @@ fn detect_stt(setting: Option<&str>, path: &std::ffi::OsStr) -> Option<SttEngine
         return None;
     }
     let chosen = setting.map(str::to_owned);
+    // sherpa-onnx SenseVoice first (fast, multilingual; the model is fetched on
+    // first use). A named whisper model falls through to those below.
+    if (setting.is_none() || setting == Some("sherpa"))
+        && let Some(py) = find_python(path)
+        && sherpa_importable(&py)
+    {
+        let model = default_stt_model();
+        if crate::models::known(&model) {
+            match crate::models::ensure(&model) {
+                Ok(model_dir) => return Some(SttEngine::Sherpa { python: py, model_dir }),
+                Err(e) => tracing::warn!("sherpa-onnx model {model}: {e}"),
+            }
+        }
+    }
     let python = crate::agents::find_command("python3", path);
     let imports = |module: &str| {
         python.as_ref().is_some_and(|p| {
@@ -1022,6 +1087,19 @@ mod tests {
         let setting = SpeechConfig { engine: Some("system".into()), ..Default::default() };
         let path = std::env::var_os("PATH").unwrap_or_default();
         assert!(!matches!(Engine::detect(&setting, path.as_os_str()), Some(Engine::Sherpa { .. })));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn sherpa_transcribes() {
+        // Manual: python3 + sherpa-onnx + the SenseVoice model in the data dir,
+        // and a 16 kHz WAV at WEBACP_TEST_WAV (default /tmp/sherpa-test/zh.wav).
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let stt = Stt::new(None, path);
+        let wav = PathBuf::from(std::env::var("WEBACP_TEST_WAV").unwrap_or_else(|_| "/tmp/sherpa-test/zh.wav".into()));
+        let t = stt.transcribe(&wav, Duration::from_secs(180)).await.expect("transcribe");
+        assert!(t.text.contains("语音") || t.text.contains("你好"), "got: {}", t.text);
+        assert_eq!(t.language.as_deref(), Some("zh"));
     }
 
     #[test]

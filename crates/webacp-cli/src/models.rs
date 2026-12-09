@@ -9,12 +9,20 @@ struct Model {
     sha256: Option<&'static str>,
 }
 
-const MODELS: &[Model] = &[Model {
-    id: "vits-zh-hf-fanchen-C",
-    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-zh-hf-fanchen-C.tar.bz2",
-    folder: "vits-zh-hf-fanchen-C/vits-zh-hf-fanchen-C",
-    sha256: None,
-}];
+const MODELS: &[Model] = &[
+    Model {
+        id: "vits-zh-hf-fanchen-C",
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-zh-hf-fanchen-C.tar.bz2",
+        folder: "vits-zh-hf-fanchen-C/vits-zh-hf-fanchen-C",
+        sha256: None,
+    },
+    Model {
+        id: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2",
+        folder: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+        sha256: None,
+    },
+];
 
 /// Whether `id` is a model this build knows how to fetch.
 pub fn known(id: &str) -> bool {
@@ -107,6 +115,7 @@ mod tests {
     #[test]
     fn known_models() {
         assert!(known("vits-zh-hf-fanchen-C"));
+        assert!(known("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"));
         assert!(!known("no-such-model"));
     }
 
