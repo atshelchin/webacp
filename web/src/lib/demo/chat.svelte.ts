@@ -26,7 +26,7 @@ import { HistorySync, type SyncState } from './history-sync.ts';
 import { ask as askNotification, show as showNote } from './notifications.ts';
 import { placedIn } from './blocks.ts';
 
-export type AgentInfo = { id: string; name: string; available: boolean; deniedModes: string[] };
+export type AgentInfo = { id: string; name: string; available: boolean; deniedModes: string[]; /** The launch command (may be npx or a path): fallback copy for install hints. */ command?: string };
 export type Parked = { run: number; agent: string; sessions: string[]; parkedSeconds: number };
 export type DeviceInfo = {
 	device: string;
@@ -689,6 +689,16 @@ export class Chat implements Host {
 	}
 	get agent(): AgentInfo | undefined {
 		return this.info?.agents.find((a) => a.id === this.agentId);
+	}
+	/** Re-ask the device which agents it has (the person may just have
+	 * installed one). Only the list; no session or update side effects. */
+	async refreshAgents() {
+		if (!this.#conn || this.status !== 'online') return;
+		try {
+			this.info = await this.#conn.request<DeviceInfo>('_webacp/info');
+		} catch {
+			// offline: keep what we have
+		}
 	}
 	get waitingPermissions() {
 		return this.items.filter((i): i is Extract<Item, { kind: 'permission' }> => i.kind === 'permission' && !i.answer);

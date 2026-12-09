@@ -20,12 +20,25 @@
 	import ChartCard from '#lib/demo/ChartCard.svelte';
 	import RichText from '#lib/demo/RichText.svelte';
 	import ImageViewer from '#lib/demo/ImageViewer.svelte';
+	import { installGuide } from '#lib/demo/agent-install.ts';
 
 	// Several conversations run at once; the page shows one of them.
 	const hub = new Hub();
 	hub.init();
 	const chat = $derived(hub.current);
 	if (import.meta.env.DEV) (window as any).hub = hub; // for poking at it in the console
+	/** The agent the person picked but this computer does not have. */
+	let installFor = $state('');
+	let copiedInstall = $state(false);
+	async function copyInstall(text: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			copiedInstall = true;
+			setTimeout(() => (copiedInstall = false), 1500);
+		} catch {
+			// clipboard blocked: the command stays visible to copy by hand
+		}
+	}
 
 	const narrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches;
 	let sidebarOpen = $state(!narrow);
@@ -142,9 +155,18 @@
 			<button class="icon-button" onclick={() => (sidebarOpen = !sidebarOpen)} aria-label="Toggle the sidebar"><Icon name="menu" size={18} /></button>
 			{#if paired}
 				<label class="agent-pick">
-					<select value={chat.agentId} onchange={(e) => chat.setAgent(e.currentTarget.value)} disabled={!chat.info || starting} aria-label="Agent">
+					<select value={chat.agentId} onchange={(e) => {
+						const id = e.currentTarget.value;
+						const agent = chat.info?.agents.find((a) => a.id === id);
+						if (agent && !agent.available) {
+							e.currentTarget.value = chat.agentId; // it cannot be chosen: snap back
+							installFor = id;
+						} else {
+							chat.setAgent(id);
+						}
+					}} disabled={!chat.info || starting} aria-label="Agent">
 						{#each chat.info?.agents ?? [] as agent (agent.id)}
-							<option value={agent.id} disabled={!agent.available}>{agent.name}{agent.available ? '' : ' (not installed)'}</option>
+							<option value={agent.id}>{agent.name}{agent.available ? '' : ' — not installed'}</option>
 						{/each}
 						{#if !chat.info}<option value="">Loading agents…</option>{/if}
 					</select>
@@ -160,6 +182,23 @@
 				<div class="spacer"></div>
 			{/if}
 		</header>
+
+		{#if installFor}
+			{@const agent = chat.info?.agents.find((a) => a.id === installFor)}
+			{@const g = installGuide(installFor, agent?.command)}
+			<div class="install-card">
+				<div class="install-text">
+					<div><strong>{agent?.name ?? installFor}</strong> isn’t on this computer yet.</div>
+					{#if g.command}<div class="install-cmd"><code>{g.command}</code><button class="link" onclick={() => copyInstall(g.command ?? '')} aria-live="polite">{copiedInstall ? 'Copied' : 'Copy'}</button></div>{/if}
+					{#if g.note}<div class="install-note">{g.note}</div>{/if}
+				</div>
+				<div class="install-actions">
+					{#if g.site}<a class="link" href={g.site} target="_blank" rel="noopener noreferrer">Open its site</a>{/if}
+					<button class="link" onclick={async () => { await chat.refreshAgents(); installFor = ''; }}>I installed it</button>
+					<button class="link muted" onclick={() => (installFor = '')}>Dismiss</button>
+				</div>
+			</div>
+		{/if}
 
 		{#if !paired}
 			<div class="center"><PairingView {chat} /></div>
@@ -346,6 +385,44 @@
 		all: unset;
 		cursor: pointer;
 		padding-right: 2px;
+	}
+	.install-card {
+		margin: 8px 14px 0;
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 12px;
+		border: 1px solid var(--accent-line);
+		background: var(--accent-soft);
+		border-radius: 12px;
+		padding: 12px 14px;
+		font-size: 13.5px;
+	}
+	.install-text {
+		display: grid;
+		gap: 6px;
+		min-width: 0;
+	}
+	.install-cmd {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+	.install-cmd code {
+		font-family: var(--mono);
+		background: var(--bg);
+		padding: 2px 6px;
+		border-radius: 6px;
+	}
+	.install-note {
+		color: var(--muted);
+	}
+	.install-actions {
+		display: flex;
+		gap: 10px;
+		flex-shrink: 0;
+		flex-wrap: wrap;
 	}
 	.status {
 		display: inline-flex;
