@@ -122,7 +122,7 @@ pub struct Config {
     /// Folders web apps may open sessions in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roots: Vec<PathBuf>,
-    /// Agent processes run at once, at most (default 4).
+    /// Agent processes run at once, at most (default 4; `0` = no limit).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_agents: Option<usize>,
     /// Refuse pages that do not encrypt end to end.

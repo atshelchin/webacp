@@ -2092,6 +2092,7 @@ export class Hub {
 	 * least recently (not at work, not on screen) while the device is full. */
 	makeRoom(keep: Chat) {
 		const max = (this.s.info as any)?.limits?.agents ?? 4;
+		if (!max) return; // the device has no limit (0): nothing to make room for
 		let live = this.chats.filter((c) => c !== keep && c.live);
 		while (live.length >= max) {
 			const idle = live.filter((c) => !c.busy && c !== this.current).sort((a, b) => a.usedAt - b.usedAt);

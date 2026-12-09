@@ -52,7 +52,7 @@ webacp up --root ~/code   # or share in this terminal, until Ctrl-C
 
 After the first install everything else can happen in the web app: other apps just pair (no reinstall), folders are browsed, made and shared from the page, and webacp keeps itself up to date.
 
-Settings live in `~/.config/webacp/config.toml`: `relay`, `roots`, `max_agents` (default 4), `require_e2e` (refuse pages that do not encrypt end to end), `lock_roots` (pages may not share more folders), `auto_update` (default true), `apps_dir` (where each app's own folder goes, default `~/webacp-apps`), `[memory]` (`enabled`, default true; `agent` and `model` for the upkeep, default Claude Code with Haiku).
+Settings live in `~/.config/webacp/config.toml`: `relay`, `roots`, `max_agents` (default 4; `0` = no limit), `require_e2e` (refuse pages that do not encrypt end to end), `lock_roots` (pages may not share more folders), `auto_update` (default true), `apps_dir` (where each app's own folder goes, default `~/webacp-apps`), `[memory]` (`enabled`, default true; `agent` and `model` for the upkeep, default Claude Code with Haiku).
 
 ### App folders
 

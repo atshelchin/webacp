@@ -490,7 +490,7 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
     let agents = agents::all(&config.agents);
     let mcp = mcp::Hub::start().await?;
     let pairings = home.pairings()?;
-    let max_agents = config.max_agents.unwrap_or(DEFAULT_MAX_AGENTS).max(1);
+    let max_agents = config.max_agents.unwrap_or(DEFAULT_MAX_AGENTS);
     let apps_dir = workspace::apps_dir(&home)?;
 
     let p = ui::Paint::err();

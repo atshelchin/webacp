@@ -78,11 +78,11 @@ impl Running {
         }
     }
 
-    /// Take a place if fewer than `max` are running.
+    /// Take a place if fewer than `max` are running (`0`: no limit).
     fn claim(self: &Arc<Self>, max: usize) -> Option<RunningGuard> {
         let mut current = self.0.load(Ordering::SeqCst);
         loop {
-            if current >= max {
+            if max != 0 && current >= max {
                 return None;
             }
             match self.0.compare_exchange(current, current + 1, Ordering::SeqCst, Ordering::SeqCst) {
@@ -544,5 +544,13 @@ mod tests {
         drop(a);
         assert_eq!(running.count(), 1);
         assert!(running.claim(2).is_some());
+    }
+
+    #[test]
+    fn a_limit_of_zero_is_no_limit() {
+        let running = Arc::new(Running::new());
+        let guards: Vec<_> = (0..20).map(|_| running.claim(0).unwrap()).collect();
+        assert_eq!(running.count(), 20);
+        drop(guards);
     }
 }
