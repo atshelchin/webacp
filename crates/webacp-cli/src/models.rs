@@ -1,3 +1,7 @@
+//! Speech models fetched on first use (sherpa-onnx), kept under the data
+//! directory. Downloaded into a temporary folder then moved into place, so a
+//! half-downloaded model is never used. The person's disk, not the config dir.
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
@@ -5,7 +9,10 @@ use anyhow::{Context as _, bail};
 struct Model {
     id: &'static str,
     url: &'static str,
+    /// For an archive: the folder it unpacks into. Ignored for a single file.
     folder: &'static str,
+    /// For a single-file model: its file name.
+    file: Option<&'static str>,
     sha256: Option<&'static str>,
 }
 
@@ -14,12 +21,28 @@ const MODELS: &[Model] = &[
         id: "vits-zh-hf-fanchen-C",
         url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-zh-hf-fanchen-C.tar.bz2",
         folder: "vits-zh-hf-fanchen-C/vits-zh-hf-fanchen-C",
+        file: None,
         sha256: None,
     },
     Model {
         id: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
         url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2",
         folder: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+        file: None,
+        sha256: None,
+    },
+    Model {
+        id: "sherpa-onnx-pyannote-segmentation-3-0",
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+        folder: "sherpa-onnx-pyannote-segmentation-3-0",
+        file: None,
+        sha256: None,
+    },
+    Model {
+        id: "3dspeaker-campplus",
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+        folder: "",
+        file: Some("3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"),
         sha256: None,
     },
 ];
@@ -29,12 +52,16 @@ pub fn known(id: &str) -> bool {
     MODELS.iter().any(|m| m.id == id)
 }
 
-/// The model's folder, downloading and unpacking it first if needed.
+/// The model's folder, downloading it first if needed.
 pub fn ensure(id: &str) -> Result<PathBuf, String> {
     let model = MODELS.iter().find(|m| m.id == id).ok_or_else(|| format!("unknown speech model {id}"))?;
     let root = crate::home::Home::locate().map_err(|e| e.to_string())?.data_dir().join("models");
     let target = root.join(id);
-    if target.is_dir() {
+    let complete = match model.file {
+        Some(file) => target.join(file).is_file(),
+        None => target.is_dir(),
+    };
+    if complete {
         return Ok(target);
     }
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
@@ -43,6 +70,15 @@ pub fn ensure(id: &str) -> Result<PathBuf, String> {
 }
 
 fn download(model: &Model, root: &Path) -> anyhow::Result<()> {
+    if let Some(file) = model.file {
+        // A single file model: straight into its folder.
+        let target = root.join(model.id);
+        std::fs::create_dir_all(&target)?;
+        let path = target.join(file);
+        tracing::info!(model = model.id, "downloading a speech model");
+        fetch(model.url, &path)?;
+        return Ok(());
+    }
     let work = root.join(format!(".{}.installing-{}", model.id, std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work)?;
@@ -116,6 +152,8 @@ mod tests {
     fn known_models() {
         assert!(known("vits-zh-hf-fanchen-C"));
         assert!(known("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"));
+        assert!(known("sherpa-onnx-pyannote-segmentation-3-0"));
+        assert!(known("3dspeaker-campplus"));
         assert!(!known("no-such-model"));
     }
 

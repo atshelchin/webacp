@@ -512,7 +512,7 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
     };
     eprintln!("{}", p.row("Apps", &apps, W));
     let speech = speech::Engine::detect(&config.speech, &env.path);
-    let stt = speech::Stt::new(config.speech.stt.clone(), env.path.clone());
+    let stt = speech::Stt::new(config.speech.stt.clone(), config.speech.diarization == Some(true), config.speech.main_speaker.clone(), env.path.clone());
     let voice = match &speech {
         Some(engine) => format!("{} {}", p.green("●"), engine.name()),
         None => p.dim("○ none (pages use their own)"),

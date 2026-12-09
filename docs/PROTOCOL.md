@@ -398,7 +398,7 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备把音�
 ← {"jsonrpc":"2.0","method":"_webacp/voice/transcript","params":{"text":"三加四等于几？","language":"zh"}}
 ```
 
-页面可以把文字显示在语音消息下面（没有识别出语音时 `text` 为空）。电脑上没有可用的识别模型、识别失败、或首次加载超过 20 秒时，内容块改为一段说明，请 agent 自己用本机工具转写（没有就装一个轻量的），不要上传到在线服务；agent 执行转写命令前照常会发权限请求。`config.toml` 的 `[speech] stt = "off"` 关闭设备转写，也可以填模型名（例如 `"mlx-community/whisper-large-v3-turbo"`）。
+配了 `[speech] diarization = true`（且用 sherpa-onnx）时，`params` 还带 `speaker`（主要说话人的编号）和 `segments`（每段 `{start, end, speaker, text, main}`），`text` 只含主要说话人的话。页面可以把文字显示在语音消息下面（没有识别出语音时 `text` 为空）。电脑上没有可用的识别模型、识别失败、或首次加载超过 20 秒时，内容块改为一段说明，请 agent 自己用本机工具转写（没有就装一个轻量的），不要上传到在线服务；agent 执行转写命令前照常会发权限请求。`config.toml` 的 `[speech] stt = "off"` 关闭设备转写，也可以填模型名（例如 `"mlx-community/whisper-large-v3-turbo"`）。
 
 **预热。** 页面进入连续语音对话时，可以请设备提前加载识别模型和朗读声音，第一句就不用等：
 

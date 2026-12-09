@@ -174,6 +174,9 @@ sys.stdout = sys.stderr
 def send(o):
     prot.write(json.dumps(o, ensure_ascii=False) + chr(10)); prot.flush()
 import sherpa_onnx
+def load(path):
+    with wave.open(path, "rb") as w:
+        return w.getframerate(), np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
 d = sys.argv[1]
 onnx = os.path.join(d, "model.int8.onnx")
 if not os.path.exists(onnx):
@@ -182,21 +185,75 @@ if not os.path.exists(onnx):
     onnx = next(os.path.join(d, f) for f in os.listdir(d) if f.endswith(".onnx"))
 rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(model=onnx, tokens=os.path.join(d, "tokens.txt"), num_threads=2, use_itn=True)
 tag = re.compile(r"<[|][^|]*[|]>")
+def recognize(sr, x):
+    s = rec.create_stream(); s.accept_waveform(sr, x); rec.decode_stream(s); r = s.result
+    raw = getattr(r, "lang", None) or ""
+    m = re.search(r"<[|]([^|]*)[|]>", raw)
+    return tag.sub("", r.text).strip(), ((m.group(1) if m else raw.strip()) or None)
+diar = None; ext = None; ref = None
+if len(sys.argv) >= 4:
+    seg_dir, emb_model = sys.argv[2], sys.argv[3]
+    seg = os.path.join(seg_dir, "model.int8.onnx")
+    if not os.path.exists(seg):
+        seg = next(os.path.join(seg_dir, f) for f in os.listdir(seg_dir) if f.endswith(".onnx"))
+    cfg = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+        segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=seg)),
+        embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=emb_model),
+        clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.5),
+        min_duration_on=0.3, min_duration_off=0.5)
+    diar = sherpa_onnx.OfflineSpeakerDiarization(cfg)
+    ext = sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=emb_model))
+    main_wav = sys.argv[4] if len(sys.argv) > 4 else ""
+    if main_wav:
+        sref, xref = load(main_wav)
+        st = ext.create_stream(); st.accept_waveform(sref, xref)
+        if ext.is_ready(st):
+            e = np.array(ext.compute(st)); ref = e / (np.linalg.norm(e) + 1e-9)
+def embed(sr, x):
+    st = ext.create_stream(); st.accept_waveform(sr, x)
+    if not ext.is_ready(st):
+        return None
+    e = np.array(ext.compute(st)); return e / (np.linalg.norm(e) + 1e-9)
+def diarize(sr, x):
+    segs = diar.process(x).sort_by_start_time()
+    dur = {}; vec = {}
+    for s in segs:
+        dur[s.speaker] = dur.get(s.speaker, 0.0) + (s.end - s.start)
+        if s.speaker not in vec:
+            e = embed(sr, x[int(s.start * sr):int(s.end * sr)])
+            if e is not None:
+                vec[s.speaker] = e
+    if not dur:
+        return None
+    if ref is not None and vec:
+        main = max(vec, key=lambda sp: float(np.dot(ref, vec[sp])))
+    else:
+        main = max(dur, key=dur.get)
+    pieces = []; out = []; lang = None
+    for s in segs:
+        is_main = s.speaker == main
+        t, l = recognize(sr, x[int(s.start * sr):int(s.end * sr)]) if is_main else ("", None)
+        if is_main and t:
+            pieces.append(t)
+            lang = lang or l
+        out.append({"start": round(float(s.start), 2), "end": round(float(s.end), 2), "speaker": int(s.speaker), "text": t, "main": is_main})
+    return main, out, pieces, lang
 send({"ready": True})
 for line in sys.stdin:
     try:
         path = json.loads(line)["path"]
-        with wave.open(path, "rb") as w:
-            sr = w.getframerate()
-            data = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
-        s = rec.create_stream()
-        s.accept_waveform(sr, data)
-        rec.decode_stream(s)
-        r = s.result
-        raw = getattr(r, "lang", None) or ""
-        m = re.search(r"<[|]([^|]*)[|]>", raw)
-        lang = (m.group(1) if m else raw.strip()) or None
-        send({"text": tag.sub("", r.text).strip(), "language": lang})
+        sr, x = load(path)
+        if diar is None:
+            t, lang = recognize(sr, x)
+            send({"text": t, "language": lang})
+        else:
+            got = diarize(sr, x)
+            if not got:
+                t, lang = recognize(sr, x)
+                send({"text": t, "language": lang})
+            else:
+                main, out, pieces, lang = got
+                send({"text": " ".join(pieces), "language": lang, "speaker": int(main), "segments": out})
     except Exception as e:
         send({"error": str(e)})
 "#;
@@ -641,10 +698,26 @@ async fn speak_resident(worker: &Arc<Worker>, text: &str, voice: Option<&str>) -
 
 // ---- Speech to text ---------------------------------------------------------------
 
+/// One stretch of a voice message that one person spoke (speaker diarization).
+pub struct SpeakerSegment {
+    pub start: f64,
+    pub end: f64,
+    pub speaker: i32,
+    /// The words, for the main speaker's segments.
+    pub text: String,
+    /// Whether this is the main speaker, the person.
+    pub main: bool,
+}
+
 /// The words of a voice message.
+#[derive(Default)]
 pub struct Transcript {
     pub text: String,
     pub language: Option<String>,
+    /// The main speaker's id, when diarization ran.
+    pub speaker: Option<i32>,
+    /// Each stretch and who spoke it, when diarization ran.
+    pub segments: Vec<SpeakerSegment>,
 }
 
 #[derive(Debug, Clone)]
@@ -654,7 +727,16 @@ enum SttEngine {
     /// whisper.cpp's `whisper-cli`, a process per message (it loads fast).
     WhisperCpp { cli: PathBuf, model: PathBuf },
     /// sherpa-onnx (SenseVoice) through a resident Python helper, local model.
-    Sherpa { python: PathBuf, model_dir: PathBuf },
+    Sherpa { python: PathBuf, model_dir: PathBuf, diarization: Option<Diarization> },
+}
+
+/// Speaker separation for a sherpa STT: the segmentation and embedding models,
+/// and the person's own voice to pick them out (else whoever speaks most).
+#[derive(Debug, Clone)]
+struct Diarization {
+    seg_dir: PathBuf,
+    emb_model: PathBuf,
+    main_speaker: Option<PathBuf>,
 }
 
 /// The resident speech-to-text worker (a Python helper that loads the model
@@ -715,21 +797,24 @@ for line in sys.stdin:
 /// on first use; a Python helper stays loaded from then on.
 pub struct Stt {
     setting: Option<String>,
+    diarization: bool,
+    main_speaker: Option<String>,
     path: std::ffi::OsString,
     engine: tokio::sync::OnceCell<Option<SttEngine>>,
     worker: OnceLock<Arc<Worker>>,
 }
 
 impl Stt {
-    pub fn new(setting: Option<String>, path: std::ffi::OsString) -> Stt {
-        Stt { setting, path, engine: tokio::sync::OnceCell::new(), worker: OnceLock::new() }
+    pub fn new(setting: Option<String>, diarization: bool, main_speaker: Option<String>, path: std::ffi::OsString) -> Stt {
+        Stt { setting, diarization, main_speaker, path, engine: tokio::sync::OnceCell::new(), worker: OnceLock::new() }
     }
 
     async fn engine(&self) -> Option<&SttEngine> {
         self.engine
             .get_or_init(|| async {
-                let (setting, path) = (self.setting.clone(), self.path.clone());
-                let found = tokio::task::spawn_blocking(move || detect_stt(setting.as_deref(), &path)).await.ok().flatten();
+                let setting = self.setting.clone();
+                let (diarization, main_speaker, path) = (self.diarization, self.main_speaker.clone(), self.path.clone());
+                let found = tokio::task::spawn_blocking(move || detect_stt(setting.as_deref(), diarization, main_speaker.as_deref(), &path)).await.ok().flatten();
                 match &found {
                     Some(engine) => tracing::info!(?engine, "speech to text"),
                     None => tracing::info!("no speech to text on this computer: agents transcribe voice messages themselves"),
@@ -755,8 +840,14 @@ impl Stt {
             SttEngine::Python { python, backend, model } => Some(self.worker.get_or_init(|| {
                 Worker::new("the speech model", python.clone(), vec!["-I".into(), "-c".into(), STT_WORKER.into(), (*backend).into(), model.clone()], None)
             })),
-            SttEngine::Sherpa { python, model_dir } => Some(self.worker.get_or_init(|| {
-                Worker::new("the speech model", python.clone(), vec!["-c".into(), SHERPA_STT_WORKER.into(), model_dir.to_string_lossy().into_owned()], None)
+            SttEngine::Sherpa { python, model_dir, diarization } => Some(self.worker.get_or_init(|| {
+                let mut args = vec!["-c".into(), SHERPA_STT_WORKER.into(), model_dir.to_string_lossy().into_owned()];
+                if let Some(d) = diarization {
+                    args.push(d.seg_dir.to_string_lossy().into_owned());
+                    args.push(d.emb_model.to_string_lossy().into_owned());
+                    args.push(d.main_speaker.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+                }
+                Worker::new("the speech model", python.clone(), args, None)
             })),
             SttEngine::WhisperCpp { .. } => None,
         }
@@ -776,12 +867,33 @@ impl Stt {
         let engine = self.engine().await.ok_or("no speech to text on this computer")?.clone();
         let began = Instant::now();
         let transcript = match &engine {
-            SttEngine::Python { .. } | SttEngine::Sherpa { .. } => {
+            SttEngine::Python { .. } => {
                 let worker = self.worker(&engine).expect("a worker engine has a worker");
                 let answer = worker.ask(&json!({ "path": wav }), wait_ready, Duration::from_secs(60)).await?;
+                Transcript { text: answer["text"].as_str().unwrap_or("").trim().to_string(), language: answer["language"].as_str().map(str::to_owned), ..Default::default() }
+            }
+            SttEngine::Sherpa { .. } => {
+                let worker = self.worker(&engine).expect("a worker engine has a worker");
+                let answer = worker.ask(&json!({ "path": wav }), wait_ready, Duration::from_secs(120)).await?;
+                let segments = answer["segments"]
+                    .as_array()
+                    .map(|list| {
+                        list.iter()
+                            .map(|s| SpeakerSegment {
+                                start: s["start"].as_f64().unwrap_or(0.0),
+                                end: s["end"].as_f64().unwrap_or(0.0),
+                                speaker: s["speaker"].as_i64().unwrap_or(0) as i32,
+                                text: s["text"].as_str().unwrap_or("").to_string(),
+                                main: s["main"].as_bool().unwrap_or(false),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 Transcript {
                     text: answer["text"].as_str().unwrap_or("").trim().to_string(),
                     language: answer["language"].as_str().map(str::to_owned),
+                    speaker: answer["speaker"].as_i64().map(|v| v as i32),
+                    segments,
                 }
             }
             SttEngine::WhisperCpp { cli, model } => {
@@ -795,7 +907,7 @@ impl Stt {
                 if !output.status.success() {
                     return Err("whisper.cpp failed".into());
                 }
-                Transcript { text: String::from_utf8_lossy(&output.stdout).trim().to_string(), language: None }
+                Transcript { text: String::from_utf8_lossy(&output.stdout).trim().to_string(), ..Default::default() }
             }
         };
         tracing::info!(ms = began.elapsed().as_millis() as u64, chars = transcript.text.chars().count(), "transcribed a voice message");
@@ -803,8 +915,21 @@ impl Stt {
     }
 }
 
+/// The segmentation and embedding models for speaker diarization, and the
+/// person's own voice if they gave one.
+fn diarization_setup(main_speaker: Option<&str>) -> Result<Diarization, String> {
+    let seg_dir = crate::models::ensure("sherpa-onnx-pyannote-segmentation-3-0")?;
+    let emb_dir = crate::models::ensure("3dspeaker-campplus")?;
+    let emb_model = emb_dir.join("3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx");
+    if !emb_model.is_file() {
+        return Err("the speaker embedding model is missing".into());
+    }
+    let main_speaker = main_speaker.map(PathBuf::from).filter(|p| p.is_file());
+    Ok(Diarization { seg_dir, emb_model, main_speaker })
+}
+
 /// What this computer can transcribe with (blocking: it asks Python).
-fn detect_stt(setting: Option<&str>, path: &std::ffi::OsStr) -> Option<SttEngine> {
+fn detect_stt(setting: Option<&str>, diarization: bool, main_speaker: Option<&str>, path: &std::ffi::OsStr) -> Option<SttEngine> {
     if setting == Some("off") {
         return None;
     }
@@ -818,7 +943,20 @@ fn detect_stt(setting: Option<&str>, path: &std::ffi::OsStr) -> Option<SttEngine
         let model = default_stt_model();
         if crate::models::known(&model) {
             match crate::models::ensure(&model) {
-                Ok(model_dir) => return Some(SttEngine::Sherpa { python: py, model_dir }),
+                Ok(model_dir) => {
+                    let diar = if diarization {
+                        match diarization_setup(main_speaker) {
+                            Ok(d) => Some(d),
+                            Err(e) => {
+                                tracing::warn!("speaker diarization: {e}");
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    return Some(SttEngine::Sherpa { python: py, model_dir, diarization: diar });
+                }
                 Err(e) => tracing::warn!("sherpa-onnx model {model}: {e}"),
             }
         }
@@ -1095,11 +1233,23 @@ mod tests {
         // Manual: python3 + sherpa-onnx + the SenseVoice model in the data dir,
         // and a 16 kHz WAV at WEBACP_TEST_WAV (default /tmp/sherpa-test/zh.wav).
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let stt = Stt::new(None, path);
+        let stt = Stt::new(None, false, None, path);
         let wav = PathBuf::from(std::env::var("WEBACP_TEST_WAV").unwrap_or_else(|_| "/tmp/sherpa-test/zh.wav".into()));
         let t = stt.transcribe(&wav, Duration::from_secs(180)).await.expect("transcribe");
         assert!(t.text.contains("语音") || t.text.contains("你好"), "got: {}", t.text);
         assert_eq!(t.language.as_deref(), Some("zh"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn sherpa_diarizes() {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let stt = Stt::new(None, true, None, path);
+        let wav = PathBuf::from(std::env::var("WEBACP_TEST_WAV").unwrap_or_else(|_| "/tmp/sherpa-test/zh.wav".into()));
+        let t = stt.transcribe(&wav, Duration::from_secs(180)).await.expect("transcribe");
+        assert!(t.text.contains("语音") || t.text.contains("你好"), "got: {}", t.text);
+        assert!(!t.segments.is_empty(), "no speaker segments");
+        assert!(t.speaker.is_some());
     }
 
     #[test]

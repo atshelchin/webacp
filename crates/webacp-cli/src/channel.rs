@@ -398,7 +398,17 @@ impl Channel {
             && let Some(params) = message.get_mut("params").and_then(Value::as_object_mut)
         {
             for transcript in self.voice_messages(params).await {
-                self.notify_page("_webacp/voice/transcript", json!({ "text": transcript.text, "language": transcript.language }));
+                self.notify_page(
+                    "_webacp/voice/transcript",
+                    json!({
+                        "text": transcript.text,
+                        "language": transcript.language,
+                        "speaker": transcript.speaker,
+                        "segments": transcript.segments.iter().map(|s| json!({
+                            "start": s.start, "end": s.end, "speaker": s.speaker, "text": s.text, "main": s.main
+                        })).collect::<Vec<_>>(),
+                    }),
+                );
             }
         }
 
