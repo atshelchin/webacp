@@ -44,6 +44,27 @@ impl Home {
         &self.dir
     }
 
+    /// Where large data lives (speech models): the XDG data dir on Unix,
+    /// `%LOCALAPPDATA%` on Windows, or under `WEBACP_HOME`/data.
+    pub fn data_dir(&self) -> PathBuf {
+        if let Some(home) = std::env::var_os("WEBACP_HOME") {
+            return PathBuf::from(home).join("data");
+        }
+        if cfg!(windows) {
+            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+                return PathBuf::from(local).join("webacp");
+            }
+        } else {
+            if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+                return PathBuf::from(xdg).join("webacp");
+            }
+            if let Some(home) = std::env::var_os("HOME") {
+                return PathBuf::from(home).join(".local/share/webacp");
+            }
+        }
+        self.dir.join("data")
+    }
+
     fn ensure_dir(&self) -> anyhow::Result<()> {
         std::fs::create_dir_all(&self.dir).with_context(|| format!("creating {}", self.dir.display()))
     }
@@ -153,7 +174,17 @@ fn memory_default(memory: &crate::workspace::memory::MemoryConfig) -> bool {
 }
 
 fn speech_default(speech: &crate::speech::SpeechConfig) -> bool {
-    speech.command.is_none() && speech.voice.is_none() && speech.enabled.is_none() && speech.args.is_empty()
+    speech.command.is_none()
+        && speech.voice.is_none()
+        && speech.enabled.is_none()
+        && speech.args.is_empty()
+        && speech.stt.is_none()
+        && speech.engine.is_none()
+        && speech.tts_model.is_none()
+        && speech.stt_model.is_none()
+        && speech.language.is_none()
+        && speech.diarization.is_none()
+        && speech.main_speaker.is_none()
 }
 
 /// The user's home folder.

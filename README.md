@@ -92,13 +92,14 @@ env = { MY_AGENT_LOG = "debug" }
 Pages can send voice messages and have replies read aloud, all on your computer:
 
 - A voice message is transcribed on this computer by a resident local model (mlx-whisper on Apple Silicon, else whisper.cpp or faster-whisper; about half a second once loaded) and reaches the agent as text; without one, the agent gets the file with a note to transcribe it locally, installing a whisper if needed. `[speech] stt = "off"` turns it off, or names a model.
-- Replies are read with this computer's voice (a resident synthesizer on macOS and Windows, about 0.1 s a sentence): macOS voices, Windows SAPI, Piper (with a model in `~/.local/share/piper`), or espeak-ng. To use another engine, e.g. Kokoro:
+- Replies are read with this computer's voice (a resident synthesizer on macOS and Windows, about 0.1 s a sentence): macOS voices, Windows SAPI, Piper (with a model in `~/.local/share/piper`), or espeak-ng. Or run speech on **sherpa-onnx** (fully local, no cloud bill): after `pip install sherpa-onnx` webacp prefers it (`[speech] engine = "sherpa"` forces it, `"system"` keeps the voices above). The voice model downloads on first use to `~/.local/share/webacp/models/` — about 110 MB for the default Chinese voice `vits-zh-hf-fanchen-C`; `tts_model` picks another. To use another engine, e.g. Kokoro:
 
 ```toml
 [speech]
 command = "kokoro-tts"
 args = ["{text}", "{out}"]   # {text}: a file with the text; {out}: the WAV to write
 # voice = "Tingting"         # a system voice instead of one picked by language
+# engine = "sherpa"          # sherpa-onnx instead; tts_model = "vits-zh-hf-fanchen-C"
 # enabled = false            # no speech
 ```
 

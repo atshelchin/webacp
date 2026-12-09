@@ -7,6 +7,7 @@ mod folders;
 mod home;
 mod managed;
 mod mcp;
+mod models;
 mod pairing;
 mod relay;
 mod run;

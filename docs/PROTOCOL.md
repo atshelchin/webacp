@@ -419,6 +419,7 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备把音�
 - 引擎按这个顺序选：`config.toml` 里 `[speech]` 指定的命令（例如 Kokoro，或你选的 Piper 模型）；装了 Piper 且 `~/.local/share/piper` 里有模型（或设了 `PIPER_MODEL`）时用 Piper；macOS 用系统的 `say`，Windows 用系统的 SAPI；Linux 上最后用 espeak-ng。不使用任何在线服务。
 - 没有指定声音时，设备按文字的文种挑一个合适的系统声音（例如中文用 Tingting）。`params.voice` 可以指定。
 - `text` 最多 4000 个字符。一般一次发一句：边生成边朗读，第一句很快就能听到。
+- 后端可换：`[speech] engine = "sherpa"` 时用本地的 **sherpa-onnx**（模型首次按需下载到 `~/.local/share/webacp/models/`，`tts_model` 选模型；需 `pip install sherpa-onnx`）。协议不变，仍是整段 `{mimeType, data, engine}`。
 - 朗读在后台进行，不会耽误 agent 消息的转发。macOS 和 Windows 上的系统声音由常驻进程合成，每句约 0.1 秒。设备没有朗读引擎时返回 `-32002`，页面可以改用浏览器自己的 `speechSynthesis`。
 
 ### 3.9 目录（0.1.2 起）
