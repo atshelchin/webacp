@@ -58,6 +58,10 @@ Settings live in `~/.config/webacp/config.toml`: `relay`, `roots`, `max_agents` 
 
 An app that wants to keep data asks for its own folder (`_webacp/workspace`) and opens sessions there. There is no database API: the agents create what the app needs (SQLite, files) and describe it in the folder's `AGENTS.md`, so the next agent, maybe another one, knows how to use it. webacp tells every agent working there the folder's rules, records every conversation of the app (wherever its agent works) in a form that does not depend on the agent, hands the whole conversation to the next agent when the person switches (nothing to reread), keeps the app's `memory/` (what conversations taught, about the work and about the person, written to help them go further, not to hold them in place), and packs the whole folder up for another computer (`webacp export` / `import`). An app can bring its own rules, starting files and upkeep (`_webacp/workspace/setup`), list what is in its folder and write its own files there; the demo brings its goal loop that way (goals, business documents changed only by proposals the person approves). See `docs/PROTOCOL.md` §3.11.
 
+### Files
+
+A page can read a file inside the shared folders (or its own folder), whole or in parts of up to 1 MiB (`_webacp/file/read`, `docs/PROTOCOL.md` §3.12). Files that hold passwords or keys are never sent, even from a shared folder: `.env` files, SSH and GPG keys, cloud credentials, certificates' private keys, password stores, `.git/`, webacp's own settings. The demo opens the files an agent names in the file viewer, `webacp.dev/f/`: pictures, audio and video (seekable), PDFs and text, read through the encrypted connection and never cached. A viewer link names a computer and a path, so it can be shared with your other browsers; each one opens it only if it is paired with that computer or signed in with the same wallet. Nothing in a file runs on webacp.dev: HTML and SVG show as text (`docs/DESIGN.md` §17).
+
 ### Agents
 
 webacp finds these by itself (their command on `PATH`, their settings folder, or their API key) and lists them to the page; an agent it cannot find shows as not installed:

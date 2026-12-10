@@ -87,6 +87,7 @@ node tests/e2e/demo.mjs    <webacp> <folder> ../tests/e2e/fake-agent.mjs   # pai
 node tests/e2e/account.mjs <webacp> <folder> ../tests/e2e/fake-agent.mjs   # wallet sign-in, free week, membership
 node tests/e2e/console.mjs <webacp> <folder> ../tests/e2e                  # the console: sign in, install, keys, terminal
 node tests/e2e/voice.mjs   <webacp> <folder> ../tests/e2e/fake-agent.mjs   # a voice message heard in the page
+node tests/e2e/files.mjs  <webacp> <folder>                                # the file viewer /f/: pictures, audio and video seeking, PDFs, text, refusals
 node tests/e2e/asr.mjs                                                     # the recognizer alone (downloads 240 MB once)
 ```
 

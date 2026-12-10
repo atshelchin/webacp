@@ -16,7 +16,9 @@ export default defineConfig({
 			// A Cloudflare Worker with static assets, on webacp.dev (wrangler.jsonc).
 			// Every page is prerendered: the home page, the demo (/demo) and the console
 			// (/console), which talk to the relay from the browser.
-			adapter: adapter()
+			adapter: adapter(),
+			// Only the file viewer (/f/) registers it, for its own scope (src/lib/files/link.ts).
+			serviceWorker: { register: false }
 		})
 	]
 });

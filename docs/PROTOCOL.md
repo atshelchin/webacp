@@ -563,18 +563,25 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
   - 只列应用自己的目录，不给 `path` 时列顶层；隐藏项和符号链接不列。一次最多 1000 项。读文件内容用 `_webacp/file/read`（3.12）。
 - 换电脑：用户在旧电脑上运行 `webacp export <origin>`，在新电脑上运行 `webacp import <文件>`，再和应用重新配对一次，`_webacp/workspace` 返回的就是搬过来的目录。
 
-### 3.12 打开电脑上的文件（0.3.7 起）
+### 3.12 打开电脑上的文件（0.3.7 起；分段读 0.9 起）
 
-agent 在回复里引用它电脑上的文件时，页面可以把路径变成可点链接。点击后页面请求：
+agent 在回复里引用它电脑上的文件时，页面可以把路径变成可点链接。点击后页面请求整个文件：
 
-→ {"jsonrpc":"2.0","id":11,"method":"_webacp/file/read","params":{"path":"/Users/lin/report.pdf","preview":true}}
-← {"jsonrpc":"2.0","id":11,"result":{"path":"/Users/lin/report.pdf","name":"report.pdf","mime":"application/pdf","size":184320,"base64":"…"}}
+→ {"jsonrpc":"2.0","id":11,"method":"_webacp/file/read","params":{"path":"/Users/lin/notes.md","preview":true}}
+← {"jsonrpc":"2.0","id":11,"result":{"path":"/Users/lin/notes.md","name":"notes.md","mime":"text/markdown","size":1832,"modified":1796911442607,"text":"…"}}
 
-- 只读 `roots` 和这个应用自己的 `workspace` 里的文件；路径先 `canonicalize`（解析 `..` 和符号链接），落在别处就拒绝。
-- 只给普通文件。文本类（`text/*`、`application/json`）放在 `text`，其他放在 `base64`；`mime` 按扩展名给。
-- `preview: true` 时最多 2 MB，否则沿用 16 MB；超过就报错（不截断）。
-- 页面据 `mime` 处理：图片、文本就地显示，其他下载。
-- 不认识这个方法的旧设备返回 `-32601`；页面提示更新 webacp。
+或者一段（0.9 起，任意大小的文件；音视频拖动进度、大文件分页靠它）：
+
+→ {"jsonrpc":"2.0","id":12,"method":"_webacp/file/read","params":{"path":"/Users/lin/talk.mp4","offset":1048576,"length":1048576}}
+← {"jsonrpc":"2.0","id":12,"result":{"path":"/Users/lin/talk.mp4","name":"talk.mp4","mime":"video/mp4","size":73400320,"modified":1796911442607,"offset":1048576,"base64":"…"}}
+
+- 只读 `roots` 和这个应用自己的 `workspace` 里的文件；路径先 `canonicalize`（解析 `..` 和符号链接），落在别处就拒绝（`-32602`）。
+- **存着密码或钥匙的文件一律不给**（0.9 起，`-32001`，共享目录里也不给）：`.env`、`.env.*`、`*.env`（`.env.example` 这类样例除外），`.ssh/`、`.gnupg/`、`.aws/`、`.azure/`、`.gcloud/`、`.kube/`、`.docker/`、`.git/`、`.password-store/` 里的任何文件，`id_rsa*`、`id_ed25519*` 等 SSH 钥匙，`*.pem`、`*.key`、`*.p12`、`*.pfx`、`*.jks`、`*.keystore`、`*.kdbx`、`*.ovpn`、`*.gpg`、`*.asc`，`.netrc`、`.npmrc`、`.pypirc`、`.pgpass`、`.git-credentials`、`.htpasswd`、`credentials`、`credentials.json`、`secrets.json`、`secrets.y(a)ml`、`service-account.json`、`auth.json`；还有 webacp 自己的设置目录（应用自己的目录除外）。按共享目录里的相对路径判断，不能配置放开：agent 可能误引用，也可能被诱导去引用。
+- 只给普通文件；`mime` 按扩展名给，`modified` 是修改时间（毫秒）。
+- 整个读：文本类（`text/*`、`application/json`）放在 `text`，其他放在 `base64`。`preview: true` 时最多 2 MB，否则沿用 16 MB；超过就报错（不截断）。
+- 分段读：给了 `offset` 就是分段读，`length` 缺省或超过时按 1 MiB 算；从 `offset` 起最多 `length` 字节放在 `base64`，读到文件末尾为止（`offset` 在末尾之后就是空串）。`length: 0` 只问大小、类型和时间。
+- 页面据 `mime` 处理。演示页：小的图片和文本就地显示，其他放进文件查看页（`webacp.dev/f/`，`docs/DESIGN.md` 第 17 节）。
+- 不认识这个方法的旧设备返回 `-32601`，页面提示更新 webacp；0.9 以前的设备不认识 `offset`，会把它当整个读，所以页面先看设备版本。
 
 ## 4. webacp 的方法一览
 
@@ -596,6 +603,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/workspace/setup` | 浏览器 → 设备 | 请求 | 应用带自己的规矩、起始文件和后台整理要求（3.11，0.3.13 起） |
 | `_webacp/workspace/files` | 浏览器 → 设备 | 请求 | 列出应用自己目录里的内容（3.11，0.3.13 起） |
 | `_webacp/conversations` / `conversations/read` | 浏览器 → 设备 | 请求 | 这个应用的对话记录（3.11，0.2 起） |
+| `_webacp/file/read` | 浏览器 → 设备 | 请求 | 读共享目录里的一个文件，整个或一段（3.12；分段 0.9 起） |
 | `_webacp/workspace/write` | 浏览器 → 设备 | 请求 | 应用写自己目录里的一个文本文件（3.11，0.8 起；`_webacp/goals`、`proposals` 等已删除） |
 | `_webacp/speech/warm` / `_webacp/speak` | 浏览器 → 设备 | 请求 | 0.7 起设备不再有语音：前者回答 `{warming: false}`，后者回答 `-32002`（3.8） |
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |

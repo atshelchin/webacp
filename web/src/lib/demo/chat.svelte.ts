@@ -43,6 +43,7 @@ import { dropTranscript, loadTranscript, saveTranscript } from './transcripts.ts
 import { HistorySync, type SyncState } from './history-sync.ts';
 import { ask as askNotification, show as showNote } from './notifications.ts';
 import { placedIn } from './blocks.ts';
+import { connectionReader, fileLink, kindOf } from '../files/link.ts';
 
 export type AgentInfo = { id: string; name: string; available: boolean; deniedModes: string[]; /** The launch command (may be npx or a path): fallback copy for install hints. */ command?: string };
 export type Parked = { run: number; agent: string; sessions: string[]; parkedSeconds: number };
@@ -104,7 +105,9 @@ export type Item =
 	| { kind: 'device'; id: number; rpcId?: number | string; request: DeviceAction; outcome?: string }
 	| { kind: 'image'; id: number; src: string; from: 'agent' | 'user' }
 	/** A text file the agent named, opened by the person: shown as a card. */
-	| { kind: 'file'; id: number; name: string; mime: string; size: number; text: string }
+	| { kind: 'file'; id: number; name: string; mime: string; size: number; text: string; link?: string }
+	/** Any other file the agent named (audio, video, a PDF, a large file): the file viewer (/f/) in the conversation. */
+	| { kind: 'viewer'; id: number; link: string; name: string; mime: string; size: number }
 	/** A device too old to update itself: the one command that updates it. */
 	| { kind: 'update'; id: number; device: string; version: string; why: string };
 
@@ -1157,6 +1160,8 @@ export class Chat implements Host {
 			}
 		});
 		this.#conn = mine;
+		// The file viewer, when it is inside this page, reads through this connection (files/link.ts).
+		(window as any).webacpFiles = connectionReader(target.id, (method, params) => mine.request(method, params));
 	}
 
 	async #waitOnline() {
@@ -1921,35 +1926,53 @@ export class Chat implements Host {
 		setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), 6000);
 	}
 
-	/** Open a file the agent named (a link in its message): a picture or text
-	 * shown in the conversation, anything else downloaded. Read on the
-	 * computer, inside the folders it shares; nothing outside them. */
+	/** Open a file the agent named (a link in its message): a small picture or
+	 * text shown in the conversation, anything else in the file viewer (/f/:
+	 * audio and video play and seek, PDFs show, the rest downloads). Read on
+	 * the computer, inside the folders it shares; nothing outside them, and no
+	 * file that holds secrets. */
 	openFile(path: string) {
-		if (!this.#conn || this.status !== 'online') {
+		if (!this.#conn || this.status !== 'online' || !this.device) {
 			this.notice('Your computer is not connected, so the file cannot be opened.', 'info');
 			return;
 		}
+		const failed = (error: unknown) => {
+			if (error instanceof RpcError && error.code === -32601) this.notice('Update webacp on your computer to open files.', 'info');
+			else this.notice(message(error), 'error');
+		};
+		// Before 0.9 a device reads whole files only.
+		if (!atLeast(this.info?.version, '0.9.0')) return this.#openWhole(path).catch(failed);
+		const device = this.device.id;
 		this.#conn
-			.request<{ path: string; name: string; mime: string; size: number; text?: string; base64?: string }>('_webacp/file/read', { path, preview: true })
+			.request<{ path: string; name: string; mime: string; size: number }>('_webacp/file/read', { path, offset: 0, length: 0 })
 			.then((file) => {
-				if (file.mime.startsWith('image/') && file.base64) {
-					this.items.push({ kind: 'image', id: nextItemId++, src: `data:${file.mime};base64,${file.base64}`, from: 'agent' });
-				} else if (file.text !== undefined) {
-					this.items.push({ kind: 'file', id: nextItemId++, name: file.name, mime: file.mime, size: file.size, text: file.text });
-				} else if (file.base64) {
-					const bytes = Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0));
-					const url = URL.createObjectURL(new Blob([bytes], { type: file.mime }));
-					const a = document.createElement('a');
-					a.href = url;
-					a.download = file.name;
-					a.click();
-					setTimeout(() => URL.revokeObjectURL(url), 10_000);
-				}
+				const kind = kindOf(file.mime);
+				const link = fileLink({ device, path: file.path, relay: this.relay });
+				if ((kind === 'image' || kind === 'text') && file.size <= 2_000_000) return this.#openWhole(file.path, link);
+				this.items.push({ kind: 'viewer', id: nextItemId++, link, name: file.name, mime: file.mime, size: file.size });
 			})
-			.catch((error) => {
-				if (error instanceof RpcError && error.code === -32601) this.notice('Update webacp on your computer to open files.', 'info');
-				else this.notice(message(error), 'error');
-			});
+			.catch(failed);
+	}
+
+	/** A small file, read whole and shown here (a device before 0.9: any file, the rest downloaded). */
+	async #openWhole(path: string, link?: string) {
+		const file = await this.#conn!.request<{ path: string; name: string; mime: string; size: number; text?: string; base64?: string }>('_webacp/file/read', {
+			path,
+			preview: true
+		});
+		if (file.mime.startsWith('image/') && file.base64) {
+			this.items.push({ kind: 'image', id: nextItemId++, src: `data:${file.mime};base64,${file.base64}`, from: 'agent' });
+		} else if (file.text !== undefined) {
+			this.items.push({ kind: 'file', id: nextItemId++, name: file.name, mime: file.mime, size: file.size, text: file.text, link });
+		} else if (file.base64) {
+			const bytes = Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0));
+			const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+			const a = document.createElement('a');
+			a.href = url;
+			a.download = file.name;
+			a.click();
+			setTimeout(() => URL.revokeObjectURL(url), 10_000);
+		}
 	}
 
 	/** The agent cancelled a page tool call: close its card, if it has one. */

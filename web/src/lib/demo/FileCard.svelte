@@ -1,7 +1,8 @@
 <script lang="ts">
 	// A text file the agent named, opened by the person: the name, size, and a
-	// short preview that expands to the whole file.
-	let { name, mime, size, text }: { name: string; mime: string; size: number; text: string } = $props();
+	// short preview that expands to the whole file; `link`: the same file in the
+	// file viewer (/f/), to open in a tab or share.
+	let { name, mime, size, text, link }: { name: string; mime: string; size: number; text: string; link?: string } = $props();
 	let open = $state(false);
 	const lines = $derived(text.split('\n'));
 	const shown = $derived(open ? text : lines.slice(0, 14).join('\n'));
@@ -21,6 +22,7 @@
 		<span class="file-meta">{mime} · {kb} KB</span>
 		{#if lines.length > 14}<button class="link" onclick={() => (open = !open)}>{open ? 'Collapse' : 'Show all ' + lines.length + ' lines'}</button>{/if}
 		<button class="link" onclick={copy}>Copy</button>
+		{#if link}<a class="link" href={link} target="_blank" rel="noopener">Open</a>{/if}
 	</div>
 	<pre>{shown}</pre>
 </div>

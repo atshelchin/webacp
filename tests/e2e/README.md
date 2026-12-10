@@ -36,6 +36,12 @@ node tests/e2e/app-setup.mjs target/debug/webacp /tmp/webacp-e2e
 ```
 
 ```sh
+# reading files: whole, in parts (what the file viewer seeks with), and the
+# files never sent (outside the shared folders, or holding secrets); no agent
+node tests/e2e/files.mjs target/debug/webacp /tmp/webacp-e2e
+```
+
+```sh
 # accounts (DESIGN.md §14): sign in on the computer, a page signed in with the
 # same wallet connects without pairing, refusals, revoking, the free week and
 # membership (a stand-in sub3 and the fake agent; Foundry's `cast` signs).
