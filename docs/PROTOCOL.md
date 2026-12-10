@@ -248,6 +248,23 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 
 吊销也要告诉 relay，这样不在线的电脑也挡得住：`POST https://<relay>/v1/account/revoke`，带同样的 `Authorization`，body `{key}` 或 `{before}`。被吊销的钥匙不能再用，页面要换一把新钥匙重新登录。
 
+### 2.9 管理这台电脑（0.5 起）
+
+只给管理页面用：默认只有 `https://console.webacp.dev`（设备 `config.toml` 的 `manage_origins` 可改），而且必须端到端加密、配对过或出示过主人许可（2.8）。别的页面调这些方法得到 `-32001`。`_webacp/info` 的 `manage: true` 表示可以。设计见 DESIGN.md 第 16 节。
+
+| 方法 | 参数 → 结果 |
+|---|---|
+| `_webacp/manage` | → `{agents: [{id, name, available, install: "npm"\|"installer"\|null, login, keys, keysSet, signedIn: bool\|null}], jobs, version, os}` |
+| `_webacp/manage/install` | `{id}` → `{job}` |
+| `_webacp/manage/login` | `{id}` → `{job}` |
+| `_webacp/manage/job` | `{job}` → `{job, agent, kind, state: "running"\|"done"\|"failed"\|"cancelled", output, url, code, prompt: "code"\|null, detail, started, ended}` |
+| `_webacp/manage/job/input` | `{job, text}`：一行，替用户在登录程序里输入并回车（粘贴的代码） |
+| `_webacp/manage/job/cancel` | `{job}` |
+| `_webacp/manage/key` | `{id, name, value}`：设置这个 agent 的一个 Key（`null` 删除）→ `{keysSet}`；值不会发回 |
+| `_webacp/manage/restart` | → `{restarting: true}`，随后 webacp 重启，连接会断开再连上 |
+
+页面轮询 `_webacp/manage/job` 看进度：`url` 让人打开，`code` 显示给人，`prompt: "code"` 时让人把网页上拿到的代码粘贴进来。
+
 ## 3. 一次完整的会话
 
 ```
@@ -608,6 +625,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
 | `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |
 | `_webacp/account` / `account/revoke` | 浏览器 → 设备 | 请求 | 主人的账号、用账号进来的浏览器，以及吊销（2.8，0.4 起） |
+| `_webacp/manage` / `manage/*` | 浏览器 → 设备 | 请求 | 管理页面：装 agent、给 agent 登录、设 Key、重启（2.9，0.5 起） |
 | `_webacp/permission_expired` | 设备 → 浏览器 | 通知 | 某个权限请求已由设备代答 `cancelled` |
 | `_webacp/agent_exited` | 设备 → 浏览器 | 通知 | agent 进程退出：`{agent, code, stderr}`（`stderr` 为最后 20 行）。所有未完成的请求都不会再有回答；再发一次 `initialize` 可以重新启动 |
 | `_webacp/message_dropped` | 设备 → 浏览器 | 通知 | agent 的某条消息超过 32 MiB 被丢弃：`{bytes, id}`。`id` 不为空时，就是那个请求的回答丢了 |

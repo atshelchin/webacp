@@ -57,4 +57,10 @@ node tests/e2e/app-setup.mjs target/debug/webacp /tmp/webacp-e2e
 node --experimental-strip-types tests/e2e/account.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
 ```
 
+```sh
+# managing the computer from a page (DESIGN.md §16): install, sign in with a
+# link, a code and a pasted code, API keys, refusals (a fake agent and login)
+node --experimental-strip-types tests/e2e/manage.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
+```
+
 Each test makes its own `WEBACP_HOME` folders and removes them; `sessions.mjs` imports the demo's own `e2e.ts`, so it checks the page code that ships.

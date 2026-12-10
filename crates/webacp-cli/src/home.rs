@@ -184,6 +184,10 @@ pub struct Config {
     /// Text to speech (`[speech]`).
     #[serde(default, skip_serializing_if = "crate::home::speech_default")]
     pub speech: crate::speech::SpeechConfig,
+    /// The pages that may install agents, sign them in, set their keys and
+    /// restart webacp (§16); default: the official console.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manage_origins: Vec<String>,
     /// Which sub3 accounts sign in with (`[account]`; default sub3.dev).
     #[serde(default, skip_serializing_if = "crate::home::account_default")]
     pub account: crate::account::AccountConfig,

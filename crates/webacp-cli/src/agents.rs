@@ -113,6 +113,18 @@ pub struct CustomAgent {
     pub args: Vec<String>,
     #[serde(default)]
     pub env: std::collections::BTreeMap<String, String>,
+    /// How a management page may install it: a shell command (§16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<String>,
+    /// Its login command, run in a terminal for a management page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub login: Vec<String>,
+    /// A command that exits 0 when it is signed in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub status: Vec<String>,
+    /// Environment variables a management page may set (API keys).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
 }
 
 /// The `configId` of the permission mode option (Claude Code, Codex).
@@ -463,6 +475,10 @@ mod tests {
                 command: "my-agent".into(),
                 args: vec![],
                 env: Default::default(),
+                install: None,
+                login: vec![],
+                status: vec![],
+                keys: vec![],
             },
             CustomAgent {
                 id: "goose".into(),
@@ -470,6 +486,10 @@ mod tests {
                 command: "/opt/goose".into(),
                 args: vec!["acp".into()],
                 env: Default::default(),
+                install: None,
+                login: vec![],
+                status: vec![],
+                keys: vec![],
             },
         ];
         let all = all(&custom);

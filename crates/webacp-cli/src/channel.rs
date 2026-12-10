@@ -45,7 +45,7 @@ use crate::run::{AgentRun, id_key};
 
 /// JSON-RPC error codes.
 pub const INVALID_PARAMS: i64 = -32602;
-const METHOD_NOT_FOUND: i64 = -32601;
+pub const METHOD_NOT_FOUND: i64 = -32601;
 /// Refused by the device's policy (cwd outside the roots, denied mode, …).
 pub const POLICY_DENIED: i64 = -32001;
 /// No agent: not started, failed to start, exited, or over the limit.
@@ -746,9 +746,40 @@ impl Channel {
         )
     }
 
+    /// Whether this page may manage the computer (§16): a management site,
+    /// encrypted end to end, paired or signed in as the owner.
+    fn may_manage(&self) -> bool {
+        let Some(origin) = &self.info.origin else {
+            return false;
+        };
+        let trusted = if self.info.account.is_some() {
+            self.admitted.is_some()
+        } else {
+            self.info.key.is_some()
+        };
+        self.e2e.is_some()
+            && trusted
+            && crate::manage::manager_origins(&self.cfg)
+                .iter()
+                .any(|o| o == origin)
+    }
+
     async fn local(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
         if method == "_webacp/account" || method.starts_with("_webacp/account/") {
             return self.account_method(method, params);
+        }
+        if method == "_webacp/manage" || method.starts_with("_webacp/manage/") {
+            if !self.may_manage() {
+                let sites = crate::manage::manager_origins(&self.cfg).join(", ");
+                return Err((
+                    POLICY_DENIED,
+                    format!(
+                        "Only {sites} may manage this computer, over an end-to-end encrypted connection"
+                    ),
+                ));
+            }
+            let origin = self.info.origin.clone().unwrap_or_default();
+            return crate::manage::handle(&self.cfg, &origin, method, params).await;
         }
         match method {
             "_webacp/info" => Ok(json!({
@@ -762,6 +793,8 @@ impl Channel {
                 }).collect::<Vec<_>>(),
                 "roots": self.cfg.roots(),
                 "lockRoots": self.cfg.lock_roots,
+                // This page may install agents, sign them in, set keys (§16).
+                "manage": self.may_manage(),
                 "autoUpdate": self.cfg.auto_update,
                 "running": self.run.as_ref().map(AgentRun::summary),
                 "parked": self.info.key.as_deref().map(|key| self.cfg.lot.list(key)).unwrap_or_default(),

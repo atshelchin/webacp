@@ -207,6 +207,10 @@ impl AgentRun {
         for (name, value) in &spec.env {
             cmd.env(name, value);
         }
+        // API keys set from a management page (§16).
+        for (name, value) in crate::manage::secret_env(&cfg.home, &spec.id) {
+            cmd.env(name, value);
+        }
         // Own process group, so teardown reaches the real agent behind
         // launchers like `npx` (npx → node → tool subprocesses).
         #[cfg(unix)]

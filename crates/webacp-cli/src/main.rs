@@ -6,6 +6,7 @@ mod channel;
 mod e2e;
 mod folders;
 mod home;
+mod manage;
 mod managed;
 mod mcp;
 mod models;
@@ -195,6 +196,8 @@ pub struct Config {
     /// Rung when a browser key or an owner is revoked: every channel checks
     /// whether it may stay.
     pub revoked: tokio::sync::broadcast::Sender<()>,
+    /// Installs and logins a management page started (§16).
+    pub jobs: manage::Jobs,
 }
 
 impl Config {
@@ -1026,6 +1029,7 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         memory: workspace::memory::Memory::new(config.memory.clone()),
         sub3: account::Sub3::from_config(&config.account),
         revoked: tokio::sync::broadcast::channel(16).0,
+        jobs: manage::Jobs::default(),
     });
     account_watch(cfg.clone());
     status::spawn_writer(cfg.clone());

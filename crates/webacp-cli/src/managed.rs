@@ -323,6 +323,18 @@ async fn sweep(cfg: &Arc<Config>) {
     }
 }
 
+/// Install `npm_agent`'s latest version now (a page asked, `crate::manage`);
+/// the installed version when it is already the latest. Returns it.
+pub async fn install_now(cfg: &Config, npm_agent: &NpmAgent) -> anyhow::Result<String> {
+    let version = latest(cfg, &npm_agent.package).await?;
+    if installed(&cfg.home, npm_agent).is_some_and(|h| h.version == version) {
+        return Ok(version);
+    }
+    install(cfg, npm_agent, &version).await?;
+    clean(&cfg.home, npm_agent);
+    Ok(version)
+}
+
 /// Keep the npm agents installed and current, in the background.
 pub fn spawn(cfg: Arc<Config>) {
     tokio::spawn(async move {
