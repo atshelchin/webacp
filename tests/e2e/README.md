@@ -41,4 +41,10 @@ node --experimental-strip-types tests/e2e/problems.mjs target/debug/webacp /tmp/
 node --experimental-strip-types tests/e2e/app-data.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts claude codex codebuddy
 ```
 
+```sh
+# an app's own setup: its rules in place of the built-in goal loop, what the
+# upkeep may change, listing its folder (a fake agent: no quota)
+node tests/e2e/app-setup.mjs target/debug/webacp /tmp/webacp-e2e
+```
+
 Each test makes its own `WEBACP_HOME` folders and removes them; `sessions.mjs` imports the demo's own `e2e.ts`, so it checks the page code that ships.

@@ -440,9 +440,11 @@ impl Channel {
                     if let Ok((workspace, rules)) = &checked
                         && let (Some(id), Some(run)) = (&id, &mut self.run)
                     {
+                        // Every session of an app is recorded in its folder, wherever it works.
                         if let Some(dir) = workspace {
                             let load = matches!(method.as_str(), "session/load");
-                            run.recorder.setup(id, dir, known.clone(), load, continues.clone());
+                            let cwd = params.get("cwd").and_then(Value::as_str).map(str::to_owned);
+                            run.recorder.setup(id, dir, known.clone(), load, continues.clone(), cwd);
                         }
                         if let Some(rules) = rules {
                             run.setup_context.insert(id_key(id), rules.clone());
@@ -496,6 +498,17 @@ impl Channel {
                 })),
             })),
             "_webacp/workspace" => self.open_workspace(),
+            // The app's own rules and files for its folder (`workspace::app`).
+            "_webacp/workspace/setup" => {
+                let mut folder = self.open_workspace()?;
+                let dir = self.workspace().ok_or((INVALID_PARAMS, "This app has no folder yet (`_webacp/workspace`)".to_string()))?;
+                folder["files"] = json!(crate::workspace::app::apply(&dir, params).map_err(|e| (INVALID_PARAMS, e))?);
+                Ok(folder)
+            }
+            "_webacp/workspace/files" => {
+                let dir = self.workspace().ok_or((INVALID_PARAMS, "This app has no folder yet (`_webacp/workspace`)".to_string()))?;
+                crate::workspace::app::files(&dir, params).map_err(|e| (INVALID_PARAMS, e))
+            }
             "_webacp/conversations" => match self.workspace() {
                 Some(dir) => Ok(crate::workspace::list(&dir)),
                 None => Ok(json!({ "conversations": [] })),
@@ -837,8 +850,9 @@ impl Channel {
         Ok(())
     }
 
-    /// Check and adjust a setup request; the app folder it opens in, if it
-    /// does.
+    /// Check and adjust a setup request: the app's folder (made if needed),
+    /// where the session is recorded wherever it works, and the rules to
+    /// tell the agent.
     fn session_setup(&self, params: &mut Map<String, Value>) -> Result<(Option<PathBuf>, Option<String>), Refusal> {
         let run = self.run.as_ref().expect("checked by the caller");
         // cwd: inside a root or the app's own folder, after resolving
@@ -853,23 +867,28 @@ impl Channel {
         let resolved = inside_roots(Path::new(cwd), &allowed).ok_or_else(|| {
             (POLICY_DENIED, format!("{cwd:?} is not inside a folder this device shares (see `_webacp/info` roots) nor the app's own folder (`_webacp/workspace`)"))
         })?;
-        let workspace = workspace.filter(|dir| resolved.starts_with(dir));
         params.insert("cwd".into(), json!(resolved));
         // Every session of an app is told where the app keeps its data: in
         // its folder, the folder's rules; elsewhere, that the app's data goes
         // to its folder, not into the project folder (an agent asked to keep
         // a record wrote a ledger into the shared folder it worked in).
-        let rules = match (&workspace, self.app()) {
-            (Some(dir), app) => {
-                let (_, origin, label) = app.unwrap_or_default();
-                Some(crate::workspace::instructions(dir, origin.as_deref(), &label))
+        let folder = self.app().and_then(|(name, origin, label)| {
+            match crate::workspace::ensure(&self.cfg.apps_dir, &name, origin.as_deref(), &label) {
+                Ok((dir, _)) => Some((dir, origin, label)),
+                Err(e) => {
+                    tracing::warn!(channel = self.channel(), "could not make the app's folder: {e}");
+                    None
+                }
             }
-            (None, Some((name, origin, label))) => crate::workspace::ensure(&self.cfg.apps_dir, &name, origin.as_deref(), &label)
-                .map(|(dir, _)| crate::workspace::instructions_elsewhere(&dir, &resolved, origin.as_deref(), &label))
-                .map_err(|e| tracing::warn!(channel = self.channel(), "could not make the app's folder: {e}"))
-                .ok(),
-            (None, None) => None,
-        };
+        });
+        let rules = folder.as_ref().map(|(dir, origin, label)| {
+            if resolved.starts_with(dir) {
+                crate::workspace::instructions(dir, origin.as_deref(), label)
+            } else {
+                crate::workspace::instructions_elsewhere(dir, &resolved, origin.as_deref(), label)
+            }
+        });
+        let workspace = folder.map(|(dir, ..)| dir);
         let told = rules.is_some();
         self.cfg.mcp.set_workspace(run.slot, rules.clone());
 

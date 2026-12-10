@@ -164,15 +164,6 @@ fn build_voice_venv(base: &std::path::Path, venv: &std::path::Path) -> Result<()
     Ok(())
 }
 
-/// Get the speech environment ready in the background at start (no waiting on
-/// the first voice message). A no-op when a usable Python is already there.
-pub async fn prepare_voice_env() {
-    if std::env::var_os("PATH").is_some_and(|p| find_python(&p).is_some_and(|py| sherpa_importable(&py))) {
-        return;
-    }
-    let _ = tokio::task::spawn_blocking(ensure_voice_python).await;
-}
-
 /// The default sherpa-onnx TTS model: an English Piper voice, small and clear.
 fn default_tts_model(_language: Option<&str>) -> String {
     // MeloTTS: one model that speaks both Chinese and English (and mixed text).

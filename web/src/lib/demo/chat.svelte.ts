@@ -44,7 +44,7 @@ export type DeviceInfo = {
 	workspace?: string | null;
 };
 /** A conversation the device recorded in the app's folder (`_webacp/conversations`). */
-type Recorded = { sessionId: string; agent?: string; title: string; started: number; updated: number; file: string; segments?: { sessionId: string; agent?: string; file?: string }[] };
+type Recorded = { sessionId: string; agent?: string; cwd?: string; title: string; started: number; updated: number; file: string; segments?: { sessionId: string; agent?: string; file?: string }[] };
 /** Text blocks the page adds to a prompt, not written by the person. */
 const PAGE_NOTE = /^\((Voice conversation:|This continues an earlier conversation)/;
 /** The device version this page knows (a device updates itself from 0.1.2 on). */
@@ -1841,7 +1841,9 @@ export class Chat implements Host {
 			}
 			if (segments.some((id) => forgotten.has(id))) continue;
 			const agent = r.agent ?? '';
-			history.push({ sessionId: r.sessionId, agent, agentName: this.info?.agents.find((a) => a.id === agent)?.name ?? agent, cwd: folder, title: r.title || 'Conversation', updated: r.updated, record: r.file, segments });
+			// Where it worked (devices from 0.3.13 on record every session), if still shared.
+			const cwd = r.cwd && this.info?.roots.some((root) => r.cwd!.startsWith(root)) ? r.cwd : folder;
+			history.push({ sessionId: r.sessionId, agent, agentName: this.info?.agents.find((a) => a.id === agent)?.name ?? agent, cwd, title: r.title || 'Conversation', updated: r.updated, record: r.file, segments });
 		}
 		history.sort((a, b) => b.updated - a.updated);
 		this.history = this.#commitHistory(history, [...forgotten]).entries;

@@ -171,9 +171,8 @@ pub struct Recorder {
     agent: String,
     /// `<app folder>/.webacp/conversations`, once a session opens there.
     folder: Option<PathBuf>,
-    /// Setup requests in flight for the app folder: id → (known session,
-    /// is a load, the session it goes on from).
-    setups: HashMap<String, (Option<String>, bool, Option<String>)>,
+    /// Setup requests in flight, by request id.
+    setups: HashMap<String, Setup>,
     /// What goes in front of a session's first prompt: the conversation it
     /// goes on from (`crate::workspace::handoff`).
     handoffs: HashMap<String, String>,
@@ -186,6 +185,16 @@ pub struct Recorder {
     prompts: HashMap<String, String>,
     /// Text chunks not written yet, by session.
     pending: HashMap<String, Pending>,
+}
+
+/// A setup request in flight.
+struct Setup {
+    /// The session, when it is known before the answer (load, resume).
+    known: Option<String>,
+    /// The recorded session it goes on from.
+    continues: Option<String>,
+    /// The folder it works in.
+    cwd: Option<String>,
 }
 
 struct Pending {
@@ -210,9 +219,10 @@ impl Recorder {
     }
 
     /// A setup request (`session/new`, `load`, `resume`, `fork`) for a
-    /// session in app folder `dir`; `continues`: the recorded session this
-    /// one goes on from (its first prompt gets the conversation so far).
-    pub fn setup(&mut self, id: &Value, dir: &Path, session: Option<String>, load: bool, continues: Option<String>) {
+    /// session of the app whose folder is `dir`, working in `cwd` (the app
+    /// folder or another); `continues`: the recorded session this one goes on
+    /// from (its first prompt gets the conversation so far).
+    pub fn setup(&mut self, id: &Value, dir: &Path, session: Option<String>, load: bool, continues: Option<String>, cwd: Option<String>) {
         let folder = dir.join(".webacp/conversations");
         if std::fs::create_dir_all(&folder).is_err() {
             return;
@@ -221,7 +231,7 @@ impl Recorder {
         if load && let Some(session) = &session {
             self.loading.insert(session.clone());
         }
-        self.setups.insert(id_key(id), (session, load, continues));
+        self.setups.insert(id_key(id), Setup { known: session, continues, cwd });
     }
 
     /// The conversation so far, for the first prompt of a session that goes
@@ -278,7 +288,7 @@ impl Recorder {
         match (message.get("method").and_then(Value::as_str), message.get("id")) {
             (None, Some(id)) => {
                 let key = id_key(id);
-                if let Some((known, _, continues)) = self.setups.remove(&key) {
+                if let Some(Setup { known, continues, cwd }) = self.setups.remove(&key) {
                     let session = known.or_else(|| message.pointer("/result/sessionId").and_then(Value::as_str).map(str::to_owned));
                     let Some(session) = session else { return };
                     self.loading.remove(&session);
@@ -289,6 +299,10 @@ impl Recorder {
                         let continues = continues.filter(|prev| *prev != session && entry(&folder, prev).is_some());
                         update_index(&folder, &session, |entry| {
                             entry["agent"] = json!(agent);
+                            // Where it worked: a page on another device opens it there.
+                            if let Some(cwd) = &cwd {
+                                entry["cwd"] = json!(cwd);
+                            }
                             if let Some(prev) = &continues {
                                 entry["continues"] = json!(prev);
                             }
@@ -427,7 +441,7 @@ mod tests {
         let (dir, _) = ensure(&apps, "a.example", Some("https://a.example"), "A").unwrap();
         let mut rec = Recorder::new("claude", None);
         // session/new → s1
-        rec.setup(&json!(1), &dir, None, false, None);
+        rec.setup(&json!(1), &dir, None, false, None, Some("/code/project".into()));
         rec.agent_said(&json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "s1" } }));
         rec.agent_said(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1",
             "update": { "sessionUpdate": "available_commands_update", "availableCommands": [] } } }));
@@ -442,7 +456,7 @@ mod tests {
 
         // A later run loads s1: the replay is not recorded again.
         let mut rec = Recorder::new("claude", None);
-        rec.setup(&json!(7), &dir, Some("s1".into()), true, None);
+        rec.setup(&json!(7), &dir, Some("s1".into()), true, None, None);
         rec.agent_said(&chunk("s1", "agent_message_chunk", "Sure, done."));
         rec.agent_said(&json!({ "jsonrpc": "2.0", "id": 7, "result": {} }));
         rec.agent_said(&chunk("s1", "agent_message_chunk", "later"));
@@ -463,6 +477,7 @@ mod tests {
         let conv = &listed["conversations"][0];
         assert_eq!(conv["sessionId"], "s1");
         assert_eq!(conv["title"], "Track my reading list");
+        assert_eq!(conv["cwd"], "/code/project", "where it worked, for a page on another device");
         assert_eq!(conv["agent"], "claude");
 
         let page = super::read(&dir, &json!({ "sessionId": "s1", "limit": 2 })).unwrap();
@@ -476,7 +491,7 @@ mod tests {
         let apps = temp("continues");
         let (dir, _) = ensure(&apps, "a.example", Some("https://a.example"), "A").unwrap();
         let mut claude = Recorder::new("claude", None);
-        claude.setup(&json!(1), &dir, None, false, None);
+        claude.setup(&json!(1), &dir, None, false, None, None);
         claude.agent_said(&json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "s1" } }));
         claude.page_said(&json!({ "jsonrpc": "2.0", "id": 2, "method": "session/prompt",
             "params": { "sessionId": "s1", "prompt": [{ "type": "text", "text": "Start a reading list" }] } }));
@@ -486,7 +501,7 @@ mod tests {
 
         // Codex goes on from s1 in s2.
         let mut codex = Recorder::new("codex", None);
-        codex.setup(&json!(5), &dir, None, false, Some("s1".into()));
+        codex.setup(&json!(5), &dir, None, false, Some("s1".into()), None);
         codex.agent_said(&json!({ "jsonrpc": "2.0", "id": 5, "result": { "sessionId": "s2" } }));
         let prompt = json!({ "jsonrpc": "2.0", "id": 6, "method": "session/prompt",
             "params": { "sessionId": "s2", "prompt": [{ "type": "text", "text": "Add Hyperion" }] } });
@@ -513,14 +528,14 @@ mod tests {
 
         // A session opened and never written in is not listed.
         let mut empty = Recorder::new("claude", None);
-        empty.setup(&json!(11), &dir, None, false, None);
+        empty.setup(&json!(11), &dir, None, false, None, None);
         empty.agent_said(&json!({ "jsonrpc": "2.0", "id": 11, "result": { "sessionId": "s9" } }));
         drop(empty);
         assert_eq!(list(&dir)["conversations"].as_array().unwrap().len(), 1, "no empty conversation");
 
         // A session that names an unknown one is not linked.
         let mut other = Recorder::new("claude", None);
-        other.setup(&json!(9), &dir, None, false, Some("nope".into()));
+        other.setup(&json!(9), &dir, None, false, Some("nope".into()), None);
         other.agent_said(&json!({ "jsonrpc": "2.0", "id": 9, "result": { "sessionId": "s3" } }));
         assert!(other.take_handoff(&json!({ "method": "session/prompt", "params": { "sessionId": "s3" } })).is_none());
         std::fs::remove_dir_all(&apps).unwrap();

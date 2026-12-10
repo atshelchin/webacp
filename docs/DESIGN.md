@@ -234,7 +234,7 @@ webacp 第一次创建这个目录时只写 `AGENTS.md` 的骨架、`CLAUDE.md` 
 
 各家 agent 把会话存在自己的目录里，而且跟绝对路径绑在一起（例如 Claude Code 的 `~/.claude/projects/<编码后的 cwd>/`），换电脑或者换 agent 都接不上。设备是代理，每条 ACP 消息都经过它（加密的连接也是在设备上解开的），所以由设备来记一份和 agent 无关的记录：
 
-- 会话的 `cwd` 是应用目录时，记到 `.webacp/conversations/<sessionId>.jsonl`，每行一条：`{"t":<Unix 毫秒>,"from":"page"|"agent","agent":"claude","msg":<ACP 消息>}`。
+- 这个应用的每个会话都记（0.3.13 起，所有者 2026-12-10："所有对话都记进应用目录"；之前只记 `cwd` 在应用目录里的，开在项目目录的对话换设备、换 agent 都接不上），记到应用目录的 `.webacp/conversations/<sessionId>.jsonl`，索引里带 `cwd`，每行一条：`{"t":<Unix 毫秒>,"from":"page"|"agent","agent":"claude","msg":<ACP 消息>}`。
 - 记的内容：页面发的 `session/prompt`，agent 发的 `session/update`，以及这一轮的结果（`stopReason`）。连续的 `agent_message_chunk` / `agent_thought_chunk` 先合并成一条再写，记录才读得下去：下一个 agent 要读的就是它。
 - `session/load` 时 agent 重放的历史不重复记；`available_commands_update`（agent 的斜杠命令列表）与对话无关，不记。
 - `.webacp/conversations/index.json` 记每个对话的 `{sessionId, agent, title, started, updated}`，标题取第一条提示的前 80 个字；这只是兜底，演示页里 agent 或用户起的名字优先（11.6.3）。
@@ -468,3 +468,14 @@ webacp 只建骨架和 `GUIDE.md`，内容由 agent 和这个人一起写。目�
 
 - 目标是否提升到设备一层（跨应用的"这个人"），以及怎么逐个授权给应用。
 - 间隔复查怎么提醒：设备不能主动打开页面，只能在这个人下次回来时由 agent 提起，或者由页面查询"今天该复查什么"。
+
+## 13. 核心范围（所有者，2026-12-10）
+
+"这个演示示例用一个独立的工程来做，迁移出去，这个演示示例依赖的语音作为演示示例的依赖，而非 webacp 协议的依赖，并且教练机制也要移出去也是演示示例的依赖，应用的家我觉得要保留这是跨 agent 协作的基础；webacp 核心就是能走 web 用用户本地的 agent 并且可以跨 agent。"
+
+- **核心**：配对、加密、转发、续接、发现和安装 agent、后台服务和更新、目录边界、应用的家（目录、对话记录、换 agent 接着聊、记忆、导出导入）。给核心加东西前先问：用本地 agent、或跨 agent，是不是离不开它。
+- **移到演示工程**：聊天界面和页面工具、语音（在浏览器里做）、目标循环和业务文档（第 12 节，由演示工程用 `_webacp/workspace/setup` 带自己的规矩）。第 12 节"内置到 webacp"以本节为准。
+- **分步**（自动更新在，每一步旧页面都要能用）：
+  1. （0.3.13）启动时不再装语音环境，说话人分离默认关；加 `_webacp/workspace/setup` 和 `workspace/files`；应用的每段对话都记进应用目录。只加不删。
+  2. 演示页迁到独立工程 `webacp-demo`，换浏览器语音，改用上面两个接口，仍部署在 webacp.dev/demo（配对、浏览器密钥、历史和数据目录名都绑在 origin 上）。
+  3. 核心删掉语音（`speech.rs`、`models.rs`、三个方法）和内置目标循环；agent 收不了的音频只存成文件告诉它路径。

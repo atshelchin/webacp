@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::home::{Home, now_ms};
 
+pub mod app;
 pub mod goals;
 pub mod handoff;
 pub mod memory;
@@ -195,6 +196,12 @@ pub fn instructions_elsewhere(dir: &Path, cwd: &Path, origin: Option<&str>, labe
         Some(origin) => format!("The web app at {origin}"),
         None => format!("The program \"{label}\""),
     };
+    // An app that set up keeps its own things there, not the built-in goals.
+    let also = if app::setup(dir).is_some() {
+        "The app's memory (memory/) is in that folder too."
+    } else {
+        "The app's memory (memory/) and the person's goals (goals/) are in that folder too."
+    };
     format!(
         "{whose} keeps its own data in its data folder: {dir}. This session works in {cwd}, which holds the person's \
          project files, not the app's data. When the person asks you to keep something for the app (a record, an entry, a \
@@ -202,7 +209,7 @@ pub fn instructions_elsewhere(dir: &Path, cwd: &Path, origin: Option<&str>, labe
          databases go in data/ (SQLite: WAL mode, short transactions; other agents may use them too), files in files/; describe \
          what you add in its AGENTS.md; use its full path, and cd into it in shell commands. Not in your own memory or notes \
          either: other agents, and this app, read only the data folder. Only if the person tells you to keep it somewhere \
-         else, do that. The app's memory (memory/) and the person's goals (goals/) are in that folder too.",
+         else, do that. {also}",
         dir = dir.display(),
         cwd = cwd.display()
     )
@@ -215,7 +222,7 @@ pub fn instructions(dir: &Path, origin: Option<&str>, label: &str) -> String {
         Some(origin) => format!("the web app at {origin}"),
         None => format!("the program \"{label}\""),
     };
-    format!(
+    let home = format!(
         "This session works in the data folder of {whose}: {dir}. Its rules:\n\
          - Read AGENTS.md there before reading or changing any data. It says what is stored where and what it means.\n\
          - Create what the app needs, when it needs it: databases in data/ (SQLite: WAL mode, short transactions; \
@@ -227,7 +234,20 @@ pub fn instructions(dir: &Path, origin: Option<&str>, label: &str) -> String {
          commands, cd into this folder first or use its full path: your process may have started elsewhere.\n\
          - The app's memory is in memory/: INDEX.md lists it, person.md is about the person. Read it before you start. \
          When you learn something worth keeping (what the person is aiming for, a decision and why, a fact of the domain, \
-         work left open), write it there as you go; webacp also goes over each conversation afterwards.\n\
+         work left open), write it there as you go; webacp also goes over each conversation afterwards.\n",
+        dir = dir.display()
+    );
+    match app::setup(dir) {
+        // The app brings its own way of working.
+        Some(setup) if setup.rules.is_empty() => format!("{home}{CONVERSATIONS}"),
+        Some(setup) => format!("{home}{CONVERSATIONS}\n\nThe app's own rules for this folder:\n{}", setup.rules),
+        // It did not set up: the device's built-in goal loop.
+        None => format!("{home}{GOAL_LOOP}{CONVERSATIONS}"),
+    }
+}
+
+/// The built-in goal loop's rules (`docs/DESIGN.md` §12).
+const GOAL_LOOP: &str = "\
          - Before planning a goal, profile it with the person (goals/PROBLEMS.md): what kind each part is (a standard to \
          reach, a competition with others, a gate to pass, or an exploration), how long and how noisy its feedback is, who \
          must do what, the gates and the field. Check the gates first. Choose the approach by kind; for slow feedback set \
@@ -250,12 +270,10 @@ pub fn instructions(dir: &Path, origin: Option<&str>, label: &str) -> String {
          - Use what you know of the person to understand them, not to keep them where they are. Be their mentor: beside \
          what they are used to, show the next step up; question an assumption worth questioning; when they keep stopping \
          at the same place, say so, kindly. Follow their preferences on form (length, tone, language); on substance, take \
-         them a step further. They decide.\n\
-         - Earlier conversations of this app are in .webacp/conversations/ (index.json lists them; each .jsonl holds \
-         ACP messages). Read them when the person refers to something said before.",
-        dir = dir.display()
-    )
-}
+         them a step further. They decide.\n";
+
+const CONVERSATIONS: &str = "- Earlier conversations of this app are in .webacp/conversations/ (index.json lists them; each .jsonl holds \
+     ACP messages). Read them when the person refers to something said before.";
 
 /// Size of a folder in bytes (not following links).
 pub fn size(dir: &Path) -> u64 {

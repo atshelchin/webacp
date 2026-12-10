@@ -468,11 +468,11 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备把音�
 - 这个目录即使不在共享目录里，也可以当会话的 `cwd`；别的应用的目录不行（`-32001`）。`x-webacp-file` 参数同样可以取这里的文件。
 - **规矩怎么到达 agent（0.3.5 起）**：设备把它们放进每个会话**第一条提示**的最前面（`<webacp-context>`，不进对话记录），同时也作为 `webacp` MCP 服务的说明。不是每个 agent 都读 MCP 服务的说明（实测 Codex 不读），而第一条提示每个 agent 都会读。会话**不在**这个应用的目录里时（比如开在一个项目目录），设备照样告诉 agent：这个应用的数据目录在哪里；用户要它记下来的东西（记录、条目、设置）放进那里的 `data/` 并登记在 `AGENTS.md`，不放进当前的项目目录，也不放进 agent 自己的记忆或笔记；除非用户另有交代。目录不存在时设备先建好。
 - 会话开在这个目录里时，设备**总是**给 agent 接上 `webacp` MCP 服务（没注册页面工具也接），并在它的说明开头写上目录的规矩：先读 `AGENTS.md`；库放 `data/`、文件放 `files/`；改结构先写 `migrations/` 再更新 `AGENTS.md`；只用相对路径；以前的对话在 `.webacp/conversations/`。页面自己的 `instructions` 接在后面。
-- 设备会记下在这个目录里进行的对话，与 agent 无关，换了 agent、换了电脑都在：
+- 设备会把这个应用的**每一段**对话记进这个目录，不管会话开在应用目录还是项目目录（0.3.13 起；之前只记开在应用目录里的），与 agent 无关，换了 agent、换了设备、换了电脑都在。列表项的 `cwd` 是这段对话干活的目录，页面在另一台设备上打开时可以回到那里：
 
 ```json
 → {"jsonrpc":"2.0","id":13,"method":"_webacp/conversations"}
-← {"jsonrpc":"2.0","id":13,"result":{"conversations":[{"sessionId":"3c8f…","agent":"claude","title":"帮我记一个书单","started":1796628473841,"updated":1796628498531,"file":"3c8f….jsonl"}]}}
+← {"jsonrpc":"2.0","id":13,"result":{"conversations":[{"sessionId":"3c8f…","agent":"claude","cwd":"/Users/lin/webacp-apps/notes.example.com","title":"帮我记一个书单","started":1796628473841,"updated":1796628498531,"file":"3c8f….jsonl"}]}}
 → {"jsonrpc":"2.0","id":14,"method":"_webacp/conversations/read","params":{"sessionId":"3c8f…","offset":0,"limit":1000}}
 ← {"jsonrpc":"2.0","id":14,"result":{"entries":[{"t":1796628473900,"from":"page","agent":"claude","msg":{"method":"session/prompt",…}},…],"next":null}}
 ```
@@ -503,6 +503,29 @@ agent 不接受音频时（目前常见的 agent 都不接受），设备把音�
   - `today`（页面的本地日期）用来判断复查是否到期；不给时用设备的 UTC 日期。
   - `kind`、`feedback` 来自目标文件的 `## Profile`（问题画像：达标、竞赛、门槛、探索，以及反馈周期和噪声，见 `goals/PROBLEMS.md`，0.3.2 起）。
   - `answer` 只能是 `approved` 或 `declined`，只能回答状态为 `open` 的提议。设备只改提议文件的状态行（`note` 另起一行），**落实修改是 agent 的事**：规矩要求 agent 在下一次会话里落实已批准的提议，记进 `business/CHANGES.md`，并把状态改成 `applied`。这个人也可以在对话里对提议说"好"来批准；但提议不会在提出的那一轮里被落实，即使修改是他要求的（他亲口给出的新目标、计划和规则除外，那些当场写下）。
+- **应用自带规矩**（0.3.13 起）：上面的目标和业务文档是设备内置的做法。应用可以改带自己的，对任何 agent 都生效：
+
+```json
+→ {"jsonrpc":"2.0","id":19,"method":"_webacp/workspace/setup","params":{
+     "rules": "书单记在 lists/books.md，读完的标日期。",
+     "upkeep": {"prompt": "把 lists/ 整理到最新。", "writable": ["lists"], "readOnly": ["lists/README.md"]},
+     "files": [{"path": "lists/README.md", "content": "书单的写法……"}]
+   }}
+← {"jsonrpc":"2.0","id":19,"result":{"path":"/Users/lin/webacp-apps/notes.example.com","created":false,"files":["lists/README.md"]}}
+```
+
+  - 没有目录时顺便建好。`rules` 和 `upkeep` 每次**整体替换**，不传就是清空；`files` 只写还不存在的（人和 agent 可能已经改过），结果里的 `files` 是这次写下的。有一项不合要求时什么都不写（`-32602`）。
+  - 调用过一次之后，设备对这个应用**不再使用内置的目标、业务文档、提议那一套**：会话里告诉 agent 的是目录的基本规矩（数据、迁移、记忆、对话记录）加上 `rules`；后台整理做记忆，再做 `upkeep.prompt`。页面应当在开会话（`session/new`）之前调用。没调用过的应用行为不变。
+  - 后台整理只能改 `memory/` 和 `writable` 里列出的顶层目录，`readOnly` 里的文件（及装着它的目录）不能动；`data/`、`files/`、`migrations/` 和隐藏目录列不进 `writable`。仍然不运行命令。
+  - 路径是目录内的相对路径，不能有 `..`、隐藏名和符号链接。上限：`rules` 16000 字符，`upkeep.prompt` 8000 字符，`files` 64 个、每个 200 KB，`writable` 8 个，`readOnly` 32 个。
+- **看目录里有什么**（0.3.13 起）：
+
+```json
+→ {"jsonrpc":"2.0","id":20,"method":"_webacp/workspace/files","params":{"path":"lists"}}
+← {"jsonrpc":"2.0","id":20,"result":{"path":"/Users/lin/webacp-apps/notes.example.com/lists","entries":[{"name":"books.md","path":"…/lists/books.md","folder":false,"size":312,"modified":1796628473841}],"truncated":false}}
+```
+
+  - 只列应用自己的目录，不给 `path` 时列顶层；隐藏项和符号链接不列。一次最多 1000 项。读文件内容用 `_webacp/file/read`（3.12）。
 - 换电脑：用户在旧电脑上运行 `webacp export <origin>`，在新电脑上运行 `webacp import <文件>`，再和应用重新配对一次，`_webacp/workspace` 返回的就是搬过来的目录。
 
 ### 3.12 打开电脑上的文件（0.3.7 起）
@@ -535,6 +558,8 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/browse` | 浏览器 → 设备 | 请求 | 列出电脑上的目录名，用来挑选要共享的目录（3.9，0.1.4 起） |
 | `_webacp/update` | 浏览器 → 设备 | 请求 | 立即更新到最新版本并重启（3.10） |
 | `_webacp/workspace` | 浏览器 → 设备 | 请求 | 这个应用自己的目录，没有就建：`{path, created}`（3.11，0.2 起） |
+| `_webacp/workspace/setup` | 浏览器 → 设备 | 请求 | 应用带自己的规矩、起始文件和后台整理要求（3.11，0.3.13 起） |
+| `_webacp/workspace/files` | 浏览器 → 设备 | 请求 | 列出应用自己目录里的内容（3.11，0.3.13 起） |
 | `_webacp/conversations` / `conversations/read` | 浏览器 → 设备 | 请求 | 这个应用的对话记录（3.11，0.2 起） |
 | `_webacp/goals` | 浏览器 → 设备 | 请求 | 这个应用的目标：进展、等人去做的步骤、待验证的说法、到期的复查（3.11，0.3 起） |
 | `_webacp/proposals` / `proposals/answer` | 浏览器 → 设备 | 请求 | 待这个人点头的修改，以及他的回答（3.11，0.3 起） |
