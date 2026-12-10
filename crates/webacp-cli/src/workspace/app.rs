@@ -216,6 +216,22 @@ fn top_folder(name: &str) -> bool {
 /// Write a new file under `dir`, never through a link. `false`: it is there
 /// already.
 fn create(dir: &Path, relative: &Path, content: &str) -> std::io::Result<bool> {
+    use std::io::ErrorKind::AlreadyExists;
+    parents(dir, relative)?;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(relative))
+    {
+        Ok(mut file) => file.write_all(content.as_bytes()).map(|()| true),
+        Err(e) if e.kind() == AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// The folders of `relative` under `dir`, made where missing; never through
+/// a link.
+fn parents(dir: &Path, relative: &Path) -> std::io::Result<()> {
     use std::io::ErrorKind::{AlreadyExists, NotFound};
     let mut at = dir.to_path_buf();
     for part in relative.parent().into_iter().flat_map(Path::components) {
@@ -230,15 +246,56 @@ fn create(dir: &Path, relative: &Path, content: &str) -> std::io::Result<bool> {
             Err(e) => return Err(e),
         }
     }
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dir.join(relative))
-    {
-        Ok(mut file) => file.write_all(content.as_bytes()).map(|()| true),
-        Err(e) if e.kind() == AlreadyExists => Ok(false),
-        Err(e) => Err(e),
+    Ok(())
+}
+
+/// `_webacp/workspace/write {path, content}` → `{path, bytes}`: the app
+/// writes a text file of its own folder, new or over one that is there (its
+/// pages keep their own documents: an answer on a proposal, a note). Not in
+/// data/, files/ or migrations/ (the agents' and webacp's), nothing hidden,
+/// never through a link, at most `MAX_FILE_BYTES`; the file is replaced
+/// whole or not at all.
+pub fn write(dir: &Path, params: &Value) -> Result<Value, String> {
+    let path = params
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or("`path` is required")?;
+    let content = params
+        .get("content")
+        .and_then(Value::as_str)
+        .ok_or("`content` is the file's text")?;
+    if content.len() > MAX_FILE_BYTES {
+        return Err(format!("{path:?}: at most {} KB", MAX_FILE_BYTES / 1000));
     }
+    let relative = plain(path)?;
+    let first = relative
+        .components()
+        .next()
+        .map(|c| c.as_os_str().to_string_lossy().to_string())
+        .unwrap_or_default();
+    if relative.components().count() > 1 && !top_folder(&first) {
+        return Err(format!("{path:?}: not in data/, files/ or migrations/"));
+    }
+    parents(dir, &relative).map_err(|e| format!("cannot write {path:?}: {e}"))?;
+    let target = dir.join(&relative);
+    if let Ok(meta) = std::fs::symlink_metadata(&target)
+        && !meta.is_file()
+    {
+        return Err(format!("{path:?} is not a file"));
+    }
+    let name = target
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    let temp = target.with_file_name(format!(".{name}.webacp-{}", std::process::id()));
+    std::fs::write(&temp, content)
+        .and_then(|()| std::fs::rename(&temp, &target))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&temp);
+            format!("cannot write {path:?}: {e}")
+        })?;
+    Ok(serde_json::json!({ "path": path, "bytes": content.len() }))
 }
 
 /// Keep the setup, whole or not at all (two tabs may set up at once).
@@ -255,6 +312,47 @@ fn save(dir: &Path, setup: &Setup) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_app_writes_its_own_files() {
+        let dir = std::env::temp_dir().join(format!("webacp-app-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let w = |path: &str, content: &str| {
+            write(
+                &dir,
+                &serde_json::json!({ "path": path, "content": content }),
+            )
+        };
+        assert!(w("proposals/relax-r2.md", "# Relax\nStatus: open\n").is_ok());
+        assert!(w("proposals/relax-r2.md", "# Relax\nStatus: approved\n").is_ok());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("proposals/relax-r2.md")).unwrap(),
+            "# Relax\nStatus: approved\n"
+        );
+        assert!(w("notes.md", "a note").is_ok());
+        for bad in [
+            "data/app.db",
+            "Data/x",
+            "files/a.txt",
+            "migrations/1.sql",
+            ".webacp/setup.json",
+            "../out.md",
+            "a/.hidden",
+            "/etc/x",
+        ] {
+            assert!(w(bad, "x").is_err(), "{bad}");
+        }
+        assert!(w("big.md", &"x".repeat(MAX_FILE_BYTES + 1)).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(std::env::temp_dir(), dir.join("out")).unwrap();
+            assert!(w("out/escape.md", "x").is_err(), "never through a link");
+            std::os::unix::fs::symlink(dir.join("notes.md"), dir.join("link.md")).unwrap();
+            assert!(w("link.md", "x").is_err(), "nor over one");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     fn folder(name: &str) -> PathBuf {

@@ -299,7 +299,9 @@ fn prompt(
         dir = dir.display()
     );
     let rest = match setup {
-        None => GOAL_LOOP.to_string(),
+        None => "You may change files in memory/ only. Do not run commands: such requests are refused. If nothing is worth \
+                 keeping, change nothing. End with one line saying what you changed.\n\n"
+            .to_string(),
         Some(setup) => {
             let own = match setup.upkeep.prompt.as_str() {
                 "" => String::new(),
@@ -322,34 +324,6 @@ fn prompt(
     };
     format!("{memory}{rest}<conversation>\n{conversation}</conversation>")
 }
-
-/// The built-in goal loop's part of the upkeep (`docs/DESIGN.md` §12.8).
-const GOAL_LOOP: &str = "\
-         2. Goals (goals/README.md says how). For each goal this conversation touched: log the attempts with their evidence \
-         level; move steps on (a claim without evidence is `self-reported`, never `verified`); note what a step waiting on \
-         the person got; set a Recheck date where mastery or a claim should be checked again. A goal the person stated that \
-         has no file yet gets one, with its profile (goals/PROBLEMS.md). Do not change a goal's plan yourself: a new plan is \
-         a proposal.\n\
-         \n\
-         3. Progress, judged by the kind of problem (goals/PROBLEMS.md): a standard against its bar; a competition by \
-         relative standing and whether the strategy still holds (judge decisions by what was known then, not only by how \
-         they turned out); an exploration by what was learned; a gate met or not. For slow goals look at the leading \
-         indicators; never conclude from one noisy result. If attempts keep failing at the same place, or the same question \
-         keeps coming back, say so in the goal's Learned section and propose a different way: for a competition, maybe a \
-         different arena where the person's strengths win.\n\
-         \n\
-         4. Business documents (business/GUIDE.md says how): check them as the guide says; what needs changing becomes a \
-         proposal in proposals/ (its README.md says how), carried only by `checked`, `artifact` or `shown` evidence. \
-         The guide itself is part of business/ and is meant to grow from real use: if this conversation shows it fell short \
-         (a case it does not cover, a rule of it that got in the way, a check it lacks), propose a change to GUIDE.md too.\n\
-         \n\
-         All of this is to help the person grow, not to keep them where they are: note where they could go next, and where \
-         they keep stopping, as well as where they are.\n\
-         \n\
-         You may change files in memory/, goals/ and proposals/ only; business/ and data/ change only through approved \
-         proposals, in a conversation with the person. Do not run commands: such requests are refused. If nothing is worth \
-         keeping, change nothing. End with one line saying what you changed.\n\
-         \n";
 
 /// Drives one agent run over ACP for the upkeep, answering what a page
 /// would answer.
@@ -504,7 +478,7 @@ fn pick_model(options: &Value, wanted: &str) -> Option<(String, String)> {
 }
 
 /// Where the upkeep run may change files (`docs/DESIGN.md` §12.8).
-const WRITABLE: [&str; 3] = ["memory", "goals", "proposals"];
+const WRITABLE: [&str; 1] = ["memory"];
 
 /// Whether the upkeep run may do what it asks: change files inside
 /// `memory/` and the folders the app named (without a setup: `goals/` and
@@ -538,13 +512,7 @@ fn allowed(params: &Value, dir: &Path, setup: Option<&Setup>) -> bool {
     match kind {
         "read" | "search" => paths.iter().all(|p| inside(p, dir)),
         "edit" | "delete" | "move" | "" => paths.iter().all(|p| match setup {
-            None => {
-                // The guides in goals/ and proposals/ change by proposal, like business/.
-                let guide = Path::new(p)
-                    .file_name()
-                    .is_some_and(|n| n == "README.md" || n == "PROBLEMS.md");
-                !guide && WRITABLE.iter().any(|w| inside(p, &dir.join(w)))
-            }
+            None => WRITABLE.iter().any(|w| inside(p, &dir.join(w))),
             Some(setup) => {
                 // A read-only file stays, also against a change to a folder
                 // holding it; `readme.md` is `README.md` on macOS and Windows.
@@ -596,29 +564,22 @@ mod tests {
             dir,
             None
         ));
-        assert!(allowed(
+        // An app that did not set up: memory/ only (no built-in goal loop since 0.8).
+        assert!(!allowed(
             &ask("edit", "/apps/a.example/goals/run-5k.md"),
             dir,
             None
         ));
-        assert!(allowed(
+        assert!(!allowed(
             &ask("edit", "/apps/a.example/proposals/relax-r2.md"),
             dir,
             None
         ));
-        assert!(
-            !allowed(&ask("edit", "/apps/a.example/goals/PROBLEMS.md"), dir, None),
-            "the model changes by proposal"
-        );
         assert!(!allowed(
-            &ask("edit", "/apps/a.example/goals/README.md"),
+            &ask("edit", "/apps/a.example/business/rules.md"),
             dir,
             None
         ));
-        assert!(
-            !allowed(&ask("edit", "/apps/a.example/business/rules.md"), dir, None),
-            "the person's commitments: by proposal only"
-        );
         assert!(
             !allowed(
                 &ask("edit", "/apps/a.example/memory/../AGENTS.md"),
@@ -674,19 +635,12 @@ mod tests {
         );
         assert!(
             text.contains("never labels")
-                && text.contains("help the person grow")
+                && text.contains("not what the person has to stay")
                 && text.contains("secrets")
         );
+        // The goal loop is the app's to bring (the demo does), not built in.
         assert!(
-            text.contains("self-reported") && text.contains("proposal") && text.contains("goals/")
-        );
-        assert!(
-            text.contains("propose a change to GUIDE.md"),
-            "the guide grows from real use"
-        );
-        assert!(
-            text.contains("never conclude from one noisy result")
-                && text.contains("different arena")
+            text.contains("memory/ only") && !text.contains("goals/") && !text.contains("proposal")
         );
     }
 

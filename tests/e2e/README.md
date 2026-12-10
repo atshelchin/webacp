@@ -24,26 +24,14 @@ node --experimental-strip-types tests/e2e/workspaces.mjs target/debug/webacp /tm
 ```
 
 ```sh
-# the goal loop: a goal split between agent and person, a self-report kept as
-# one, a rule change waiting for approval, then applied (needs Claude Code)
-node --experimental-strip-types tests/e2e/loop.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
-```
-
-```sh
-# problem profiles: two goals of different kinds profiled (kind, feedback,
-# gates, field), and one noisy week not taken as a verdict (needs Claude Code)
-node --experimental-strip-types tests/e2e/problems.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
-```
-
-```sh
 # an app's data lands in its own folder even when the session works in a
 # project folder (Claude Code, Codex, CodeBuddy Code)
 node --experimental-strip-types tests/e2e/app-data.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts claude codex codebuddy
 ```
 
 ```sh
-# an app's own setup: its rules in place of the built-in goal loop, what the
-# upkeep may change, listing its folder (a fake agent: no quota)
+# an app's own setup: its rules, what the upkeep may change, listing its
+# folder; an app without one gets no goal loop (a fake agent: no quota)
 node tests/e2e/app-setup.mjs target/debug/webacp /tmp/webacp-e2e
 ```
 
@@ -64,3 +52,8 @@ node --experimental-strip-types tests/e2e/manage.mjs target/debug/webacp /tmp/we
 ```
 
 Each test makes its own `WEBACP_HOME` folders and removes them; `sessions.mjs` imports the demo's own `e2e.ts`, so it checks the page code that ships.
+
+The goal loop is the demo's since 0.8 (DESIGN.md §13): its tests are the demo's (`web/tests/e2e/demo.mjs`, and
+`web/tests/unit/loop.test.mjs` for reading goals and proposals). The real-agent tests of the built-in loop
+(`loop.mjs`, `problems.mjs`) went with it.
+

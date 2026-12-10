@@ -19,6 +19,7 @@ import {
 	type AccountState
 } from '../account.ts';
 import { COACH_SETUP, SETUP_VERSION } from './coach.ts';
+import { answered, goalOf, isOpen, proposalOf, sortProposals, type Goal, type Proposal } from './loop.ts';
 import { listener } from './listen.svelte.ts';
 import {
 	type Device,
@@ -109,10 +110,7 @@ export type Item =
 
 /** `record`: the file the device keeps this conversation in, in the app's
  * folder (its sessions only). */
-/** A goal in the app's folder, as the device reads it (`_webacp/goals`). */
-export type Goal = { file: string; title: string; status?: string; doneWhen?: string; kind?: string; feedback?: string; steps: { total: number; verified: number; selfReported: number }; waiting: string[]; toVerify: string[]; recheck?: { text: string; date: string; due: boolean } | null };
-/** A proposed change to the person's plans or rules (`_webacp/proposals`). */
-export type Proposal = { file: string; title: string; status: string; date?: string; changes?: string; why?: string; evidence?: string; note?: string; text: string };
+export type { Goal, Proposal } from './loop.ts';
 export type HistoryEntry = {
 	sessionId: string;
 	agent: string;
@@ -2041,27 +2039,56 @@ export class Chat implements Host {
 		this.history = this.#commitHistory(history, [...forgotten]).entries;
 	}
 
-	/** The goals and proposals in the app's folder (devices from 0.3.0 on). */
+	/** The Markdown files of one folder of the app's (`goals`, `proposals`), with their text. */
+	async #readFolder(folder: string, skip: string[]): Promise<{ name: string; path: string; text: string }[]> {
+		const listed = await this.#conn!.request<{ entries: { name: string; path: string; folder: boolean }[] }>('_webacp/workspace/files', { path: folder }).catch(() => ({ entries: [] }));
+		const files = listed.entries.filter((e) => !e.folder && e.name.endsWith('.md') && !skip.includes(e.name.toUpperCase()));
+		const read = await Promise.all(
+			files.map((f) =>
+				this.#conn!.request<{ text?: string }>('_webacp/file/read', { path: f.path })
+					.then((r) => ({ name: f.name, path: f.path, text: r.text ?? '' }))
+					.catch(() => null)
+			)
+		);
+		return read.filter((f): f is { name: string; path: string; text: string } => !!f);
+	}
+
+	/** The goals and proposals in the app's folder: the demo reads them itself (the goal loop is the demo's; devices
+	 * before 0.8 still read them for it). */
 	async loadLoop() {
 		if (!this.info?.workspace || this.status !== 'online') return;
 		const today = new Date().toLocaleDateString('sv'); // YYYY-MM-DD, local
 		try {
-			const [goals, proposals] = await Promise.all([
-				this.#conn!.request<{ goals: Goal[] }>('_webacp/goals', { today }),
-				this.#conn!.request<{ proposals: Proposal[] }>('_webacp/proposals')
-			]);
-			this.goals = goals.goals;
-			this.proposals = proposals.proposals;
+			if (!atLeast(this.info.version, '0.8.0')) {
+				const [goals, proposals] = await Promise.all([
+					this.#conn!.request<{ goals: Goal[] }>('_webacp/goals', { today }),
+					this.#conn!.request<{ proposals: Proposal[] }>('_webacp/proposals')
+				]);
+				this.goals = goals.goals;
+				this.proposals = proposals.proposals;
+				return;
+			}
+			const [goals, proposals] = await Promise.all([this.#readFolder('goals', ['README.MD', 'PROBLEMS.MD']), this.#readFolder('proposals', ['README.MD'])]);
+			this.goals = goals.sort((a, b) => a.name.localeCompare(b.name)).map((f) => goalOf(f.name, f.text, today));
+			this.proposals = sortProposals(proposals.map((f) => proposalOf(f.name, f.text)));
 		} catch {
 			// An older device: no goal loop.
 		}
 	}
 
-	/** The person's answer on a proposal; an agent applies an approved one
-	 * in the next conversation. */
+	/** The person's answer on a proposal, written into its Status line; an agent applies an approved one in the
+	 * next conversation. */
 	async answerProposal(proposal: Proposal, answer: 'approved' | 'declined', note = '') {
 		try {
-			await this.#conn!.request('_webacp/proposals/answer', { file: proposal.file, answer, ...(note ? { note } : {}) });
+			if (!atLeast(this.info?.version, '0.8.0')) {
+				await this.#conn!.request('_webacp/proposals/answer', { file: proposal.file, answer, ...(note ? { note } : {}) });
+			} else {
+				const fresh = (await this.#readFolder('proposals', ['README.MD'])).find((f) => f.name === proposal.file);
+				if (!fresh) throw new Error(`The proposal ${proposal.file} is no longer there`);
+				if (!isOpen(fresh.text)) throw new Error('This proposal has been answered already');
+				const date = new Date().toLocaleDateString('sv');
+				await this.#conn!.request('_webacp/workspace/write', { path: `proposals/${proposal.file}`, content: answered(fresh.text, answer, note, date) });
+			}
 			this.toast(answer === 'approved' ? `Approved: the agent applies it in your next conversation here.` : 'Declined.');
 		} catch (error) {
 			this.notice(message(error), 'error');

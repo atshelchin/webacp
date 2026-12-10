@@ -23,7 +23,6 @@ use serde_json::{Value, json};
 use crate::home::{Home, now_ms};
 
 pub mod app;
-pub mod goals;
 pub mod handoff;
 pub mod memory;
 pub mod record;
@@ -108,57 +107,7 @@ pub fn ensure(
     }
     // Folders made before the memory, and imported ones, get it too.
     ensure_memory(&dir, origin, label)?;
-    ensure_loop(&dir)?;
     Ok((dir.canonicalize()?, created))
-}
-
-/// The goal loop's skeleton (`docs/DESIGN.md` §12), where missing:
-/// `goals/`, `business/` with its guide, `proposals/`.
-pub fn ensure_loop(dir: &Path) -> std::io::Result<()> {
-    for sub in ["goals", "business/examples", "proposals"] {
-        std::fs::create_dir_all(dir.join(sub))?;
-    }
-    write_new(
-        &dir.join("goals/README.md"),
-        include_str!("templates/goals-README.md"),
-    )?;
-    write_new(
-        &dir.join("goals/PROBLEMS.md"),
-        include_str!("templates/goals-PROBLEMS.md"),
-    )?;
-    write_new(
-        &dir.join("proposals/README.md"),
-        include_str!("templates/proposals-README.md"),
-    )?;
-    write_new(
-        &dir.join("business/GUIDE.md"),
-        include_str!("templates/business-GUIDE.md"),
-    )?;
-    for (file, text) in [
-        (
-            "README.md",
-            "# What this is\n\nWho it is for:\n\nWhat it solves:\n\nWhat it does not do:\n",
-        ),
-        (
-            "concepts.md",
-            "# Concepts\n\nOne line each: **word**: what it means here.\n",
-        ),
-        (
-            "rules.md",
-            "# Rules\n\nNumbered, each one checkable, each with an example in examples/ (see GUIDE.md).\n",
-        ),
-        (
-            "experience.md",
-            "# Experience\n\nTone, style, how using this should feel.\n",
-        ),
-        (
-            "CHANGES.md",
-            "# Changes\n\nDate · what changed · why · evidence.\n",
-        ),
-    ] {
-        write_new(&dir.join("business").join(file), text)?;
-    }
-    Ok(())
 }
 
 /// The memory's skeleton (`memory/INDEX.md`, `memory/person.md`), where
@@ -218,9 +167,6 @@ fn agents_md(origin: Option<&str>, label: &str) -> String {
          - `files/`: files the app keeps (none yet)\n\
          - `migrations/`: one numbered script per change of a schema or layout (none yet)\n\
          - `memory/`: what conversations taught (INDEX.md lists it; person.md is about the person)\n\
-         - `goals/`: what the person is working toward, its plan, attempts and evidence (README.md says how)\n\
-         - `business/`: how this app's work is done: rules, examples, limits (GUIDE.md says how to write them)\n\
-         - `proposals/`: changes to plans and business documents waiting for the person\n\
          - `.webacp/conversations/`: past conversations, recorded by webacp; read them, do not edit them\n\
          \n\
          ## Data\n\
@@ -246,12 +192,7 @@ pub fn instructions_elsewhere(dir: &Path, cwd: &Path, origin: Option<&str>, labe
         Some(origin) => format!("The web app at {origin}"),
         None => format!("The program \"{label}\""),
     };
-    // An app that set up keeps its own things there, not the built-in goals.
-    let also = if app::setup(dir).is_some() {
-        "The app's memory (memory/) is in that folder too."
-    } else {
-        "The app's memory (memory/) and the person's goals (goals/) are in that folder too."
-    };
+    let also = "The app's memory (memory/) is in that folder too.";
     format!(
         "{whose} keeps its own data in its data folder: {dir}. This session works in {cwd}, which holds the person's \
          project files, not the app's data. When the person asks you to keep something for the app (a record, an entry, a \
@@ -294,36 +235,10 @@ pub fn instructions(dir: &Path, origin: Option<&str>, label: &str) -> String {
             "{home}{CONVERSATIONS}\n\nThe app's own rules for this folder:\n{}",
             setup.rules
         ),
-        // It did not set up: the device's built-in goal loop.
-        None => format!("{home}{GOAL_LOOP}{CONVERSATIONS}"),
+        // It did not set up: the folder's own rules only (the goal loop is the demo's since 0.8).
+        None => format!("{home}{CONVERSATIONS}"),
     }
 }
-
-/// The built-in goal loop's rules (`docs/DESIGN.md` §12).
-const GOAL_LOOP: &str = "\
-         - Before planning a goal, profile it with the person (goals/PROBLEMS.md): what kind each part is (a standard to \
-         reach, a competition with others, a gate to pass, or an exploration), how long and how noisy its feedback is, who \
-         must do what, the gates and the field. Check the gates first. Choose the approach by kind; for slow feedback set \
-         leading indicators and rechecks; for noisy feedback wait for several results before concluding anything; where the \
-         person's sustained effort is the work, be their coach.\n\
-         - Goals: what the person is working toward is in goals/ (README.md there says how). Before you act, find the goal \
-         it serves. Take on every step you can; for a step only the person can do, say exactly what you need and mark it \
-         'waiting on person'; when they come back, ask how it went first. After acting, log the attempt and its evidence.\n\
-         - Evidence before belief: \"done\" needs evidence, from you as from them (checked in data, an artifact, or shown: \
-         explained in their own words, used on a new case). A claim without it is logged as a self-report, to verify, and \
-         changes nothing yet. To check mastery, ask them to explain or apply it, kindly: it is to help them grow.\n\
-         - business/ (how this app's work is done, GUIDE.md included) and the plans in goals/ are the person's commitments. \
-         What the person states (a new goal, its plan, a rule they give you) you write down at once, as they said it. \
-         Anything else (changing or dropping what is there, or a rule or step of your own) is never done in the turn it \
-         comes up, even when the person asks for the change: write a proposal in proposals/ \
-         (its README.md says how) saying what changes, why, and what it costs their goals; show it and ask. Apply it only \
-         once they approve: in the page, or by saying yes to it in a later message (then set its Status to approved, \
-         noting it was in the conversation). Then record it in business/CHANGES.md and set its Status to applied. Apply \
-         approved proposals you find. GUIDE.md grows the same way: when it falls short, propose a change to it.\n\
-         - Use what you know of the person to understand them, not to keep them where they are. Be their mentor: beside \
-         what they are used to, show the next step up; question an assumption worth questioning; when they keep stopping \
-         at the same place, say so, kindly. Follow their preferences on form (length, tone, language); on substance, take \
-         them a step further. They decide.\n";
 
 const CONVERSATIONS: &str = "- Earlier conversations of this app are in .webacp/conversations/ (index.json lists them; each .jsonl holds \
      ACP messages). Read them when the person refers to something said before.";

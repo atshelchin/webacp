@@ -1,5 +1,4 @@
-// An app's own setup (docs/PROTOCOL.md §3.11): its rules told to the agent in
-// place of the built-in goal loop, its files, its part of the upkeep, listing
+// An app's own setup (docs/PROTOCOL.md §3.11): its rules told to the agent, its files, its part of the upkeep, listing
 // its folder. A fake agent (fake-agent.mjs): no quota spent.
 // node tests/e2e/app-setup.mjs <webacp> <root>
 import { spawn, spawnSync } from "node:child_process";
@@ -104,6 +103,13 @@ try {
   check(readme?.name === "README.md", "and a folder inside it", str(r));
   r = await page.request("_webacp/file/read", { path: readme?.path });
   check(str(r?.result).includes("How the lists work"), "a listed file can be read", str(r));
+  // The app writes its own files (0.8): what the demo's goal loop needs for answers.
+  r = await page.request("_webacp/workspace/write", { path: "proposals/x.md", content: "# X\nStatus: approved\n" });
+  const listedP = (await page.request("_webacp/workspace/files", { path: "proposals" }))?.result?.entries ?? [];
+  const readP = listedP[0] && (await page.request("_webacp/file/read", { path: listedP[0].path }))?.result?.text;
+  check(r?.result?.bytes > 0 && readP === "# X\nStatus: approved\n", "the app writes a file of its own folder, and reads it back", str(r));
+  r = await page.request("_webacp/workspace/write", { path: "data/app.db", content: "x" });
+  check(r?.error?.code === -32602, "but not in data/", str(r));
   r = await page.request("_webacp/workspace/files", { path: "../.." });
   check(r?.error?.code === -32602, "nothing outside the folder is listed", str(r));
 
@@ -140,7 +146,8 @@ try {
   const own = (await plain.request("_webacp/workspace"))?.result?.path;
   await plain.request("initialize", { protocolVersion: 1, clientCapabilities: {}, _meta: { webacp: { agent: "fake" } } });
   told = await tell(plain, own, "hello from an app that did not set up");
-  check(told.includes("goals/PROBLEMS.md") && told.includes("business/"), "an app that did not set up keeps the built-in goal loop", told);
+  check(told.includes("AGENTS.md") && !told.includes("goals/") && !told.includes("business/"), "an app that did not set up gets the folder's rules, no goal loop (the demo brings its own)", told);
+  check(!fs.existsSync(path.join(own, "goals")) && !fs.existsSync(path.join(own, "business")), "and its new folder has no goal-loop templates");
   await plain.request("_webacp/stop");
   plain.ws.close();
 } finally {

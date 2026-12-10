@@ -884,6 +884,14 @@ impl Channel {
             })),
             "_webacp/workspace" => self.open_workspace(),
             // The app's own rules and files for its folder (`workspace::app`).
+            // The app writes a text file of its own folder (`workspace::app::write`, 0.8).
+            "_webacp/workspace/write" => {
+                let dir = self.workspace().ok_or((
+                    INVALID_PARAMS,
+                    "This app has no folder yet (`_webacp/workspace`)".to_string(),
+                ))?;
+                crate::workspace::app::write(&dir, params).map_err(|e| (INVALID_PARAMS, e))
+            }
             "_webacp/workspace/setup" => {
                 let mut folder = self.open_workspace()?;
                 let dir = self.workspace().ok_or((
@@ -906,21 +914,6 @@ impl Channel {
                 Some(dir) => Ok(crate::workspace::list(&dir)),
                 None => Ok(json!({ "conversations": [] })),
             },
-            "_webacp/goals" => match self.workspace() {
-                Some(dir) => Ok(crate::workspace::goals::list(&dir, params)),
-                None => Ok(json!({ "goals": [] })),
-            },
-            "_webacp/proposals" => match self.workspace() {
-                Some(dir) => Ok(crate::workspace::goals::proposals(&dir)),
-                None => Ok(json!({ "proposals": [] })),
-            },
-            "_webacp/proposals/answer" => {
-                let dir = self.workspace().ok_or((
-                    INVALID_PARAMS,
-                    "This app has no folder yet (`_webacp/workspace`)".to_string(),
-                ))?;
-                crate::workspace::goals::answer(&dir, params).map_err(|e| (INVALID_PARAMS, e))
-            }
             "_webacp/conversations/read" => {
                 let dir = self.workspace().ok_or((
                     INVALID_PARAMS,

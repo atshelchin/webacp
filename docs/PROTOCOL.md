@@ -528,21 +528,8 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
   设备把两段串成同一段对话，并在新会话的第一条 `session/prompt` 前面放上到目前为止的整段对话：双方说的话、每次工具调用的输入和输出。新 agent 不需要读文件就知道之前发生了什么，页面也不需要做别的。这段交接不进记录。`continues` 不是这个应用记录过的会话时，忽略。
 - **记忆**：`memory/` 放从对话里沉淀下来的东西（`INDEX.md`、关于这个人的 `person.md`、按主题分的文件），注入的规矩要求每个 agent 先读它、学到东西就写进去。每段对话结束（或 10 分钟没有新的一轮）后，设备还会在后台让一个 agent 把新内容整理进去：它只能改 `memory/` 里的文件，由设备代答它的权限请求。`_webacp/info` 的 `memory.updating` 为 `true` 时表示正在整理这个应用；`memory` 为 `null` 表示设备主人关掉了这个功能（`config.toml` 的 `[memory] enabled = false`）。
-- **目标和提议**（0.3 起，设计见 `docs/DESIGN.md` 第 12 节）：应用目录里还有 `goals/`（这个人想达成的目标，每个目标有计划、分工、尝试记录和证据等级）、`business/`（这个应用的业务文档，按 `business/GUIDE.md` 的参考规则写）和 `proposals/`（对计划和业务文档的修改，等这个人点头）。注入的规矩要求 agent 按目标做事、没有证据的说法只记作"自述"、不擅自改 `business/` 和计划。页面可以读出来显示，并替这个人回答提议：
-
-```json
-→ {"jsonrpc":"2.0","id":16,"method":"_webacp/goals","params":{"today":"2026-12-07"}}
-← {"jsonrpc":"2.0","id":16,"result":{"goals":[{"file":"run-5k.md","title":"Run 5 km under 30 minutes","status":"doing","doneWhen":"…","kind":"standard","feedback":"days; leading: weekly time trial; low noise","steps":{"total":6,"verified":2,"selfReported":1},"waiting":["Choose a weekly rhythm"],"toVerify":["Baseline 5 km run"],"recheck":{"text":"2026-12-14 (…)","date":"2026-12-14","due":false}}]}}
-→ {"jsonrpc":"2.0","id":17,"method":"_webacp/proposals"}
-← {"jsonrpc":"2.0","id":17,"result":{"proposals":[{"file":"distance-is-enough.md","title":"…","status":"open","date":"2026-12-07","changes":"…","why":"…","evidence":"…","note":null,"text":"…"}]}}
-→ {"jsonrpc":"2.0","id":18,"method":"_webacp/proposals/answer","params":{"file":"distance-is-enough.md","answer":"approved","note":"only for easy runs"}}
-← {"jsonrpc":"2.0","id":18,"result":{"file":"distance-is-enough.md","status":"approved"}}
-```
-
-  - `today`（页面的本地日期）用来判断复查是否到期；不给时用设备的 UTC 日期。
-  - `kind`、`feedback` 来自目标文件的 `## Profile`（问题画像：达标、竞赛、门槛、探索，以及反馈周期和噪声，见 `goals/PROBLEMS.md`，0.3.2 起）。
-  - `answer` 只能是 `approved` 或 `declined`，只能回答状态为 `open` 的提议。设备只改提议文件的状态行（`note` 另起一行），**落实修改是 agent 的事**：规矩要求 agent 在下一次会话里落实已批准的提议，记进 `business/CHANGES.md`，并把状态改成 `applied`。这个人也可以在对话里对提议说"好"来批准；但提议不会在提出的那一轮里被落实，即使修改是他要求的（他亲口给出的新目标、计划和规则除外，那些当场写下）。
-- **应用自带规矩**（0.3.13 起）：上面的目标和业务文档是设备内置的做法。应用可以改带自己的，对任何 agent 都生效：
+- **目标和提议**（0.3 到 0.7 是设备内置的，0.8 起是演示页自己的，见 `docs/DESIGN.md` 第 12、13 节）：设备不再给应用目录建 `goals/`、`business/`、`proposals/`，不再告诉 agent 那套规矩，`_webacp/goals`、`_webacp/proposals`、`_webacp/proposals/answer` 也已删除。演示页用下面的 `workspace/setup` 带上自己的规矩和文件，用 `workspace/files`、`file/read` 读出目标和提议，用 `workspace/write` 写下这个人对提议的回答（`web/src/lib/demo/loop.ts`）。
+- **应用自带规矩**（0.3.13 起）：应用带上自己的做法，对任何 agent 都生效：
 
 ```json
 → {"jsonrpc":"2.0","id":19,"method":"_webacp/workspace/setup","params":{
@@ -554,9 +541,18 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 ```
 
   - 没有目录时顺便建好。`rules` 和 `upkeep` 每次**整体替换**，不传就是清空；`files` 只写还不存在的（人和 agent 可能已经改过），结果里的 `files` 是这次写下的。有一项不合要求时什么都不写（`-32602`）。
-  - 调用过一次之后，设备对这个应用**不再使用内置的目标、业务文档、提议那一套**：会话里告诉 agent 的是目录的基本规矩（数据、迁移、记忆、对话记录）加上 `rules`；后台整理做记忆，再做 `upkeep.prompt`。页面应当在开会话（`session/new`）之前调用。没调用过的应用行为不变。
+  - 会话里告诉 agent 的是目录的基本规矩（数据、迁移、记忆、对话记录）加上 `rules`；后台整理做记忆，再做 `upkeep.prompt`。页面应当在开会话（`session/new`）之前调用。没调用过的应用只有目录的基本规矩，后台整理只做记忆（0.8 起；之前用的是设备内置的目标循环）。
   - 后台整理只能改 `memory/` 和 `writable` 里列出的顶层目录，`readOnly` 里的文件（及装着它的目录）不能动；`data/`、`files/`、`migrations/` 和隐藏目录列不进 `writable`。仍然不运行命令。
   - 路径是目录内的相对路径，不能有 `..`、隐藏名和符号链接。上限：`rules` 16000 字符，`upkeep.prompt` 8000 字符，`files` 64 个、每个 200 KB，`writable` 8 个，`readOnly` 32 个。
+- **写目录里的文件**（0.8 起）：应用写自己目录里的一个文本文件，新建或覆盖（比如这个人对提议的回答）：
+
+```json
+→ {"jsonrpc":"2.0","id":20,"method":"_webacp/workspace/write","params":{"path":"proposals/distance-is-enough.md","content":"# …\nStatus: approved (2026-12-10, by the person)\n…"}}
+← {"jsonrpc":"2.0","id":20,"result":{"path":"proposals/distance-is-enough.md","bytes":512}}
+```
+
+  路径规则同 `setup`（目录内相对路径，没有 `..`、隐藏名和符号链接，也不能写过符号链接），不能写进 `data/`、`files/`、`migrations/`（那是 agent 和设备的），最多 200 KB；整个文件一次替换，不会写出半个。
+
 - **看目录里有什么**（0.3.13 起）：
 
 ```json
@@ -600,8 +596,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/workspace/setup` | 浏览器 → 设备 | 请求 | 应用带自己的规矩、起始文件和后台整理要求（3.11，0.3.13 起） |
 | `_webacp/workspace/files` | 浏览器 → 设备 | 请求 | 列出应用自己目录里的内容（3.11，0.3.13 起） |
 | `_webacp/conversations` / `conversations/read` | 浏览器 → 设备 | 请求 | 这个应用的对话记录（3.11，0.2 起） |
-| `_webacp/goals` | 浏览器 → 设备 | 请求 | 这个应用的目标：进展、等人去做的步骤、待验证的说法、到期的复查（3.11，0.3 起） |
-| `_webacp/proposals` / `proposals/answer` | 浏览器 → 设备 | 请求 | 待这个人点头的修改，以及他的回答（3.11，0.3 起） |
+| `_webacp/workspace/write` | 浏览器 → 设备 | 请求 | 应用写自己目录里的一个文本文件（3.11，0.8 起；`_webacp/goals`、`proposals` 等已删除） |
 | `_webacp/speech/warm` / `_webacp/speak` | 浏览器 → 设备 | 请求 | 0.7 起设备不再有语音：前者回答 `{warming: false}`，后者回答 `-32002`（3.8） |
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
