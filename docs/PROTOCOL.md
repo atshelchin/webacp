@@ -316,7 +316,7 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 - `limits`：设备同时运行 agent 的上限，以及当前的数量（不含等待续接的）。
 - `name`：设备的名字。
 - `lockRoots`、`autoUpdate`（0.1.2 起）：页面能否增删共享目录（3.9）、设备是否自动更新（3.10）。
-- `speech`（0.1.1 起）：`{"engine":"say"}` 之类，设备能用来朗读的引擎；`null` 表示没有（3.8）。没有这个字段，说明设备版本太旧，不支持语音。
+- `speech`（0.1.1 起）：0.7 起总是 `{"engine": null}`：设备不再朗读，语音由页面自己做（3.8）。
 
 ### 3.2 注册页面提供的工具（可选）
 
@@ -454,37 +454,12 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
 ### 3.8 语音
 
-**语音消息（页面 → agent）。** 页面录音后，作为 `audio` 内容块放进 `session/prompt`（3.4）。建议转成 **16 kHz 单声道 16 位 WAV**：各种 whisper 都能直接读，不需要 ffmpeg。演示页的做法见 `web/src/lib/demo/voice.ts` 的 `toWav`。
+**0.7 起，语音完全是页面自己的事**（DESIGN.md 第 13 节第 3 步）：设备不再朗读、不再转写，也不再下载语音模型。
 
-agent 不接受音频时（目前常见的 agent 都不接受），设备把音频存成一个临时文件（保留一天），**在这台电脑上转写**，再把这个内容块换成转写出的文字交给 agent（`[Voice message, transcribed on this computer: «…»]`，附文件路径）。转写用常驻的本机模型，加载一次后每条约 0.5 秒：Apple 芯片上用 mlx-whisper，否则 whisper.cpp，再否则 faster-whisper。转写完、转发给 agent 之前，设备通知页面：
-
-```json
-← {"jsonrpc":"2.0","method":"_webacp/voice/transcript","params":{"text":"三加四等于几？","language":"zh"}}
-```
-
-配了 `[speech] diarization = true`（且用 sherpa-onnx）时，`params` 还带 `speaker`（主要说话人的编号）和 `segments`（每段 `{start, end, speaker, text, main}`），`text` 只含主要说话人的话。页面可以把文字显示在语音消息下面（没有识别出语音时 `text` 为空）。电脑上没有可用的识别模型、识别失败、或首次加载超过 20 秒时，内容块改为一段说明，请 agent 自己用本机工具转写（没有就装一个轻量的），不要上传到在线服务；agent 执行转写命令前照常会发权限请求。`config.toml` 的 `[speech] stt = "off"` 关闭设备转写，也可以填模型名（例如 `"mlx-community/whisper-large-v3-turbo"`）。
-
-**预热。** 页面进入连续语音对话时，可以请设备提前加载识别模型和朗读声音，第一句就不用等：
-
-```json
-→ {"jsonrpc":"2.0","id":11,"method":"_webacp/speech/warm","params":{"lang":"zh-CN"}}
-← {"jsonrpc":"2.0","id":11,"result":{"warming":true}}
-```
-
-`lang` 可选，只取语言部分。0.1.4 之前的设备回答"方法不存在"，忽略即可。
-
-**朗读（设备 → 页面）。** 页面可以请设备用这台电脑自己的声音朗读一段文字：
-
-```json
-→ {"jsonrpc":"2.0","id":9,"method":"_webacp/speak","params":{"text":"你好，这是一段测试。"}}
-← {"jsonrpc":"2.0","id":9,"result":{"mimeType":"audio/mp4","data":"<base64>","engine":"say"}}
-```
-
-- 引擎按这个顺序选：`config.toml` 里 `[speech]` 指定的命令（例如 Kokoro，或你选的 Piper 模型）；装了 Piper 且 `~/.local/share/piper` 里有模型（或设了 `PIPER_MODEL`）时用 Piper；macOS 用系统的 `say`，Windows 用系统的 SAPI；Linux 上最后用 espeak-ng。不使用任何在线服务。
-- 没有指定声音时，设备按文字的文种挑一个合适的系统声音（例如中文用 Tingting）。`params.voice` 可以指定。
-- `text` 最多 4000 个字符。一般一次发一句：边生成边朗读，第一句很快就能听到。
-- 后端可换：`[speech] engine = "sherpa"` 时用本地的 **sherpa-onnx**（模型首次按需下载到 `~/.local/share/webacp/models/`，`tts_model` 选模型；需 `pip install sherpa-onnx`）。协议不变，仍是整段 `{mimeType, data, engine}`。
-- 朗读在后台进行，不会耽误 agent 消息的转发。macOS 和 Windows 上的系统声音由常驻进程合成，每句约 0.1 秒。设备没有朗读引擎时返回 `-32002`，页面可以改用浏览器自己的 `speechSynthesis`。
+- **朗读**：页面用浏览器自己的 `speechSynthesis`。`_webacp/speak` 一律回答 `-32002`（"这台电脑不再朗读"），旧页面据此改用浏览器的声音。
+- **语音消息**：页面在浏览器里识别（演示页用 sherpa-onnx 的 SenseVoice，见 `web/src/lib/demo/listen.svelte.ts` 和 `docs/speech-build.md`），把文字作为普通文本发给 agent。
+- **页面没能识别时**（模型还在下载、浏览器跑不了），把录音作为 `audio` 内容块放进 `session/prompt`（3.4），建议 **16 kHz 单声道 16 位 WAV**（演示页的 `toWav`）。agent 不接受音频时（目前常见的 agent 都不接受），设备把它存成临时文件（保留一天），内容块换成一段说明：文件在哪里，请 agent 用这台电脑上的工具转写（没有就装一个轻量的），不要上传到在线服务；agent 执行转写命令前照常会发权限请求。
+- `_webacp/speech/warm` 仍然回答（`{"warming": false}`），旧页面不会报错；`_webacp/voice/transcript` 不再发送；`_webacp/info` 的 `speech.engine` 总是 `null`。
 
 ### 3.9 目录（0.1.2 起）
 
@@ -627,9 +602,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/conversations` / `conversations/read` | 浏览器 → 设备 | 请求 | 这个应用的对话记录（3.11，0.2 起） |
 | `_webacp/goals` | 浏览器 → 设备 | 请求 | 这个应用的目标：进展、等人去做的步骤、待验证的说法、到期的复查（3.11，0.3 起） |
 | `_webacp/proposals` / `proposals/answer` | 浏览器 → 设备 | 请求 | 待这个人点头的修改，以及他的回答（3.11，0.3 起） |
-| `_webacp/speech/warm` | 浏览器 → 设备 | 请求 | 提前加载识别模型和朗读声音（3.8，0.1.4 起） |
-| `_webacp/voice/transcript` | 设备 → 浏览器 | 通知 | 设备转写出的语音消息文字：`{text, language}`（3.8，0.1.4 起） |
-| `_webacp/speak` | 浏览器 → 设备 | 请求 | 用这台电脑的声音朗读：`{text, voice?}` → `{mimeType, data, engine}`（3.8） |
+| `_webacp/speech/warm` / `_webacp/speak` | 浏览器 → 设备 | 请求 | 0.7 起设备不再有语音：前者回答 `{warming: false}`，后者回答 `-32002`（3.8） |
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
 | `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |

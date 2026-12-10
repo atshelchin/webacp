@@ -88,19 +88,11 @@ env = { MY_AGENT_LOG = "debug" }
 
 ### Voice
 
-Pages can send voice messages and have replies read aloud, all on your computer:
-
-- A voice message is transcribed on this computer by a resident local model (mlx-whisper on Apple Silicon, else whisper.cpp or faster-whisper; about half a second once loaded) and reaches the agent as text; without one, the agent gets the file with a note to transcribe it locally, installing a whisper if needed. `[speech] stt = "off"` turns it off, or names a model. With the local speech Python ready (see below), webacp uses **SenseVoice** instead (Chinese, English, Japanese, Korean, Cantonese; the model downloads on first use to `~/.local/share/webacp/models/`); `stt = "sherpa"` forces it. Set `[speech] diarization = true` to separate speakers and keep only the main one — the person who speaks most, or the one closest to `main_speaker = "/path/to/your-voice.wav"` (a short recording of you); other voices are left out of what the agent gets.
-- Replies are read with this computer's voice (a resident synthesizer on macOS and Windows, about 0.1 s a sentence): macOS voices, Windows SAPI, Piper (with a model in `~/.local/share/piper`), or espeak-ng. Or run speech on **sherpa-onnx** (fully local, no cloud bill): webacp prepares its own Python with sherpa-onnx on first use — a system Python that already has it is used as is, otherwise a private venv under `~/.local/share/webacp/voice-venv` — so there is no `pip install` to run (`[speech] engine = "sherpa"` forces it, `"system"` keeps the voices above). The voice model downloads on first use to `~/.local/share/webacp/models/` — about 110 MB for the default Chinese voice `vits-zh-hf-fanchen-C`; `tts_model` picks another. To use another engine, e.g. Kokoro:
-
-```toml
-[speech]
-command = "kokoro-tts"
-args = ["{text}", "{out}"]   # {text}: a file with the text; {out}: the WAV to write
-# voice = "Tingting"         # a system voice instead of one picked by language
-# engine = "sherpa"          # sherpa-onnx instead; tts_model = "vits-zh-hf-fanchen-C"
-# enabled = false            # no speech
-```
+Speech is the page's, not webacp's (0.7 on): the demo reads replies aloud with the browser's voice and hears voice
+messages in the browser (a local speech model, downloaded once), then sends the words. When a page sends a recording
+instead (its model not ready yet, or a browser that cannot run it), webacp saves it on this computer and tells the
+agent where it is, to transcribe it locally. Earlier versions kept speech models under `~/.local/share/webacp/models/`
+and `~/.local/share/webacp/voice-venv`; nothing uses them now, and they can be deleted.
 
 ## Run locally
 

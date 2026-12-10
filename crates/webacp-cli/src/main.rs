@@ -9,17 +9,16 @@ mod home;
 mod manage;
 mod managed;
 mod mcp;
-mod models;
 mod pairing;
 mod relay;
 mod run;
 mod service;
 mod shell_env;
-mod speech;
 mod status;
 mod terminal;
 mod ui;
 mod update;
+mod voice;
 mod workspace;
 
 use std::path::PathBuf;
@@ -179,11 +178,6 @@ pub struct Config {
     pub status: status::Status,
     /// Refuse pages that do not encrypt end to end.
     pub require_e2e: bool,
-    /// Text to speech on this computer, if it has a way.
-    pub speech: Option<speech::Engine>,
-    pub speech_voice: Option<String>,
-    /// Speech to text for voice messages (found and loaded on first use).
-    pub stt: speech::Stt,
     /// Look for new releases and update by itself.
     pub auto_update: bool,
     /// Rung when a new binary is in place: `up` restarts into it.
@@ -992,18 +986,6 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         n => format!("{n} paired"),
     };
     eprintln!("{}", p.row("Apps", &apps, W));
-    let speech = speech::Engine::detect(&config.speech, &env.path);
-    let stt = speech::Stt::new(
-        config.speech.stt.clone(),
-        config.speech.diarization == Some(true),
-        config.speech.main_speaker.clone(),
-        env.path.clone(),
-    );
-    let voice = match &speech {
-        Some(engine) => format!("{} {}", p.green("●"), engine.name()),
-        None => p.dim("○ none (pages use their own)"),
-    };
-    eprintln!("{}", p.row("Voice", &voice, W));
     eprintln!();
     let cfg = Arc::new(Config {
         relay,
@@ -1021,9 +1003,6 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         lot: Arc::new(run::Lot::default()),
         status: status::Status::default(),
         require_e2e: config.require_e2e,
-        speech,
-        speech_voice: config.speech.voice.clone(),
-        stt,
         auto_update: config.auto_update.unwrap_or(true),
         restart: tokio::sync::Notify::new(),
         apps_dir,

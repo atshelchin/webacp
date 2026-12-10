@@ -181,9 +181,6 @@ pub struct Config {
     /// Keeping each app's memory (`[memory]`).
     #[serde(default, skip_serializing_if = "crate::home::memory_default")]
     pub memory: crate::workspace::memory::MemoryConfig,
-    /// Text to speech (`[speech]`).
-    #[serde(default, skip_serializing_if = "crate::home::speech_default")]
-    pub speech: crate::speech::SpeechConfig,
     /// The pages that may install agents, sign them in, set their keys and
     /// restart webacp (§16); default: the official console.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -199,20 +196,6 @@ fn account_default(account: &crate::account::AccountConfig) -> bool {
 
 fn memory_default(memory: &crate::workspace::memory::MemoryConfig) -> bool {
     *memory == crate::workspace::memory::MemoryConfig::default()
-}
-
-fn speech_default(speech: &crate::speech::SpeechConfig) -> bool {
-    speech.command.is_none()
-        && speech.voice.is_none()
-        && speech.enabled.is_none()
-        && speech.args.is_empty()
-        && speech.stt.is_none()
-        && speech.engine.is_none()
-        && speech.tts_model.is_none()
-        && speech.stt_model.is_none()
-        && speech.language.is_none()
-        && speech.diarization.is_none()
-        && speech.main_speaker.is_none()
 }
 
 /// The user's home folder.

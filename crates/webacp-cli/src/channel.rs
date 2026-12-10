@@ -15,10 +15,9 @@
 //!   mode is set unless the page chose one.
 //! - Mode changes into a mode the device denies are refused.
 //! - A voice message (an `audio` block in `session/prompt`) for an agent
-//!   that does not take audio is transcribed here and the block becomes its
-//!   words (the page gets them too, `_webacp/voice/transcript`); without
-//!   speech to text, the block becomes a note asking the agent to transcribe
-//!   the saved file (`crate::speech`).
+//!   that does not take audio is saved here as a file, and the block becomes
+//!   a note asking the agent to transcribe it (`crate::voice`): pages hear
+//!   voice messages themselves, this is for when they could not.
 //! - A page has a folder of its own for its data (`_webacp/workspace`,
 //!   `crate::workspace`): sessions may open there though it is not shared,
 //!   the agent is told the folder's rules, and their conversations are
@@ -545,7 +544,14 @@ impl Channel {
         };
 
         if method == "_webacp/speak" {
-            self.speak(id, message.get("params").cloned().unwrap_or(Value::Null));
+            // Reading aloud is the page's (0.7): a page that still asks uses its own voice.
+            if let Some(id) = id {
+                self.reply_error(
+                    &id,
+                    AGENT_UNAVAILABLE,
+                    "This computer no longer reads aloud: the page does",
+                );
+            }
             return;
         }
         if method == "_webacp/update" {
@@ -572,19 +578,7 @@ impl Channel {
             && self.run.is_some()
             && let Some(params) = message.get_mut("params").and_then(Value::as_object_mut)
         {
-            for transcript in self.voice_messages(params).await {
-                self.notify_page(
-                    "_webacp/voice/transcript",
-                    json!({
-                        "text": transcript.text,
-                        "language": transcript.language,
-                        "speaker": transcript.speaker,
-                        "segments": transcript.segments.iter().map(|s| json!({
-                            "start": s.start, "end": s.end, "speaker": s.speaker, "text": s.text, "main": s.main
-                        })).collect::<Vec<_>>(),
-                    }),
-                );
-            }
+            self.voice_messages(params);
         }
 
         let checked = if method == "initialize" {
@@ -881,7 +875,8 @@ impl Channel {
                 "running": self.run.as_ref().map(AgentRun::summary),
                 "parked": self.info.key.as_deref().map(|key| self.cfg.lot.list(key)).unwrap_or_default(),
                 "limits": { "agents": self.cfg.max_agents, "runningAgents": self.cfg.running.count() },
-                "speech": { "engine": self.cfg.speech.as_ref().map(crate::speech::Engine::name) },
+                // No speech of its own since 0.7: pages read aloud and hear voice messages.
+                "speech": { "engine": null },
                 "workspace": self.workspace(),
                 "memory": self.cfg.memory.as_ref().map(|m| json!({
                     "updating": m.updating().is_some_and(|dir| Some(dir) == self.workspace()),
@@ -974,17 +969,8 @@ impl Channel {
             "_webacp/resume" => self.resume(params).await,
             // A voice conversation is starting: load the speech model and the
             // synthesizer now, not on the first message.
-            "_webacp/speech/warm" => {
-                let cfg = self.cfg.clone();
-                tokio::spawn(async move { cfg.stt.warm().await });
-                // `lang`: the page's language ("zh-CN"), so its voice is loaded too.
-                let lang = params
-                    .get("lang")
-                    .and_then(Value::as_str)
-                    .map(|l| l.split(['-', '_']).next().unwrap_or(l).to_lowercase());
-                crate::speech::warm_synthesizer(lang);
-                Ok(json!({ "warming": true }))
-            }
+            // Nothing to warm since 0.7 (older pages still ask).
+            "_webacp/speech/warm" => Ok(json!({ "warming": false })),
             "_webacp/folders" => crate::folders::list(&self.cfg, params),
             "_webacp/folders/create" => crate::folders::create(&self.cfg, params),
             "_webacp/roots/add" => crate::folders::add_root(&self.cfg, params),
@@ -1010,60 +996,6 @@ impl Channel {
             "_webacp/file/read" => self.read_file(params),
             _ => Err((METHOD_NOT_FOUND, format!("Unknown webacp method {method}"))),
         }
-    }
-
-    /// `_webacp/speak {text, voice?}` → `{mimeType, data, engine}`: the text
-    /// in this computer's voice. Runs beside the channel, so the agent's
-    /// messages keep flowing meanwhile.
-    fn speak(&mut self, id: Option<Value>, params: Value) {
-        let Some(id) = id else { return };
-        let Some(engine) = self.cfg.speech.clone() else {
-            self.reply_error(
-                &id,
-                AGENT_UNAVAILABLE,
-                "This computer has no text-to-speech (see `[speech]` in config.toml)",
-            );
-            return;
-        };
-        let text: String = params
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .chars()
-            .take(crate::speech::MAX_SPEAK_CHARS)
-            .collect();
-        if text.trim().is_empty() {
-            self.reply_error(&id, INVALID_PARAMS, "`text` is empty");
-            return;
-        }
-        let voice = params
-            .get("voice")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .or_else(|| self.cfg.speech_voice.clone());
-        let late = self.late_tx.clone();
-        tokio::spawn(async move {
-            use base64::Engine as _;
-            let began = std::time::Instant::now();
-            let spoken = engine.speak(&text, voice.as_deref()).await;
-            tracing::debug!(
-                ms = began.elapsed().as_millis() as u64,
-                chars = text.chars().count(),
-                "spoke"
-            );
-            let outcome = match spoken {
-                Ok((mime, audio)) => Ok(json!({
-                    "mimeType": mime,
-                    "data": base64::engine::general_purpose::STANDARD.encode(audio),
-                    "engine": engine.name(),
-                })),
-                Err(text) => {
-                    tracing::warn!("speech failed: {text}");
-                    Err((AGENT_UNAVAILABLE, text))
-                }
-            };
-            let _ = late.send((id, outcome));
-        });
     }
 
     /// `_webacp/file/read {path, preview?}` → `{path, name, mime, size, text?|base64?}`:
@@ -1181,14 +1113,9 @@ impl Channel {
     }
 
     /// Voice messages for an agent that does not take audio: each `audio`
-    /// block is saved as a file and transcribed on this computer (the words
-    /// replace it, and are returned for the page); without speech to text,
-    /// or if it fails, it becomes a note asking the agent to transcribe it.
-    async fn voice_messages(
-        &self,
-        params: &mut Map<String, Value>,
-    ) -> Vec<crate::speech::Transcript> {
-        let mut transcripts = Vec::new();
+    /// block is saved as a file and becomes a note asking the agent to
+    /// transcribe it on this computer (`crate::voice`).
+    fn voice_messages(&self, params: &mut Map<String, Value>) {
         let takes_audio = self
             .run
             .as_ref()
@@ -1197,10 +1124,10 @@ impl Channel {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         if takes_audio {
-            return transcripts;
+            return;
         }
         let Some(blocks) = params.get_mut("prompt").and_then(Value::as_array_mut) else {
-            return transcripts;
+            return;
         };
         for block in blocks.iter_mut() {
             if block.get("type").and_then(Value::as_str) != Some("audio") {
@@ -1211,42 +1138,14 @@ impl Channel {
                 .get("mimeType")
                 .and_then(Value::as_str)
                 .unwrap_or("audio/wav");
-            let text = match crate::speech::save_voice(data, mime) {
-                // A model still loading for the first time gets a moment;
-                // past that, the agent transcribes this one itself.
-                Ok((path, note)) => match self
-                    .cfg
-                    .stt
-                    .transcribe(&path, Duration::from_secs(20))
-                    .await
-                {
-                    Ok(transcript) if transcript.text.is_empty() => {
-                        transcripts.push(transcript);
-                        "[The person sent a voice message, but no speech was recognized in it.]"
-                            .to_string()
-                    }
-                    Ok(transcript) => {
-                        // The reply will likely be in this language: load its voice
-                        // while the agent thinks.
-                        if self.cfg.speech.is_some() {
-                            crate::speech::warm_synthesizer(transcript.language.clone());
-                        }
-                        let text = crate::speech::transcribed_note(&transcript, &path);
-                        transcripts.push(transcript);
-                        text
-                    }
-                    Err(error) => {
-                        tracing::info!(channel = self.channel(), file = %path.display(), "the agent transcribes this voice message ({error})");
-                        note
-                    }
-                },
+            let text = match crate::voice::save_voice(data, mime) {
+                Ok((_, note)) => note,
                 Err(error) => {
                     format!("[The person sent a voice message, but it could not be saved: {error}]")
                 }
             };
             *block = json!({ "type": "text", "text": text });
         }
-        transcripts
     }
 
     /// Take back a run this page left (`_webacp/resume {run?}`); then send

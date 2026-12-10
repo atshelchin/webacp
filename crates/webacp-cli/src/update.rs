@@ -69,11 +69,6 @@ pub fn use_shell_proxy(extra: &[(std::ffi::OsString, std::ffi::OsString)]) {
     let _ = SHELL_PROXY.set(found);
 }
 
-/// The login shell's proxy variables, for a child process (curl) to use.
-pub fn proxy_env() -> Vec<(String, String)> {
-    SHELL_PROXY.get().cloned().unwrap_or_default()
-}
-
 fn client() -> reqwest::Client {
     let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))

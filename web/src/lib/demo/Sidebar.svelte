@@ -137,25 +137,19 @@
 			<form class="settings" onsubmit={(e) => (e.preventDefault(), chat.init())}>
 				<AccountPanel {chat} />
 				{#if chat.device}
-					<label
-						>Replies read aloud by
-						<select value={chat.voiceOut} onchange={(e) => chat.setVoiceOut(e.currentTarget.value as 'computer' | 'browser')}>
-							<option value="computer" disabled={!chat.speechEngine}>Your computer's voice{chat.speechEngine ? ` (${chat.speechEngine})` : ' (none found)'}</option>
-							<option value="browser">This browser's voice</option>
-						</select>
-					</label>
-					<label
-						>Voice messages heard by
-						<select value={chat.voiceIn} onchange={(e) => chat.setVoiceIn(e.currentTarget.value as 'computer' | 'browser')}>
-							<option value="browser" disabled={!chat.listener.supported}>This browser (downloads 240 MB once)</option>
-							<option value="computer">Your computer</option>
-						</select>
-						{#if chat.voiceIn === 'browser' && chat.listener.state === 'loading'}
-							<span class="hint">Getting the speech model… {Math.round(chat.listener.progress * 100)}%</span>
-						{:else if chat.voiceIn === 'browser' && chat.listener.state === 'failed'}
-							<span class="hint warn">Could not get it ({chat.listener.error}): your computer hears them</span>
+					<div class="field">
+						Voice
+						<span class="hint">Replies are read aloud and voice messages heard in this browser.</span>
+						{#if !chat.listener.supported}
+							<span class="hint warn">This browser cannot run the speech model: the agent gets voice messages as recordings</span>
+						{:else if chat.listener.state === 'idle'}
+							<span class="hint">The speech model comes with the first voice message (240 MB, once). <button type="button" class="link" onclick={() => chat.listener.load().catch(() => {})}>Get it now</button></span>
+						{:else if chat.listener.state === 'loading'}
+							<span class="hint">Getting the speech model… {Math.round(chat.listener.progress * 100)}% (240 MB, once)</span>
+						{:else if chat.listener.state === 'failed'}
+							<span class="hint warn">Could not get the speech model ({chat.listener.error}): the agent gets voice messages as recordings</span>
 						{/if}
-					</label>
+					</div>
 				{/if}
 				<label>Relay <input bind:value={chat.relay} spellcheck="false" /></label>
 				<label
@@ -462,7 +456,8 @@
 		gap: 8px;
 		padding: 4px 6px;
 	}
-	.settings label {
+	.settings label,
+	.settings .field {
 		display: grid;
 		gap: 4px;
 		font-size: 12px;

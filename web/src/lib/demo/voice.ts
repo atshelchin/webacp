@@ -1,7 +1,6 @@
 // Voice: recording what the person says (as 16 kHz mono WAV, which every
 // whisper reads without conversion), noticing when they stop talking, and
-// reading replies aloud: with the computer's own voice through the device
-// (`_webacp/speak`), or the browser's when the computer has none.
+// reading replies aloud with this browser's voice (`speechSynthesis`).
 
 export type Recording = { data: string; mime: 'audio/wav'; seconds: number; url: string };
 

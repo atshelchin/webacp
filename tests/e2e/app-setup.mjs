@@ -121,6 +121,13 @@ try {
   told = await tell(page, dir, "go on from the project conversation", projectSession);
   check(told.includes("hello in a project folder"), "and another session goes on from it", told.slice(0, 300));
 
+  // A voice message the page could not hear itself: saved here, the agent told where.
+  const wav = Buffer.alloc(44 + 32000); wav.write("RIFF", 0); wav.write("WAVE", 8); wav.writeUInt32LE(32000, 28);
+  await page.request("session/prompt", { sessionId: page.last, prompt: [{ type: "audio", mimeType: "audio/wav", data: wav.toString("base64") }] });
+  const heard = logged().filter((e) => e.text && !e.upkeep).at(-1)?.text ?? "";
+  const saved = /saved at (\S+\.wav)/.exec(heard)?.[1];
+  check(heard.includes("voice message instead of typing") && saved && fs.existsSync(saved), "a voice message the page could not hear reaches the agent as a saved file", heard.slice(0, 200));
+
   await page.request("_webacp/stop");
   for (let i = 0; i < 90 && logged().filter((e) => e.file).length < 5; i++) await sleep(1000);
   const upkeep = logged().find((e) => e.upkeep)?.text ?? "";

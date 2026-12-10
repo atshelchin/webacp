@@ -221,10 +221,6 @@ export class Chat implements Host {
 	set prompts(value: string[]) { this.s.prompts = value; }
 	get recentFolders(): string[] { return this.s.recentFolders; }
 	set recentFolders(value: string[]) { this.s.recentFolders = value; }
-	get voiceOut(): 'computer' | 'browser' { return this.s.voiceOut; }
-	set voiceOut(value: 'computer' | 'browser') { this.s.voiceOut = value; }
-	get voiceIn(): 'computer' | 'browser' { return this.s.voiceIn; }
-	set voiceIn(value: 'computer' | 'browser') { this.s.voiceIn = value; }
 	get voiceMode(): boolean { return this.s.voiceMode; }
 	set voiceMode(value: boolean) { this.s.voiceMode = value; }
 	get speakingId(): number { return this.s.speakingId; }
@@ -625,11 +621,6 @@ export class Chat implements Host {
 		localStorage.setItem('webacp.folders', JSON.stringify(this.recentFolders));
 	}
 
-	/** The computer's speech engine, if it has one (and the device is new enough). */
-	get speechEngine(): string | null {
-		return this.info?.speech?.engine ?? null;
-	}
-
 	/** Whether the device saves voice messages for agents that do not take audio. */
 	get takesVoice(): boolean {
 		return !!this.promptCaps.audio || atLeast(this.info?.version, '0.1.1');
@@ -669,30 +660,19 @@ export class Chat implements Host {
 		}
 	}
 
-	setVoiceOut(choice: 'computer' | 'browser') {
-		this.voiceOut = choice;
-		localStorage.setItem('webacp.voiceOut', choice);
-	}
-
-	setVoiceIn(choice: 'computer' | 'browser') {
-		this.voiceIn = choice;
-		localStorage.setItem('webacp.voiceIn', choice);
-		if (choice === 'browser') listener.load().catch(() => {});
-	}
-
 	/** The browser's recognizer, for the settings (state and download progress). */
 	get listener() {
 		return listener;
 	}
 
-	/** The words of a voice message, heard in this browser; null where the computer is to hear it (the person
-	 * chose it, the model is still downloading, or it cannot run here). Starts the download on first use. */
+	/** The words of a voice message, heard in this browser; null while the model is still downloading or where it
+	 * cannot run: then the agent gets the recording as a file on the computer. Starts the download on first use. */
 	async #hearInBrowser(recording: Recording): Promise<string | null> {
-		if (this.voiceIn !== 'browser' || !listener.supported) return null;
+		if (!listener.supported) return null;
 		if (listener.state !== 'ready') {
 			listener.load().catch(() => {});
 			if (listener.state === 'loading') {
-				this.notice('Getting the speech model for this browser (240 MB, once). Until then your computer hears voice messages.', 'info');
+				this.notice('Getting the speech model for this browser (240 MB, once). Until then the agent gets voice messages as recordings.', 'info');
 			}
 			return null;
 		}
@@ -703,19 +683,12 @@ export class Chat implements Host {
 		}
 	}
 
-	#tuneSpeaker() {
-		const conn = this.#conn;
-		this.speaker.synth =
-			this.voiceOut === 'computer' && this.speechEngine && conn ? (text) => conn.request('_webacp/speak', { text }) : null;
-	}
-
 	/** Read one reply aloud (again: stop). Call from a tap. */
 	readAloud(item: Extract<Item, { kind: 'agent' }>) {
 		const same = this.speakingId === item.id;
 		this.speaker.stop();
 		if (same) return;
 		this.speaker.unlock();
-		this.#tuneSpeaker();
 		this.speakingId = item.id;
 		const sentences = new Sentences();
 		for (const sentence of sentences.take(item.text, true)) this.speaker.say(sentence);
@@ -727,33 +700,10 @@ export class Chat implements Host {
 		this.speaker.stop();
 		if (on) {
 			this.speaker.unlock();
-			this.#tuneSpeaker();
 			// Nobody can tap a card mid-conversation: allow what is waiting.
 			for (const item of this.waitingPermissions) this.#allowForVoice(item);
-			// Get the speech model ready now, not on the first turn: this browser's, or the computer's when it is the
-			// one to hear or speak (devices before 0.1.4 do not know this: no harm).
-			if (this.voiceIn === 'browser') listener.load().catch(() => {});
-			if (this.status === 'online' && (this.voiceIn === 'computer' || this.voiceOut === 'computer')) {
-				this.#conn?.request('_webacp/speech/warm', { lang: navigator.language }).catch(() => {});
-			}
-		}
-	}
-
-	/** The device transcribed the latest voice message: its words show under
-	 * the voice bubble (the message's text), and name the conversation. */
-	#voiceTranscript(params: any) {
-		const text = String(params?.text ?? '');
-		const item = this.items.findLast((i) => i.kind === 'user' && !!i.audio && !i.text);
-		if (!item || item.kind !== 'user' || !text.trim()) return;
-		item.text = text.trim();
-		const segs = Array.isArray(params?.segments) ? params.segments : [];
-		if (segs.length) {
-			item.segments = segs.map((s: any) => ({ start: Number(s.start) || 0, end: Number(s.end) || 0, speaker: Number(s.speaker) || 0, text: String(s.text ?? ''), main: !!s.main }));
-		}
-		const entry = this.history.find((h) => h.sessionId === this.sessionId);
-		if (entry && !entry.titleBy && entry.title === 'Voice message') {
-			const next: HistoryEntry = { ...($state.snapshot(entry) as HistoryEntry), title: item.text.replace(/\s+/g, ' ').slice(0, 60) };
-			this.history = this.#commitHistory([next, ...this.history.filter((h) => h.sessionId !== next.sessionId)]).entries;
+			// Get the speech model ready now, not on the first turn.
+			listener.load().catch(() => {});
 		}
 	}
 
@@ -1199,7 +1149,6 @@ export class Chat implements Host {
 				if (method === 'session/update') this.#onUpdate(params.update);
 				else if (method === '_webacp/permission_expired') this.#expirePermission(params.id);
 				else if (method === '_webacp/tools/cancel') this.#cancelCall(params.id);
-				else if (method === '_webacp/voice/transcript') this.#voiceTranscript(params);
 				else if (method === '_webacp/agent_exited') {
 					this.phase = 'idle';
 					this.busy = false;
@@ -2247,12 +2196,8 @@ class Shared {
 	prompts = $state<string[]>(loadJson('webacp.prompts', []));
 	/** Folders sessions ran in lately, newest first. */
 	recentFolders = $state<string[]>(loadJson('webacp.folders', []));
-	/** Whose voice reads replies: the computer's (`_webacp/speak`) or this browser's. */
-	// Speech is the page's (webacp DESIGN.md §13): this browser reads aloud and recognizes speech unless the person
-	// chose the computer, which stays the fallback while the browser's model downloads or where it cannot run.
-	voiceOut = $state<'computer' | 'browser'>((localStorage.getItem('webacp.voiceOut') as 'computer' | 'browser') ?? 'browser');
-	/** Who recognizes voice messages: this browser (listen.svelte.ts) or the computer. */
-	voiceIn = $state<'computer' | 'browser'>((localStorage.getItem('webacp.voiceIn') as 'computer' | 'browser') ?? 'browser');
+	// Speech is the page's (webacp DESIGN.md §13): this browser reads replies aloud and hears voice messages; while
+	// its model downloads, or where it cannot run, the agent gets the recording as a file on the computer.
 	/** A voice conversation: replies are spoken, then it listens again. */
 	voiceMode = $state(false);
 	/** The agent message being read aloud (its item id). */

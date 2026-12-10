@@ -66,13 +66,11 @@ try {
 	check(paired.status === 0, 'the computer pairs', paired.stderr.slice(-300));
 	up = spawn(bin, ['up', '--root', root], { env, stdio: ['ignore', 'ignore', 'pipe'] });
 
-	// "Voice messages heard by: this browser" (the default) gets the model ready.
+	// Settings, Voice: "Get it now" gets the browser's speech model ready.
 	await page.getByRole('button', { name: 'Settings' }).click();
-	const heardBy = page.getByLabel('Voice messages heard by');
-	await heardBy.selectOption('computer');
-	await heardBy.selectOption('browser');
+	await page.getByRole('button', { name: 'Get it now' }).click().catch(() => {});
 	await page.getByText('Getting the speech model').waitFor({ state: 'detached', timeout: 600000 }).catch(() => {});
-	check(!(await page.getByText('Could not get it').isVisible()), 'the speech model is ready in the browser');
+	check(!(await page.getByText('Could not get the speech model').isVisible()), 'the speech model is ready in the browser');
 
 	const record = page.getByRole('button', { name: 'Record a voice message' });
 	for (let i = 0; i < 60 && !(await record.isEnabled().catch(() => false)); i++) await sleep(500);
