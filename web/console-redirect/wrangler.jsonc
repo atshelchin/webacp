@@ -1,0 +1,6 @@
+{
+	"name": "webacp-console-redirect",
+	"main": "worker.js",
+	"compatibility_date": "2026-11-01",
+	"routes": [{ "pattern": "console.webacp.dev", "custom_domain": true }]
+}

@@ -1,0 +1,263 @@
+<script lang="ts">
+	import Icon from './Icon.svelte';
+	import Markdown from './Markdown.svelte';
+	import type { Chat } from './chat.svelte.ts';
+	import { GROUPS, TOOLS } from './tools.ts';
+	let { chat, onclose }: { chat: Chat; onclose: () => void } = $props();
+	let tab = $state<'notes' | 'access' | 'log'>('notes');
+	let editing = $state(false);
+	const note = $derived(chat.notes.get(chat.notes.selected));
+	const on = (name: string) => chat.enabled[name] !== false;
+</script>
+
+<aside class="panel">
+	<div class="head">
+		<h2>This page</h2>
+		<button class="close" onclick={onclose} aria-label="Close"><Icon name="x" size={16} /></button>
+	</div>
+	<p class="intro">What the agent on your computer can use here. Each runs in this page, through <code>_webacp/tools/register</code>.</p>
+	<div class="tabs" role="tablist">
+		<button role="tab" aria-selected={tab === 'notes'} class:on={tab === 'notes'} onclick={() => (tab = 'notes')}>Notes</button>
+		<button role="tab" aria-selected={tab === 'access'} class:on={tab === 'access'} onclick={() => (tab = 'access')}>Agent access</button>
+		<button role="tab" aria-selected={tab === 'log'} class:on={tab === 'log'} onclick={() => (tab = 'log')}>Activity{chat.toolLog.length ? ` · ${chat.toolLog.length}` : ''}</button>
+	</div>
+
+	{#if tab === 'notes'}
+		<p class="intro">This site's own feature. The agent reads and writes it with <code>notes_*</code>; try “Turn my launch plan into a checklist note for next week.”</p>
+		{#if note}
+			<div class="note">
+				<div class="note-head">
+					<button class="link" onclick={() => ((chat.notes.selected = ''), (editing = false))}>← All notes</button>
+					<button class="link" onclick={() => (editing = !editing)}>{editing ? 'Done' : 'Edit'}</button>
+				</div>
+				{#if editing}
+					<input bind:value={note.title} oninput={() => chat.notes.touch()} />
+					<textarea bind:value={note.body} oninput={() => chat.notes.touch()} rows="12"></textarea>
+				{:else}
+					<h3>{note.title}</h3>
+					<div class="body"><Markdown text={note.body} /></div>
+				{/if}
+			</div>
+		{:else}
+			<ul class="notes">
+				{#each chat.notes.items as n (n.id)}
+					<li><button onclick={() => (chat.notes.selected = n.id)}><strong>{n.title}</strong><span>{new Date(n.updated).toLocaleString()}</span></button></li>
+				{:else}
+					<li class="intro">No notes. Ask the agent to write one.</li>
+				{/each}
+			</ul>
+			<button class="secondary new" onclick={() => ((editing = true), chat.notes.save({ title: 'Untitled', body: '' }))}><Icon name="plus" size={14} /> New note</button>
+		{/if}
+	{:else if tab === 'access'}
+		{#each GROUPS as group (group.id)}
+			<section>
+				<h3>{group.title}</h3>
+				<p class="intro">{group.about}</p>
+				{#each TOOLS.filter((t) => t.group === group.id) as tool (tool.name)}
+					<label class="toggle">
+						<span><strong>{tool.label}</strong><code>{tool.name}</code></span>
+						<input type="checkbox" role="switch" checked={on(tool.name)} onchange={(e) => chat.setEnabled(tool.name, e.currentTarget.checked)} />
+					</label>
+				{/each}
+			</section>
+		{/each}
+		<p class="intro">Changes apply at once; an agent may only notice them on its next turn or session.</p>
+	{:else}
+		{#if chat.toolLog.length}
+			<ul class="log">
+				{#each chat.toolLog.slice(0, 50) as entry, i (i)}
+					<li><span class="at">{entry.at}</span> <code>{entry.name}</code> <span class="detail">{entry.detail}</span></li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="intro">No calls yet.</p>
+		{/if}
+	{/if}
+</aside>
+
+<style>
+	.panel {
+		border-left: 1px solid var(--line);
+		background: var(--sidebar);
+		padding: 14px 16px;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+	.head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+	h2 {
+		margin: 0;
+		font-size: 15px;
+	}
+	h3 {
+		margin: 4px 0;
+		font-size: 14px;
+	}
+	.close {
+		all: unset;
+		cursor: pointer;
+		color: var(--muted);
+		display: flex;
+	}
+	.intro {
+		margin: 0;
+		font-size: 12.5px;
+		color: var(--muted);
+		line-height: 1.55;
+	}
+	.tabs {
+		display: flex;
+		gap: 4px;
+		border-bottom: 1px solid var(--line);
+	}
+	.tabs button {
+		all: unset;
+		cursor: pointer;
+		font-size: 13px;
+		padding: 6px 8px;
+		color: var(--muted);
+		border-bottom: 2px solid transparent;
+		margin-bottom: -1px;
+	}
+	.tabs button.on {
+		color: var(--text);
+		border-color: var(--text);
+	}
+	.notes {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 6px;
+	}
+	.notes button {
+		all: unset;
+		box-sizing: border-box;
+		cursor: pointer;
+		width: 100%;
+		display: grid;
+		gap: 2px;
+		padding: 10px 12px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+	}
+	.notes button:hover {
+		border-color: var(--faint);
+	}
+	.notes strong {
+		font-size: 14px;
+	}
+	.notes span {
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.new {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		justify-self: start;
+		align-self: flex-start;
+		border-radius: 999px;
+	}
+	.note {
+		display: grid;
+		gap: 8px;
+	}
+	.note-head {
+		display: flex;
+		justify-content: space-between;
+	}
+	.note textarea {
+		font-family: var(--mono);
+		font-size: 12.5px;
+		resize: vertical;
+	}
+	.body {
+		font-size: 14px;
+		background: var(--bg);
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		padding: 10px 12px;
+	}
+	.link {
+		all: unset;
+		cursor: pointer;
+		font-size: 13px;
+		color: var(--accent);
+	}
+	section {
+		display: grid;
+		gap: 6px;
+	}
+	.toggle {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		padding: 8px 10px;
+		background: var(--bg);
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		cursor: pointer;
+	}
+	.toggle span {
+		display: grid;
+		gap: 2px;
+		font-size: 13px;
+	}
+	.toggle code {
+		font-size: 11.5px;
+		color: var(--muted);
+	}
+	.toggle input {
+		appearance: none;
+		flex: none;
+		width: 34px;
+		height: 20px;
+		border-radius: 999px;
+		background: var(--faint);
+		position: relative;
+		cursor: pointer;
+		padding: 0;
+		border: none;
+		transition: background 0.15s;
+	}
+	.toggle input::after {
+		content: '';
+		position: absolute;
+		top: 2px;
+		left: 2px;
+		width: 16px;
+		height: 16px;
+		border-radius: 50%;
+		background: #fff;
+		transition: transform 0.15s;
+	}
+	.toggle input:checked {
+		background: var(--ok);
+	}
+	.toggle input:checked::after {
+		transform: translateX(14px);
+	}
+	.log {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 6px;
+		font-size: 12.5px;
+	}
+	.at {
+		color: var(--muted);
+	}
+	.detail {
+		color: var(--muted);
+		overflow-wrap: anywhere;
+	}
+</style>

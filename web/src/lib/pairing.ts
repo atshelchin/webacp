@@ -11,6 +11,8 @@ export interface Device {
 	name?: string;
 	/** The device's Ed25519 public key: needed for end-to-end encryption. */
 	pub?: string;
+	/** Found through the wallet sign-in (account.ts), not paired. */
+	via?: 'account';
 }
 
 export interface Pairing {
@@ -71,11 +73,7 @@ export const httpBase = (relay: string) => relay.replace(/\/$/, '').replace(/^ws
  * `invite`: from a device's QR code (`webacp link`); that device then
  * picks up the code by itself. */
 export async function startPairing(relay: string, appName: string, existing?: Pairing, invite?: string) {
-	let pairing = existing;
-	if (!pairing) {
-		const keys = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
-		pairing = { relay, keys, key: b64url(await crypto.subtle.exportKey('raw', keys.publicKey)), devices: [] };
-	}
+	const pairing = existing ?? (await newPairing(relay));
 	const response = await fetch(`${httpBase(relay)}/v1/pair`, {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
@@ -94,6 +92,12 @@ export async function pairingStatus(pairing: Pairing, code: string): Promise<Pai
 	return response.json();
 }
 
+/** This page's key for `relay`, new (no devices yet). */
+export async function newPairing(relay: string): Promise<Pairing> {
+	const keys = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
+	return { relay, keys, key: b64url(await crypto.subtle.exportKey('raw', keys.publicKey)), devices: [] };
+}
+
 /** `device=…&key=…&ts=…&sig=…`, signed now (valid for a few minutes). */
 async function signedQuery(pairing: Pairing, device: string): Promise<string> {
 	const ts = Date.now();
@@ -102,8 +106,10 @@ async function signedQuery(pairing: Pairing, device: string): Promise<string> {
 	return `device=${device}&key=${pairing.key}&ts=${ts}&sig=${sig}`;
 }
 
-export async function connectUrl(pairing: Pairing, device: string): Promise<string> {
-	return `${pairing.relay.replace(/\/$/, '')}/v1/connect?${await signedQuery(pairing, device)}`;
+/** With `token` (a wallet sign-in, PROTOCOL.md §2.8) instead of a pairing. */
+export async function connectUrl(pairing: Pairing, device: string, token?: string): Promise<string> {
+	const signed = await signedQuery(pairing, device);
+	return `${pairing.relay.replace(/\/$/, '')}/v1/connect?${signed}${token ? `&token=${encodeURIComponent(token)}` : ''}`;
 }
 
 /** Whether `device` is online (`undefined`: the relay would not say). */

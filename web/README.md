@@ -1,4 +1,20 @@
-# webacp demo (SvelteKit)
+# webacp.dev (SvelteKit)
+
+One site, one Worker: the home page and the installers (`/`, `/install.sh`, `/install.ps1`), the demo (`/demo`) and
+the console (`/console`). The demo and the console share webacp.dev's origin, so a wallet sign-in, the browser key and
+the computers' permissions are the same in both; it is also the origin computers let manage them (`../docs/DESIGN.md`
+§16).
+
+## The console (`/console`)
+
+Your computers, their agents and your membership, from any browser: sign in with the wallet your computers signed in
+with (`webacp login`); see each computer; install an agent, sign it in (a link, a one-time code, a pasted code), set
+its API key, let goose use Claude Code's sign-in; open a terminal on it (its own shell); see and revoke the browsers
+that use it; restart webacp; become a member or renew on sub3 (product `webacp/pro`, tier `pro`).
+`console-redirect/` is the Worker that sends console.webacp.dev, where it first was, here.
+
+## The demo (`/demo`)
+
 
 A ChatGPT-style web app that uses the agents on your computers through webacp, written against `../docs/PROTOCOL.md`:
 
@@ -55,3 +71,25 @@ npm run check
 ```
 
 Run the relay first (see the repository README), then click "Connect your agent".
+
+## Tests
+
+Real relay, real `webacp` (fake agents unless noted), the built site in headless Chrome (`playwright-core`, the
+system's Chrome):
+
+```sh
+npm run build && npx wrangler dev --port 5280 &
+# a relay on ws://127.0.0.1:8787 (RELAY=… for another), from the repository root; for account.mjs and console.mjs
+# it must trust a stand-in sub3:
+#   (cd crates/webacp-relay && npx wrangler dev --port 8787 --var GITHUB_REPO:local/webacp --var SUB3:http://127.0.0.1:8799 \
+#      --var SUB3_PRODUCT:webacp/test --var TRIAL_MS:45000 --var ACCESS_TTL_MS:500)
+node tests/e2e/demo.mjs    <webacp> <folder> ../tests/e2e/fake-agent.mjs   # pair, chat, history, coaching (about 6 min)
+node tests/e2e/account.mjs <webacp> <folder> ../tests/e2e/fake-agent.mjs   # wallet sign-in, free week, membership
+node tests/e2e/console.mjs <webacp> <folder> ../tests/e2e                  # the console: sign in, install, keys, terminal
+node tests/e2e/voice.mjs   <webacp> <folder> ../tests/e2e/fake-agent.mjs   # a voice message heard in the page
+node tests/e2e/asr.mjs                                                     # the recognizer alone (downloads 240 MB once)
+```
+
+`account.mjs` and `console.mjs` sign with Foundry's `cast`. The speech recognizer's build is in
+`../docs/speech-build.md`.
+

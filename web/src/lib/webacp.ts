@@ -23,13 +23,17 @@ export type NotificationHandler = (method: string, params: any) => void;
 export interface ConnectOptions {
 	/** The signed connection URL (pairing.ts `connectUrl`). */
 	url: string;
-	/** Encrypt end to end (docs/PROTOCOL.md §2.5). */
-	e2e?: { signingKey: CryptoKey; device: string; devicePub: string };
+	/** Encrypt end to end (docs/PROTOCOL.md §2.5). A page that came in as
+	 * a wallet sign-in shows the owner's permission with its offer (§2.8). */
+	e2e?: { signingKey: CryptoKey; device: string; devicePub: string; grant?: { message: string; signature: string }; label?: string };
 	/** `closed` comes with the close code and reason when there is one. */
 	onStatus: (status: DeviceStatus, detail?: { code: number; reason: string }) => void;
 	onRequest: RequestHandler;
 	onNotification: NotificationHandler;
 }
+
+/** The close code the page gives a refused encryption offer. */
+export const REFUSED = 4006;
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void };
 
@@ -110,7 +114,8 @@ export class WebAcp {
 				this.#accept = resolve;
 				setTimeout(() => reject(new Error('The device did not answer the encryption offer')), 10_000);
 			});
-			this.#ws.send(JSON.stringify({ jsonrpc: '2.0', method: '_webacp/e2e/offer', params: offer.params }));
+			const params = e2e.grant ? { ...offer.params, grant: e2e.grant, label: e2e.label } : offer.params;
+			this.#ws.send(JSON.stringify({ jsonrpc: '2.0', method: '_webacp/e2e/offer', params }));
 			this.#session = await finish(offer, await accepted, e2e.device, e2e.devicePub);
 			this.#readyNow?.();
 			this.#readyNow = null;
@@ -153,6 +158,10 @@ export class WebAcp {
 			}
 			case '_webacp/e2e/accept':
 				this.#accept?.(message.params);
+				return;
+			case '_webacp/e2e/refused':
+				// The device would not take this page (for a sign-in: the permission did not check out).
+				this.#end(REFUSED, message.params?.reason ?? 'The device refused this page');
 				return;
 			case '_webacp/closed':
 				this.#end(message.params.code, message.params.reason);
