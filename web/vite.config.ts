@@ -14,8 +14,16 @@ export default defineConfig({
 			},
 
 			// A Cloudflare Worker with static assets, on webacp.dev (wrangler.jsonc).
-			// The home page and the demo's shell are prerendered.
-			adapter: adapter()
+			// The home page is prerendered; /demo is another Worker's (hooks.server.ts).
+			adapter: adapter(),
+			prerender: {
+				handleHttpError: ({ path, message }) => {
+					// Links to /demo are followed while prerendering: never write a file
+					// for it, which would be served instead of the demo's Worker.
+					if (path === '/demo' || path.startsWith('/demo/')) return;
+					throw new Error(message);
+				}
+			}
 		})
 	]
 });

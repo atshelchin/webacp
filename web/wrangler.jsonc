@@ -5,5 +5,7 @@
 	"name": "webacp-site",
 	"compatibility_date": "2026-11-01",
 	"routes": [{ "pattern": "webacp.dev", "custom_domain": true }],
+	// The demo is its own Worker (the webacp-demo repository); /demo stays its address.
+	"services": [{ "binding": "DEMO", "service": "webacp-demo" }],
 	"observability": { "enabled": true }
 }
