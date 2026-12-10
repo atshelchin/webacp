@@ -38,6 +38,23 @@ export interface ManagedAgent {
 	/** Ways to work without a login of its own (goose on Claude Code's sign-in). */
 	choices: { id: string; label: string; uses: string | null }[];
 	chosen: string | null;
+	/** What the sign-in button says, when "Sign in" is not enough. */
+	loginLabel: string | null;
+	/** A few words on how it is signed in, or on its setup (never an account's address). */
+	detail: string | null;
+	/** The last check or try (`_webacp/manage/check`, `try`). */
+	checked: Checked | null;
+}
+
+export interface Checked {
+	starts: boolean;
+	needsSignIn?: boolean;
+	authMethods?: { id: string; name: string; description: string | null }[] | null;
+	error?: string;
+	reply?: string;
+	tried: boolean;
+	seconds: number;
+	at: number;
 }
 
 /** What a terminal on the computer sends back. */
@@ -308,6 +325,12 @@ export class Console {
 	async setKey(id: string, name: string, value: string | null) {
 		const { keysSet } = await this.#request('_webacp/manage/key', { id, name, value });
 		this.agents = this.agents.map((a) => (a.id === id ? { ...a, keysSet } : a));
+	}
+
+	/** Start the agent to see that it works; with `trying`, send it one short message. */
+	async check(id: string, trying: boolean) {
+		const checked = await this.#request<Checked>(trying ? '_webacp/manage/try' : '_webacp/manage/check', { id });
+		this.agents = this.agents.map((a) => (a.id === id ? { ...a, checked } : a));
 	}
 
 	/** Use a choice instead of a login (null: stop using it). */

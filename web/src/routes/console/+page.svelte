@@ -3,7 +3,7 @@
 	// (webacp DESIGN.md §16). Everything you used to do at the computer.
 	import { onMount } from 'svelte';
 	import { Console, message } from '#lib/console/console.svelte.ts';
-	import JobPanel from '#lib/console/JobPanel.svelte';
+	import AgentRow from '#lib/console/AgentRow.svelte';
 	import TerminalView from '#lib/console/TerminalView.svelte';
 
 	const app = new Console();
@@ -15,9 +15,6 @@
 
 	const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 	const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-	let keyFor = $state('');
-	let keyName = $state('');
-	let keyValue = $state('');
 	let error = $state('');
 	let terminal = $state(false);
 	// A terminal belongs to the computer it was opened on.
@@ -26,16 +23,6 @@
 		terminal = false;
 	});
 
-	async function saveKey() {
-		error = '';
-		try {
-			await app.setKey(keyFor, keyName, keyValue.trim());
-			keyFor = '';
-			keyValue = '';
-		} catch (e) {
-			error = message(e);
-		}
-	}
 	async function act(run: () => Promise<unknown>) {
 		error = '';
 		try {
@@ -147,62 +134,7 @@ webacp login</pre>
 					<h3>Agents</h3>
 					<ul class="agents">
 						{#each app.agents as a (a.id)}
-							{@const job = app.jobs[a.id]}
-							<li>
-								<div class="agent">
-									<strong>{a.name}</strong>
-									<span class="state">
-										{#if !a.available}
-											<span class="hint">not installed</span>
-										{:else if a.signedIn === true}
-											<span class="ok">signed in</span>
-										{:else if a.chosen}
-											<span class="ok">{a.choices.find((c) => c.id === a.chosen)?.label.replace(/^Use /, 'using ')}</span>
-										{:else if a.signedIn === false}
-											<span class="warn">not signed in</span>
-										{:else}
-											<span class="ok">installed</span>
-										{/if}
-										{#if a.keysSet.length}<span class="hint"> · key set</span>{/if}
-									</span>
-									<span class="spacer"></span>
-									{#if !job || job.state !== 'running'}
-										{#if !a.available && a.install}
-											<button onclick={() => act(() => app.install(a.id))}>Install</button>
-										{/if}
-										{#if a.available && a.login && a.signedIn !== true}
-											<button onclick={() => act(() => app.login(a.id))}>Sign in</button>
-										{/if}
-										{#if a.available}
-											{#each a.choices as c (c.id)}
-												{#if a.chosen === c.id}
-													<button class="link" onclick={() => act(() => app.use(a.id, null))}>Stop using it</button>
-												{:else}
-													<button onclick={() => act(() => app.use(a.id, c.id))} disabled={!!c.uses && app.agents.find((x) => x.id === c.uses)?.signedIn !== true} title={c.uses && app.agents.find((x) => x.id === c.uses)?.signedIn !== true ? `Sign ${app.agents.find((x) => x.id === c.uses)?.name ?? c.uses} in first` : ''}>{c.label}</button>
-												{/if}
-											{/each}
-										{/if}
-										{#if a.keys.length}
-											<button class="link" onclick={() => ((keyFor = a.id), (keyName = a.keys[0]), (keyValue = ''))}>API key</button>
-										{/if}
-									{/if}
-								</div>
-								{#if job}<JobPanel {job} {app} />{/if}
-								{#if keyFor === a.id}
-									<form class="key" onsubmit={(e) => (e.preventDefault(), saveKey())}>
-										{#if a.keys.length > 1}
-											<select bind:value={keyName}>{#each a.keys as k (k)}<option>{k}</option>{/each}</select>
-										{:else}
-											<code>{keyName}</code>
-										{/if}
-										<input type="password" bind:value={keyValue} placeholder={a.keysSet.includes(keyName) ? 'set: type a new one to replace it' : 'paste the key'} autocomplete="off" />
-										<button type="submit" disabled={!keyValue.trim()}>Save</button>
-										{#if a.keysSet.includes(keyName)}<button type="button" class="link" onclick={() => act(() => app.setKey(a.id, keyName, null))}>Remove</button>{/if}
-										<button type="button" class="link" onclick={() => (keyFor = '')}>Cancel</button>
-										<p class="hint">Sent encrypted to the computer and kept there; it is never shown again.</p>
-									</form>
-								{/if}
-							</li>
+							<AgentRow {a} {app} onterminal={() => (terminal = true)} />
 						{/each}
 					</ul>
 				{/if}
@@ -350,32 +282,15 @@ webacp login</pre>
 		background: var(--panel);
 		cursor: pointer;
 	}
-	.agents li,
 	.grants li {
 		padding: 8px 0;
 		border-bottom: 1px solid var(--line);
 	}
-	.agent,
 	.grants li {
 		display: flex;
 		align-items: center;
 		gap: 10px;
 		flex-wrap: wrap;
-	}
-	.key {
-		display: flex;
-		gap: 8px;
-		align-items: center;
-		flex-wrap: wrap;
-		margin-top: 8px;
-	}
-	.key input {
-		flex: 1;
-		min-width: 200px;
-	}
-	.key p {
-		width: 100%;
-		margin: 0;
 	}
 	.dot {
 		width: 8px;
@@ -402,12 +317,6 @@ webacp login</pre>
 	.hint {
 		color: var(--muted);
 		font-size: 13px;
-	}
-	.ok {
-		color: var(--ok);
-	}
-	.warn {
-		color: var(--warn);
 	}
 	.bad {
 		color: var(--bad);

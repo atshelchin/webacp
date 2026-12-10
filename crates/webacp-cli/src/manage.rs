@@ -85,6 +85,8 @@ pub struct Recipe {
     pub keys: Vec<String>,
     /// Settings a page may choose instead of a login (`_webacp/manage/use`).
     pub choices: Vec<Choice>,
+    /// What the sign-in button says, when "Sign in" would not say enough.
+    pub login_label: Option<&'static str>,
 }
 
 fn argv(words: &[&str]) -> Vec<String> {
@@ -115,6 +117,7 @@ pub fn recipe(cfg: &Config, spec: &AgentSpec) -> Recipe {
             status_kind: StatusKind::Text,
             keys: custom.keys.clone(),
             choices: Vec::new(),
+            login_label: None,
         };
     }
     let unix = |script: &str| (!cfg!(windows)).then(|| Install::Shell(script.to_string()));
@@ -171,6 +174,7 @@ pub fn recipe(cfg: &Config, spec: &AgentSpec) -> Recipe {
             ])],
             status: vec![argv(&["opencode", "auth", "list"])],
             status_kind: StatusKind::Listed,
+            login_label: Some("Sign in to OpenAI"),
             keys: argv(&["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]),
             ..Recipe::default()
         },
@@ -343,6 +347,8 @@ impl Job {
 pub struct Jobs {
     jobs: Mutex<HashMap<String, Arc<Mutex<Job>>>>,
     next: AtomicU64,
+    /// The last check of each agent (`_webacp/manage/check`, `try`).
+    checks: Mutex<HashMap<String, Value>>,
 }
 
 impl Jobs {
@@ -577,8 +583,8 @@ fn run_in_terminal(
 }
 
 /// Whether `spec` is signed in, as its status command says (`None`: no way
-/// to tell here).
-async fn signed_in(cfg: &Config, recipe: &Recipe) -> Option<bool> {
+/// to tell here), and a few words on how (never an account's address).
+async fn signed_in(cfg: &Config, recipe: &Recipe) -> Option<(bool, String)> {
     let (program, args) = pick(&recipe.status, &cfg.env.path)?;
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args)
@@ -597,22 +603,253 @@ async fn signed_in(cfg: &Config, recipe: &Recipe) -> Option<bool> {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+    let lower = plain(&text).to_lowercase();
     Some(match recipe.status_kind {
-        StatusKind::Json => serde_json::from_slice::<Value>(&out.stdout).ok()?["loggedIn"] == true,
-        StatusKind::Text => {
-            let lower = plain(&text).to_lowercase();
+        StatusKind::Json => {
+            let status: Value = serde_json::from_slice(&out.stdout).ok()?;
+            let how = status["authMethod"].as_str().unwrap_or_default();
+            (
+                status["loggedIn"] == true,
+                if how.is_empty() {
+                    String::new()
+                } else {
+                    format!("with {how}")
+                },
+            )
+        }
+        StatusKind::Text => (
             out.status.success()
                 && !lower.contains("not logged in")
-                && !lower.contains("not authenticated")
-        }
+                && !lower.contains("not authenticated"),
+            String::new(),
+        ),
         StatusKind::Listed => {
-            let lower = plain(&text).to_lowercase();
-            out.status.success()
+            // The saved credentials, by name: "OpenCode Go", "OpenAI".
+            let names: Vec<String> = plain(&text)
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.contains('@'))
+                .filter_map(|l| {
+                    l.split("  ")
+                        .map(str::trim)
+                        .find(|w| !w.is_empty())
+                        .map(str::to_string)
+                })
+                .take(6)
+                .collect();
+            let ok = out.status.success()
                 && ["stored", "oauth", "api key", "logged in"]
                     .iter()
-                    .any(|w| lower.contains(w))
+                    .any(|w| lower.contains(w));
+            (
+                ok,
+                if names.is_empty() {
+                    String::new()
+                } else {
+                    names.join(", ")
+                },
+            )
         }
     })
+}
+
+/// goose's provider: chosen here, else in its own config.
+fn goose_provider(home: &Home) -> Option<String> {
+    if let Some((_, v)) = secret_env(home, "goose")
+        .into_iter()
+        .find(|(k, _)| k == "GOOSE_PROVIDER")
+    {
+        return Some(v);
+    }
+    let config = crate::home::home_dir()?.join(".config/goose/config.yaml");
+    let text = std::fs::read_to_string(config).ok()?;
+    text.lines().find_map(|l| {
+        let l = l.trim();
+        l.strip_prefix("GOOSE_PROVIDER:")
+            .or_else(|| l.strip_prefix("active_provider:"))
+            .map(|v| v.trim().trim_matches('"').to_string())
+    })
+}
+
+// --- checking that an agent works ---
+
+/// Start `spec` the way a session does and talk to it over ACP: initialize,
+/// open a session in the home folder and, with `prompt`, send one message;
+/// then stop it. Any request it makes is refused (a permission: cancelled),
+/// so a check changes nothing. `{starts, needsSignIn, authMethods, error,
+/// reply, seconds, at}`.
+async fn probe(cfg: &Config, spec: &AgentSpec, prompt: Option<&str>) -> Value {
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+    let began = std::time::Instant::now();
+    let (command, args, _using) = crate::managed::launch(&cfg.home, spec);
+    let Some(program) = find_command(&command, &cfg.env.path) else {
+        return json!({ "starts": false, "error": format!("`{command}` is not installed"), "at": now_ms() });
+    };
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(&args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    if let Some(home) = crate::home::home_dir() {
+        cmd.current_dir(home);
+    }
+    for (name, value) in &cfg.env.extra {
+        cmd.env(name, value);
+    }
+    cmd.env("PATH", &cfg.env.path);
+    for name in crate::shell_env::SCRUBBED_ENV {
+        cmd.env_remove(name);
+    }
+    for (name, value) in spec
+        .env
+        .iter()
+        .cloned()
+        .chain(secret_env(&cfg.home, &spec.id))
+    {
+        cmd.env(name, value);
+    }
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => return json!({ "starts": false, "error": e.to_string(), "at": now_ms() }),
+    };
+    let pid = child.id();
+    let mut stdin = child.stdin.take().expect("piped");
+    let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
+    let mut stderr = BufReader::new(child.stderr.take().expect("piped")).lines();
+    let err_tail = Arc::new(Mutex::new(Vec::<String>::new()));
+    let tail = err_tail.clone();
+    tokio::spawn(async move {
+        while let Ok(Some(line)) = stderr.next_line().await {
+            let mut t = tail.lock().unwrap();
+            t.push(plain(&line));
+            if t.len() > 8 {
+                t.remove(0);
+            }
+        }
+    });
+
+    let mut out = json!({ "starts": false });
+    let mut reply = String::new();
+    let limit = if prompt.is_some() {
+        Duration::from_secs(150)
+    } else {
+        Duration::from_secs(60)
+    };
+    let mut next = 0u64;
+    let talk = async {
+        // One request and its answer (an `Err` with the agent's message).
+        macro_rules! ask {
+            ($method:expr, $params:expr) => {{
+                next += 1;
+                let line = json!({ "jsonrpc": "2.0", "id": next, "method": $method, "params": $params }).to_string();
+                stdin.write_all(format!("{line}\n").as_bytes()).await.map_err(|e| e.to_string())?;
+                loop {
+                    let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? else {
+                        return Err::<(), String>("it exited".into());
+                    };
+                    let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
+                    if m.get("method").is_some() {
+                        if m["method"] == "session/update" && m["params"]["update"]["sessionUpdate"] == "agent_message_chunk" {
+                            reply.push_str(m["params"]["update"]["content"]["text"].as_str().unwrap_or_default());
+                        }
+                        if let Some(id) = m.get("id") {
+                            let answer = if m["method"] == "session/request_permission" {
+                                json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "cancelled" } } })
+                            } else {
+                                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "not during a check" } })
+                            };
+                            stdin.write_all(format!("{answer}\n").as_bytes()).await.map_err(|e| e.to_string())?;
+                        }
+                        continue;
+                    }
+                    if m["id"] == json!(next) {
+                        break match m.get("error") {
+                            Some(e) => Err(e["message"].as_str().unwrap_or("an error").to_string()),
+                            None => Ok(m["result"].clone()),
+                        };
+                    }
+                }
+            }};
+        }
+        let signed_out = |e: &str| {
+            let lower = e.to_lowercase();
+            [
+                "auth",
+                "login",
+                "log in",
+                "sign in",
+                "api key",
+                "credential",
+            ]
+            .iter()
+            .any(|w| lower.contains(w))
+        };
+        let init = match ask!(
+            "initialize",
+            json!({ "protocolVersion": 1, "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false } })
+        ) {
+            Ok(init) => init,
+            Err(e) => {
+                out["error"] = json!(e);
+                return Ok(());
+            }
+        };
+        out["authMethods"] = json!(init["authMethods"].as_array().map(|m| {
+            m
+            .iter()
+            .map(|a| json!({ "id": a["id"], "name": a["name"], "description": a["description"] }))
+            .collect::<Vec<_>>()
+        }));
+        let home = crate::home::home_dir().unwrap_or_default();
+        let session = match ask!("session/new", json!({ "cwd": home, "mcpServers": [] })) {
+            Ok(s) => s,
+            Err(e) => {
+                out["needsSignIn"] = json!(signed_out(&e));
+                out["error"] = json!(e);
+                return Ok(());
+            }
+        };
+        out["starts"] = json!(true);
+        if let Some(prompt) = prompt {
+            let id = session["sessionId"].clone();
+            match ask!(
+                "session/prompt",
+                json!({ "sessionId": id, "prompt": [{ "type": "text", "text": prompt }] })
+            ) {
+                Ok(_) => out["reply"] = json!(reply.trim()),
+                Err(e) => {
+                    out["needsSignIn"] = json!(signed_out(&e));
+                    out["error"] = json!(e);
+                }
+            }
+        }
+        Ok(())
+    };
+    match tokio::time::timeout(limit, talk).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => out["error"] = json!(e),
+        Err(_) => out["error"] = json!(format!("no answer within {} s", limit.as_secs())),
+    }
+    if out["error"] == "it exited" {
+        let tail = err_tail.lock().unwrap().join("\n");
+        if !tail.is_empty() {
+            out["error"] = json!(format!("it exited: {tail}"));
+        }
+    }
+    #[cfg(unix)]
+    if let Some(pid) = pid {
+        // The whole group: launchers start the real agent as a child.
+        unsafe {
+            libc::killpg(pid as i32, libc::SIGTERM);
+        }
+    }
+    let _ = child.kill().await;
+    out["seconds"] = json!((began.elapsed().as_secs_f64() * 10.0).round() / 10.0);
+    out["at"] = json!(now_ms());
+    out
 }
 
 /// Append to `manage.log` and say it on the computer's desktop.
@@ -685,6 +922,9 @@ pub async fn handle(
                     "keys": r.keys, "keysSet": set,
                     "choices": r.choices.iter().map(|c| json!({ "id": c.id, "label": c.label, "uses": c.uses })).collect::<Vec<_>>(),
                     "chosen": chosen(&cfg.home, &spec.id, &r),
+                    "loginLabel": r.login_label,
+                    "checked": cfg.jobs.checks.lock().unwrap().get(&spec.id).cloned(),
+                    "detail": if spec.id == "goose" { goose_provider(&cfg.home).map(|p| format!("provider: {p}")) } else { None },
                 }));
                 checks.push((available && !r.status.is_empty()).then_some(r));
             }
@@ -697,7 +937,10 @@ pub async fn handle(
             }))
             .await;
             for (agent, answer) in agents.iter_mut().zip(answers) {
-                agent["signedIn"] = json!(answer);
+                agent["signedIn"] = json!(answer.as_ref().map(|(ok, _)| *ok));
+                if let Some((_, how)) = answer.filter(|(_, how)| !how.is_empty()) {
+                    agent["detail"] = json!(how);
+                }
             }
             Ok(
                 json!({ "agents": agents, "jobs": cfg.jobs.list(), "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS }),
@@ -895,6 +1138,24 @@ pub async fn handle(
                 &spec.id,
             );
             Ok(json!({ "chosen": chosen(&cfg.home, &spec.id, &r) }))
+        }
+        // Whether it starts (free), or with `try`, whether it answers a message
+        // (a little of its quota). Remembered for the list.
+        "_webacp/manage/check" | "_webacp/manage/try" => {
+            let spec = agent(cfg, params)?.clone();
+            let trying = method.ends_with("/try");
+            let mut result =
+                probe(cfg, &spec, trying.then_some("Reply with just the word OK.")).await;
+            result["tried"] = json!(trying);
+            cfg.jobs
+                .checks
+                .lock()
+                .unwrap()
+                .insert(spec.id.clone(), result.clone());
+            if trying {
+                record(cfg, origin, "tried", &spec.id);
+            }
+            Ok(result)
         }
         "_webacp/manage/restart" => {
             record(cfg, origin, "restart", "webacp");

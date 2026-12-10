@@ -254,7 +254,7 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 
 | 方法 | 参数 → 结果 |
 |---|---|
-| `_webacp/manage` | → `{agents: [{id, name, available, install: "npm"\|"installer"\|null, login, keys, keysSet, signedIn: bool\|null, choices: [{id, label, uses}], chosen}], jobs, version, os}` |
+| `_webacp/manage` | → `{agents: [{id, name, available, install: "npm"\|"installer"\|null, login, keys, keysSet, signedIn: bool\|null, choices: [{id, label, uses}], chosen, loginLabel, detail, checked}], jobs, version, os}`；`detail` 是怎么登录的几个字（不含账号地址），`checked` 是上次检查的结果 |
 | `_webacp/manage/install` | `{id}` → `{job}` |
 | `_webacp/manage/login` | `{id}` → `{job}` |
 | `_webacp/manage/job` | `{job}` → `{job, agent, kind, state: "running"\|"done"\|"failed"\|"cancelled", output, url, code, prompt: "code"\|null, detail, started, ended}` |
@@ -262,6 +262,8 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 | `_webacp/manage/job/cancel` | `{job}` |
 | `_webacp/manage/key` | `{id, name, value}`：设置这个 agent 的一个 Key（`null` 删除）→ `{keysSet}`；值不会发回 |
 | `_webacp/manage/use` | `{id, choice}`：用某个选择代替登录（`choices` 里的 `id`，`null` 取消）→ `{chosen}`（0.6 起） |
+| `_webacp/manage/check` | `{id}` → `{starts, needsSignIn, authMethods, error, seconds, at}`：按会话的方式启动它、开一个会话、停掉，不花额度（0.7 起） |
+| `_webacp/manage/try` | `{id}` → 同上，再加 `reply`：发一句"只回 OK"，确认真的能用；会用掉它一点点额度，它提出的权限请求一律拒绝（0.7 起） |
 | `_webacp/manage/restart` | → `{restarting: true}`，随后 webacp 重启，连接会断开再连上 |
 | `_webacp/manage/terminal/open` | `{cols, rows}` → `{term}`：电脑上的一个终端（用户的登录 shell，0.6 起） |
 | `_webacp/manage/terminal/input` | `{term, data}`：键入的内容（可以用通知发） |

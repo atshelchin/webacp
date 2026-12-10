@@ -174,6 +174,12 @@ try {
 	await fakeRow.getByRole('button', { name: 'Send' }).click();
 	check(await until(async () => (await fakeRow.innerText()).includes('signed in') && !(await fakeRow.innerText()).includes('not signed in')), 'the pasted code signs it in', await fakeRow.innerText());
 
+	// Check: it starts. Try it: it answers (the fake agent says "done").
+	await fakeRow.getByRole('button', { name: 'Check' }).click();
+	check(await until(async () => (await fakeRow.innerText()).includes('It starts')), 'Check starts the agent and says so', await fakeRow.innerText());
+	await fakeRow.getByRole('button', { name: 'Try it' }).click();
+	check(await until(async () => (await fakeRow.innerText()).includes('It works') && (await fakeRow.innerText()).includes('done')), 'Try it sends one message and shows the reply', await fakeRow.innerText());
+
 	// Install the other one.
 	const laterRow = page.locator('.agents li', { hasText: 'Later Agent' });
 	await laterRow.getByRole('button', { name: 'Install' }).click();
@@ -183,7 +189,7 @@ try {
 	await fakeRow.getByRole('button', { name: 'API key' }).click();
 	await fakeRow.locator('form.key input').fill('sk-console-test');
 	await fakeRow.getByRole('button', { name: 'Save' }).click();
-	check(await until(async () => (await fakeRow.innerText()).includes('key set')), 'an API key is set', await fakeRow.innerText());
+	check(await until(async () => (await fakeRow.innerText()).includes('API key set')), 'an API key is set', await fakeRow.innerText());
 	const secrets = JSON.parse(fs.readFileSync(path.join(home, 'secrets.json'), 'utf8'));
 	check(secrets.fake?.FAKE_API_KEY === 'sk-console-test', 'and kept on the computer');
 
