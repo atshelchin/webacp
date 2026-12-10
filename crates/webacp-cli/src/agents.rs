@@ -232,7 +232,6 @@ pub fn builtin() -> Vec<AgentSpec> {
         },
         spec("grok", "Grok Build", "grok", &["agent", "stdio"]),
         spec("antigravity", "Antigravity", "agy", &["acp"]),
-        cursor(),
         // Tencent's CodeBuddy Code, the standalone CLI (WorkBuddy's bundled
         // copy only runs inside WorkBuddy: it gets its login from the app).
         // It needs one login in a terminal (`npx -y @tencent-ai/codebuddy-code`,
@@ -258,86 +257,6 @@ pub fn builtin() -> Vec<AgentSpec> {
         },
         deepseek_harness(),
     ]
-}
-
-/// Cursor's ACP server (`cursor-agent acp`, registry id `cursor`). The
-/// installer also links that binary as `agent`, which is some other program
-/// on many machines (Grok Build's `agent` is already how `grok` is found),
-/// so the legacy name wins and a bare `agent` is used only when it is
-/// actually this CLI.
-///
-/// Checked against Cursor CLI 2026.11.17. It does not advertise
-/// `sessionCapabilities.options`. Its ACP modes (`agent`, `plan`, `ask`,
-/// switched with `session/set_mode`) choose what it may do, not whether it
-/// asks. Asking is the CLI's approval mode, whose own default is
-/// `allowlist`: a command or file change is a `session/request_permission`
-/// unless the person already allowlisted it. `--force`, `--yolo` and
-/// `--auto-review` replace that with Run Everything or a classifier, so
-/// none of them is passed, and the person's `cli-config.json` is left
-/// alone. `session/new` needs a login (`cursor-agent login`, or
-/// `authenticate` with method `cursor_login`, which opens a browser on
-/// this computer). `cursor/ask_question` falls back to
-/// `session/request_permission` when the page answers that it has no such
-/// method.
-fn cursor() -> AgentSpec {
-    AgentSpec {
-        id: "cursor".into(),
-        name: "Cursor".into(),
-        command: cursor_command(),
-        args: vec!["acp".into()],
-        env: Vec::new(),
-        ask_mode: None,
-        denied_modes: Vec::new(),
-        detect: Detect::default(),
-        custom: false,
-        npm: None,
-    }
-}
-
-/// `cursor-agent` on `PATH` or in `~/.local/bin`, else Cursor's `agent`
-/// when that file is the Cursor CLI, else the name `cursor-agent` so a
-/// missing install shows as not installed.
-fn cursor_command() -> String {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    if find_command("cursor-agent", &path).is_some() {
-        return "cursor-agent".into();
-    }
-    if let Some(home) = crate::home::home_dir() {
-        for name in ["cursor-agent", "cursor-agent.cmd", "cursor-agent.exe"] {
-            let file = home.join(".local/bin").join(name);
-            if file.is_file() {
-                return file.display().to_string();
-            }
-        }
-        let agent = home.join(".local/bin/agent");
-        if is_cursor_cli(&agent) {
-            return agent.display().to_string();
-        }
-    }
-    if find_command("agent", &path).is_some_and(|file| is_cursor_cli(&file)) {
-        return "agent".into();
-    }
-    "cursor-agent".into()
-}
-
-/// The Cursor CLI wrapper (`CURSOR_INVOKED_AS`) or a link into its install
-/// directory. Anything else named `agent` is not it.
-fn is_cursor_cli(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    let linked = std::fs::read_link(path).unwrap_or_else(|_| path.to_path_buf());
-    if linked.components().any(|c| c.as_os_str() == "cursor-agent") {
-        return true;
-    }
-    let mut buf = [0_u8; 512];
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return false;
-    };
-    let Ok(n) = std::io::Read::read(&mut file, &mut buf) else {
-        return false;
-    };
-    std::str::from_utf8(&buf[..n]).is_ok_and(|text| text.contains("CURSOR_INVOKED_AS"))
 }
 
 /// Where the DeepSeek Harness app keeps its `dsh` launcher on macOS (used
@@ -533,32 +452,6 @@ mod tests {
         }
         let claude = builtin().into_iter().find(|s| s.id == "claude").unwrap();
         assert_eq!(claude.ask_mode.as_deref(), Some("default"));
-        let cursor = builtin().into_iter().find(|s| s.id == "cursor").unwrap();
-        assert_eq!(cursor.args, ["acp"]);
-        assert!(cursor.env.is_empty());
-        assert!(cursor.ask_mode.is_none());
-        for flag in ["--force", "--yolo", "--auto-review", "--trust"] {
-            assert!(!cursor.args.iter().any(|arg| arg == flag), "{flag}");
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn cursor_is_not_some_other_agent_binary() {
-        let dir = std::env::temp_dir().join(format!("webacp-cursor-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let write = |name: &str, body: &str| {
-            let path = dir.join(name);
-            std::fs::write(&path, body).unwrap();
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        };
-        write("agent", "#!/bin/sh\necho grok\n");
-        assert!(!is_cursor_cli(&dir.join("agent")));
-        write("agent", "#!/bin/sh\nexport CURSOR_INVOKED_AS=agent\n");
-        assert!(is_cursor_cli(&dir.join("agent")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

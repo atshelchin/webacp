@@ -70,7 +70,6 @@ webacp finds these by itself (their command on `PATH`, their settings folder, or
 | OpenCode | `opencode acp` | ask for shell and edits |
 | Grok Build | `grok agent stdio` | the agent's own |
 | Antigravity | `agy acp` | the agent's own |
-| Cursor | `cursor-agent acp` (the installer also links this binary as `agent`; webacp runs `cursor-agent`, so another program named `agent` is left alone). Log in once: `cursor-agent login` | its own allowlist: it asks, except what the CLI already allows. Run Everything does not ask |
 | CodeBuddy Code | `npx -y @tencent-ai/codebuddy-code --acp` (log in once in a terminal: run it without `--acp`, then `/login`; WorkBuddy's bundled copy only runs inside WorkBuddy) | `default` (Always Ask) |
 | DeepSeek Harness | `dsh --profile acp` (on macOS, from the app when `dsh` is not on `PATH`); without `DEEPSEEK_API_KEY`, sessions use the DeepSeek account signed in to the app | sandbox `read-only`: it asks before changes |
 

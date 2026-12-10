@@ -17,6 +17,7 @@ mod service;
 mod shell_env;
 mod speech;
 mod status;
+mod terminal;
 mod ui;
 mod update;
 mod workspace;

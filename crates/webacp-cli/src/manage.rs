@@ -31,8 +31,10 @@ use crate::Config;
 use crate::agents::{AgentSpec, find_command};
 use crate::home::{Home, now_ms};
 
-/// The pages that may manage this computer unless `config.toml` names others.
-pub const CONSOLE: &str = "https://console.webacp.dev";
+/// The pages that may manage this computer unless `config.toml` names others:
+/// webacp.dev, whose console is at /console (and the demo at /demo, the
+/// same origin: both are webacp's own).
+pub const CONSOLE: &str = "https://webacp.dev";
 /// How much of a job's output a page gets back.
 const OUTPUT_KEEP: usize = 6000;
 const STATUS_LIMIT: Duration = Duration::from_secs(25);
@@ -55,6 +57,19 @@ pub enum StatusKind {
     Text,
     /// JSON with `loggedIn` (Claude Code).
     Json,
+    /// A list of saved credentials: signed in when it lists one (OpenCode).
+    Listed,
+}
+
+/// A way to make an agent work without a login of its own: settings for its
+/// environment, such as using another agent's sign-in (goose on Claude Code).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub env: Vec<(String, String)>,
+    /// The agent whose sign-in this uses, if any.
+    pub uses: Option<&'static str>,
 }
 
 /// What webacp knows how to do for one agent.
@@ -68,6 +83,8 @@ pub struct Recipe {
     pub status_kind: StatusKind,
     /// The environment variables a page may set (API keys).
     pub keys: Vec<String>,
+    /// Settings a page may choose instead of a login (`_webacp/manage/use`).
+    pub choices: Vec<Choice>,
 }
 
 fn argv(words: &[&str]) -> Vec<String> {
@@ -97,6 +114,7 @@ pub fn recipe(cfg: &Config, spec: &AgentSpec) -> Recipe {
             },
             status_kind: StatusKind::Text,
             keys: custom.keys.clone(),
+            choices: Vec::new(),
         };
     }
     let unix = |script: &str| (!cfg!(windows)).then(|| Install::Shell(script.to_string()));
@@ -139,23 +157,38 @@ pub fn recipe(cfg: &Config, spec: &AgentSpec) -> Recipe {
             install: Some(Install::Npm),
             ..Recipe::default()
         },
-        "cursor" => Recipe {
-            install: unix("curl https://cursor.com/install -fsS | bash"),
-            login: vec![vec![spec.command.clone(), "login".into()]],
-            login_env: vec![("NO_OPEN_BROWSER".into(), "1".into())],
-            status: vec![vec![spec.command.clone(), "status".into()]],
-            keys: argv(&["CURSOR_API_KEY"]),
-            ..Recipe::default()
-        },
+        // Its installer (its npm package is an old line); signing in to
+        // OpenAI with the same device code as Codex (checked with 2.3.2).
         "opencode" => Recipe {
             install: unix("curl -fsSL https://opencode.ai/install | bash"),
+            login: vec![argv(&[
+                "opencode",
+                "auth",
+                "login",
+                "openai",
+                "--method",
+                "chatgpt-headless",
+            ])],
+            status: vec![argv(&["opencode", "auth", "list"])],
+            status_kind: StatusKind::Listed,
             keys: argv(&["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]),
             ..Recipe::default()
         },
+        // goose has no login of its own: it runs on a provider, which can be
+        // Claude Code itself, signed in already (checked with 1.60.1).
         "goose" => Recipe {
             install: unix(
                 "curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash",
             ),
+            choices: vec![Choice {
+                id: "claude-code",
+                label: "Use Claude Code's sign-in",
+                env: vec![
+                    ("GOOSE_PROVIDER".into(), "claude-code".into()),
+                    ("GOOSE_MODEL".into(), "default".into()),
+                ],
+                uses: Some("claude"),
+            }],
             ..Recipe::default()
         },
         _ => Recipe::default(),
@@ -203,6 +236,16 @@ fn set_secret(home: &Home, agent: &str, name: &str, value: Option<&str>) -> anyh
     };
     all.retain(|_, m| !m.is_empty());
     home.write_private_file("secrets.json", &serde_json::to_string_pretty(&all)?)
+}
+
+/// The choice in effect for `agent`: all its settings are set as it says.
+fn chosen(home: &Home, agent: &str, recipe: &Recipe) -> Option<&'static str> {
+    let env: BTreeMap<String, String> = secret_env(home, agent).into_iter().collect();
+    recipe
+        .choices
+        .iter()
+        .find(|c| c.env.iter().all(|(k, v)| env.get(k) == Some(v)))
+        .map(|c| c.id)
 }
 
 // --- jobs: an install or a login, run here, watched from a page ---
@@ -562,11 +605,18 @@ async fn signed_in(cfg: &Config, recipe: &Recipe) -> Option<bool> {
                 && !lower.contains("not logged in")
                 && !lower.contains("not authenticated")
         }
+        StatusKind::Listed => {
+            let lower = plain(&text).to_lowercase();
+            out.status.success()
+                && ["stored", "oauth", "api key", "logged in"]
+                    .iter()
+                    .any(|w| lower.contains(w))
+        }
     })
 }
 
 /// Append to `manage.log` and say it on the computer's desktop.
-fn record(cfg: &Config, origin: &str, action: &str, agent: &str) {
+pub fn record(cfg: &Config, origin: &str, action: &str, agent: &str) {
     let line =
         json!({ "t": now_ms(), "origin": origin, "action": action, "agent": agent }).to_string();
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -633,6 +683,8 @@ pub async fn handle(
                     "install": match &r.install { Some(Install::Npm) => Some("npm"), Some(Install::Shell(_)) => Some("installer"), None => None },
                     "login": !r.login.is_empty() && pick(&r.login, &cfg.env.path).is_some(),
                     "keys": r.keys, "keysSet": set,
+                    "choices": r.choices.iter().map(|c| json!({ "id": c.id, "label": c.label, "uses": c.uses })).collect::<Vec<_>>(),
+                    "chosen": chosen(&cfg.home, &spec.id, &r),
                 }));
                 checks.push((available && !r.status.is_empty()).then_some(r));
             }
@@ -811,6 +863,38 @@ pub async fn handle(
             Ok(
                 json!({ "keysSet": secret_env(&cfg.home, &spec.id).into_iter().map(|(k, _)| k).collect::<Vec<_>>() }),
             )
+        }
+        // A choice instead of a login (`Recipe::choices`), or null to undo it.
+        "_webacp/manage/use" => {
+            let spec = agent(cfg, params)?.clone();
+            let r = recipe(cfg, &spec);
+            let picked = match params["choice"].as_str() {
+                None => None,
+                Some(id) => Some(
+                    r.choices
+                        .iter()
+                        .find(|c| c.id == id)
+                        .ok_or((INVALID, format!("{} has no choice {id}", spec.name)))?,
+                ),
+            };
+            for name in r
+                .choices
+                .iter()
+                .flat_map(|c| c.env.iter().map(|(k, _)| k.clone()))
+            {
+                let value = picked
+                    .and_then(|c| c.env.iter().find(|(k, _)| *k == name))
+                    .map(|(_, v)| v.as_str());
+                set_secret(&cfg.home, &spec.id, &name, value)
+                    .map_err(|e| (DENIED, format!("{e:#}")))?;
+            }
+            record(
+                cfg,
+                origin,
+                &format!("chose {}", picked.map_or("nothing", |c| c.id)),
+                &spec.id,
+            );
+            Ok(json!({ "chosen": chosen(&cfg.home, &spec.id, &r) }))
         }
         "_webacp/manage/restart" => {
             record(cfg, origin, "restart", "webacp");

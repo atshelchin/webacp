@@ -57,7 +57,7 @@ async function open({ key, device, devicePub, origin }, encrypt = true) {
   const ts = Date.now();
   const sig = await signEd(key, `webacp/connect/v1\n${device}\n${ts}`);
   const ws = new WebSocket(`${RELAY}/v1/connect?device=${device}&key=${key.pub}&ts=${ts}&sig=${sig}`, { headers: { Origin: origin } });
-  const page = { ws, pending: new Map(), nextId: 1, session: null, chain: Promise.resolve() };
+  const page = { ws, pending: new Map(), nextId: 1, session: null, chain: Promise.resolve(), notes: [] };
   let online; const isOnline = new Promise((r) => (online = r));
   let accept; const accepted = new Promise((r) => (accept = r));
   ws.addEventListener("message", async (e) => {
@@ -66,6 +66,7 @@ async function open({ key, device, devicePub, origin }, encrypt = true) {
     if (m.method === "_webacp/e2e/accept") return accept(m.params);
     const inner = m.method === "_webacp/e2e" ? JSON.parse(await page.session.open(m.params)) : m;
     if (inner.id !== undefined && !inner.method) { page.pending.get(inner.id)?.(inner); page.pending.delete(inner.id); }
+    else if (inner.method) page.notes.push(inner);
   });
   await within(isOnline, 8000);
   if (encrypt) {
@@ -135,6 +136,32 @@ try {
   r = await page.request("_webacp/manage/key", { id: "fake", name: "FAKE_API_KEY", value: null });
   check(str(r?.result?.keysSet) === "[]", "and removed", str(r));
 
+  // goose runs on Claude Code's sign-in: a choice, not a login.
+  r = await page.request("_webacp/manage");
+  const goose = r?.result?.agents?.find((a) => a.id === "goose");
+  check(goose?.choices?.[0]?.id === "claude-code" && goose?.chosen === null && !r.result.agents.some((a) => a.id === "cursor"), "goose offers Claude Code's sign-in; Cursor is gone", str(goose));
+  r = await page.request("_webacp/manage/use", { id: "goose", choice: "claude-code" });
+  const gooseEnv = JSON.parse(fs.readFileSync(path.join(home, "secrets.json"), "utf8")).goose;
+  check(r?.result?.chosen === "claude-code" && gooseEnv?.GOOSE_PROVIDER === "claude-code", "choosing it sets goose's provider", str(r));
+  r = await page.request("_webacp/manage/use", { id: "goose", choice: null });
+  check(r?.result?.chosen === null && !JSON.parse(fs.readFileSync(path.join(home, "secrets.json"), "utf8")).goose, "and undoing it clears it", str(r));
+
+  // A terminal: the person's shell, as if logged in here.
+  r = await page.request("_webacp/manage/terminal/open", { cols: 120, rows: 30 });
+  const term = r?.result?.term;
+  check(!!term, "a terminal opens", str(r));
+  const screen = () => page.notes.filter((n) => n.method === "_webacp/manage/terminal/output" && n.params.term === term).map((n) => Buffer.from(n.params.data, "base64url").toString()).join("");
+  await page.request("_webacp/manage/terminal/input", { term, data: "echo webacp-$((40+2)) && echo $COLUMNS\r" });
+  for (let i = 0; i < 40 && !screen().includes("webacp-42"); i++) await sleep(250);
+  check(screen().includes("webacp-42"), "a command runs and its output comes back", screen().slice(-300));
+  r = await page.request("_webacp/manage/terminal/resize", { term, cols: 90, rows: 20 });
+  check(!r?.error, "it can be resized", str(r));
+  await page.request("_webacp/manage/terminal/input", { term, data: "exit\r" });
+  for (let i = 0; i < 40 && !page.notes.some((n) => n.method === "_webacp/manage/terminal/exit" && n.params.term === term); i++) await sleep(250);
+  check(page.notes.some((n) => n.method === "_webacp/manage/terminal/exit" && n.params.term === term), "exiting the shell ends it, and the page is told");
+  r = await page.request("_webacp/manage/terminal/input", { term, data: "x" });
+  check(r?.error?.code === -32602, "an ended terminal takes no input", str(r));
+
   const log = fs.readFileSync(path.join(home, "manage.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   check(log.length >= 4 && log.every((e) => e.origin === CONSOLE), "every action is logged with the page it came from", str(log.map((e) => e.action)));
   page.ws.close();
@@ -143,6 +170,8 @@ try {
   const books = await open(other);
   r = await books.request("_webacp/manage");
   check(r?.error?.code === -32001 && (await books.request("_webacp/info"))?.result?.manage === false, "another site may not manage it", str(r));
+  r = await books.request("_webacp/manage/terminal/open", {});
+  check(r?.error?.code === -32001, "nor open a terminal", str(r));
   books.ws.close();
   const plainPage = await open(console_, false);
   r = await plainPage.request("_webacp/manage/install", { id: "fake" });

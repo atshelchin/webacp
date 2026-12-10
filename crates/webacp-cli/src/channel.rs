@@ -85,6 +85,7 @@ pub fn spawn(
         cfg.status.open(channel, info.origin.clone());
         let (cancels_tx, cancels) = mpsc::unbounded_channel();
         let (late_tx, late) = mpsc::unbounded_channel();
+        let (push_tx, push) = mpsc::unbounded_channel();
         let mut state = Channel {
             info,
             cfg: cfg.clone(),
@@ -100,9 +101,14 @@ pub fn spawn(
             after_reply: Vec::new(),
             e2e: None,
             admitted: None,
+            terms: HashMap::new(),
+            next_term: 0,
+            push_tx,
         };
         let revoked = cfg.revoked.subscribe();
-        state.run_loop(rx, cancels, late, revoked).await;
+        state.run_loop(rx, cancels, late, revoked, push).await;
+        // Its terminals end with it.
+        state.terms.clear();
         if let Some(run) = state.run.take() {
             if run.owner.is_some() && !run.sessions.is_empty() {
                 cfg.lot.park(run);
@@ -143,6 +149,11 @@ struct Channel {
     /// For a page that came in as an account: the owner's permission it
     /// showed. Until then it may only offer end-to-end keys with one.
     admitted: Option<crate::account::Grant>,
+    /// Terminals this page opened (§16.6), by id.
+    terms: HashMap<String, crate::terminal::Terminal>,
+    next_term: u64,
+    /// Notifications for the page from other threads (terminal output).
+    push_tx: mpsc::UnboundedSender<(String, Value)>,
 }
 
 type Refusal = (i64, String);
@@ -198,6 +209,7 @@ impl Channel {
         mut cancels: mpsc::UnboundedReceiver<String>,
         mut late: mpsc::UnboundedReceiver<(Value, Result<Value, Refusal>)>,
         mut revoked: tokio::sync::broadcast::Receiver<()>,
+        mut push: mpsc::UnboundedReceiver<(String, Value)>,
     ) {
         let mut sweep = tokio::time::interval(Duration::from_secs(10));
         loop {
@@ -228,6 +240,12 @@ impl Channel {
                     RunEvent::Call(call) => self.call_tool(call),
                 },
                 Some(id) = cancels.recv() => self.tool_cancelled(&id),
+                Some((method, params)) = push.recv() => {
+                    if method == crate::terminal::EXIT {
+                        self.terms.remove(params["term"].as_str().unwrap_or_default());
+                    }
+                    self.notify_page(&method, params);
+                }
                 Some((id, outcome)) = late.recv() => match outcome {
                     Ok(result) => self.reply(&id, result),
                     Err((code, text)) => self.reply_error(&id, code, &text),
@@ -746,6 +764,67 @@ impl Channel {
         )
     }
 
+    /// `_webacp/manage/terminal/*` (§16.6): open, input, resize, close.
+    fn terminal(&mut self, action: &str, origin: &str, params: &Value) -> Result<Value, Refusal> {
+        let dim = |name: &str, default: u16| {
+            params[name]
+                .as_u64()
+                .map_or(default, |v| v.min(u16::MAX as u64) as u16)
+        };
+        if action == "open" {
+            if self.terms.len() >= crate::terminal::MAX_PER_PAGE {
+                return Err((
+                    POLICY_DENIED,
+                    format!(
+                        "At most {} terminals at once",
+                        crate::terminal::MAX_PER_PAGE
+                    ),
+                ));
+            }
+            self.next_term += 1;
+            let id = format!("t{}", self.next_term);
+            let term = crate::terminal::open(
+                &self.cfg,
+                &id,
+                dim("cols", 100),
+                dim("rows", 30),
+                self.push_tx.clone(),
+            )
+            .map_err(|e| (POLICY_DENIED, format!("{e:#}")))?;
+            self.terms.insert(id.clone(), term);
+            crate::manage::record(&self.cfg, origin, "opened a terminal", "on this computer");
+            return Ok(json!({ "term": id }));
+        }
+        let id = params["term"].as_str().unwrap_or_default().to_string();
+        let term = self
+            .terms
+            .get_mut(&id)
+            .ok_or((INVALID_PARAMS, "No such terminal".to_string()))?;
+        match action {
+            "input" => {
+                let data = params["data"]
+                    .as_str()
+                    .ok_or((INVALID_PARAMS, "`data` is required".to_string()))?;
+                term.input(data)
+                    .map_err(|e| (POLICY_DENIED, e.to_string()))?;
+            }
+            "resize" => term
+                .resize(dim("cols", 100), dim("rows", 30))
+                .map_err(|e| (POLICY_DENIED, e.to_string()))?,
+            "close" => {
+                self.terms.remove(&id);
+                crate::manage::record(&self.cfg, origin, "closed a terminal", "on this computer");
+            }
+            _ => {
+                return Err((
+                    METHOD_NOT_FOUND,
+                    format!("Unknown method _webacp/manage/terminal/{action}"),
+                ));
+            }
+        }
+        Ok(json!({}))
+    }
+
     /// Whether this page may manage the computer (§16): a management site,
     /// encrypted end to end, paired or signed in as the owner.
     fn may_manage(&self) -> bool {
@@ -779,6 +858,9 @@ impl Channel {
                 ));
             }
             let origin = self.info.origin.clone().unwrap_or_default();
+            if let Some(action) = method.strip_prefix("_webacp/manage/terminal/") {
+                return self.terminal(action, &origin, params);
+            }
             return crate::manage::handle(&self.cfg, &origin, method, params).await;
         }
         match method {
