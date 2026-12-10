@@ -250,18 +250,25 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 
 ### 2.9 管理这台电脑（0.5 起）
 
-只给管理页面用：默认只有 `https://console.webacp.dev`（设备 `config.toml` 的 `manage_origins` 可改），而且必须端到端加密、配对过或出示过主人许可（2.8）。别的页面调这些方法得到 `-32001`。`_webacp/info` 的 `manage: true` 表示可以。设计见 DESIGN.md 第 16 节。
+只给管理页面用：默认只有 `https://webacp.dev`（0.6 起，控制台在 /console；0.5 是 `https://console.webacp.dev`）（设备 `config.toml` 的 `manage_origins` 可改），而且必须端到端加密、配对过或出示过主人许可（2.8）。别的页面调这些方法得到 `-32001`。`_webacp/info` 的 `manage: true` 表示可以。设计见 DESIGN.md 第 16 节。
 
 | 方法 | 参数 → 结果 |
 |---|---|
-| `_webacp/manage` | → `{agents: [{id, name, available, install: "npm"\|"installer"\|null, login, keys, keysSet, signedIn: bool\|null}], jobs, version, os}` |
+| `_webacp/manage` | → `{agents: [{id, name, available, install: "npm"\|"installer"\|null, login, keys, keysSet, signedIn: bool\|null, choices: [{id, label, uses}], chosen}], jobs, version, os}` |
 | `_webacp/manage/install` | `{id}` → `{job}` |
 | `_webacp/manage/login` | `{id}` → `{job}` |
 | `_webacp/manage/job` | `{job}` → `{job, agent, kind, state: "running"\|"done"\|"failed"\|"cancelled", output, url, code, prompt: "code"\|null, detail, started, ended}` |
 | `_webacp/manage/job/input` | `{job, text}`：一行，替用户在登录程序里输入并回车（粘贴的代码） |
 | `_webacp/manage/job/cancel` | `{job}` |
 | `_webacp/manage/key` | `{id, name, value}`：设置这个 agent 的一个 Key（`null` 删除）→ `{keysSet}`；值不会发回 |
+| `_webacp/manage/use` | `{id, choice}`：用某个选择代替登录（`choices` 里的 `id`，`null` 取消）→ `{chosen}`（0.6 起） |
 | `_webacp/manage/restart` | → `{restarting: true}`，随后 webacp 重启，连接会断开再连上 |
+| `_webacp/manage/terminal/open` | `{cols, rows}` → `{term}`：电脑上的一个终端（用户的登录 shell，0.6 起） |
+| `_webacp/manage/terminal/input` | `{term, data}`：键入的内容（可以用通知发） |
+| `_webacp/manage/terminal/resize` | `{term, cols, rows}` |
+| `_webacp/manage/terminal/close` | `{term}` |
+| `_webacp/manage/terminal/output` | 设备 → 页面的通知：`{term, data}`，`data` 是输出字节的 base64url |
+| `_webacp/manage/terminal/exit` | 设备 → 页面的通知：`{term, code}` |
 
 页面轮询 `_webacp/manage/job` 看进度：`url` 让人打开，`code` 显示给人，`prompt: "code"` 时让人把网页上拿到的代码粘贴进来。
 

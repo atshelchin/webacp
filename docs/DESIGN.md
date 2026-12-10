@@ -540,13 +540,14 @@ sub3（sub3.dev）是钱包登录和 USDC 会员服务：签名的私钥在用�
 
 ## 16. 远程管理电脑（所有者，2026-12-10）
 
-"用户一旦在自己电脑装好 webacp cli 后，并且登陆账号后，用户就可以做到不需要在登陆这台电脑了，哪怕是安装各种 agent 也能通过连接到 webacp cli 的网页或其他应用远程帮助安装，并且可以在远程帮助启动、登陆对应的 agent。""官方控制台在 console.webacp.dev 域名下专门做一个，包括会员续费、登录、购买，管理电脑等等。"
+"用户一旦在自己电脑装好 webacp cli 后，并且登陆账号后，用户就可以做到不需要在登陆这台电脑了，哪怕是安装各种 agent 也能通过连接到 webacp cli 的网页或其他应用远程帮助安装，并且可以在远程帮助启动、登陆对应的 agent。""官方控制台在 console.webacp.dev 域名下专门做一个，包括会员续费、登录、购买，管理电脑等等。"随后改为："console 放到 webacp.dev/console 这个下面简单一点。""cursor 可以砍掉了，OpenCode、goose 不能像 Codex、Claude Code 一样吗？""在 console 中可以执行命令……相当于 console 中远程登录了这台电脑。"
 
 在电脑上做的最后一件事是装好 webacp、用钱包登录（第 14 节）。之后装 agent、给 agent 登录、填 API Key、重启 webacp，都在管理页面上做，手机也行。
 
 ### 16.1 谁能管
 
-- 默认只有 `https://console.webacp.dev`（官方控制台）。`config.toml` 的 `manage_origins` 可以换成别的（自建、开发）。其他接入 webacp 的应用只能用 agent，不能管电脑：否则任何你登录过的网站都能往你电脑上装软件。
+- 默认只有 `https://webacp.dev`（0.6 起；0.5 是 `https://console.webacp.dev`）：控制台在 `/console`，演示页在 `/demo`，同一个 origin，都是 webacp 自己的页面。`config.toml` 的 `manage_origins` 可以换成别的（自建、开发）。其他接入 webacp 的应用只能用 agent，不能管电脑：否则任何你登录过的网站都能往你电脑上装软件。
+- 同一个 origin 的代价：webacp.dev 上任何一页出了脚本注入，就等于能管你的电脑（包括开终端）。这在演示页本来就成立（它能替你批准 agent 的操作、切到完全放开的模式），所以 webacp.dev 的页面一直按"完全可信"来要求：渲染 agent 输出的地方都要经过清理和沙箱。
 - 而且必须端到端加密，页面必须是配对的，或者出示过主人签名的许可（第 14 节）。
 - `_webacp/info` 的 `manage` 告诉页面它能不能管。
 
@@ -554,7 +555,9 @@ sub3（sub3.dev）是钱包登录和 USDC 会员服务：签名的私钥在用�
 
 - **看**：每个 agent 装没装、登录没登录（用 agent 自己的状态命令判断，只回答是或否，不把账号信息发出去）、设了哪些 Key。
 - **装**：页面只说装哪个 agent，不能给命令。每个 agent 怎么装写在 webacp 里：npm 发布的（Claude Code、Codex、CodeBuddy 的适配器）由 webacp 装进自己的目录并保持更新；其他的用厂商官方安装脚本（Cursor、OpenCode、goose，目前只在 macOS / Linux 上）。
-- **登录**：在电脑上的一个终端里跑 agent 自己的登录命令，把链接、一次性验证码和"粘贴代码"的提示转给页面；人在手机上完成登录，需要时把代码粘贴回来。已验证：Codex（设备码：链接加验证码）、Claude Code（链接，登录后粘贴页面上的代码）、Cursor（链接，自动完成）。Codex 和 Claude Code 的命令行没装时用 `npx` 临时运行。
+- **登录**：在电脑上的一个终端里跑 agent 自己的登录命令，把链接、一次性验证码和"粘贴代码"的提示转给页面；人在手机上完成登录，需要时把代码粘贴回来。已验证：Codex（设备码：链接加验证码）、Claude Code（链接，登录后粘贴页面上的代码）、OpenCode（登录 OpenAI，和 Codex 一样的设备码）。Codex 和 Claude Code 的命令行没装时用 `npx` 临时运行。登录时电脑上不会弹浏览器（`open`、`xdg-open` 换成什么也不做的版本）。
+- **不用登录的选择**：goose 没有自己的登录，它跑在某个模型提供方上；可以直接用电脑上已登录的 Claude Code（`GOOSE_PROVIDER=claude-code`），在控制台点一下即可。
+- Cursor 从 0.6 起不再内置。
 - **Key**：页面经加密通道送来，存在电脑上的 `secrets.json`（只有用户能读），启动那个 agent 时作为环境变量给它；不会再发回任何页面。只接受这个 agent 声明的变量名。
 - **重启** webacp。
 - `config.toml` 里自定义的 agent 可以写自己的 `install`、`login`、`status`、`keys`。
@@ -563,9 +566,13 @@ sub3（sub3.dev）是钱包登录和 USDC 会员服务：签名的私钥在用�
 
 每个操作写进 `manage.log`（时间、哪个网站、做了什么、哪个 agent），并在电脑上弹通知。
 
-### 16.4 控制台（console.webacp.dev）
+### 16.4 控制台（webacp.dev/console）
 
-独立工程 `webacp-console`，有自己的 origin，所以有自己的浏览器钥匙和许可。内容：用钱包登录；我的电脑（在线状态、版本）；每台电脑的 agent（安装、登录、Key）、通过钱包连进来的浏览器（吊销）、重启；会员（免费期、续费和购买跳到 sub3 的付款页）。
+独立工程 `webacp-console`，一个单独的 Worker，webacp.dev 的网站把 `/console` 转给它（和演示页一样）。和演示页同一个 origin，所以共用钱包登录、浏览器钥匙和电脑上的许可。内容：用钱包登录；我的电脑（在线状态、版本）；每台电脑的 agent（安装、登录、Key、不用登录的选择）、终端、通过钱包连进来的浏览器（吊销）、重启；会员（免费期、续费和购买跳到 sub3 的付款页）。
+
+### 16.6 终端
+
+控制台可以在电脑上开一个终端：用户自己的登录 shell，就像远程登录了这台电脑。只给管理页面，加密，页面关掉终端就结束，每个页面最多 4 个。打开和关闭写进 `manage.log` 并在电脑上弹通知；终端里输入和显示的内容不记录。
 
 ### 16.5 还没做
 
