@@ -715,6 +715,8 @@ async fn probe(cfg: &Config, spec: &AgentSpec, prompt: Option<&str>) -> Value {
         Ok(child) => child,
         Err(e) => return json!({ "starts": false, "error": e.to_string(), "at": now_ms() }),
     };
+    // The process group to stop at the end (Unix: launchers start the real agent as a child).
+    #[cfg(unix)]
     let pid = child.id();
     let mut stdin = child.stdin.take().expect("piped");
     let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
