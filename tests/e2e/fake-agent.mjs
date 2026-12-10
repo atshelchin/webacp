@@ -18,6 +18,9 @@ function ask(sessionId, path) {
   });
 }
 
+// "ECHO<<…>>ECHO" in a prompt: that is the answer (a test's way to have the page draw something); otherwise "done".
+const echo = (text) => /ECHO<<([\s\S]*?)>>ECHO/.exec(text)?.[1] ?? "done";
+
 readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const m = JSON.parse(line);
   if (!m.method) return waiting.get(m.id)?.(m.result?.outcome);
@@ -34,7 +37,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
         log({ file, allowed: outcome?.optionId === "yes" });
       }
     }
-    send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } } });
+    send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: echo(text) } } } });
     return send({ id: m.id, result: { stopReason: "end_turn" } });
   }
   if (m.id !== undefined) send({ id: m.id, result: {} });

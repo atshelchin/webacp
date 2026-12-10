@@ -1,12 +1,14 @@
 // The file viewer (/f/) end to end: pair from the demo, then open files on the computer by link. Pictures show,
 // audio and video play and seek (ranged reads through the service worker), PDFs are served, large text is cut,
-// HTML is shown as text and never runs, files with secrets are refused, a browser that knows no computer is asked
-// to sign in, and inside the demo the viewer reads through the demo's connection. Real relay, real `webacp`, no
-// agent. System Chrome, headless.
+// web pages and SVG show on the preview origin with their pictures and styles but no script, no redirect and
+// nothing from outside their folder, files with secrets are refused, a browser that knows no computer is asked
+// to sign in, and inside the demo the viewer reads through the demo's connection and widgets run on the preview
+// origin, cut off from the page. Real relay, real `webacp`, no agent. System Chrome, headless.
 //
 //   node tests/e2e/files.mjs <webacp> <root>
 //
-// Env: SITE (default http://localhost:5280), RELAY (default ws://127.0.0.1:8787).
+// Env: SITE (default http://localhost:5280), PREVIEW (default http://localhost:5282: `node build.mjs --dev` and
+// `wrangler dev --port 5282` in preview/), RELAY (default ws://127.0.0.1:8787).
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,6 +18,7 @@ import { chromium } from 'playwright-core';
 const [bin, rootArg] = process.argv.slice(2);
 const SITE = process.env.SITE ?? 'http://localhost:5280';
 const RELAY = process.env.RELAY ?? 'ws://127.0.0.1:8787';
+const PREVIEW = process.env.PREVIEW ?? 'http://localhost:5282';
 let failures = 0;
 const check = (ok, what, extra = '') => {
 	console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${!ok && extra !== '' ? `  (${extra})` : ''}`);
@@ -45,10 +48,30 @@ fs.writeFileSync(path.join(dir, 'pixel.png'), Buffer.from('iVBORw0KGgoAAAANSUhEU
 fs.writeFileSync(path.join(dir, 'big.log'), 'line of the log\n'.repeat(100_000)); // 1.6 MB
 fs.writeFileSync(path.join(dir, 'page.html'), '<h1>Hi</h1><script>document.title = "ran"; parent.document.title = "ran"</script>\n');
 fs.writeFileSync(path.join(dir, '.env'), 'TOKEN=secret\n');
+// A web site in a folder: a style, a picture, another page; and what it must not do.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+fs.mkdirSync(path.join(dir, 'site', 'img'), { recursive: true });
+fs.writeFileSync(path.join(dir, 'outside.png'), PNG);
+fs.writeFileSync(path.join(dir, 'site', 'img', 'dot.png'), PNG);
+fs.writeFileSync(path.join(dir, 'site', '.env'), 'TOKEN=secret\n');
+fs.writeFileSync(path.join(dir, 'site', 'style.css'), 'h1 { color: rgb(1, 2, 3) }\n');
+fs.writeFileSync(path.join(dir, 'site', 'other.html'), '<!doctype html><p id="o">The other page</p>\n');
+fs.writeFileSync(
+	path.join(dir, 'site', 'index.html'),
+	`<!doctype html><html><head><meta http-equiv="refresh" content="2;url=https://example.com/"><link rel="preconnect" href="https://example.com"><link rel="stylesheet" href="style.css"></head>
+<body><h1 id="t">Hello</h1><img id="dot" src="img/dot.png"><img id="up" src="../outside.png"><img id="ext" src="https://example.com/x.png"><img id="env" src=".env">
+<a id="out" href="https://example.com/">out</a> <a id="in" href="other.html">in</a>
+<iframe id="inner" srcdoc="<script>parent.parent.document.title='ran'</script>"></iframe>
+<form action="https://example.com/"><button id="send">send</button></form>
+<script>document.title = 'ran'; parent.document.title = 'ran'</script></body></html>\n`
+);
+fs.writeFileSync(path.join(dir, 'pic.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><script>document.title="ran"</script><circle id="c" cx="20" cy="20" r="10"/></svg>\n');
 fs.writeFileSync(path.join(dir, 'doc.pdf'), '%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n');
 const video = !spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25:duration=30', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-g', '25', '-movflags', '+faststart', path.join(dir, 'clip.mp4')]).error;
 
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+// Pages this test serves itself (the demo with a policy, below) count as public to Chrome's local network checks,
+// which then refuse their frames from localhost: off, for this test's own servers.
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-features=LocalNetworkAccessChecks'] });
 const context = await browser.newContext();
 await context.addInitScript(({ relay }) => localStorage.setItem('webacp.relay', relay), { relay: RELAY });
 const page = await context.newPage();
@@ -147,10 +170,64 @@ try {
 	check(pre.length === 1 << 20 && pre.startsWith('line of the log'), 'large text shows its first 1 MB', `${pre.length}`);
 	check(await viewer.getByText(/The first 1\.0 MB of 1\.5 MB/).isVisible(), 'and says so');
 
-	// HTML: text, never run.
+	// A web page: shown on the preview origin, with its style and pictures, and nothing else.
+	// Requests to other sites that went out (the policy blocks them before: net::ERR_BLOCKED_BY_CSP).
+	const outside = [];
+	context.on('requestfinished', (r) => /example\.com/.test(r.url()) && outside.push(r.url()));
+	context.on('requestfailed', (r) => /example\.com/.test(r.url()) && !/BLOCKED_BY_CSP|^csp$/.test(r.failure()?.errorText ?? '') && outside.push(`${r.url()} ${r.failure()?.errorText}`));
+	let popups = 0;
+	context.on('page', () => popups++);
+	await viewer.goto(link('site/index.html'));
+	const shell = viewer.frameLocator(`main iframe[src="${PREVIEW}/p/"]`);
+	const inner = shell.frameLocator('iframe');
+	await inner.locator('#t').waitFor({ timeout: 20000 });
+	const look = await inner.locator('body').evaluate(async () => {
+		const img = (id) => new Promise((r) => { const el = document.getElementById(id); el.complete ? r(el.naturalWidth) : (el.onload = el.onerror = () => r(el.naturalWidth)); });
+		return {
+			color: getComputedStyle(document.getElementById('t')).color,
+			dot: await img('dot'),
+			up: await img('up'),
+			ext: await img('ext'),
+			env: await img('env'),
+			title: document.title,
+			meta: !!document.querySelector('meta[http-equiv]'),
+			preconnect: !!document.querySelector('link[rel=preconnect]'),
+			srcdoc: document.getElementById('inner').hasAttribute('srcdoc'),
+			target: document.getElementById('out').target,
+			origin: location.origin
+		};
+	});
+	check(look.origin === PREVIEW, 'a web page shows on the preview origin, not on this site', look.origin);
+	check(look.color === 'rgb(1, 2, 3)' && look.dot === 1, 'with its style and its pictures, from its folder', JSON.stringify(look));
+	check(look.title !== 'ran' && !(await viewer.title()).includes('ran'), 'its scripts do not run', look.title);
+	check(look.up === 0 && look.env === 0, 'nothing outside its folder, nor a file with secrets in it', JSON.stringify(look));
+	check(look.ext === 0 && !look.meta && !look.preconnect && !look.srcdoc && look.target === '_blank', 'redirects, early connections, inline frames and leaving links taken out', JSON.stringify(look));
+	await inner.locator('#out').click();
+	await inner.locator('#send').click();
+	await sleep(2500); // past the meta refresh's 2 s
+	check(popups === 0 && outside.length === 0 && (await inner.locator('#t').count()) === 1, 'it reaches no other site: no redirect, link or form', JSON.stringify({ popups, outside }));
+	await inner.locator('#in').click();
+	await inner.locator('#o').waitFor({ timeout: 10000 });
+	check(true, 'its links to its own pages work');
+	const direct = await context.newPage();
+	const res = await direct.goto(`${PREVIEW}/p/`);
+	check(res.ok() && /inside it/.test(await direct.locator('#note').textContent()), 'the preview shell on its own does nothing');
+	await direct.close();
+	await viewer.getByRole('button', { name: 'Show the source' }).click();
+	await viewer.locator('main pre').waitFor({ timeout: 10000 });
+	check((await viewer.locator('main pre').textContent()).includes('<script>'), 'and its source is one click away');
+
+	// An SVG: drawn, its script not run.
+	await viewer.goto(link('pic.svg'));
+	const svg = viewer.frameLocator(`main iframe[src="${PREVIEW}/p/"]`).frameLocator('iframe');
+	await svg.locator('#c').waitFor({ timeout: 20000 });
+	const svgTitle = await svg.locator('#c').evaluate(() => document.title);
+	check(svgTitle !== 'ran' && !(await viewer.title()).includes('ran'), 'an SVG is drawn, its script not run', svgTitle);
+
+	// HTML on this site: text, never run.
 	await viewer.goto(link('page.html'));
+	await viewer.getByRole('button', { name: 'Show the source' }).click();
 	await viewer.locator('main pre').waitFor({ timeout: 20000 });
-	check((await viewer.locator('main pre').textContent()).includes('<script>') && !(await viewer.title()).includes('ran'), 'a web page is shown as its text, not run');
 	const served = await viewer.evaluate(async () => {
 		const tok = crypto.randomUUID();
 		return { unknown: (await fetch(`/f/raw/${tok}/x`)).status };
@@ -197,7 +274,53 @@ try {
 	await page.evaluate((p) => window.hub.current.openFile(p), path.join(dir, 'pixel.png'));
 	await sleep(1500);
 	check((await page.locator('img.shot').count()) >= 1, 'a small picture still shows in the conversation');
+
+	// A widget: on the preview origin, scripts run, the page is out of its reach.
+	await page.evaluate(() =>
+		window.hub.current.items.push({
+			kind: 'widget',
+			id: 990001,
+			title: 'Probe',
+			html: `<div id="out">…</div><script>var r=[];try{r.push(eval('1+1'))}catch(e){r.push('no eval')}try{r.push(parent.document.title)}catch(e){r.push('page out of reach')}try{localStorage.length;r.push('storage')}catch(e){r.push('no storage')}r.push(self.origin);document.getElementById('out').textContent=r.join('|')<\/script>`
+		})
+	);
+	const widget = page.frameLocator(`iframe[src="${PREVIEW}/w/"]`);
+	await widget.locator('#out').filter({ hasText: '|' }).waitFor({ timeout: 15000 });
+	const probe = await widget.locator('#out').textContent();
+	check(probe === '2|page out of reach|no storage|null', 'a widget runs on the preview origin, with no origin of its own and the page out of reach', probe);
 	await shot(page, 'demo');
+
+	// The demo under a policy that allows no eval (as webacp.dev serves it, scripts/headers.mjs; inline scripts
+	// allowed here for the dev server's own): graphs, diagrams, charts and widgets still draw, nothing is refused.
+	const strict = await context.newPage();
+	await strict.route(/\/demo$/, async (route) => {
+		const response = await route.fetch();
+		const csp = `default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/forma-3d@0.4.5/; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: wss: ws: ${RELAY.replace(/^ws/, 'http')}; frame-src 'self' blob: ${PREVIEW}; worker-src 'self'; object-src 'none'; base-uri 'self'`;
+		await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': csp } });
+	});
+	await strict.addInitScript(() => {
+		window.__refused = [];
+		addEventListener('securitypolicyviolation', (e) => window.__refused.push(`${e.violatedDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`));
+	});
+	await strict.goto(`${SITE}/demo`);
+	await strict.locator('textarea').first().waitFor({ timeout: 30000 });
+	await strict.evaluate((html) => {
+		const items = window.hub.current.items;
+		items.push({ kind: 'graph', id: 990010, spec: { functions: [{ fn: 'a*x^2+b' }, { implicit: 'y^2-x^3-7' }], params: [{ name: 'a', min: -2, max: 2, value: 1 }, { name: 'b', min: -2, max: 2, value: 0 }] } });
+		items.push({ kind: 'agent', id: 990011, text: 'A diagram:\n\n```mermaid\ngraph TD\n  A[Start] --> B[End]\n```\n\nAnd $e^{i\\pi}+1=0$.' });
+		items.push({ kind: 'widget', id: 990012, title: 'Probe', html });
+	}, `<div id="out">…</div><script>document.getElementById('out').textContent='ran:'+eval('2*3')<\/script>`);
+	await strict.locator('.plot svg path.line').first().waitFor({ timeout: 15000 });
+	const curves = await strict.locator('.plot svg path.line').evaluateAll((paths) => paths.filter((p) => (p.getAttribute('d') ?? '').length > 20).length);
+	check(curves >= 2, 'a graph draws its curves (explicit and implicit) with no eval on the page', `${curves}`);
+	await strict.locator('figure.diagram:not(.loading)').first().waitFor({ timeout: 15000 });
+	check((await strict.locator('figure.diagram svg').count()) >= 1, 'a diagram draws', await strict.locator('figure.diagram').first().textContent());
+	await strict.frameLocator(`iframe[src="${PREVIEW}/w/"]`).locator('#out').filter({ hasText: 'ran:' }).waitFor({ timeout: 15000 });
+	check((await strict.frameLocator(`iframe[src="${PREVIEW}/w/"]`).locator('#out').textContent()) === 'ran:6', 'a widget runs its scripts on its own origin');
+	await sleep(500);
+	const refused = await strict.evaluate(() => window.__refused);
+	check(refused.length === 0, 'and the page asked for nothing its policy refuses', JSON.stringify(refused));
+	await shot(strict, 'strict');
 } catch (error) {
 	if (error === 'skip') console.log('SKIP  the viewer inside the demo (a built site: run against the dev server)');
 	else check(false, 'no errors', error instanceof Error ? error.stack : String(error));

@@ -1,0 +1,10 @@
+// preview.webacp.dev: the other origin of webacp.dev (DESIGN.md §17.4), static files only. What a page or an agent
+// made is shown here, never on webacp.dev: web pages and SVG from the person's computer (/p/, script-free) and the
+// demo's widgets (/w/, in sandboxed frames with no origin). `node build.mjs` (in preview/) writes dist/ and its headers.
+{
+	"name": "webacp-preview",
+	"compatibility_date": "2026-11-01",
+	"assets": { "directory": "./dist", "not_found_handling": "404-page" },
+	"routes": [{ "pattern": "preview.webacp.dev", "custom_domain": true }],
+	"observability": { "enabled": true }
+}

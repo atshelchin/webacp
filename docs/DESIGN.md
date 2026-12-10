@@ -602,9 +602,17 @@ agent 在回复里提到电脑上的文件，用户点开就要看到：图片�
 
 - 电脑只给共享目录和应用自己目录里的文件，存着密码或钥匙的文件一律不给（PROTOCOL.md 3.12 列了哪些）；webacp 自己的设置目录也不给。
 - 文件内容在 webacp.dev 上永远不能当代码跑：service worker 只按图片、音频、视频、PDF、纯文本或下载这几种类型回；HTML、SVG、XML 一律当纯文本。除 PDF 外每个回答都带 `Content-Security-Policy: sandbox; default-src 'none'…` 和 `X-Content-Type-Options: nosniff`，单独在新标签页打开也一样。查看页显示文本只用文本节点。
-- 网站的安全头（`web/scripts/headers.mjs`，构建后写进 `_headers`）：每个页面都不许别的网站嵌入（`frame-ancestors 'self'`），不许插件，不许改 `<base>`，不许猜类型。首页、查看页、控制台只跑本站的脚本（启动脚本按哈希放行）；Cloudflare 自动加的访问统计脚本在首页和控制台放行，查看页不放行（它的地址里有文件路径）。演示页还没有限制脚本：它把 agent 做的小部件放在 `srcdoc` 框里，这种框继承页面的策略；画函数图的 function-plot 也要编译公式。小部件搬到单独的源以后再收紧（17.4）。
+- 网站的安全头（`web/scripts/headers.mjs`，构建后写进 `_headers`）：每个页面都不许别的网站嵌入（`frame-ancestors 'self'`），不许插件，不许改 `<base>`，不许猜类型。每个页面都只跑本站的脚本（启动脚本按哈希放行），不许 `eval`；能嵌入的框只有本站和 `preview.webacp.dev`（17.4）。演示页另外放行 jsDelivr 上那一个版本的 forma 3D 引擎。Cloudflare 自动加的访问统计脚本在查看页不放行（它的地址里有文件路径），其他页面放行。连接放行 https/wss 和 ws（任何 relay，包括自建的），以及本机的 http（本机 relay；浏览器允许 https 页面连本机）。
 
-### 17.4 下一步
+### 17.4 另一个源：preview.webacp.dev（2026-12-11）
 
-- HTML 和 SVG 的预览，放在单独的子域名 `preview.webacp.dev`：浏览器按"协议 + 主机 + 端口"区分来源，子域名的页面拿不到 webacp.dev 的钥匙和登录。按 2026-12 的实验：框不加 `sandbox` 属性（Safari 下带 sandbox 属性的框不经过 service worker，`sandbox=""` 在 Chrome 也不经过），改由响应头的 CSP `sandbox allow-same-origin; script-src 'none'…` 限制，去掉 `<meta http-equiv="refresh">` 和预连接。
-- 演示页的小部件也搬到那个源，然后演示页的脚本也只许本站的。
+agent 和文件做出来的、要跑或要渲染的东西，都不在 webacp.dev 上显示，而在另一个源 `preview.webacp.dev`（仓库根目录 `preview/`，一个只有静态文件的 Worker）。浏览器按"协议 + 主机 + 端口"区分来源，那里的页面拿不到 webacp.dev 的钥匙、登录和连接。
+
+- **网页和 SVG**（`/p/`）：查看页把 `preview.webacp.dev/p/` 放进框里（不加 `sandbox` 属性：Safari 下带 sandbox 属性的框不经过 service worker）。外壳页准备好后，查看页交给它一个 MessagePort。外壳页的 service worker 回答 `/p/raw/<token>/<路径>`，每个字节都经这个端口向查看页要；查看页只读那个网页所在目录及其子目录里的文件（`inFolder`），电脑再按共享目录和敏感文件名单把关。每个回答都带 CSP `sandbox allow-same-origin; default-src 'none'; script-src 'none'; form-action 'none'…`，只许 `webacp.dev` 嵌入：不跑脚本，不提交表单，不从别的网站加载任何东西。策略管不住的，外壳页在交出网页之前去掉：`<meta http-equiv>`（跳转）、预连接和预取、`srcdoc`（框里自带的文档不经过 service worker），指向别的网站的链接改成新窗口打开（沙箱不许开新窗口，等于点不动）。网页最大 8 MiB。查看页可以切换到源码。
+- **演示页的小部件**（`/w/`）：框指向 `preview.webacp.dev/w/`，`sandbox="allow-scripts allow-forms"`，没有 `allow-same-origin`，所以小部件没有自己的源：碰不到任何页面、存储和 cookie，也碰不到 `/p/` 的外壳页。宿主页收到演示页发来的小部件文档后写在自己上面，用的是 `/w/` 自己的策略（脚本随便跑，只许 `webacp.dev` 嵌入），不再继承演示页的。
+- **函数图**：function-plot 自己会把公式编译成 JavaScript（`new Function`），公式又来自 agent。改由 `web/src/lib/demo/formula.ts` 自己读公式、逐节点求值（和 function-plot 同样的数学：普通数，隐函数用区间运算），只认数字、名字、四则、乘方、括号和函数调用。单元测试拿它和 function-plot 的结果逐个对比。
+- 于是演示页也只跑本站的脚本（17.3）。
+
+本地开发：`cd preview && node build.mjs --dev && npx wrangler dev --port 5282`；网站开发服务器默认把预览源指向 `http://localhost:5282`，构建时用 `VITE_PREVIEW_ORIGIN` 指定（默认 `https://preview.webacp.dev`）。上线：`cd web && npm run deploy` 同时发布网站和预览源。
+
+还没做：网页引用上级目录（`../`）的文件不给；非 UTF-8 编码的网页会乱码。

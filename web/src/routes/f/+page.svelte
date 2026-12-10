@@ -1,12 +1,14 @@
 <script lang="ts">
 	// webacp.dev/f/: one file on one of the person's computers (webacp DESIGN.md §17). Pictures, audio and video
-	// (seekable), PDFs and text are shown here; anything else is offered as a download. The link names a computer
+	// (seekable), PDFs and text are shown here; web pages and SVG on preview.webacp.dev, script-free (PreviewFrame),
+	// or as their source; anything else is offered as a download. The link names a computer
 	// and a path; this browser reaches the computer with its own pairing or wallet sign-in, or, inside the demo,
 	// through the demo's connection. Nothing in a file runs on this site (link.ts, service-worker.ts).
 	import { onMount } from 'svelte';
 	import { formatSize } from '#lib/demo/files.ts';
 	import { fileLink, kindOf, parseLink, PART, PUBLIC_RELAY, Served, useWorker, type FileLink, type Kind, type Reader } from '#lib/files/link.ts';
 	import { open, reach, signInHere } from '#lib/files/connect.ts';
+	import PreviewFrame from '#lib/files/PreviewFrame.svelte';
 	import { loadPairing } from '#lib/pairing.ts';
 
 	type Meta = { name: string; size: number; mime: string; modified: number };
@@ -22,7 +24,9 @@
 	let cut = $state(false);
 	let copied = $state(false);
 	let signedIn = $state(false);
+	let source = $state(false);
 	let reader: Reader | null = null;
+	let shownReader = $state<Reader | null>(null);
 	const served = new Served(() => reader);
 	const fallbackRelay = localStorage.getItem('webacp.relay') ?? (import.meta.env.DEV ? 'ws://127.0.0.1:8787' : PUBLIC_RELAY);
 	const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -78,7 +82,7 @@
 			kind = kindOf(first.mime);
 			document.title = `${first.name} · webacp`;
 			const viaWorker = await worker;
-			if (kind === 'text') {
+			if (kind === 'text' || kind === 'page') {
 				const part = await reader.read(link.path, 0, PART);
 				text = new TextDecoder().decode(part.bytes);
 				cut = first.size > part.bytes.length;
@@ -86,7 +90,7 @@
 			if (viaWorker) {
 				raw = served.url(link.path, first.name);
 				download = served.url(link.path, first.name, true);
-			} else if (kind !== 'text' && first.size <= 64 * PART) {
+			} else if (kind !== 'text' && kind !== 'page' && first.size <= 64 * PART) {
 				// No service worker here (some private windows): the whole file, then shown from memory.
 				const parts: Uint8Array[] = [];
 				for (let at = 0; at < first.size; ) {
@@ -97,10 +101,11 @@
 					note = `Reading the file… ${Math.round((100 * at) / first.size)}%`;
 				}
 				raw = download = URL.createObjectURL(new Blob(parts as BlobPart[], { type: first.mime }));
-			} else if (kind !== 'text') {
+			} else if (kind !== 'text' && kind !== 'page') {
 				kind = 'other';
 				error = 'This browser cannot play or download large files from here (no service worker, as in some private windows).';
 			}
+			shownReader = reader;
 			phase = 'shown';
 		} catch (e) {
 			phase = 'error';
@@ -140,6 +145,7 @@
 		<strong title={link?.path}>{fileName}</strong>
 		{#if meta}<span class="meta">{formatSize(meta.size)}{meta.modified ? ` · ${new Date(meta.modified).toLocaleString()}` : ''}</span>{/if}
 		<span class="spacer"></span>
+		{#if phase === 'shown' && kind === 'page'}<button class="link" onclick={() => (source = !source)}>{source ? 'Show the page' : 'Show the source'}</button>{/if}
 		{#if phase === 'shown' && kind === 'pdf' && raw}<a class="link" href={raw} target="_blank" rel="noopener">Open full screen</a>{/if}
 		{#if phase === 'shown' && download}<a class="button" href={download} download={fileName}>Download</a>{/if}
 		{#if link}<button class="link" onclick={copyLink}>{copied ? 'Copied' : 'Copy link'}</button>{/if}
@@ -169,7 +175,9 @@
 			<audio src={raw} controls preload="metadata"></audio>
 		{:else if kind === 'pdf'}
 			<iframe src={raw} title={fileName}></iframe>
-		{:else if kind === 'text'}
+		{:else if kind === 'page' && !source && link && shownReader}
+			<div class="page"><PreviewFrame reader={shownReader} path={link.path} name={fileName} /></div>
+		{:else if kind === 'text' || kind === 'page'}
 			{#if cut}<p class="hint">The first {formatSize(PART)} of {formatSize(meta?.size ?? 0)}: download it for the rest.</p>{/if}
 			<pre>{text}</pre>
 		{:else}
@@ -233,9 +241,19 @@
 		box-sizing: border-box;
 	}
 	main:has(pre),
-	main:has(iframe) {
+	main:has(iframe),
+	main:has(.page) {
 		align-items: stretch;
 		justify-content: flex-start;
+	}
+	/* A web page: the whole room, edge to edge, as in a browser tab. */
+	main:has(.page) {
+		padding: 0;
+	}
+	.page {
+		flex: 1;
+		min-height: 0;
+		display: flex;
 	}
 	img,
 	video {

@@ -25,11 +25,13 @@ export function parseLink(hash: string, fallbackRelay: string): (FileLink & { em
 	return { device, path, relay, embed: q.get('embed') === '1' };
 }
 
-export type Kind = 'image' | 'audio' | 'video' | 'pdf' | 'text' | 'other';
+export type Kind = 'image' | 'audio' | 'video' | 'pdf' | 'page' | 'text' | 'other';
 
-/** How the viewer shows a type. SVG and HTML are code here: shown as their text, never run on this site. */
+/** How the viewer shows a type. Web pages and SVG are shown on the other origin, preview.webacp.dev, script-free
+ * (preview.ts); on this site they are their text, never run. */
 export function kindOf(mime: string): Kind {
 	if (/^image\/(png|jpeg|gif|webp|avif)$/.test(mime)) return 'image';
+	if (mime === 'text/html' || mime === 'image/svg+xml') return 'page';
 	if (mime.startsWith('audio/')) return 'audio';
 	if (mime.startsWith('video/')) return 'video';
 	if (mime === 'application/pdf') return 'pdf';
@@ -42,7 +44,7 @@ export function kindOf(mime: string): Kind {
 export function servedType(mime: string): string {
 	const kind = kindOf(mime);
 	if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'pdf') return mime;
-	if (kind === 'text') return 'text/plain; charset=utf-8';
+	if (kind === 'text' || kind === 'page') return 'text/plain; charset=utf-8';
 	return 'application/octet-stream';
 }
 

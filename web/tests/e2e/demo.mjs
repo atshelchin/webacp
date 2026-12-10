@@ -52,6 +52,11 @@ await context.addInitScript(({ relay }) => {
 	localStorage.setItem('webacp.relay', relay);
 	localStorage.setItem('webacp.agent', 'fake');
 }, { relay: RELAY });
+// Anything the page's policy refuses (scripts/headers.mjs, on a built site): there should be nothing.
+await context.addInitScript(() => {
+	window.__refused = [];
+	addEventListener('securitypolicyviolation', (e) => window.__refused.push(`${e.violatedDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`));
+});
 const page = await context.newPage();
 const shot = (name) => page.screenshot({ path: path.join(home, `${name}.png`) }).catch(() => {});
 let up;
@@ -79,6 +84,18 @@ try {
 	await page.getByText('done', { exact: true }).first().waitFor({ timeout: 30000 }).catch(() => {});
 	check(prompts().some((p) => p.text.includes(words)), 'the agent got the message', str(prompts().map((p) => p.text.slice(-80))));
 	check(await page.getByText('done', { exact: true }).first().isVisible().catch(() => false), 'its answer shows in the page');
+
+	// What the page draws itself, under its policy (no eval: formula.ts): a graph and a diagram.
+	const graph = { functions: [{ fn: 'a*x^2+b' }, { implicit: 'y^2-x^3-7' }], params: [{ name: 'a', min: -2, max: 2, value: 1 }, { name: 'b', min: -2, max: 2, value: 0 }] };
+	await box.fill(`ECHO<<Here:\n\n\`\`\`graph\n${str(graph)}\n\`\`\`\n\n\`\`\`mermaid\ngraph TD\n  A[Start] --> B[End]\n\`\`\`\n>>ECHO`);
+	await box.press('Enter');
+	await page.locator('.plot svg path.line').first().waitFor({ timeout: 30000 }).catch(() => {});
+	const curves = await page.locator('.plot svg path.line').evaluateAll((paths) => paths.filter((p) => (p.getAttribute('d') ?? '').length > 20).length);
+	check(curves >= 2, 'a graph from the agent draws (a curve and an implicit one)', `${curves}`);
+	await page.locator('figure.diagram svg').first().waitFor({ timeout: 20000 }).catch(() => {});
+	check((await page.locator('figure.diagram svg').count()) >= 1, 'and a diagram');
+	const refused = await page.evaluate(() => window.__refused);
+	check(refused.length === 0, 'nothing the page does is refused by its policy', str(refused));
 
 	// The coaching the demo brings (src/lib/demo/coach.ts), sent with _webacp/workspace/setup.
 	const told = prompts().find((p) => p.text.includes(words))?.text ?? '';

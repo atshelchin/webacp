@@ -20,6 +20,7 @@
 	// every time. Drag to pan, scroll or pinch to zoom; sliders for params.
 	import { untrack } from 'svelte';
 	import Icon from './Icon.svelte';
+	import { formula } from './formula.ts';
 	import { onSchemeChange, palette as readPalette, slotColor, token } from './palette.ts';
 	let { spec }: { spec: GraphSpec } = $props();
 
@@ -59,8 +60,9 @@
 					const height = Math.round(Math.min(380, Math.max(240, width * 0.62)));
 					const data: any[] = [];
 					(spec.functions ?? []).forEach((f, i) => {
-						if (f.implicit) data.push({ fn: f.implicit.replace(/\s*=\s*0\s*$/, ''), fnType: 'implicit', color: color(f.color, i), scope });
-						else if (f.fn) data.push({ fn: f.fn, color: color(f.color, i), graphType: 'polyline', nSamples: 600, scope });
+						// Formulas evaluated by formula.ts: function-plot would compile them to code.
+						if (f.implicit) data.push({ fn: formula(f.implicit.replace(/\s*=\s*0\s*$/, '')), fnType: 'implicit', color: color(f.color, i), scope });
+						else if (f.fn) data.push({ fn: formula(f.fn), color: color(f.color, i), graphType: 'polyline', nSamples: 600, scope });
 					});
 					(spec.lines ?? []).forEach((l, i) => {
 						data.push({ points: [l.from, l.to], fnType: 'points', graphType: 'polyline', color: l.color ? color(l.color, i) : token('--faint'), attr: l.dashed ? { 'stroke-dasharray': '5,4' } : {} });

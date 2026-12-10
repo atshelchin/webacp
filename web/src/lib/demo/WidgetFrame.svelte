@@ -4,6 +4,9 @@
 	// opaque origin (no `allow-same-origin`), so it cannot reach this page,
 	// its keys, cookies or storage. It talks to the page only through
 	// `webacp.reply(text)` and `webacp.resize()` (postMessage), checked by source.
+	// The frame is preview.webacp.dev/w/ (DESIGN.md §17.4), which writes the widget over itself: its policy, not
+	// this page's (a srcdoc frame would get this page's, which runs no script but its own).
+	import { PREVIEW_ORIGIN } from '../files/preview.ts';
 	import Icon from './Icon.svelte';
 	import { KIT_CSS, KIT_IMPORTMAP, KIT_JS, KIT_SCENES } from './widgetKit.ts';
 	let { title, html, onreply }: { title: string; html: string; onreply: (text: string) => void } = $props();
@@ -22,7 +25,7 @@
 		const scheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 		const boot = `${KIT_IMPORTMAP}<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>:root{${vars};color-scheme:${scheme}}${KIT_CSS}</style>
-<script>(function(){var last=0;window.webacp={reply:function(t){parent.postMessage({webacp:'reply',text:String(t)},'*')},resize:function(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;parent.postMessage({webacp:'resize',height:h},'*')}}};
+<script>(function(){var last=0;addEventListener('load',function(){parent.postMessage({webacp:'loaded'},'*')});window.webacp={reply:function(t){parent.postMessage({webacp:'reply',text:String(t)},'*')},resize:function(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;parent.postMessage({webacp:'resize',height:h},'*')}}};
 addEventListener('load',webacp.resize);
 webacp.tex=function(root){var els=(root||document).querySelectorAll('.tex:not([data-done])');if(!els.length)return;function go(){els.forEach(function(el){el.setAttribute('data-done','');try{katex.render(el.textContent,el,{throwOnError:false,displayMode:el.tagName==='DIV'})}catch(e){}});webacp.resize()}if(window.katex)return go();var css=document.createElement('link');css.rel='stylesheet';css.href='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css';document.head.appendChild(css);var js=document.createElement('script');js.src='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js';js.onload=go;document.head.appendChild(js)};
 addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver(function(){webacp.resize()}).observe(document.documentElement);addEventListener('message',function(e){if(e.source===parent&&e.data&&e.data.webacp==='expand'){var c=document.documentElement.classList;c.toggle('expanded',!!e.data.on);c.toggle('fullscreen',e.data.mode==='fullscreen');webacp.resize();requestAnimationFrame(function(){dispatchEvent(new Event('webacp:layout'))})}});})();${KIT_JS}${KIT_SCENES}<\/script>`;
@@ -31,10 +34,7 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 		return `<!doctype html><html><head>${boot}</head><body>${html}</body></html>`;
 	}
 
-	const srcdoc = $derived.by(() => {
-		void nonce; // Reload: a new document, the same code
-		return document_();
-	});
+	const HOST = `${PREVIEW_ORIGIN}/w/`;
 
 	// The browser's real full screen, around the frame (iPhone Safari has
 	// none for pages: the expanded sheet stands in, full screen there).
@@ -85,6 +85,9 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 	$effect(() => {
 		const onMessage = (event: MessageEvent) => {
 			if (!frame || event.source !== frame.contentWindow || typeof event.data !== 'object') return;
+			// The host is ready (a new frame: the first time, or run again): the widget, for it to write.
+			if (event.data.webacp === 'host-ready') frame.contentWindow?.postMessage({ webacp: 'load', html: document_() }, '*');
+			if (event.data.webacp === 'loaded') tell();
 			if (event.data.webacp === 'resize') height = Math.min(Math.max(Number(event.data.height) || 0, 60), 1400);
 			if (event.data.webacp === 'reply' && typeof event.data.text === 'string') onreply(event.data.text.slice(0, 20_000));
 			if (event.data.webacp === 'copy' && typeof event.data.text === 'string') navigator.clipboard?.writeText(event.data.text.slice(0, 100_000)).catch(() => {});
@@ -117,15 +120,15 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 		<div class="surface" class:fullscreen bind:this={surface}>
 			{#if fullscreen}<button class="fs-exit" onclick={exitFullscreen} aria-label="Exit full screen" title="Exit full screen (Esc)"><Icon name="x" size={20} /></button>{/if}
 			{#if showCode}<pre class="code">{html}</pre>{/if}
-			{#key srcdoc}
+			{#key `${nonce}\n${html}`}
+				<!-- Run again (or new code): a new frame. -->
 				<iframe
 					bind:this={frame}
 					{title}
 					sandbox="allow-scripts allow-forms"
-					{srcdoc}
+					src={HOST}
 					class:hidden={showCode}
 					style:height={expanded || fullscreen ? '100%' : `${height}px`}
-					onload={tell}
 				></iframe>
 			{/key}
 		</div>

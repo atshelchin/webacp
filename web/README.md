@@ -66,9 +66,16 @@ The protocol code is in `src/lib/`: `pairing.ts` (keys, pairing, signing), `e2e.
 
 ```sh
 npm install
-npm run dev     # http://localhost:5280
+npm run dev           # http://localhost:5280
+npm run dev:preview   # the other origin, ../preview, on http://localhost:5282 (widgets, web pages from files)
 npm run check
+npm run deploy        # preview.webacp.dev, then webacp.dev
 ```
+
+Widgets and web pages from the computer are shown on another origin, `preview.webacp.dev` (`../preview/`, static
+files), never on webacp.dev, so every page here runs only its own scripts (`scripts/headers.mjs`, `../docs/DESIGN.md`
+§17). A build names that origin with `VITE_PREVIEW_ORIGIN` (default `https://preview.webacp.dev`; the dev server uses
+`http://localhost:5282`).
 
 Run the relay first (see the repository README), then click "Connect your agent".
 
@@ -78,7 +85,8 @@ Real relay, real `webacp` (fake agents unless noted), the built site in headless
 system's Chrome):
 
 ```sh
-npm run build && npx wrangler dev --port 5280 &
+VITE_PREVIEW_ORIGIN=http://localhost:5282 npm run build && npx wrangler dev --port 5281 &   # DEMO_URL / SITE to point the tests at it
+npm run dev:preview &
 # a relay on ws://127.0.0.1:8787 (RELAY=… for another), from the repository root; for account.mjs and console.mjs
 # it must trust a stand-in sub3:
 #   (cd crates/webacp-relay && npx wrangler dev --port 8787 --var GITHUB_REPO:local/webacp --var SUB3:http://127.0.0.1:8799 \
@@ -87,7 +95,7 @@ node tests/e2e/demo.mjs    <webacp> <folder> ../tests/e2e/fake-agent.mjs   # pai
 node tests/e2e/account.mjs <webacp> <folder> ../tests/e2e/fake-agent.mjs   # wallet sign-in, free week, membership
 node tests/e2e/console.mjs <webacp> <folder> ../tests/e2e                  # the console: sign in, install, keys, terminal
 node tests/e2e/voice.mjs   <webacp> <folder> ../tests/e2e/fake-agent.mjs   # a voice message heard in the page
-node tests/e2e/files.mjs  <webacp> <folder>                                # the file viewer /f/: pictures, audio and video seeking, PDFs, text, refusals
+node tests/e2e/files.mjs  <webacp> <folder>                                # the file viewer /f/: pictures, audio and video seeking, PDFs, text, web pages on the preview origin, refusals; widgets; the demo with no eval
 node tests/e2e/asr.mjs                                                     # the recognizer alone (downloads 240 MB once)
 ```
 

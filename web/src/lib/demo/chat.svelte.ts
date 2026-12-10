@@ -1948,7 +1948,8 @@ export class Chat implements Host {
 			.then((file) => {
 				const kind = kindOf(file.mime);
 				const link = fileLink({ device, path: file.path, relay: this.relay });
-				if ((kind === 'image' || kind === 'text') && file.size <= 2_000_000) return this.#openWhole(file.path, link);
+				// Small pictures (SVG too, as a picture: no script runs in one) and text stay in the conversation.
+				if ((kind === 'image' || kind === 'text' || file.mime === 'image/svg+xml') && file.size <= 2_000_000) return this.#openWhole(file.path, link);
 				this.items.push({ kind: 'viewer', id: nextItemId++, link, name: file.name, mime: file.mime, size: file.size });
 			})
 			.catch(failed);
