@@ -20,7 +20,7 @@ export default defineConfig({
 				handleHttpError: ({ path, message }) => {
 					// Links to /demo are followed while prerendering: never write a file
 					// for it, which would be served instead of the demo's Worker.
-					if (path === '/demo' || path.startsWith('/demo/')) return;
+					if (['/demo', '/console'].some((base) => path === base || path.startsWith(`${base}/`))) return;
 					throw new Error(message);
 				}
 			}
