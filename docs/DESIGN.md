@@ -602,7 +602,7 @@ agent 在回复里提到电脑上的文件，用户点开就要看到：图片�
 
 - 电脑只给共享目录和应用自己目录里的文件，存着密码或钥匙的文件一律不给（PROTOCOL.md 3.12 列了哪些）；webacp 自己的设置目录也不给。
 - 文件内容在 webacp.dev 上永远不能当代码跑：service worker 只按图片、音频、视频、PDF、纯文本或下载这几种类型回；HTML、SVG、XML 一律当纯文本。除 PDF 外每个回答都带 `Content-Security-Policy: sandbox; default-src 'none'…` 和 `X-Content-Type-Options: nosniff`，单独在新标签页打开也一样。查看页显示文本只用文本节点。
-- 网站的安全头（`web/scripts/headers.mjs`，构建后写进 `_headers`）：每个页面都不许别的网站嵌入（`frame-ancestors 'self'`），不许插件，不许改 `<base>`，不许猜类型。首页、查看页、控制台只跑本站的脚本（启动脚本按哈希放行）。演示页还没有限制脚本：它把 agent 做的小部件放在 `srcdoc` 框里，这种框继承页面的策略；画函数图的 function-plot 也要编译公式。小部件搬到单独的源以后再收紧（17.4）。
+- 网站的安全头（`web/scripts/headers.mjs`，构建后写进 `_headers`）：每个页面都不许别的网站嵌入（`frame-ancestors 'self'`），不许插件，不许改 `<base>`，不许猜类型。首页、查看页、控制台只跑本站的脚本（启动脚本按哈希放行）；Cloudflare 自动加的访问统计脚本在首页和控制台放行，查看页不放行（它的地址里有文件路径）。演示页还没有限制脚本：它把 agent 做的小部件放在 `srcdoc` 框里，这种框继承页面的策略；画函数图的 function-plot 也要编译公式。小部件搬到单独的源以后再收紧（17.4）。
 
 ### 17.4 下一步
 
