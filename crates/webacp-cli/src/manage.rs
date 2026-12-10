@@ -409,6 +409,40 @@ pub fn one_time_code(clean: &str) -> Option<String> {
         })
 }
 
+/// A folder of `open`, `xdg-open` and friends that do nothing, to put first
+/// on a login's `PATH` (Unix; `None` elsewhere or if it cannot be made).
+fn no_browser(home: &Home) -> Option<std::path::PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    let dir = home.data_dir().join("no-browser");
+    std::fs::create_dir_all(&dir).ok()?;
+    for name in [
+        "open",
+        "xdg-open",
+        "x-www-browser",
+        "sensible-browser",
+        "www-browser",
+        "gnome-open",
+        "kde-open",
+    ] {
+        let file = dir.join(name);
+        if !file.exists() {
+            std::fs::write(
+                &file,
+                "#!/bin/sh\n# webacp: a login started from a page opens no browser here.\nexit 0\n",
+            )
+            .ok()?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).ok()?;
+            }
+        }
+    }
+    Some(dir)
+}
+
 /// Run `program args` in a terminal of its own, feeding `job`; the job
 /// ends when it exits (or after `limit`).
 fn run_in_terminal(
@@ -437,7 +471,18 @@ fn run_in_terminal(
     for (name, value) in &cfg.env.extra {
         cmd.env(name, value);
     }
-    cmd.env("PATH", OsString::from(&cfg.env.path));
+    match no_browser(&cfg.home) {
+        // A login must not open a browser on a computer nobody may be at: the
+        // link goes to the page instead.
+        Some(dir) => {
+            let mut path = OsString::from(dir.as_os_str());
+            path.push(if cfg!(windows) { ";" } else { ":" });
+            path.push(&cfg.env.path);
+            cmd.env("PATH", path);
+            cmd.env("BROWSER", dir.join("open").as_os_str());
+        }
+        None => cmd.env("PATH", OsString::from(&cfg.env.path)),
+    }
     cmd.env("TERM", "xterm-256color");
     for (name, value) in env {
         cmd.env(name, value);
