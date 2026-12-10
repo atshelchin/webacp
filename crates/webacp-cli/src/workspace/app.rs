@@ -66,7 +66,8 @@ struct NewFile {
 
 /// What the app set up in `dir`, if it did.
 pub fn setup(dir: &Path) -> Option<Setup> {
-    let mut setup: Setup = serde_json::from_str(&std::fs::read_to_string(dir.join(FILE)).ok()?).ok()?;
+    let mut setup: Setup =
+        serde_json::from_str(&std::fs::read_to_string(dir.join(FILE)).ok()?).ok()?;
     // An agent can edit this file: it still cannot widen the upkeep to data.
     setup.upkeep.writable.retain(|name| top_folder(name));
     Some(setup)
@@ -81,7 +82,11 @@ pub fn apply(dir: &Path, params: &Value) -> Result<Vec<String>, String> {
         Value::Null => Request::default(),
         params => serde_json::from_value(params.clone()).map_err(|e| e.to_string())?,
     };
-    let Request { rules, upkeep, files } = request;
+    let Request {
+        rules,
+        upkeep,
+        files,
+    } = request;
     // Everything is checked before anything is written.
     if rules.chars().count() > MAX_RULES {
         return Err(format!("`rules`: at most {MAX_RULES} characters"));
@@ -89,11 +94,18 @@ pub fn apply(dir: &Path, params: &Value) -> Result<Vec<String>, String> {
     if upkeep.prompt.chars().count() > MAX_PROMPT {
         return Err(format!("`upkeep.prompt`: at most {MAX_PROMPT} characters"));
     }
-    if upkeep.writable.len() > MAX_WRITABLE || upkeep.read_only.len() > MAX_READ_ONLY || files.len() > MAX_FILES {
-        return Err(format!("at most {MAX_WRITABLE} writable folders, {MAX_READ_ONLY} read-only files and {MAX_FILES} files"));
+    if upkeep.writable.len() > MAX_WRITABLE
+        || upkeep.read_only.len() > MAX_READ_ONLY
+        || files.len() > MAX_FILES
+    {
+        return Err(format!(
+            "at most {MAX_WRITABLE} writable folders, {MAX_READ_ONLY} read-only files and {MAX_FILES} files"
+        ));
     }
     if let Some(name) = upkeep.writable.iter().find(|name| !top_folder(name)) {
-        return Err(format!("`upkeep.writable` {name:?}: one folder name, not data/, files/ or migrations/"));
+        return Err(format!(
+            "`upkeep.writable` {name:?}: one folder name, not data/, files/ or migrations/"
+        ));
     }
     for path in &upkeep.read_only {
         plain(path)?;
@@ -102,7 +114,11 @@ pub fn apply(dir: &Path, params: &Value) -> Result<Vec<String>, String> {
         .into_iter()
         .map(|file| {
             if file.content.len() > MAX_FILE_BYTES {
-                return Err(format!("{:?}: at most {} KB", file.path, MAX_FILE_BYTES / 1000));
+                return Err(format!(
+                    "{:?}: at most {} KB",
+                    file.path,
+                    MAX_FILE_BYTES / 1000
+                ));
             }
             Ok((plain(&file.path)?, file))
         })
@@ -110,7 +126,9 @@ pub fn apply(dir: &Path, params: &Value) -> Result<Vec<String>, String> {
 
     let mut written = Vec::new();
     for (path, file) in files {
-        if create(dir, &path, &file.content).map_err(|e| format!("cannot write {:?}: {e}", file.path))? {
+        if create(dir, &path, &file.content)
+            .map_err(|e| format!("cannot write {:?}: {e}", file.path))?
+        {
             written.push(file.path);
         }
     }
@@ -122,10 +140,20 @@ pub fn apply(dir: &Path, params: &Value) -> Result<Vec<String>, String> {
 /// folder `dir` (resolved). Hidden entries and links are left out.
 pub fn files(dir: &Path, params: &Value) -> Result<Value, String> {
     let relative = params.get("path").and_then(Value::as_str).unwrap_or("");
-    let relative = if relative.is_empty() { PathBuf::new() } else { plain(relative)? };
-    let at = dir.join(&relative).canonicalize().map_err(|_| format!("{}: no such folder", relative.display()))?;
+    let relative = if relative.is_empty() {
+        PathBuf::new()
+    } else {
+        plain(relative)?
+    };
+    let at = dir
+        .join(&relative)
+        .canonicalize()
+        .map_err(|_| format!("{}: no such folder", relative.display()))?;
     if !at.starts_with(dir) {
-        return Err(format!("{} is not inside the app's folder", relative.display()));
+        return Err(format!(
+            "{} is not inside the app's folder",
+            relative.display()
+        ));
     }
     let mut entries: Vec<(String, std::fs::Metadata)> = std::fs::read_dir(&at)
         .map_err(|e| format!("cannot list {}: {e}", relative.display()))?
@@ -143,7 +171,11 @@ pub fn files(dir: &Path, params: &Value) -> Result<Value, String> {
     let entries: Vec<Value> = entries
         .into_iter()
         .map(|(name, meta)| {
-            let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64);
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64);
             json!({
                 "name": name,
                 "path": at.join(&name),
@@ -159,7 +191,8 @@ pub fn files(dir: &Path, params: &Value) -> Result<Value, String> {
 /// A path an app may name inside its folder: relative, `/` between plain
 /// names, nothing hidden (`.webacp/` is the device's) and no `..`.
 fn plain(path: &str) -> Result<PathBuf, String> {
-    let refuse = || format!("{path:?}: give a path inside the app's folder, without `..` or hidden names");
+    let refuse =
+        || format!("{path:?}: give a path inside the app's folder, without `..` or hidden names");
     if path.len() > 300 || path.contains(['\\', ':', '\0']) {
         return Err(refuse());
     }
@@ -197,7 +230,11 @@ fn create(dir: &Path, relative: &Path, content: &str) -> std::io::Result<bool> {
             Err(e) => return Err(e),
         }
     }
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(relative)) {
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(relative))
+    {
         Ok(mut file) => file.write_all(content.as_bytes()).map(|()| true),
         Err(e) if e.kind() == AlreadyExists => Ok(false),
         Err(e) => Err(e),
@@ -207,7 +244,11 @@ fn create(dir: &Path, relative: &Path, content: &str) -> std::io::Result<bool> {
 /// Keep the setup, whole or not at all (two tabs may set up at once).
 fn save(dir: &Path, setup: &Setup) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let part = dir.join(format!("{FILE}.{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let part = dir.join(format!(
+        "{FILE}.{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     std::fs::write(&part, serde_json::to_string_pretty(setup)?)?;
     std::fs::rename(&part, dir.join(FILE))
 }
@@ -235,9 +276,15 @@ mod tests {
         assert_eq!(apply(&dir, &params).unwrap(), ["lists/README.md"]);
         std::fs::write(dir.join("lists/README.md"), "changed by the person").unwrap();
         assert!(apply(&dir, &params).unwrap().is_empty());
-        assert_eq!(std::fs::read_to_string(dir.join("lists/README.md")).unwrap(), "changed by the person");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("lists/README.md")).unwrap(),
+            "changed by the person"
+        );
         let kept = setup(&dir).unwrap();
-        assert_eq!((kept.rules.as_str(), kept.upkeep.writable.as_slice()), ("Keep a reading list.", ["lists".to_string()].as_slice()));
+        assert_eq!(
+            (kept.rules.as_str(), kept.upkeep.writable.as_slice()),
+            ("Keep a reading list.", ["lists".to_string()].as_slice())
+        );
         assert_eq!(kept.upkeep.read_only, ["lists/README.md"]);
         // Declared whole each time: what is left out is gone.
         apply(&dir, &Value::Null).unwrap();
@@ -248,19 +295,46 @@ mod tests {
     #[test]
     fn an_app_cannot_write_outside_its_folder_or_into_the_data() {
         let dir = folder("refuse");
-        for path in ["../x", "/etc/hosts", "a/../../x", ".webacp/setup.json", "a/.hidden", "", "a//b", "a\\b", "C:x", "data./x"] {
+        for path in [
+            "../x",
+            "/etc/hosts",
+            "a/../../x",
+            ".webacp/setup.json",
+            "a/.hidden",
+            "",
+            "a//b",
+            "a\\b",
+            "C:x",
+            "data./x",
+        ] {
             let params = json!({ "files": [{ "path": path, "content": "" }] });
             assert!(apply(&dir, &params).is_err(), "{path:?}");
         }
-        for name in ["data", "Data", "files", "migrations", ".webacp", "a/b", "..", "data "] {
-            assert!(apply(&dir, &json!({ "upkeep": { "writable": [name] } })).is_err(), "{name:?}");
+        for name in [
+            "data",
+            "Data",
+            "files",
+            "migrations",
+            ".webacp",
+            "a/b",
+            "..",
+            "data ",
+        ] {
+            assert!(
+                apply(&dir, &json!({ "upkeep": { "writable": [name] } })).is_err(),
+                "{name:?}"
+            );
         }
         // One bad entry: nothing is written.
         let mixed = json!({ "rules": "r", "files": [{ "path": "ok.md", "content": "" }, { "path": "../no", "content": "" }] });
         assert!(apply(&dir, &mixed).is_err());
         assert!(!dir.join("ok.md").exists() && setup(&dir).is_none());
         // A setup edited by hand cannot open data/ to the upkeep.
-        std::fs::write(dir.join(FILE), r#"{"upkeep":{"writable":["data","lists"]}}"#).unwrap();
+        std::fs::write(
+            dir.join(FILE),
+            r#"{"upkeep":{"writable":["data","lists"]}}"#,
+        )
+        .unwrap();
         assert_eq!(setup(&dir).unwrap().upkeep.writable, ["lists"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -272,11 +346,20 @@ mod tests {
         let outside = folder("outside");
         std::fs::write(outside.join("secret"), "s").unwrap();
         std::os::unix::fs::symlink(&outside, dir.join("away")).unwrap();
-        assert!(apply(&dir, &json!({ "files": [{ "path": "away/new.md", "content": "" }] })).is_err());
+        assert!(
+            apply(
+                &dir,
+                &json!({ "files": [{ "path": "away/new.md", "content": "" }] })
+            )
+            .is_err()
+        );
         assert!(!outside.join("new.md").exists());
         assert!(files(&dir, &json!({ "path": "away" })).is_err());
         let listed = files(&dir, &Value::Null).unwrap();
-        assert!(listed["entries"].as_array().unwrap().is_empty(), "neither the link nor .webacp: {listed}");
+        assert!(
+            listed["entries"].as_array().unwrap().is_empty(),
+            "neither the link nor .webacp: {listed}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_dir_all(outside).unwrap();
     }
@@ -287,9 +370,21 @@ mod tests {
         std::fs::create_dir_all(dir.join("lists")).unwrap();
         std::fs::write(dir.join("lists/books.md"), "Dune").unwrap();
         let top = files(&dir, &json!({})).unwrap();
-        assert_eq!((top["entries"][0]["name"].as_str(), top["entries"][0]["folder"].as_bool()), (Some("lists"), Some(true)));
+        assert_eq!(
+            (
+                top["entries"][0]["name"].as_str(),
+                top["entries"][0]["folder"].as_bool()
+            ),
+            (Some("lists"), Some(true))
+        );
         let inner = files(&dir, &json!({ "path": "lists" })).unwrap();
-        assert_eq!((inner["entries"][0]["name"].as_str(), inner["entries"][0]["size"].as_u64()), (Some("books.md"), Some(4)));
+        assert_eq!(
+            (
+                inner["entries"][0]["name"].as_str(),
+                inner["entries"][0]["size"].as_u64()
+            ),
+            (Some("books.md"), Some(4))
+        );
         assert!(inner["entries"][0]["modified"].as_u64().is_some());
         for path in ["..", "../..", ".webacp", "/tmp"] {
             assert!(files(&dir, &json!({ "path": path })).is_err(), "{path:?}");

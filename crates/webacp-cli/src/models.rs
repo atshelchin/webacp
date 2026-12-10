@@ -68,8 +68,14 @@ pub fn known(id: &str) -> bool {
 
 /// The model's folder, downloading it first if needed.
 pub fn ensure(id: &str) -> Result<PathBuf, String> {
-    let model = MODELS.iter().find(|m| m.id == id).ok_or_else(|| format!("unknown speech model {id}"))?;
-    let root = crate::home::Home::locate().map_err(|e| e.to_string())?.data_dir().join("models");
+    let model = MODELS
+        .iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| format!("unknown speech model {id}"))?;
+    let root = crate::home::Home::locate()
+        .map_err(|e| e.to_string())?
+        .data_dir()
+        .join("models");
     let target = root.join(id);
     let complete = match model.file {
         Some(file) => target.join(file).is_file(),
@@ -105,7 +111,13 @@ fn download(model: &Model, root: &Path) -> anyhow::Result<()> {
         let _ = std::fs::remove_dir_all(&work);
         bail!("the speech model does not match its checksum");
     }
-    let status = std::process::Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&work).status().context("running tar")?;
+    let status = std::process::Command::new("tar")
+        .arg("-xf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&work)
+        .status()
+        .context("running tar")?;
     if !status.success() {
         let _ = std::fs::remove_dir_all(&work);
         bail!("cannot unpack the speech model");
@@ -127,7 +139,10 @@ fn download(model: &Model, root: &Path) -> anyhow::Result<()> {
 fn fetch(url: &str, path: &Path) -> anyhow::Result<()> {
     let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
     let mut command = std::process::Command::new(curl);
-    command.args(["-fsSL", "--retry", "3", "--connect-timeout", "20", "-o"]).arg(path).arg(url);
+    command
+        .args(["-fsSL", "--retry", "3", "--connect-timeout", "20", "-o"])
+        .arg(path)
+        .arg(url);
     for (name, value) in crate::update::proxy_env() {
         if std::env::var_os(&name).is_none() {
             command.env(&name, value);
@@ -143,8 +158,8 @@ fn fetch(url: &str, path: &Path) -> anyhow::Result<()> {
 
 /// A file's SHA-256, hex.
 fn sha256(path: &Path) -> anyhow::Result<String> {
-    use std::io::Read as _;
     use sha2::{Digest as _, Sha256};
+    use std::io::Read as _;
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 1 << 16];
@@ -155,7 +170,11 @@ fn sha256(path: &Path) -> anyhow::Result<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 #[cfg(test)]
@@ -177,7 +196,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("x");
         std::fs::write(&file, b"abc").unwrap();
-        assert_eq!(sha256(&file).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            sha256(&file).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

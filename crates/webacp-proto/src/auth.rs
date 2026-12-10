@@ -88,6 +88,17 @@ pub fn revoke_text(device: &str, browser_key: &str, ts: u64) -> String {
     text("revoke", &[device, browser_key, &ts.to_string()])
 }
 
+/// A device saying whose it is (`owner`, a lowercase address; empty to
+/// sign out), `docs/DESIGN.md` §14.
+pub fn owner_text(device: &str, owner: &str, ts: u64) -> String {
+    text("owner", &[device, owner, &ts.to_string()])
+}
+
+/// A device asking for its owner's account.
+pub fn account_text(device: &str, ts: u64) -> String {
+    text("account", &[device, &ts.to_string()])
+}
+
 pub fn e2e_offer_text(device: &str, page_ephemeral: &str) -> String {
     text("e2e-offer", &[device, page_ephemeral])
 }
@@ -122,7 +133,8 @@ pub fn verify(public_key: &str, message: &str, signature: &str) -> bool {
     let Ok(key) = VerifyingKey::from_bytes(&key) else {
         return false;
     };
-    key.verify(message.as_bytes(), &Signature::from_bytes(&sig)).is_ok()
+    key.verify(message.as_bytes(), &Signature::from_bytes(&sig))
+        .is_ok()
 }
 
 /// Whether `public_key` is the key of `device` and signed `message`.
@@ -174,7 +186,11 @@ pub mod code {
 
     /// `XXXX-XXXX` for display.
     pub fn display(code: &str) -> String {
-        if code.len() == 8 { format!("{}-{}", &code[..4], &code[4..]) } else { code.to_string() }
+        if code.len() == 8 {
+            format!("{}-{}", &code[..4], &code[4..])
+        } else {
+            code.to_string()
+        }
     }
 }
 
@@ -206,9 +222,18 @@ mod tests {
         let sig = b64(&signing.sign(message.as_bytes()).to_bytes());
 
         assert!(verify_device(&device, &public, &message, &sig));
-        assert!(!verify_device("aaaaaaaaaaaaaaaaaaaaaaaa", &public, &message, &sig), "another id");
-        assert!(!verify(&public, &device_connect_text(&device, 1_001), &sig), "another time");
-        assert!(!verify(&public, &browser_connect_text(&device, 1_000), &sig), "another purpose");
+        assert!(
+            !verify_device("aaaaaaaaaaaaaaaaaaaaaaaa", &public, &message, &sig),
+            "another id"
+        );
+        assert!(
+            !verify(&public, &device_connect_text(&device, 1_001), &sig),
+            "another time"
+        );
+        assert!(
+            !verify(&public, &browser_connect_text(&device, 1_000), &sig),
+            "another purpose"
+        );
         assert!(!verify(&public, &message, "not-base64!"));
         assert!(!verify("short", &message, &sig));
     }
@@ -220,9 +245,15 @@ mod tests {
         assert_eq!(a, pairing_check_code("key-a", "dev-1"));
         assert_ne!(a, pairing_check_code("key-b", "dev-1"));
         // Fixed vectors, shared with the page's JavaScript (docs/PROTOCOL.md).
-        assert_eq!(pairing_check_code(&"A".repeat(43), &"B".repeat(43)), "580 944");
+        assert_eq!(
+            pairing_check_code(&"A".repeat(43), &"B".repeat(43)),
+            "580 944"
+        );
         let zero_key = unb64(&"A".repeat(43)).unwrap();
-        assert_eq!(device_id(&zero_key.try_into().unwrap()), "mzuhvlpymk6xo3epygfy5h4o");
+        assert_eq!(
+            device_id(&zero_key.try_into().unwrap()),
+            "mzuhvlpymk6xo3epygfy5h4o"
+        );
     }
 
     #[test]
@@ -243,12 +274,19 @@ mod tests {
     fn codes() {
         let c = code::from_random([0xff, 0, 0x12, 0x34, 0x56]);
         assert_eq!(c.len(), 8);
-        assert_eq!(code::normalize(&code::display(&c)).as_deref(), Some(c.as_str()));
+        assert_eq!(
+            code::normalize(&code::display(&c)).as_deref(),
+            Some(c.as_str())
+        );
         assert_eq!(code::from_random([0; 5]), "00000000");
         assert_eq!(code::normalize("k7qm-2xpd").as_deref(), Some("K7QM2XPD"));
         assert_eq!(code::normalize("o1il 0000").as_deref(), Some("01110000"));
         assert_eq!(code::normalize("K7QM-2XP"), None);
-        assert_eq!(code::normalize("K7QM-2XPU"), None, "U is not in the alphabet");
+        assert_eq!(
+            code::normalize("K7QM-2XPU"),
+            None,
+            "U is not in the alphabet"
+        );
         assert_eq!(code::normalize("K7QM-2XPÉ"), None);
     }
 }

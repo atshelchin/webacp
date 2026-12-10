@@ -10,6 +10,7 @@
 //! Signatures are checked in the Worker before a request reaches an object;
 //! the objects check pairings and origins.
 
+mod account;
 mod pairing;
 mod scripts;
 
@@ -18,6 +19,7 @@ use webacp_proto::auth;
 use webacp_proto::{self as proto, ChannelInfo, Control};
 use worker::*;
 
+pub use account::Account;
 pub use pairing::Pairing;
 
 #[event(fetch)]
@@ -33,14 +35,22 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         (Method::Get, "/v1/device") => connect_device(req, &env, &url).await,
         (Method::Get, "/v1/connect") => connect_browser(req, &env, &url).await,
         (Method::Get, "/v1/presence") => cors(presence(&env, &url).await?),
-        (_, p) if p.starts_with("/v1/pair") || p.starts_with("/v1/invite") => cors(pairing::route(req, &env, &url).await?),
+        (_, p) if p.starts_with("/v1/pair") || p.starts_with("/v1/invite") => {
+            cors(pairing::route(req, &env, &url).await?)
+        }
         (Method::Post, "/v1/revoke") => revoke(req, &env).await,
+        (Method::Post, "/v1/owner") => account::owner(req, &env).await,
+        (Method::Get, "/v1/account") => account::status_for_device(&env, &url).await,
+        (Method::Get, "/v1/devices") => cors(account::devices(req, &env).await?),
+        (Method::Post, "/v1/account/revoke") => cors(account::revoke(req, &env).await?),
         _ => Response::error("Not found", 404),
     }
 }
 
 pub(crate) fn query(url: &Url, name: &str) -> Option<String> {
-    url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned())
+    url.query_pairs()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.into_owned())
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -56,7 +66,10 @@ pub(crate) fn cors(response: Response) -> Result<Response> {
     }
     headers.set("Access-Control-Allow-Origin", "*")?;
     headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")?;
-    headers.set("Access-Control-Allow-Headers", "content-type")?;
+    headers.set(
+        "Access-Control-Allow-Headers",
+        "content-type, authorization",
+    )?;
     headers.set("Access-Control-Max-Age", "86400")?;
     Ok(response.with_headers(headers))
 }
@@ -70,14 +83,18 @@ pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
     let array = js_sys::Uint8Array::new_with_length(N as u32);
     let crypto = js_sys::Reflect::get(&js_sys::global(), &"crypto".into()).expect("crypto");
     let get = js_sys::Reflect::get(&crypto, &"getRandomValues".into()).expect("getRandomValues");
-    js_sys::Function::from(get).call1(&crypto, &array).expect("random values");
+    js_sys::Function::from(get)
+        .call1(&crypto, &array)
+        .expect("random values");
     let mut out = [0u8; N];
     array.copy_to(&mut out);
     out
 }
 
 pub(crate) fn device_stub(env: &Env, device: &str) -> Result<Stub> {
-    env.durable_object("DEVICE")?.id_from_name(device)?.get_stub()
+    env.durable_object("DEVICE")?
+        .id_from_name(device)?
+        .get_stub()
 }
 
 /// An internal request to a Durable Object (never reachable from outside:
@@ -91,9 +108,12 @@ pub(crate) fn internal(path: &str, body: &impl Serialize) -> Result<Request> {
 
 /// `GET /v1/device?id&pub&ts&sig`: the device, signed with its key.
 async fn connect_device(req: Request, env: &Env, url: &Url) -> Result<Response> {
-    let (Some(id), Some(public), Some(ts), Some(sig)) =
-        (query(url, "id"), query(url, "pub"), query(url, "ts"), query(url, "sig"))
-    else {
+    let (Some(id), Some(public), Some(ts), Some(sig)) = (
+        query(url, "id"),
+        query(url, "pub"),
+        query(url, "ts"),
+        query(url, "sig"),
+    ) else {
         return Response::error("id, pub, ts and sig are required", 400);
     };
     let ts: u64 = ts.parse().unwrap_or(0);
@@ -109,9 +129,12 @@ async fn connect_device(req: Request, env: &Env, url: &Url) -> Result<Response> 
 /// `GET /v1/connect?device&key&ts&sig`: a browser, signed with its key. The
 /// device's object then checks the pairing and the origin.
 async fn connect_browser(req: Request, env: &Env, url: &Url) -> Result<Response> {
-    let (Some(device), Some(key), Some(ts), Some(sig)) =
-        (query(url, "device"), query(url, "key"), query(url, "ts"), query(url, "sig"))
-    else {
+    let (Some(device), Some(key), Some(ts), Some(sig)) = (
+        query(url, "device"),
+        query(url, "key"),
+        query(url, "ts"),
+        query(url, "sig"),
+    ) else {
         return refuse_socket(4001, "device, key, ts and sig are required");
     };
     if !proto::valid_device_id(&device) || !auth::valid_key(&key) {
@@ -119,29 +142,63 @@ async fn connect_browser(req: Request, env: &Env, url: &Url) -> Result<Response>
     }
     let ts: u64 = ts.parse().unwrap_or(0);
     if !auth::fresh(ts, now_ms()) {
-        return refuse_socket(4002, "The timestamp is too far from the relay's clock: check this computer's clock");
+        return refuse_socket(
+            4002,
+            "The timestamp is too far from the relay's clock: check this computer's clock",
+        );
     }
     if !auth::verify(&key, &auth::browser_connect_text(&device, ts), &sig) {
         return refuse_socket(4001, "Bad signature");
     }
+    // Only the Worker says which account a page signed in as: whatever the
+    // page sent under these names is dropped.
+    let req = req.clone_mut()?;
+    let headers = req.headers();
+    headers.delete(OWNER_HEADER)?;
+    headers.delete(ISSUED_HEADER)?;
+    if let Some(token) = query(url, "token") {
+        let Some(token) = account::verify_token(env, &token).await else {
+            return refuse_socket(
+                4001,
+                "The sub3 sign-in is not valid or has expired: sign in again",
+            );
+        };
+        if headers.get("Origin")?.as_deref() != Some(token.audience.as_str()) {
+            return refuse_socket(4001, "The sub3 sign-in belongs to another website");
+        }
+        headers.set(OWNER_HEADER, &token.owner)?;
+        headers.set(ISSUED_HEADER, &token.issued.to_string())?;
+    }
     device_stub(env, &device)?.fetch_with_request(req).await
 }
+
+const OWNER_HEADER: &str = "x-webacp-owner";
+const ISSUED_HEADER: &str = "x-webacp-issued";
 
 /// `GET /v1/presence?device&key&ts&sig` (signed like a connection): whether
 /// the device is online, for a page paired with it. Lets a page list its
 /// devices without opening a channel to each.
 async fn presence(env: &Env, url: &Url) -> Result<Response> {
-    let (Some(device), Some(key), Some(ts), Some(sig)) =
-        (query(url, "device"), query(url, "key"), query(url, "ts"), query(url, "sig"))
-    else {
+    let (Some(device), Some(key), Some(ts), Some(sig)) = (
+        query(url, "device"),
+        query(url, "key"),
+        query(url, "ts"),
+        query(url, "sig"),
+    ) else {
         return json_error("device, key, ts and sig are required", 400);
     };
     let ts: u64 = ts.parse().unwrap_or(0);
-    if !proto::valid_device_id(&device) || !auth::fresh(ts, now_ms()) || !auth::verify(&key, &auth::browser_connect_text(&device, ts), &sig) {
+    if !proto::valid_device_id(&device)
+        || !auth::fresh(ts, now_ms())
+        || !auth::verify(&key, &auth::browser_connect_text(&device, ts), &sig)
+    {
         return json_error("Bad or stale signature", 401);
     }
     device_stub(env, &device)?
-        .fetch_with_request(internal("/internal/presence", &serde_json::json!({ "key": key }))?)
+        .fetch_with_request(internal(
+            "/internal/presence",
+            &serde_json::json!({ "key": key }),
+        )?)
         .await
 }
 
@@ -151,7 +208,8 @@ pub(crate) fn refuse_socket(code: u16, reason: &str) -> Result<Response> {
     let pair = WebSocketPair::new()?;
     pair.server.accept()?;
     let reason = truncate(reason, 120);
-    pair.server.send_with_str(proto::closed_notification(code, reason))?;
+    pair.server
+        .send_with_str(proto::closed_notification(code, reason))?;
     pair.server.close(Some(code), Some(reason))?;
     Response::from_websocket(pair.client)
 }
@@ -179,7 +237,10 @@ async fn revoke(mut req: Request, env: &Env) -> Result<Response> {
         return json_error("Bad device signature", 401);
     }
     device_stub(env, &body.device)?
-        .fetch_with_request(internal("/internal/revoke", &serde_json::json!({ "key": body.key }))?)
+        .fetch_with_request(internal(
+            "/internal/revoke",
+            &serde_json::json!({ "key": body.key }),
+        )?)
         .await
 }
 
@@ -225,24 +286,56 @@ fn open_websockets(state: &State, tag: &str) -> Vec<WebSocket> {
 #[durable_object]
 pub struct Device {
     state: State,
+    env: Env,
 }
 
 impl DurableObject for Device {
-    fn new(state: State, _env: Env) -> Self {
-        Self { state }
+    fn new(state: State, env: Env) -> Self {
+        Self { state, env }
     }
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
         match req.path().as_str() {
+            "/internal/owner" => {
+                // {owner}: set ("" signs out); {read}: only answer. Either
+                // way the answer names the owner before.
+                let body: serde_json::Value = req.json().await?;
+                let previous: Option<String> = self.state.storage().get("owner").await?;
+                if body["read"] != true {
+                    match body["owner"].as_str().filter(|o| !o.is_empty()) {
+                        Some(owner) => self.state.storage().put("owner", owner).await?,
+                        None => {
+                            self.state.storage().delete("owner").await?;
+                        }
+                    }
+                    if previous.as_deref() != body["owner"].as_str() {
+                        // Pages signed in as the old owner have no business here now.
+                        self.kick(None, true);
+                    }
+                }
+                Response::from_json(&serde_json::json!({ "previous": previous }))
+            }
+            "/internal/online" => {
+                Response::from_json(&serde_json::json!({ "online": self.device(None).is_some() }))
+            }
+            "/internal/kick" => {
+                let body: serde_json::Value = req.json().await?;
+                self.kick(body["key"].as_str(), body["accounts"] == true);
+                Response::ok("")
+            }
             "/internal/grant" => {
                 let grant: Grant = req.json().await?;
-                self.state.storage().put(&format!("grant:{}", grant.key), &grant).await?;
+                self.state
+                    .storage()
+                    .put(&format!("grant:{}", grant.key), &grant)
+                    .await?;
                 Response::ok("")
             }
             "/internal/presence" => {
                 let body: serde_json::Value = req.json().await?;
                 let key = body["key"].as_str().unwrap_or_default();
-                let grant: Option<Grant> = self.state.storage().get(&format!("grant:{key}")).await?;
+                let grant: Option<Grant> =
+                    self.state.storage().get(&format!("grant:{key}")).await?;
                 if grant.is_none() {
                     return json_error("Not paired with this device", 403);
                 }
@@ -355,18 +448,50 @@ impl Device {
         let url = req.url()?;
         let key = query(&url, "key").unwrap_or_default();
         let origin = req.headers().get("Origin")?;
+        let owner: Option<String> = self.state.storage().get("owner").await?;
+        let signed_in = req.headers().get(OWNER_HEADER)?;
         let grant: Option<Grant> = self.state.storage().get(&format!("grant:{key}")).await?;
-        let Some(grant) = grant else {
-            return refuse_socket(4003, "This browser is not paired with the device");
+        let account = match (&grant, &signed_in) {
+            // A pairing comes first, as before accounts existed.
+            (Some(grant), _) => {
+                if origin != grant.origin {
+                    return refuse_socket(4003, "The pairing belongs to another website");
+                }
+                None
+            }
+            (None, Some(signed_in)) => {
+                if owner.as_deref() != Some(signed_in.as_str()) {
+                    return refuse_socket(4003, "This computer belongs to another account");
+                }
+                Some(signed_in.clone())
+            }
+            (None, None) => {
+                return refuse_socket(4003, "This browser is not paired with the device");
+            }
         };
-        if origin != grant.origin {
-            return refuse_socket(4003, "The pairing belongs to another website");
+        // A device with an owner serves pages while the account may: its
+        // free week, or a membership. Revoked keys stop here too.
+        if let Some(owner) = &owner {
+            let issued = req
+                .headers()
+                .get(ISSUED_HEADER)?
+                .and_then(|s| s.parse().ok());
+            let checked_key = account.as_ref().map(|_| key.as_str());
+            let admission = account::admit(&self.env, owner, checked_key, issued).await?;
+            if !admission.ok {
+                return refuse_socket(admission.code, &admission.reason);
+            }
         }
 
         let pair = WebSocketPair::new()?;
         let server = &pair.server;
         let channel = self.free_channel();
-        let info = ChannelInfo { channel, origin, key: Some(key.clone()) };
+        let info = ChannelInfo {
+            channel,
+            origin,
+            key: Some(key.clone()),
+            account,
+        };
         self.state.accept_websocket_with_tags(
             server,
             &[BROWSER_TAG, &channel_tag(channel), &key_tag(&key)],
@@ -378,6 +503,22 @@ impl Device {
         }
         server.send_with_str(proto::status_notification(device.is_some()))?;
         Response::from_websocket(pair.client)
+    }
+
+    /// Disconnect the pages using `key`, and with `accounts` every page that
+    /// came in as an account (they reconnect, and are checked again).
+    fn kick(&self, key: Option<&str>, accounts: bool) {
+        for (ws, info) in self.browsers() {
+            let hit = key.is_some_and(|k| info.key.as_deref() == Some(k))
+                || (accounts && info.account.is_some());
+            if hit {
+                close_browser(
+                    &ws,
+                    4003,
+                    "This browser's permission was revoked or its account changed",
+                );
+            }
+        }
     }
 
     /// A random channel number not in use (never [`proto::CONTROL`]).
@@ -429,7 +570,10 @@ impl Device {
             }
             Some(Peer::Browser(info)) => {
                 if let Some(device) = self.device(None) {
-                    let close = Control::Close { channel: info.channel, reason: None };
+                    let close = Control::Close {
+                        channel: info.channel,
+                        reason: None,
+                    };
                     let _ = device.send_with_str(close.frame());
                 }
             }

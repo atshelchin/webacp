@@ -29,7 +29,8 @@ impl Home {
         } else if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
             PathBuf::from(xdg).join("webacp")
         } else {
-            PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".config/webacp")
+            PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
+                .join(".config/webacp")
         };
         Ok(Home { dir })
     }
@@ -66,7 +67,8 @@ impl Home {
     }
 
     fn ensure_dir(&self) -> anyhow::Result<()> {
-        std::fs::create_dir_all(&self.dir).with_context(|| format!("creating {}", self.dir.display()))
+        std::fs::create_dir_all(&self.dir)
+            .with_context(|| format!("creating {}", self.dir.display()))
     }
 
     /// The device key, created on first use.
@@ -88,7 +90,9 @@ impl Home {
     pub fn config(&self) -> anyhow::Result<Config> {
         let path = self.dir.join("config.toml");
         match std::fs::read_to_string(&path) {
-            Ok(text) => toml::from_str(&text).with_context(|| format!("reading {}", path.display())),
+            Ok(text) => {
+                toml::from_str(&text).with_context(|| format!("reading {}", path.display()))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
             Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
         }
@@ -107,15 +111,26 @@ impl Home {
     pub fn pairings(&self) -> anyhow::Result<Vec<Pairing>> {
         let path = self.dir.join("pairings.json");
         match std::fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text).with_context(|| format!("reading {}", path.display())),
+            Ok(text) => {
+                serde_json::from_str(&text).with_context(|| format!("reading {}", path.display()))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
         }
     }
 
+    /// Write `name` in the home folder, readable by the user only.
+    pub fn write_private_file(&self, name: &str, text: &str) -> anyhow::Result<()> {
+        self.ensure_dir()?;
+        write_private(&self.dir.join(name), text)
+    }
+
     pub fn save_pairings(&self, pairings: &[Pairing]) -> anyhow::Result<()> {
         self.ensure_dir()?;
-        write_private(&self.dir.join("pairings.json"), &serde_json::to_string_pretty(pairings)?)
+        write_private(
+            &self.dir.join("pairings.json"),
+            &serde_json::to_string_pretty(pairings)?,
+        )
     }
 }
 
@@ -130,7 +145,9 @@ fn write_private(path: &Path, text: &str) -> anyhow::Result<()> {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    let mut file = options.open(path).with_context(|| format!("writing {}", path.display()))?;
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("writing {}", path.display()))?;
     file.write_all(text.as_bytes())?;
     Ok(())
 }
@@ -167,6 +184,13 @@ pub struct Config {
     /// Text to speech (`[speech]`).
     #[serde(default, skip_serializing_if = "crate::home::speech_default")]
     pub speech: crate::speech::SpeechConfig,
+    /// Which sub3 accounts sign in with (`[account]`; default sub3.dev).
+    #[serde(default, skip_serializing_if = "crate::home::account_default")]
+    pub account: crate::account::AccountConfig,
+}
+
+fn account_default(account: &crate::account::AccountConfig) -> bool {
+    *account == crate::account::AccountConfig::default()
 }
 
 fn memory_default(memory: &crate::workspace::memory::MemoryConfig) -> bool {
@@ -215,7 +239,11 @@ pub struct Identity {
 impl Identity {
     fn new(key: SigningKey) -> Identity {
         let public_bytes = key.verifying_key().to_bytes();
-        Identity { device: auth::device_id(&public_bytes), public: auth::b64(&public_bytes), key }
+        Identity {
+            device: auth::device_id(&public_bytes),
+            public: auth::b64(&public_bytes),
+            key,
+        }
     }
 
     /// Sign `message`; base64url.
@@ -261,11 +289,19 @@ mod tests {
         assert_eq!(first.device, again.device);
         assert!(webacp_proto::valid_device_id(&first.device));
         let message = auth::device_connect_text(&first.device, 5);
-        assert!(auth::verify_device(&first.device, &first.public, &message, &first.sign(&message)));
+        assert!(auth::verify_device(
+            &first.device,
+            &first.public,
+            &message,
+            &first.sign(&message)
+        ));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(home.dir().join("device.key")).unwrap().permissions().mode();
+            let mode = std::fs::metadata(home.dir().join("device.key"))
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
         std::fs::remove_dir_all(home.dir()).unwrap();
@@ -276,14 +312,37 @@ mod tests {
         let home = temp_home("config");
         assert!(home.config().unwrap().relay.is_none());
         assert!(home.pairings().unwrap().is_empty());
-        home.save_config(&Config { relay: Some("wss://r.example".into()), roots: vec!["/tmp".into()], ..Config::default() }).unwrap();
-        assert_eq!(home.config().unwrap().relay.as_deref(), Some("wss://r.example"));
-        let pairing = Pairing { key: "k".into(), origin: Some("https://a.example".into()), name: "A".into(), created: 1 };
+        home.save_config(&Config {
+            relay: Some("wss://r.example".into()),
+            roots: vec!["/tmp".into()],
+            ..Config::default()
+        })
+        .unwrap();
+        assert_eq!(
+            home.config().unwrap().relay.as_deref(),
+            Some("wss://r.example")
+        );
+        let pairing = Pairing {
+            key: "k".into(),
+            origin: Some("https://a.example".into()),
+            name: "A".into(),
+            created: 1,
+        };
         home.save_pairings(std::slice::from_ref(&pairing)).unwrap();
-        assert_eq!(home.pairings().unwrap()[0].origin.as_deref(), Some("https://a.example"));
+        assert_eq!(
+            home.pairings().unwrap()[0].origin.as_deref(),
+            Some("https://a.example")
+        );
         // Files from before programs could pair (origin a plain string) still load.
-        std::fs::write(home.dir().join("pairings.json"), r#"[{"key":"k","origin":"https://b.example","created":2}]"#).unwrap();
-        assert_eq!(home.pairings().unwrap()[0].origin.as_deref(), Some("https://b.example"));
+        std::fs::write(
+            home.dir().join("pairings.json"),
+            r#"[{"key":"k","origin":"https://b.example","created":2}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            home.pairings().unwrap()[0].origin.as_deref(),
+            Some("https://b.example")
+        );
         std::fs::remove_dir_all(home.dir()).unwrap();
     }
 

@@ -53,8 +53,10 @@ fn derive(shared: &[u8; 32], page: &[u8; 32], device: &[u8; 32]) -> (Aes256Gcm, 
     let hkdf = Hkdf::<Sha256>::new(Some(&salt), shared);
     let mut page_to_device = [0u8; 32];
     let mut device_to_page = [0u8; 32];
-    hkdf.expand(b"webacp/e2e/v1 page>device", &mut page_to_device).expect("32 bytes");
-    hkdf.expand(b"webacp/e2e/v1 device>page", &mut device_to_page).expect("32 bytes");
+    hkdf.expand(b"webacp/e2e/v1 page>device", &mut page_to_device)
+        .expect("32 bytes");
+    hkdf.expand(b"webacp/e2e/v1 device>page", &mut device_to_page)
+        .expect("32 bytes");
     (
         Aes256Gcm::new_from_slice(&page_to_device).expect("32 bytes"),
         Aes256Gcm::new_from_slice(&device_to_page).expect("32 bytes"),
@@ -63,10 +65,18 @@ fn derive(shared: &[u8; 32], page: &[u8; 32], device: &[u8; 32]) -> (Aes256Gcm, 
 
 /// Check the page's offer (signed with `browser_key`, the key it paired
 /// with) and answer it: the session, and the params of `_webacp/e2e/accept`.
-pub fn accept(identity: &Identity, browser_key: &str, offer: &Value) -> Result<(Session, Value), String> {
+pub fn accept(
+    identity: &Identity,
+    browser_key: &str,
+    offer: &Value,
+) -> Result<(Session, Value), String> {
     let page_pub = offer["pub"].as_str().ok_or("the offer has no `pub`")?;
     let sig = offer["sig"].as_str().ok_or("the offer has no `sig`")?;
-    if !auth::verify(browser_key, &auth::e2e_offer_text(&identity.device, page_pub), sig) {
+    if !auth::verify(
+        browser_key,
+        &auth::e2e_offer_text(&identity.device, page_pub),
+        sig,
+    ) {
         return Err("the offer is not signed by the paired page".into());
     }
     let page = key32(page_pub).ok_or("`pub` must be a 32-byte X25519 key, base64url")?;
@@ -80,9 +90,18 @@ pub fn accept(identity: &Identity, browser_key: &str, offer: &Value) -> Result<(
     }
     let (page_to_device, device_to_page) = derive(shared.as_bytes(), &page, &device);
     let device_pub = auth::b64(&device);
-    let accept_sig = identity.sign(&auth::e2e_accept_text(&identity.device, page_pub, &device_pub));
+    let accept_sig = identity.sign(&auth::e2e_accept_text(
+        &identity.device,
+        page_pub,
+        &device_pub,
+    ));
     Ok((
-        Session { send: device_to_page, recv: page_to_device, send_n: 0, recv_n: 0 },
+        Session {
+            send: device_to_page,
+            recv: page_to_device,
+            send_n: 0,
+            recv_n: 0,
+        },
         json!({ "pub": device_pub, "sig": accept_sig }),
     ))
 }
@@ -94,9 +113,16 @@ impl Session {
         self.send_n += 1;
         let cipher = self
             .send
-            .encrypt(Nonce::from_slice(&nonce(n)), Payload { msg: message.as_bytes(), aad: AAD })
+            .encrypt(
+                Nonce::from_slice(&nonce(n)),
+                Payload {
+                    msg: message.as_bytes(),
+                    aad: AAD,
+                },
+            )
             .expect("AES-GCM encrypts any length we send");
-        json!({ "jsonrpc": "2.0", "method": METHOD, "params": { "n": n, "c": auth::b64(&cipher) } }).to_string()
+        json!({ "jsonrpc": "2.0", "method": METHOD, "params": { "n": n, "c": auth::b64(&cipher) } })
+            .to_string()
     }
 
     /// The message inside an `_webacp/e2e` notification's params.
@@ -105,10 +131,19 @@ impl Session {
         if n != self.recv_n {
             return Err(format!("frame {n} out of order (expected {})", self.recv_n));
         }
-        let cipher = params["c"].as_str().and_then(auth::unb64).ok_or("no ciphertext")?;
+        let cipher = params["c"]
+            .as_str()
+            .and_then(auth::unb64)
+            .ok_or("no ciphertext")?;
         let plain = self
             .recv
-            .decrypt(Nonce::from_slice(&nonce(n)), Payload { msg: &cipher, aad: AAD })
+            .decrypt(
+                Nonce::from_slice(&nonce(n)),
+                Payload {
+                    msg: &cipher,
+                    aad: AAD,
+                },
+            )
             .map_err(|_| "a frame that does not decrypt")?;
         self.recv_n += 1;
         String::from_utf8(plain).map_err(|_| "a frame that is not UTF-8".into())
@@ -139,7 +174,12 @@ pub mod tests {
             let page = key32(&self.public).unwrap();
             let shared = self.secret.diffie_hellman(&PublicKey::from(device));
             let (page_to_device, device_to_page) = derive(shared.as_bytes(), &page, &device);
-            Session { send: page_to_device, recv: device_to_page, send_n: 0, recv_n: 0 }
+            Session {
+                send: page_to_device,
+                recv: device_to_page,
+                send_n: 0,
+                recv_n: 0,
+            }
         }
     }
 
@@ -154,22 +194,41 @@ pub mod tests {
         let browser_key = auth::b64(&browser.verifying_key().to_bytes());
 
         let page = Page::new();
-        let offer_sig = auth::b64(&browser.sign(auth::e2e_offer_text(&identity.device, &page.public).as_bytes()).to_bytes());
+        let offer_sig = auth::b64(
+            &browser
+                .sign(auth::e2e_offer_text(&identity.device, &page.public).as_bytes())
+                .to_bytes(),
+        );
         let offer = json!({ "pub": page.public, "sig": offer_sig });
 
         // A stranger's signature is refused.
-        let stranger = auth::b64(&SigningKey::from_bytes(&[4u8; 32]).verifying_key().to_bytes());
+        let stranger = auth::b64(
+            &SigningKey::from_bytes(&[4u8; 32])
+                .verifying_key()
+                .to_bytes(),
+        );
         assert!(accept(&identity, &stranger, &offer).is_err());
 
         let (mut device_side, accepted) = accept(&identity, &browser_key, &offer).unwrap();
         // The page checks the device's signature with the device key.
-        let accept_text = auth::e2e_accept_text(&identity.device, &page.public, accepted["pub"].as_str().unwrap());
-        assert!(auth::verify(&identity.public, &accept_text, accepted["sig"].as_str().unwrap()));
+        let accept_text = auth::e2e_accept_text(
+            &identity.device,
+            &page.public,
+            accepted["pub"].as_str().unwrap(),
+        );
+        assert!(auth::verify(
+            &identity.public,
+            &accept_text,
+            accepted["sig"].as_str().unwrap()
+        ));
         let mut page_side = page.finish(&accepted);
 
         let frame: Value = serde_json::from_str(&page_side.seal("{\"hello\":1}")).unwrap();
         assert_eq!(frame["method"], METHOD);
-        assert!(!frame.to_string().contains("hello"), "the relay sees no plaintext");
+        assert!(
+            !frame.to_string().contains("hello"),
+            "the relay sees no plaintext"
+        );
         assert_eq!(device_side.open(&frame["params"]).unwrap(), "{\"hello\":1}");
         // Replayed frame: refused.
         assert!(device_side.open(&frame["params"]).is_err());

@@ -24,6 +24,10 @@ class_name = "Device"
 name = "PAIRING"
 class_name = "Pairing"
 
+[[durable_objects.bindings]]
+name = "ACCOUNT"
+class_name = "Account"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Device"]
@@ -31,3 +35,7 @@ new_sqlite_classes = ["Device"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["Pairing"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["Account"]

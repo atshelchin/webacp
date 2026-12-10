@@ -52,6 +52,9 @@ pub const POLICY_DENIED: i64 = -32001;
 pub const AGENT_UNAVAILABLE: i64 = -32002;
 /// This device requires end-to-end encryption, or the handshake failed.
 pub const E2E_REQUIRED: i64 = -32004;
+/// A page that came in as an account has not shown (or no longer has) the
+/// owner's permission (§14).
+pub const ACCOUNT_REFUSED: i64 = -32005;
 
 pub struct ChannelHandle {
     tx: mpsc::UnboundedSender<String>,
@@ -66,11 +69,19 @@ impl ChannelHandle {
 
 /// Start the channel's task. Dropping the handle ends the channel; its run
 /// is parked for the page to resume, or ended.
-pub fn spawn(cfg: Arc<Config>, info: proto::ChannelInfo, out: mpsc::UnboundedSender<String>) -> ChannelHandle {
+pub fn spawn(
+    cfg: Arc<Config>,
+    info: proto::ChannelInfo,
+    out: mpsc::UnboundedSender<String>,
+) -> ChannelHandle {
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         let channel = info.channel;
-        tracing::info!(channel, origin = info.origin.as_deref().unwrap_or("-"), "page connected");
+        tracing::info!(
+            channel,
+            origin = info.origin.as_deref().unwrap_or("-"),
+            "page connected"
+        );
         cfg.status.open(channel, info.origin.clone());
         let (cancels_tx, cancels) = mpsc::unbounded_channel();
         let (late_tx, late) = mpsc::unbounded_channel();
@@ -88,8 +99,10 @@ pub fn spawn(cfg: Arc<Config>, info: proto::ChannelInfo, out: mpsc::UnboundedSen
             late_tx,
             after_reply: Vec::new(),
             e2e: None,
+            admitted: None,
         };
-        state.run_loop(rx, cancels, late).await;
+        let revoked = cfg.revoked.subscribe();
+        state.run_loop(rx, cancels, late, revoked).await;
         if let Some(run) = state.run.take() {
             if run.owner.is_some() && !run.sessions.is_empty() {
                 cfg.lot.park(run);
@@ -127,6 +140,9 @@ struct Channel {
     /// Set once the page and the device agreed on keys: every message
     /// after that is encrypted, both ways.
     e2e: Option<e2e::Session>,
+    /// For a page that came in as an account: the owner's permission it
+    /// showed. Until then it may only offer end-to-end keys with one.
+    admitted: Option<crate::account::Grant>,
 }
 
 type Refusal = (i64, String);
@@ -140,7 +156,11 @@ const MAX_PREVIEW: u64 = 2_000_000;
 /// The content type a page gets for a file, by extension. Text and images it
 /// shows in place; anything else is offered as a download.
 fn mime_of(path: &Path) -> &'static str {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     match ext.as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -153,7 +173,10 @@ fn mime_of(path: &Path) -> &'static str {
         "md" | "markdown" => "text/markdown",
         "html" | "htm" => "text/html",
         "css" => "text/css",
-        "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "rs" | "go" | "py" | "java" | "c" | "h" | "cpp" | "rb" | "php" | "sh" | "toml" | "yaml" | "yml" | "xml" | "sql" | "txt" | "log" => "text/plain",
+        "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "rs" | "go" | "py" | "java" | "c" | "h"
+        | "cpp" | "rb" | "php" | "sh" | "toml" | "yaml" | "yml" | "xml" | "sql" | "txt" | "log" => {
+            "text/plain"
+        }
         _ => "application/octet-stream",
     }
 }
@@ -174,10 +197,19 @@ impl Channel {
         mut from_page: mpsc::UnboundedReceiver<String>,
         mut cancels: mpsc::UnboundedReceiver<String>,
         mut late: mpsc::UnboundedReceiver<(Value, Result<Value, Refusal>)>,
+        mut revoked: tokio::sync::broadcast::Receiver<()>,
     ) {
         let mut sweep = tokio::time::interval(Duration::from_secs(10));
         loop {
             tokio::select! {
+                Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) = revoked.recv() => {
+                    if let Some(reason) = self.still_allowed().err() {
+                        tracing::info!(channel = self.channel(), "{reason}");
+                        let close = proto::Control::Close { channel: self.channel(), reason: Some(reason) };
+                        let _ = self.out.send(close.frame());
+                        return;
+                    }
+                }
                 payload = from_page.recv() => match payload {
                     Some(payload) => self.on_page_message(&payload).await,
                     None => return,
@@ -216,11 +248,19 @@ impl Channel {
         };
         if message.len() > proto::MAX_PAYLOAD {
             // The relay would close the device's whole connection.
-            tracing::warn!(channel = self.channel(), bytes = message.len(), "dropped a message too large for the relay");
-            let id = serde_json::from_str::<Value>(message).ok().and_then(|m| m.get("id").cloned());
+            tracing::warn!(
+                channel = self.channel(),
+                bytes = message.len(),
+                "dropped a message too large for the relay"
+            );
+            let id = serde_json::from_str::<Value>(message)
+                .ok()
+                .and_then(|m| m.get("id").cloned());
             let notice = json!({ "jsonrpc": "2.0", "method": "_webacp/message_dropped",
                                  "params": { "bytes": message.len(), "id": id } });
-            let _ = self.out.send(proto::encode(self.channel(), &notice.to_string()));
+            let _ = self
+                .out
+                .send(proto::encode(self.channel(), &notice.to_string()));
             return;
         }
         let _ = self.out.send(proto::encode(self.channel(), message));
@@ -231,11 +271,16 @@ impl Channel {
     }
 
     fn reply_error(&mut self, id: &Value, code: i64, message: &str) {
-        self.send_to_page(&json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }).to_string());
+        self.send_to_page(
+            &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+                .to_string(),
+        );
     }
 
     fn notify_page(&mut self, method: &str, params: Value) {
-        self.send_to_page(&json!({ "jsonrpc": "2.0", "method": method, "params": params }).to_string());
+        self.send_to_page(
+            &json!({ "jsonrpc": "2.0", "method": method, "params": params }).to_string(),
+        );
     }
 
     fn pass_to_agent(&mut self, message: &Value) {
@@ -252,7 +297,13 @@ impl Channel {
             Some(origin) => origin.clone(),
             None => {
                 let key = self.info.key.as_deref()?;
-                self.cfg.home.pairings().ok()?.into_iter().find(|p| p.key == key)?.name
+                self.cfg
+                    .home
+                    .pairings()
+                    .ok()?
+                    .into_iter()
+                    .find(|p| p.key == key)?
+                    .name
             }
         };
         let name = crate::workspace::dir_name(origin.as_deref(), &label)?;
@@ -262,15 +313,32 @@ impl Channel {
     /// This page's app folder, if it exists (resolved).
     fn workspace(&self) -> Option<PathBuf> {
         let (name, ..) = self.app()?;
-        self.cfg.apps_dir.join(name).canonicalize().ok().filter(|dir| dir.join(".webacp").is_dir())
+        self.cfg
+            .apps_dir
+            .join(name)
+            .canonicalize()
+            .ok()
+            .filter(|dir| dir.join(".webacp").is_dir())
     }
 
     /// `_webacp/workspace` → `{path, created}`: the app's folder, made on
     /// first use.
     fn open_workspace(&self) -> Result<Value, Refusal> {
-        let (name, origin, label) = self.app().ok_or((POLICY_DENIED, "This connection has no app to keep a folder for".to_string()))?;
-        let (path, created) = crate::workspace::ensure(&self.cfg.apps_dir, &name, origin.as_deref(), &label)
-            .map_err(|e| (POLICY_DENIED, format!("Could not make the app's folder in {}: {e}", self.cfg.apps_dir.display())))?;
+        let (name, origin, label) = self.app().ok_or((
+            POLICY_DENIED,
+            "This connection has no app to keep a folder for".to_string(),
+        ))?;
+        let (path, created) =
+            crate::workspace::ensure(&self.cfg.apps_dir, &name, origin.as_deref(), &label)
+                .map_err(|e| {
+                    (
+                        POLICY_DENIED,
+                        format!(
+                            "Could not make the app's folder in {}: {e}",
+                            self.cfg.apps_dir.display()
+                        ),
+                    )
+                })?;
         if created {
             tracing::info!(channel = self.channel(), folder = %path.display(), "made an app folder");
         }
@@ -284,30 +352,61 @@ impl Channel {
         };
         let method = message.get("method").and_then(Value::as_str);
         if method == Some(e2e::OFFER) {
-            return self.e2e_offer(&message);
+            return self.e2e_offer(&message).await;
+        }
+        if self.info.account.is_some() && self.admitted.is_none() {
+            // Nothing reaches this device from an account's page before the owner's permission.
+            tracing::warn!(
+                channel = self.channel(),
+                "dropped a message from a page not admitted yet"
+            );
+            if let Some(id) = message.get("id") {
+                let id = id.clone();
+                self.reply_error(
+                    &id,
+                    ACCOUNT_REFUSED,
+                    "Show the owner's permission first: `_webacp/e2e/offer` with `grant`",
+                );
+            }
+            return;
         }
         if method == Some(e2e::METHOD) {
             let Some(session) = &mut self.e2e else {
-                tracing::warn!(channel = self.channel(), "dropped an encrypted frame before any handshake");
+                tracing::warn!(
+                    channel = self.channel(),
+                    "dropped an encrypted frame before any handshake"
+                );
                 return;
             };
             match session.open(&message["params"]) {
                 Ok(inner) => match serde_json::from_str::<Value>(&inner) {
                     Ok(inner) => self.on_page_plain(inner).await,
-                    Err(_) => tracing::warn!(channel = self.channel(), "dropped an encrypted frame that is not JSON"),
+                    Err(_) => tracing::warn!(
+                        channel = self.channel(),
+                        "dropped an encrypted frame that is not JSON"
+                    ),
                 },
                 Err(error) => {
                     // Out of order or tampered with: nothing after it can be trusted.
-                    tracing::warn!(channel = self.channel(), "ending the channel's encryption: {error}");
+                    tracing::warn!(
+                        channel = self.channel(),
+                        "ending the channel's encryption: {error}"
+                    );
                     self.e2e = None;
-                    let close = proto::Control::Close { channel: self.channel(), reason: Some(format!("end-to-end: {error}")) };
+                    let close = proto::Control::Close {
+                        channel: self.channel(),
+                        reason: Some(format!("end-to-end: {error}")),
+                    };
                     let _ = self.out.send(close.frame());
                 }
             }
             return;
         }
         if self.e2e.is_some() {
-            tracing::warn!(channel = self.channel(), "dropped a plaintext frame on an encrypted channel");
+            tracing::warn!(
+                channel = self.channel(),
+                "dropped a plaintext frame on an encrypted channel"
+            );
             return;
         }
         if self.cfg.require_e2e {
@@ -320,14 +419,61 @@ impl Channel {
         self.on_page_plain(message).await;
     }
 
-    /// `_webacp/e2e/offer`: agree on keys with the page (see `e2e`).
-    fn e2e_offer(&mut self, message: &Value) {
+    /// `_webacp/e2e/offer`: agree on keys with the page (see `e2e`). A page
+    /// that came in as an account also shows the owner's permission for its
+    /// key (`grant: {message, signature}`), checked first (§14.3); the offer
+    /// itself is signed with that key, so it is the key's holder showing it.
+    async fn e2e_offer(&mut self, message: &Value) {
         // A new offer replaces the keys: the page offers again whenever the
         // device comes back online, not knowing whether it restarted.
-        let outcome = match &self.info.key {
+        let mut new_grant = None;
+        let mut outcome = match &self.info.key {
             None => Err("this channel has no paired key".to_string()),
             Some(key) => e2e::accept(&self.cfg.identity, key, &message["params"]),
         };
+        if outcome.is_ok() && self.info.account.is_some() {
+            let params = &message["params"];
+            let label = params["label"].as_str().unwrap_or_default();
+            let origin = self.info.origin.clone().unwrap_or_default();
+            let key = self.info.key.clone().unwrap_or_default();
+            match crate::account::admit(
+                &self.cfg.home,
+                &self.cfg.sub3,
+                &origin,
+                &key,
+                params.get("grant"),
+                label,
+            )
+            .await
+            {
+                Ok((grant, new)) => {
+                    if new {
+                        new_grant = Some(grant.clone());
+                    }
+                    self.admitted = Some(grant);
+                }
+                Err(reason) => {
+                    self.admitted = None;
+                    outcome = Err(reason);
+                }
+            }
+        }
+        if let Some(grant) = new_grant {
+            tracing::info!(channel = self.channel(), origin = %grant.origin, "a new browser signed in as the owner");
+            crate::status::notify_desktop(
+                "webacp",
+                &format!(
+                    "{} can now use this computer's agents ({}). Revoke: webacp revoke {}",
+                    grant.origin,
+                    if grant.label.is_empty() {
+                        "a new browser"
+                    } else {
+                        &grant.label
+                    },
+                    &grant.key[..8]
+                ),
+            );
+        }
         match outcome {
             Ok((session, params)) => {
                 // The answer goes in plaintext; everything after it is sealed.
@@ -337,7 +483,10 @@ impl Channel {
                 tracing::info!(channel = self.channel(), "end-to-end encryption on");
             }
             Err(error) => {
-                tracing::warn!(channel = self.channel(), "end-to-end offer refused: {error}");
+                tracing::warn!(
+                    channel = self.channel(),
+                    "end-to-end offer refused: {error}"
+                );
                 if let Some(id) = message.get("id") {
                     let id = id.clone();
                     self.reply_error(&id, E2E_REQUIRED, &error);
@@ -350,13 +499,21 @@ impl Channel {
 
     async fn on_page_plain(&mut self, mut message: Value) {
         let id = message.get("id").cloned();
-        let Some(method) = message.get("method").and_then(Value::as_str).map(str::to_owned) else {
+        let Some(method) = message
+            .get("method")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
             // A response: to our own tool call, or to an agent request.
             let Some(id) = id else { return };
             if let Some(waiter) = id.as_str().and_then(|key| self.tool_calls.remove(key)) {
                 let outcome = match (message.get("result"), message.get("error")) {
                     (Some(result), _) => Ok(result.clone()),
-                    (None, Some(error)) => Err(error.get("message").and_then(Value::as_str).unwrap_or("error").to_string()),
+                    (None, Some(error)) => Err(error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("error")
+                        .to_string()),
                     (None, None) => Err("an empty response".to_string()),
                 };
                 let _ = waiter.send(outcome);
@@ -419,9 +576,15 @@ impl Channel {
         } else {
             let params = message.get_mut("params").and_then(Value::as_object_mut);
             match (method.as_str(), params) {
-                ("session/new" | "session/load" | "session/resume" | "session/fork", Some(params)) => {
+                (
+                    "session/new" | "session/load" | "session/resume" | "session/fork",
+                    Some(params),
+                ) => {
                     let known = match method.as_str() {
-                        "session/load" | "session/resume" => params.get("sessionId").and_then(Value::as_str).map(str::to_owned),
+                        "session/load" | "session/resume" => params
+                            .get("sessionId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
                         _ => None,
                     };
                     // `_meta.webacp.continues`: the recorded session this one goes on from (§11.4).
@@ -429,8 +592,17 @@ impl Channel {
                         .get_mut("_meta")
                         .and_then(Value::as_object_mut)
                         .and_then(|meta| meta.remove("webacp"))
-                        .and_then(|webacp| webacp.get("continues").and_then(Value::as_str).map(str::to_owned));
-                    if params.get("_meta").and_then(Value::as_object).is_some_and(Map::is_empty) {
+                        .and_then(|webacp| {
+                            webacp
+                                .get("continues")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                        });
+                    if params
+                        .get("_meta")
+                        .and_then(Value::as_object)
+                        .is_some_and(Map::is_empty)
+                    {
                         params.remove("_meta");
                     }
                     let checked = self.session_setup(params);
@@ -444,7 +616,14 @@ impl Channel {
                         if let Some(dir) = workspace {
                             let load = matches!(method.as_str(), "session/load");
                             let cwd = params.get("cwd").and_then(Value::as_str).map(str::to_owned);
-                            run.recorder.setup(id, dir, known.clone(), load, continues.clone(), cwd);
+                            run.recorder.setup(
+                                id,
+                                dir,
+                                known.clone(),
+                                load,
+                                continues.clone(),
+                                cwd,
+                            );
                         }
                         if let Some(rules) = rules {
                             run.setup_context.insert(id_key(id), rules.clone());
@@ -453,7 +632,9 @@ impl Channel {
                     }
                     checked.map(|_| ())
                 }
-                ("session/set_mode", Some(params)) => self.check_mode(params.get("modeId").and_then(Value::as_str)),
+                ("session/set_mode", Some(params)) => {
+                    self.check_mode(params.get("modeId").and_then(Value::as_str))
+                }
                 ("session/set_config_option", Some(params))
                     if params.get("configId").and_then(Value::as_str) == Some(MODE_CONFIG_ID) =>
                 {
@@ -474,7 +655,101 @@ impl Channel {
     }
 
     /// `_webacp/*` methods, answered by the device.
+    /// Whether this channel's page may still be here: its pairing, or the
+    /// owner's permission for its key, not revoked or ended.
+    fn still_allowed(&self) -> Result<(), String> {
+        let key = self.info.key.as_deref().unwrap_or_default();
+        if self.info.account.is_none() {
+            let paired = self
+                .cfg
+                .home
+                .pairings()
+                .map(|p| p.iter().any(|p| p.key == key))
+                .unwrap_or(true);
+            return if paired {
+                Ok(())
+            } else {
+                Err("the pairing was revoked".into())
+            };
+        }
+        let Some(admitted) = &self.admitted else {
+            return Ok(());
+        };
+        let owner = self.cfg.home.owner().ok().flatten();
+        if owner.as_ref().map(|o| &o.owner) != Some(&admitted.owner) {
+            return Err("this computer no longer belongs to that account".into());
+        }
+        let grants = self.cfg.home.grants().unwrap_or_default();
+        if !grants
+            .iter()
+            .any(|g| g.key == key && g.issued == admitted.issued)
+        {
+            return Err("this browser's permission was revoked".into());
+        }
+        Ok(())
+    }
+
+    /// `_webacp/account*` (§14.4): the owner's account on this device, and
+    /// the browsers it let in. Only for a page this device trusts: paired,
+    /// or admitted as the owner.
+    fn account_method(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
+        use crate::account;
+        let home = &self.cfg.home;
+        let owner = home.owner().map_err(|e| (POLICY_DENIED, e.to_string()))?;
+        let Some(owner) = owner else {
+            return match method {
+                "_webacp/account" => Ok(json!({ "owner": null, "grants": [] })),
+                _ => Err((
+                    POLICY_DENIED,
+                    "This computer is not signed in to an account".into(),
+                )),
+            };
+        };
+        let changed = match method {
+            "_webacp/account" => false,
+            "_webacp/account/revoke" => {
+                if let Some(key) = params["key"].as_str() {
+                    if !webacp_proto::auth::valid_key(key) {
+                        return Err((INVALID_PARAMS, "`key` is not a browser key".into()));
+                    }
+                    account::revoke_key(home, key).map_err(|e| (POLICY_DENIED, e.to_string()))?;
+                } else if let Some(before) = params["before"].as_u64() {
+                    account::revoke_before(home, before)
+                        .map_err(|e| (POLICY_DENIED, e.to_string()))?;
+                } else {
+                    return Err((
+                        INVALID_PARAMS,
+                        "Say which `key` to revoke, or `before` when (Unix ms)".into(),
+                    ));
+                }
+                true
+            }
+            _ => return Err((METHOD_NOT_FOUND, format!("Unknown method {method}"))),
+        };
+        if changed {
+            let _ = self.cfg.revoked.send(());
+        }
+        let now = crate::home::now_ms();
+        let grants: Vec<Value> = home
+            .grants()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|g| g.expires > now)
+            .map(|g| json!({
+                "key": g.key, "origin": g.origin, "label": g.label, "issued": g.issued, "expires": g.expires,
+                "firstUsed": g.first_used, "lastUsed": g.last_used,
+                "this": self.info.key.as_deref() == Some(g.key.as_str()),
+            }))
+            .collect();
+        Ok(
+            json!({ "owner": owner.owner, "since": owner.since, "grants": grants, "revokedBefore": home.revoked().unwrap_or_default().before }),
+        )
+    }
+
     async fn local(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
+        if method == "_webacp/account" || method.starts_with("_webacp/account/") {
+            return self.account_method(method, params);
+        }
         match method {
             "_webacp/info" => Ok(json!({
                 "device": self.cfg.device,
@@ -501,12 +776,20 @@ impl Channel {
             // The app's own rules and files for its folder (`workspace::app`).
             "_webacp/workspace/setup" => {
                 let mut folder = self.open_workspace()?;
-                let dir = self.workspace().ok_or((INVALID_PARAMS, "This app has no folder yet (`_webacp/workspace`)".to_string()))?;
-                folder["files"] = json!(crate::workspace::app::apply(&dir, params).map_err(|e| (INVALID_PARAMS, e))?);
+                let dir = self.workspace().ok_or((
+                    INVALID_PARAMS,
+                    "This app has no folder yet (`_webacp/workspace`)".to_string(),
+                ))?;
+                folder["files"] = json!(
+                    crate::workspace::app::apply(&dir, params).map_err(|e| (INVALID_PARAMS, e))?
+                );
                 Ok(folder)
             }
             "_webacp/workspace/files" => {
-                let dir = self.workspace().ok_or((INVALID_PARAMS, "This app has no folder yet (`_webacp/workspace`)".to_string()))?;
+                let dir = self.workspace().ok_or((
+                    INVALID_PARAMS,
+                    "This app has no folder yet (`_webacp/workspace`)".to_string(),
+                ))?;
                 crate::workspace::app::files(&dir, params).map_err(|e| (INVALID_PARAMS, e))
             }
             "_webacp/conversations" => match self.workspace() {
@@ -522,24 +805,40 @@ impl Channel {
                 None => Ok(json!({ "proposals": [] })),
             },
             "_webacp/proposals/answer" => {
-                let dir = self.workspace().ok_or((INVALID_PARAMS, "This app has no folder yet (`_webacp/workspace`)".to_string()))?;
+                let dir = self.workspace().ok_or((
+                    INVALID_PARAMS,
+                    "This app has no folder yet (`_webacp/workspace`)".to_string(),
+                ))?;
                 crate::workspace::goals::answer(&dir, params).map_err(|e| (INVALID_PARAMS, e))
             }
             "_webacp/conversations/read" => {
-                let dir = self.workspace().ok_or((INVALID_PARAMS, "This app has no folder yet (`_webacp/workspace`)".to_string()))?;
+                let dir = self.workspace().ok_or((
+                    INVALID_PARAMS,
+                    "This app has no folder yet (`_webacp/workspace`)".to_string(),
+                ))?;
                 crate::workspace::read(&dir, params).map_err(|e| (INVALID_PARAMS, e))
             }
             "_webacp/tools/register" => {
-                let tools = params.get("tools").and_then(Value::as_array).cloned().unwrap_or_default();
+                let tools = params
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
                 for tool in &tools {
                     let name = tool.get("name").and_then(Value::as_str).unwrap_or_default();
                     if !valid_tool_name(name) {
-                        return Err((INVALID_PARAMS, format!(
-                            "Tool name {name:?}: use 1–48 letters, digits and `_`, no `__`, not ending in `_`"
-                        )));
+                        return Err((
+                            INVALID_PARAMS,
+                            format!(
+                                "Tool name {name:?}: use 1–48 letters, digits and `_`, no `__`, not ending in `_`"
+                            ),
+                        ));
                     }
                     if !tool.get("inputSchema").is_some_and(Value::is_object) {
-                        return Err((INVALID_PARAMS, format!("Tool {name:?} needs an `inputSchema` object")));
+                        return Err((
+                            INVALID_PARAMS,
+                            format!("Tool {name:?} needs an `inputSchema` object"),
+                        ));
                     }
                 }
                 let count = tools.len();
@@ -549,7 +848,9 @@ impl Channel {
                     .map(|text| text.chars().take(8000).collect::<String>());
                 if let Some(run) = &self.run {
                     self.cfg.mcp.set_tools(run.slot, tools.clone());
-                    self.cfg.mcp.set_instructions(run.slot, instructions.clone());
+                    self.cfg
+                        .mcp
+                        .set_instructions(run.slot, instructions.clone());
                 }
                 self.tools = tools;
                 self.instructions = instructions;
@@ -562,7 +863,10 @@ impl Channel {
                 let cfg = self.cfg.clone();
                 tokio::spawn(async move { cfg.stt.warm().await });
                 // `lang`: the page's language ("zh-CN"), so its voice is loaded too.
-                let lang = params.get("lang").and_then(Value::as_str).map(|l| l.split(['-', '_']).next().unwrap_or(l).to_lowercase());
+                let lang = params
+                    .get("lang")
+                    .and_then(Value::as_str)
+                    .map(|l| l.split(['-', '_']).next().unwrap_or(l).to_lowercase());
                 crate::speech::warm_synthesizer(lang);
                 Ok(json!({ "warming": true }))
             }
@@ -574,8 +878,14 @@ impl Channel {
             // The page is done with this agent (a new conversation): end it
             // now instead of parking it for a resume.
             "_webacp/stop" => {
-                let Some(run) = self.run.take() else { return Ok(json!({ "stopped": false })) };
-                tracing::info!(channel = self.channel(), run = run.id, "agent stopped by the page");
+                let Some(run) = self.run.take() else {
+                    return Ok(json!({ "stopped": false }));
+                };
+                tracing::info!(
+                    channel = self.channel(),
+                    run = run.id,
+                    "agent stopped by the page"
+                );
                 self.cfg.status.set_agent(self.channel(), None);
                 tokio::spawn(run.shutdown());
                 Ok(json!({ "stopped": true }))
@@ -593,21 +903,39 @@ impl Channel {
     fn speak(&mut self, id: Option<Value>, params: Value) {
         let Some(id) = id else { return };
         let Some(engine) = self.cfg.speech.clone() else {
-            self.reply_error(&id, AGENT_UNAVAILABLE, "This computer has no text-to-speech (see `[speech]` in config.toml)");
+            self.reply_error(
+                &id,
+                AGENT_UNAVAILABLE,
+                "This computer has no text-to-speech (see `[speech]` in config.toml)",
+            );
             return;
         };
-        let text: String = params.get("text").and_then(Value::as_str).unwrap_or("").chars().take(crate::speech::MAX_SPEAK_CHARS).collect();
+        let text: String = params
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .chars()
+            .take(crate::speech::MAX_SPEAK_CHARS)
+            .collect();
         if text.trim().is_empty() {
             self.reply_error(&id, INVALID_PARAMS, "`text` is empty");
             return;
         }
-        let voice = params.get("voice").and_then(Value::as_str).map(str::to_owned).or_else(|| self.cfg.speech_voice.clone());
+        let voice = params
+            .get("voice")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| self.cfg.speech_voice.clone());
         let late = self.late_tx.clone();
         tokio::spawn(async move {
             use base64::Engine as _;
             let began = std::time::Instant::now();
             let spoken = engine.speak(&text, voice.as_deref()).await;
-            tracing::debug!(ms = began.elapsed().as_millis() as u64, chars = text.chars().count(), "spoke");
+            tracing::debug!(
+                ms = began.elapsed().as_millis() as u64,
+                chars = text.chars().count(),
+                "spoke"
+            );
             let outcome = match spoken {
                 Ok((mime, audio)) => Ok(json!({
                     "mimeType": mime,
@@ -627,29 +955,79 @@ impl Channel {
     /// a file the agent named, inside the shared folders (or this app's own),
     /// for the page to show or download. Read-only; nothing outside them.
     fn read_file(&self, params: &Value) -> Result<Value, Refusal> {
-        let raw = params.get("path").and_then(Value::as_str).unwrap_or("").trim();
+        let raw = params
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
         if raw.is_empty() {
             return Err((INVALID_PARAMS, "`path` is empty".into()));
         }
         let path = Path::new(raw);
-        let path = if path.is_absolute() { path.to_path_buf() } else { self.cwd.clone().unwrap_or_default().join(path) };
-        let file = path.canonicalize().map_err(|_| (INVALID_PARAMS, format!("{}: no such file", path.display())))?;
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.cwd.clone().unwrap_or_default().join(path)
+        };
+        let file = path
+            .canonicalize()
+            .map_err(|_| (INVALID_PARAMS, format!("{}: no such file", path.display())))?;
         let workspace = self.workspace();
-        if !self.cfg.roots().iter().chain(workspace.as_ref()).any(|root| file.starts_with(root)) {
-            return Err((INVALID_PARAMS, format!("{} is not inside a folder this computer shares", file.display())));
+        if !self
+            .cfg
+            .roots()
+            .iter()
+            .chain(workspace.as_ref())
+            .any(|root| file.starts_with(root))
+        {
+            return Err((
+                INVALID_PARAMS,
+                format!(
+                    "{} is not inside a folder this computer shares",
+                    file.display()
+                ),
+            ));
         }
-        let meta = std::fs::metadata(&file).map_err(|e| (INVALID_PARAMS, format!("cannot read {}: {e}", file.display())))?;
+        let meta = std::fs::metadata(&file).map_err(|e| {
+            (
+                INVALID_PARAMS,
+                format!("cannot read {}: {e}", file.display()),
+            )
+        })?;
         if !meta.is_file() {
             return Err((INVALID_PARAMS, format!("{} is not a file", file.display())));
         }
-        let preview = params.get("preview").and_then(Value::as_bool).unwrap_or(false);
-        let limit = if preview { MAX_PREVIEW } else { MAX_ATTACHED_FILE };
+        let preview = params
+            .get("preview")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let limit = if preview {
+            MAX_PREVIEW
+        } else {
+            MAX_ATTACHED_FILE
+        };
         let size = meta.len();
         if size > limit {
-            return Err((INVALID_PARAMS, format!("{} is {} MB; up to {} MB here", file.display(), size / 1_000_000, limit / 1_000_000)));
+            return Err((
+                INVALID_PARAMS,
+                format!(
+                    "{} is {} MB; up to {} MB here",
+                    file.display(),
+                    size / 1_000_000,
+                    limit / 1_000_000
+                ),
+            ));
         }
-        let data = std::fs::read(&file).map_err(|e| (INVALID_PARAMS, format!("cannot read {}: {e}", file.display())))?;
-        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let data = std::fs::read(&file).map_err(|e| {
+            (
+                INVALID_PARAMS,
+                format!("cannot read {}: {e}", file.display()),
+            )
+        })?;
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let mime = mime_of(&file);
         let mut out = json!({ "path": file, "name": name, "mime": mime, "size": size });
         if mime.starts_with("text/") || mime == "application/json" {
@@ -666,7 +1044,11 @@ impl Channel {
     /// agents of other pages run.
     fn update(&mut self, id: Option<Value>) {
         let Some(id) = id else { return };
-        let others = self.cfg.running.count().saturating_sub(usize::from(self.run.is_some()));
+        let others = self
+            .cfg
+            .running
+            .count()
+            .saturating_sub(usize::from(self.run.is_some()));
         if others > 0 {
             self.reply_error(&id, POLICY_DENIED, &format!("{others} agent(s) of other pages are running on this computer: update when they are done"));
             return;
@@ -687,7 +1069,10 @@ impl Channel {
     /// block is saved as a file and transcribed on this computer (the words
     /// replace it, and are returned for the page); without speech to text,
     /// or if it fails, it becomes a note asking the agent to transcribe it.
-    async fn voice_messages(&self, params: &mut Map<String, Value>) -> Vec<crate::speech::Transcript> {
+    async fn voice_messages(
+        &self,
+        params: &mut Map<String, Value>,
+    ) -> Vec<crate::speech::Transcript> {
         let mut transcripts = Vec::new();
         let takes_audio = self
             .run
@@ -699,20 +1084,31 @@ impl Channel {
         if takes_audio {
             return transcripts;
         }
-        let Some(blocks) = params.get_mut("prompt").and_then(Value::as_array_mut) else { return transcripts };
+        let Some(blocks) = params.get_mut("prompt").and_then(Value::as_array_mut) else {
+            return transcripts;
+        };
         for block in blocks.iter_mut() {
             if block.get("type").and_then(Value::as_str) != Some("audio") {
                 continue;
             }
             let data = block.get("data").and_then(Value::as_str).unwrap_or("");
-            let mime = block.get("mimeType").and_then(Value::as_str).unwrap_or("audio/wav");
+            let mime = block
+                .get("mimeType")
+                .and_then(Value::as_str)
+                .unwrap_or("audio/wav");
             let text = match crate::speech::save_voice(data, mime) {
                 // A model still loading for the first time gets a moment;
                 // past that, the agent transcribes this one itself.
-                Ok((path, note)) => match self.cfg.stt.transcribe(&path, Duration::from_secs(20)).await {
+                Ok((path, note)) => match self
+                    .cfg
+                    .stt
+                    .transcribe(&path, Duration::from_secs(20))
+                    .await
+                {
                     Ok(transcript) if transcript.text.is_empty() => {
                         transcripts.push(transcript);
-                        "[The person sent a voice message, but no speech was recognized in it.]".to_string()
+                        "[The person sent a voice message, but no speech was recognized in it.]"
+                            .to_string()
                     }
                     Ok(transcript) => {
                         // The reply will likely be in this language: load its voice
@@ -729,7 +1125,9 @@ impl Channel {
                         note
                     }
                 },
-                Err(error) => format!("[The person sent a voice message, but it could not be saved: {error}]"),
+                Err(error) => {
+                    format!("[The person sent a voice message, but it could not be saved: {error}]")
+                }
             };
             *block = json!({ "type": "text", "text": text });
         }
@@ -752,22 +1150,24 @@ impl Channel {
                 "No agent of this page is waiting to be resumed (it ended, or more than 5 minutes passed)".to_string(),
             ))?,
         };
-        let (run, buffer) = self
-            .cfg
-            .lot
-            .resume(id, &key)
-            .await
-            .ok_or((AGENT_UNAVAILABLE, format!("Run {id} cannot be resumed (it ended, or belongs to another page)")))?;
+        let (run, buffer) = self.cfg.lot.resume(id, &key).await.ok_or((
+            AGENT_UNAVAILABLE,
+            format!("Run {id} cannot be resumed (it ended, or belongs to another page)"),
+        ))?;
         if !self.tools.is_empty() {
             self.cfg.mcp.set_tools(run.slot, self.tools.clone());
-            self.cfg.mcp.set_instructions(run.slot, self.instructions.clone());
+            self.cfg
+                .mcp
+                .set_instructions(run.slot, self.instructions.clone());
         }
         let result = json!({
             "run": run.summary(),
             "initialize": run.init_result,
             "buffered": buffer.len(),
         });
-        self.cfg.status.set_agent(self.channel(), Some(run.spec.id.clone()));
+        self.cfg
+            .status
+            .set_agent(self.channel(), Some(run.spec.id.clone()));
         self.run = Some(run);
         // The answer goes first; the buffered messages right after it.
         self.after_reply = buffer;
@@ -776,7 +1176,10 @@ impl Channel {
 
     fn initialize(&mut self, message: &mut Value) -> Result<(), Refusal> {
         if self.run.is_some() {
-            return Err((POLICY_DENIED, "This channel already runs an agent: open a new connection for another one".into()));
+            return Err((
+                POLICY_DENIED,
+                "This channel already runs an agent: open a new connection for another one".into(),
+            ));
         }
         let params = message
             .get_mut("params")
@@ -802,13 +1205,21 @@ impl Channel {
                 .iter()
                 .find(|spec| spec.available(&self.cfg.env.path))
                 .cloned()
-                .ok_or((AGENT_UNAVAILABLE, "No agent is installed on this device".to_string()))?,
+                .ok_or((
+                    AGENT_UNAVAILABLE,
+                    "No agent is installed on this device".to_string(),
+                ))?,
         };
 
         // The page cannot serve this machine's files or terminals.
-        let caps = params.entry("clientCapabilities").or_insert_with(|| json!({}));
+        let caps = params
+            .entry("clientCapabilities")
+            .or_insert_with(|| json!({}));
         if let Some(caps) = caps.as_object_mut() {
-            caps.insert("fs".into(), json!({ "readTextFile": false, "writeTextFile": false }));
+            caps.insert(
+                "fs".into(),
+                json!({ "readTextFile": false, "writeTextFile": false }),
+            );
             caps.insert("terminal".into(), json!(false));
         }
 
@@ -825,7 +1236,11 @@ impl Channel {
         if end_parked && let Some(key) = &self.info.key {
             let ended = self.cfg.lot.end_owned(key);
             if ended > 0 {
-                tracing::info!(channel = self.channel(), ended, "ended runs this page left parked");
+                tracing::info!(
+                    channel = self.channel(),
+                    ended,
+                    "ended runs this page left parked"
+                );
             }
         }
         // `_meta.webacp.cwd`: the folder the page will work in, for the
@@ -840,12 +1255,27 @@ impl Channel {
                 allowed.extend(self.workspace());
                 inside_roots(Path::new(cwd), &allowed)
             });
-        let mut run = AgentRun::start(&self.cfg, spec, self.info.key.clone(), self.tools.clone(), dir.as_deref())
-            .map_err(|e| (AGENT_UNAVAILABLE, e))?;
-        self.cfg.mcp.set_instructions(run.slot, self.instructions.clone());
-        tracing::info!(channel = self.channel(), run = run.id, agent = run.spec.id, "agent started");
+        let mut run = AgentRun::start(
+            &self.cfg,
+            spec,
+            self.info.key.clone(),
+            self.tools.clone(),
+            dir.as_deref(),
+        )
+        .map_err(|e| (AGENT_UNAVAILABLE, e))?;
+        self.cfg
+            .mcp
+            .set_instructions(run.slot, self.instructions.clone());
+        tracing::info!(
+            channel = self.channel(),
+            run = run.id,
+            agent = run.spec.id,
+            "agent started"
+        );
         run.init_id = message.get("id").map(id_key);
-        self.cfg.status.set_agent(self.channel(), Some(run.spec.id.clone()));
+        self.cfg
+            .status
+            .set_agent(self.channel(), Some(run.spec.id.clone()));
         self.run = Some(run);
         Ok(())
     }
@@ -853,7 +1283,10 @@ impl Channel {
     /// Check and adjust a setup request: the app's folder (made if needed),
     /// where the session is recorded wherever it works, and the rules to
     /// tell the agent.
-    fn session_setup(&self, params: &mut Map<String, Value>) -> Result<(Option<PathBuf>, Option<String>), Refusal> {
+    fn session_setup(
+        &self,
+        params: &mut Map<String, Value>,
+    ) -> Result<(Option<PathBuf>, Option<String>), Refusal> {
         let run = self.run.as_ref().expect("checked by the caller");
         // cwd: inside a root or the app's own folder, after resolving
         // symlinks and `..`.
@@ -876,7 +1309,10 @@ impl Channel {
             match crate::workspace::ensure(&self.cfg.apps_dir, &name, origin.as_deref(), &label) {
                 Ok((dir, _)) => Some((dir, origin, label)),
                 Err(e) => {
-                    tracing::warn!(channel = self.channel(), "could not make the app's folder: {e}");
+                    tracing::warn!(
+                        channel = self.channel(),
+                        "could not make the app's folder: {e}"
+                    );
                     None
                 }
             }
@@ -896,7 +1332,11 @@ impl Channel {
         if let Some(Value::Array(given)) = params.get("mcpServers")
             && !given.is_empty()
         {
-            tracing::warn!(channel = self.channel(), count = given.len(), "dropped MCP servers sent by the page");
+            tracing::warn!(
+                channel = self.channel(),
+                count = given.len(),
+                "dropped MCP servers sent by the page"
+            );
         }
         let mut servers = Vec::new();
         if self.cfg.mcp.has_tools(run.slot) || told {
@@ -904,7 +1344,9 @@ impl Channel {
             servers.push(if run.mcp_http {
                 json!({ "type": "http", "name": "webacp", "url": url, "headers": [] })
             } else {
-                let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "webacp".into());
+                let exe = std::env::current_exe()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|_| "webacp".into());
                 json!({ "name": "webacp", "command": exe, "args": ["mcp-stdio", url], "env": [] })
             });
         }
@@ -957,11 +1399,22 @@ impl Channel {
     }
 
     async fn agent_exited(&mut self) {
-        let Some(mut run) = self.run.take() else { return };
+        let Some(mut run) = self.run.take() else {
+            return;
+        };
         let (code, stderr) = run.exit_report().await;
-        tracing::warn!(channel = self.channel(), run = run.id, agent = run.spec.id, ?code, "agent exited");
+        tracing::warn!(
+            channel = self.channel(),
+            run = run.id,
+            agent = run.spec.id,
+            ?code,
+            "agent exited"
+        );
         self.cfg.status.set_agent(self.channel(), None);
-        self.notify_page("_webacp/agent_exited", json!({ "agent": run.spec.id, "code": code, "stderr": stderr }));
+        self.notify_page(
+            "_webacp/agent_exited",
+            json!({ "agent": run.spec.id, "code": code, "stderr": stderr }),
+        );
     }
 
     fn call_tool(&mut self, mut call: ToolCall) {
@@ -992,26 +1445,62 @@ impl Channel {
     /// file the agent named (inside the shared folders; relative to the
     /// session's folder) and pass `{path, bytes, base64}` instead.
     fn attach_files(&self, tool: &str, arguments: &mut Value) -> Result<(), String> {
-        let Some(schema) = self.tools.iter().find(|t| t.get("name").and_then(Value::as_str) == Some(tool)) else { return Ok(()) };
-        let Some(properties) = schema.pointer("/inputSchema/properties").and_then(Value::as_object) else { return Ok(()) };
-        let Some(args) = arguments.as_object_mut() else { return Ok(()) };
+        let Some(schema) = self
+            .tools
+            .iter()
+            .find(|t| t.get("name").and_then(Value::as_str) == Some(tool))
+        else {
+            return Ok(());
+        };
+        let Some(properties) = schema
+            .pointer("/inputSchema/properties")
+            .and_then(Value::as_object)
+        else {
+            return Ok(());
+        };
+        let Some(args) = arguments.as_object_mut() else {
+            return Ok(());
+        };
         for (key, spec) in properties {
             if spec.get("x-webacp-file").and_then(Value::as_bool) != Some(true) {
                 continue;
             }
-            let Some(typed) = args.get(key).and_then(Value::as_str).map(str::to_owned) else { continue };
+            let Some(typed) = args.get(key).and_then(Value::as_str).map(str::to_owned) else {
+                continue;
+            };
             let path = Path::new(&typed);
-            let path = if path.is_absolute() { path.to_path_buf() } else { self.cwd.clone().unwrap_or_default().join(path) };
-            let file = path.canonicalize().map_err(|_| format!("{}: no such file", path.display()))?;
+            let path = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                self.cwd.clone().unwrap_or_default().join(path)
+            };
+            let file = path
+                .canonicalize()
+                .map_err(|_| format!("{}: no such file", path.display()))?;
             let workspace = self.workspace();
-            if !self.cfg.roots().iter().chain(workspace.as_ref()).any(|root| file.starts_with(root)) {
-                return Err(format!("{} is not inside a folder this computer shares", file.display()));
+            if !self
+                .cfg
+                .roots()
+                .iter()
+                .chain(workspace.as_ref())
+                .any(|root| file.starts_with(root))
+            {
+                return Err(format!(
+                    "{} is not inside a folder this computer shares",
+                    file.display()
+                ));
             }
             let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
             if bytes > MAX_ATTACHED_FILE {
-                return Err(format!("{} is {} MB; a page takes files up to {} MB", file.display(), bytes / 1_000_000, MAX_ATTACHED_FILE / 1_000_000));
+                return Err(format!(
+                    "{} is {} MB; a page takes files up to {} MB",
+                    file.display(),
+                    bytes / 1_000_000,
+                    MAX_ATTACHED_FILE / 1_000_000
+                ));
             }
-            let data = std::fs::read(&file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+            let data =
+                std::fs::read(&file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
             use base64::Engine as _;
             args.insert(key.clone(), json!({ "path": file, "bytes": data.len(), "base64": base64::engine::general_purpose::STANDARD.encode(&data) }));
         }
@@ -1060,13 +1549,19 @@ mod tests {
         assert!(inside_roots(&root.join("project"), &roots).is_some());
         assert!(inside_roots(&root, &roots).is_some());
         assert!(inside_roots(&outside, &roots).is_none());
-        assert!(inside_roots(&root.join("project/../../outside"), &roots).is_none(), "`..` escapes");
+        assert!(
+            inside_roots(&root.join("project/../../outside"), &roots).is_none(),
+            "`..` escapes"
+        );
         assert!(inside_roots(Path::new("relative"), &roots).is_none());
         assert!(inside_roots(&root.join("missing"), &roots).is_none());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
-            assert!(inside_roots(&root.join("link"), &roots).is_none(), "symlinks escape");
+            assert!(
+                inside_roots(&root.join("link"), &roots).is_none(),
+                "symlinks escape"
+            );
         }
         std::fs::remove_dir_all(&base).unwrap();
     }

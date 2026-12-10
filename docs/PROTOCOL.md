@@ -210,6 +210,44 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 
 签名方式和连接时完全相同（2.3）。没有配对的公钥会收到 403。
 
+### 2.8 用账号连接（0.4 起）
+
+电脑和网页都用同一个钱包登录 sub3（sub3.dev）后，网页不用配对码就能连接。设计和理由见 DESIGN.md 第 14 节。配对照常可用，判断顺序是先看配对。
+
+**电脑**：`webacp login`（第一次运行 `webacp up` 或 `pair` 时也会先请人登录）。之后这台电脑只认这个钱包地址（"主人"）签发的许可。`webacp logout` 解除。
+
+**网页**：
+
+1. 打开 `https://sub3.dev/login?key=ed25519:<浏览器公钥>`（弹窗或跳转，见 sub3 规范 §3.2），拿回 `{address, token, siwe: {message, signature}, keyExpiresAt}`。用户签的那句话写着"让 {origin} 保存在这个浏览器里的钥匙在 {到期时间} 前代表你"，30 天有效。浏览器公钥就是 2.1 那把。
+2. 查主人的电脑：
+
+   ```
+   GET https://<relay>/v1/devices
+   Authorization: Bearer <token>
+   → {"owner":"0x…","devices":[{"id","pub","name","since","online"}],"account":{"trialEnds","member","allowed","upgrade"}}
+   ```
+
+   `token` 必须是签给这个页面 origin 的。拿 `pub` 算一下设备 ID（2.5 里的方法），和 `id` 不一致就不要用。
+3. 连接：和 2.3 一样，地址里多带 `&token=<token>`。relay 检查 token、它属于这台电脑的主人、这把钥匙没被吊销、账号还在免费期或是会员。
+4. 连上以后第一条消息必须是带许可的加密握手（2.5）：
+
+   ```json
+   {"jsonrpc":"2.0","method":"_webacp/e2e/offer","params":{"pub":"…","sig":"…","grant":{"message":"<siwe.message>","signature":"<siwe.signature>"},"label":"iPhone 上的 Safari"}}
+   ```
+
+   设备逐项核对许可（消息逐字是 sub3 的格式、签名人是主人、origin 和钥匙都是这条连接的、没过期没被吊销），都对才回 `accept`，否则回 `_webacp/e2e/refused {reason}`。之前别的消息一律回 `-32005`。同一把钥匙被接受过以后，到期前再连可以不带 `grant`。`label` 只用来在列表里显示，设备不核对。
+
+**拒绝时的关闭码**（2.4）：`4003` 主人不对、钥匙被吊销或登录早于"之前的一律作废"；`4005` 免费期已过且不是会员，`reason` 以 `upgrade_required` 开头，带付款页地址。
+
+**管理**（任何设备信任的页面，配对的或主人的）：
+
+| 方法 | 用途 |
+|---|---|
+| `_webacp/account` | `{owner, since, grants: [{key, origin, label, issued, expires, firstUsed, lastUsed, this}], revokedBefore}` |
+| `_webacp/account/revoke {key}` 或 `{before}` | 吊销一把钥匙，或某时间（Unix 毫秒）之前签的全部；用这把钥匙的连接立即断开。回答同上 |
+
+吊销也要告诉 relay，这样不在线的电脑也挡得住：`POST https://<relay>/v1/account/revoke`，带同样的 `Authorization`，body `{key}` 或 `{before}`。被吊销的钥匙不能再用，页面要换一把新钥匙重新登录。
+
 ## 3. 一次完整的会话
 
 ```
@@ -569,6 +607,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
 | `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |
+| `_webacp/account` / `account/revoke` | 浏览器 → 设备 | 请求 | 主人的账号、用账号进来的浏览器，以及吊销（2.8，0.4 起） |
 | `_webacp/permission_expired` | 设备 → 浏览器 | 通知 | 某个权限请求已由设备代答 `cancelled` |
 | `_webacp/agent_exited` | 设备 → 浏览器 | 通知 | agent 进程退出：`{agent, code, stderr}`（`stderr` 为最后 20 行）。所有未完成的请求都不会再有回答；再发一次 `initialize` 可以重新启动 |
 | `_webacp/message_dropped` | 设备 → 浏览器 | 通知 | agent 的某条消息超过 32 MiB 被丢弃：`{bytes, id}`。`id` 不为空时，就是那个请求的回答丢了 |
@@ -582,6 +621,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `-32001` | 设备的规则拒绝了这个请求：`cwd` 不在允许的目录里、权限模式被设备禁止、频道里已经有 agent 在运行 |
 | `-32002` | 没有可用的 agent：没先 `initialize`、找不到 agent 的命令、启动失败、设备同时运行的 agent 已达上限、没有可以续接的 agent |
 | `-32004` | 设备只接受端到端加密的连接（`require_e2e`），或者加密握手失败 |
+| `-32005` | 用账号连进来的页面还没出示主人的许可（2.8） |
 | `-32601` / `-32602` | JSON-RPC 标准错误：方法不存在 / 参数不对 |
 
 `message` 字段是写给人看的说明，可以直接展示给用户。agent 自己返回的错误原样转发。

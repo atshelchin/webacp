@@ -66,9 +66,16 @@ pub fn confirm(question: &str, default: bool) -> bool {
 /// Pair with the web app that showed `typed`. Returns whether it was paired.
 /// `invited`: the page came through this device's own QR code (`webacp
 /// link`), so Enter alone confirms.
-pub async fn pair(home: &Home, relay: &str, typed: &str, yes: bool, invited: bool) -> anyhow::Result<bool> {
-    let code = code::normalize(typed)
-        .with_context(|| format!("{typed:?} is not a pairing code (8 letters and digits, like K7QM-2XPD)"))?;
+pub async fn pair(
+    home: &Home,
+    relay: &str,
+    typed: &str,
+    yes: bool,
+    invited: bool,
+) -> anyhow::Result<bool> {
+    let code = code::normalize(typed).with_context(|| {
+        format!("{typed:?} is not a pairing code (8 letters and digits, like K7QM-2XPD)")
+    })?;
     let base = http_base(relay);
     let identity = home.identity()?;
     let http = client();
@@ -85,17 +92,39 @@ pub async fn pair(home: &Home, relay: &str, typed: &str, yes: bool, invited: boo
     let info: Info = response.json().await?;
 
     let p = crate::ui::Paint::err();
-    let name = if info.name.is_empty() { String::new() } else { p.dim(&format!("  {}", info.name)) };
-    let what = if info.origin.is_some() { "website" } else { "program" };
+    let name = if info.name.is_empty() {
+        String::new()
+    } else {
+        p.dim(&format!("  {}", info.name))
+    };
+    let what = if info.origin.is_some() {
+        "website"
+    } else {
+        "program"
+    };
     eprintln!();
     match &info.origin {
         Some(origin) => eprintln!("  {}{name}", p.bold(origin)),
         None => {
-            eprintln!("  {} calling itself {}", p.yellow("A program, not a web page,"), p.bold(&format!("{:?}", info.name)));
-            eprintln!("  {}", p.dim("(an app's server; nothing proves the name: pair only if you started this)"));
+            eprintln!(
+                "  {} calling itself {}",
+                p.yellow("A program, not a web page,"),
+                p.bold(&format!("{:?}", info.name))
+            );
+            eprintln!(
+                "  {}",
+                p.dim("(an app's server; nothing proves the name: pair only if you started this)")
+            );
         }
     }
-    eprintln!("  wants to use the agents on this computer {}", p.dim(&format!("({}, device {})", crate::hostname(), identity.device)));
+    eprintln!(
+        "  wants to use the agents on this computer {}",
+        p.dim(&format!(
+            "({}, device {})",
+            crate::hostname(),
+            identity.device
+        ))
+    );
     eprintln!();
     eprintln!("  It can start agent sessions in the folders you share and talk to them.");
     eprintln!("  Sessions start in a mode where the agents ask before commands and file");
@@ -144,11 +173,20 @@ pub async fn pair(home: &Home, relay: &str, typed: &str, yes: bool, invited: boo
         home.save_config(&config)?;
     }
     eprintln!();
-    eprintln!("  {} Paired with {}", p.green("✓"), p.bold(&label(&approved.origin, &approved_name(&pairings))));
+    eprintln!(
+        "  {} Paired with {}",
+        p.green("✓"),
+        p.bold(&label(&approved.origin, &approved_name(&pairings)))
+    );
     eprintln!(
         "    Check code {}  {}",
-        p.bold(&p.green(&auth::pairing_check_code(&pairings.last().expect("just added").key, &identity.public))),
-        p.dim(&format!("the {what} shows the same six digits; if not, run `webacp revoke`"))
+        p.bold(&p.green(&auth::pairing_check_code(
+            &pairings.last().expect("just added").key,
+            &identity.public
+        ))),
+        p.dim(&format!(
+            "the {what} shows the same six digits; if not, run `webacp revoke`"
+        ))
     );
     eprintln!();
     Ok(true)
@@ -185,18 +223,35 @@ pub async fn link(home: &Home, relay: &str, app: Option<&str>, yes: bool) -> any
         bail!("{}", failure(response).await);
     }
     let invite: serde_json::Value = response.json().await?;
-    let id = invite["id"].as_str().context("the relay sent no invitation")?.to_string();
+    let id = invite["id"]
+        .as_str()
+        .context("the relay sent no invitation")?
+        .to_string();
 
-    let relay_part = if relay != crate::DEFAULT_RELAY { format!("&relay={}", query_escape(relay)) } else { String::new() };
+    let relay_part = if relay != crate::DEFAULT_RELAY {
+        format!("&relay={}", query_escape(relay))
+    } else {
+        String::new()
+    };
     // What the QR code says: an invitation any app can scan, or a link.
     let invitation = format!("webacp:join?invite={id}{relay_part}");
-    let link = format!("{}#join={id}{relay_part}", app.unwrap_or("https://webacp.dev/demo").trim_end_matches('/'));
+    let link = format!(
+        "{}#join={id}{relay_part}",
+        app.unwrap_or("https://webacp.dev/demo")
+            .trim_end_matches('/')
+    );
     let p = crate::ui::Paint::err();
     eprintln!();
-    eprintln!("{}", qr(if app.is_some() { &link } else { &invitation }, p.enabled()));
+    eprintln!(
+        "{}",
+        qr(if app.is_some() { &link } else { &invitation }, p.enabled())
+    );
     eprintln!();
     if app.is_some() {
-        eprintln!("  {}", p.bold("Scan it with the phone or tablet you want to use, or open the link there:"));
+        eprintln!(
+            "  {}",
+            p.bold("Scan it with the phone or tablet you want to use, or open the link there:")
+        );
     } else {
         eprintln!("  {}", p.bold("Scan it in the web app you want to use"));
         eprintln!("  {}", p.dim("(in webacp.dev/demo: Add a computer → Scan QR code), or open this link on that device:"));
@@ -204,7 +259,10 @@ pub async fn link(home: &Home, relay: &str, app: Option<&str>, yes: bool) -> any
     eprintln!();
     eprintln!("  {}", p.cyan(&link));
     eprintln!();
-    eprintln!("  {}", p.dim("Waiting for it (10 minutes)… Ctrl-C to stop."));
+    eprintln!(
+        "  {}",
+        p.dim("Waiting for it (10 minutes)… Ctrl-C to stop.")
+    );
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
     loop {
@@ -212,12 +270,18 @@ pub async fn link(home: &Home, relay: &str, app: Option<&str>, yes: bool) -> any
         if std::time::Instant::now() > deadline {
             bail!("nobody opened the link in 10 minutes; run `webacp link` again");
         }
-        let response = http.get(format!("{base}/v1/invite/status")).query(&[("id", id.as_str())]).send().await;
+        let response = http
+            .get(format!("{base}/v1/invite/status"))
+            .query(&[("id", id.as_str())])
+            .send()
+            .await;
         let Ok(response) = response else { continue };
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             bail!("the invitation expired; run `webacp link` again");
         }
-        let Ok(status) = response.json::<serde_json::Value>().await else { continue };
+        let Ok(status) = response.json::<serde_json::Value>().await else {
+            continue;
+        };
         if let Some(code) = status["code"].as_str() {
             return pair(home, relay, code, yes, true).await;
         }
@@ -233,11 +297,19 @@ fn qr(text: &str, color: bool) -> String {
         return String::from("  (the invitation is too long for a QR code)");
     };
     let width = code.width();
-    let dark: Vec<bool> = code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect();
+    let dark: Vec<bool> = code
+        .to_colors()
+        .into_iter()
+        .map(|c| c == qrcode::Color::Dark)
+        .collect();
     const QUIET: usize = 2;
     let size = width + 2 * QUIET;
     let at = |x: usize, y: usize| -> bool {
-        x >= QUIET && y >= QUIET && x < QUIET + width && y < QUIET + width && dark[(y - QUIET) * width + (x - QUIET)]
+        x >= QUIET
+            && y >= QUIET
+            && x < QUIET + width
+            && y < QUIET + width
+            && dark[(y - QUIET) * width + (x - QUIET)]
     };
     let mut out = Vec::new();
     for y in (0..size).step_by(2) {
@@ -276,7 +348,9 @@ fn qr(text: &str, color: bool) -> String {
 fn query_escape(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -295,16 +369,31 @@ pub fn list(home: &Home) -> anyhow::Result<()> {
     println!();
     let apps = crate::workspace::apps_dir(home).ok();
     for p in &pairings {
-        let name = if p.name.is_empty() || p.origin.is_none() { String::new() } else { p.name.clone() };
+        let name = if p.name.is_empty() || p.origin.is_none() {
+            String::new()
+        } else {
+            p.name.clone()
+        };
         println!(
             "  {} {:<34} {:<16} {}",
             paint.green("●"),
             label(&p.origin, &p.name),
             paint.dim(&name),
-            paint.dim(&format!("since {} · key {}…", crate::ui::date(p.created), &p.key[..8.min(p.key.len())]))
+            paint.dim(&format!(
+                "since {} · key {}…",
+                crate::ui::date(p.created),
+                &p.key[..8.min(p.key.len())]
+            ))
         );
         if let Some(dir) = app_folder(apps.as_deref(), p) {
-            println!("    {}", paint.dim(&format!("{}  {}", crate::ui::tilde(&dir), crate::workspace::human_size(crate::workspace::size(&dir)))));
+            println!(
+                "    {}",
+                paint.dim(&format!(
+                    "{}  {}",
+                    crate::ui::tilde(&dir),
+                    crate::workspace::human_size(crate::workspace::size(&dir))
+                ))
+            );
         }
     }
     println!();
@@ -314,7 +403,10 @@ pub fn list(home: &Home) -> anyhow::Result<()> {
 }
 
 /// The app folder of a pairing, if it has one.
-fn app_folder(apps: Option<&std::path::Path>, p: &crate::home::Pairing) -> Option<std::path::PathBuf> {
+fn app_folder(
+    apps: Option<&std::path::Path>,
+    p: &crate::home::Pairing,
+) -> Option<std::path::PathBuf> {
     let dir = apps?.join(crate::workspace::dir_name(p.origin.as_deref(), &p.name)?);
     dir.join(".webacp").is_dir().then_some(dir)
 }
@@ -324,13 +416,11 @@ fn app_folder(apps: Option<&std::path::Path>, p: &crate::home::Pairing) -> Optio
 /// at once.
 pub async fn revoke(home: &Home, relay: Option<&str>, which: &str) -> anyhow::Result<()> {
     let mut pairings = home.pairings()?;
-    let (gone, kept): (Vec<_>, Vec<_>) = pairings
-        .drain(..)
-        .partition(|p| {
-            p.origin.as_deref() == Some(which)
-                || (p.origin.is_none() && p.name == which)
-                || (which.len() >= 6 && p.key.starts_with(which))
-        });
+    let (gone, kept): (Vec<_>, Vec<_>) = pairings.drain(..).partition(|p| {
+        p.origin.as_deref() == Some(which)
+            || (p.origin.is_none() && p.name == which)
+            || (which.len() >= 6 && p.key.starts_with(which))
+    });
     if gone.is_empty() {
         bail!("no pairing matches {which:?} (see `webacp apps`)");
     }
@@ -338,9 +428,16 @@ pub async fn revoke(home: &Home, relay: Option<&str>, which: &str) -> anyhow::Re
     home.save_pairings(&kept)?;
     let apps = crate::workspace::apps_dir(home).ok();
     for p in &gone {
-        eprintln!("Revoked {} (key {}…).", label(&p.origin, &p.name), &p.key[..8.min(p.key.len())]);
+        eprintln!(
+            "Revoked {} (key {}…).",
+            label(&p.origin, &p.name),
+            &p.key[..8.min(p.key.len())]
+        );
         if let Some(dir) = app_folder(apps.as_deref(), p) {
-            eprintln!("Its folder stays in {}, for when it pairs again; delete it yourself if you do not need it.", crate::ui::tilde(&dir));
+            eprintln!(
+                "Its folder stays in {}, for when it pairs again; delete it yourself if you do not need it.",
+                crate::ui::tilde(&dir)
+            );
         }
     }
     let Some(relay) = relay else {
@@ -359,8 +456,13 @@ pub async fn revoke(home: &Home, relay: Option<&str>, which: &str) -> anyhow::Re
             .await;
         match sent {
             Ok(r) if r.status().is_success() => {}
-            Ok(r) => eprintln!("The relay did not confirm ({}); this device refuses the page anyway.", failure(r).await),
-            Err(e) => eprintln!("Cannot reach the relay ({e}); this device refuses the page anyway."),
+            Ok(r) => eprintln!(
+                "The relay did not confirm ({}); this device refuses the page anyway.",
+                failure(r).await
+            ),
+            Err(e) => {
+                eprintln!("Cannot reach the relay ({e}); this device refuses the page anyway.")
+            }
         }
     }
     Ok(())

@@ -23,7 +23,9 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// for a few minutes, so every attempt signs afresh).
 fn signed_url(cfg: &Config) -> String {
     let ts = crate::home::now_ms();
-    let sig = cfg.identity.sign(&auth::device_connect_text(&cfg.device, ts));
+    let sig = cfg
+        .identity
+        .sign(&auth::device_connect_text(&cfg.device, ts));
     format!(
         "{}/v1/device?id={}&pub={}&ts={ts}&sig={sig}",
         cfg.relay.trim_end_matches('/'),
@@ -35,13 +37,31 @@ fn signed_url(cfg: &Config) -> String {
 /// Whether the browser of `info` is paired with this device, from the
 /// origin it was paired from. The device decides, whatever the relay let
 /// through (`docs/DESIGN.md` §3.4).
+///
+/// A page that came in as an account (`info.account`) is let through to its
+/// channel only when that is this device's owner; the channel then admits
+/// nothing but the owner's signed permission for the page's key (§14).
 fn authorized(cfg: &Config, info: &ChannelInfo) -> Result<(), &'static str> {
-    let Some(key) = &info.key else { return Err("no browser key") };
-    let pairings = cfg.home.pairings().map_err(|_| "cannot read this device's pairings")?;
+    let Some(key) = &info.key else {
+        return Err("no browser key");
+    };
+    let pairings = cfg
+        .home
+        .pairings()
+        .map_err(|_| "cannot read this device's pairings")?;
     match pairings.iter().find(|p| &p.key == key) {
-        None => Err("this browser is not paired with the device"),
         Some(p) if info.origin != p.origin => Err("the pairing belongs to another website"),
         Some(_) => Ok(()),
+        None => match (&info.account, cfg.home.owner()) {
+            (Some(account), Ok(Some(owner)))
+                if *account == owner.owner && info.origin.is_some() =>
+            {
+                Ok(())
+            }
+            (Some(_), Ok(Some(_))) => Err("this computer belongs to another account"),
+            (Some(_), _) => Err("this computer is not signed in to an account"),
+            (None, _) => Err("this browser is not paired with the device"),
+        },
     }
 }
 
@@ -121,7 +141,10 @@ where
             Some(handle) => handle.send(payload),
             None => {
                 // The relay thinks this browser is here; tell it otherwise.
-                let close = Control::Close { channel, reason: Some("unknown channel".into()) };
+                let close = Control::Close {
+                    channel,
+                    reason: Some("unknown channel".into()),
+                };
                 sink.send(Message::Text(close.frame().into())).await?;
             }
         }
@@ -132,12 +155,22 @@ where
             return;
         }
         if let Err(reason) = authorized(cfg, &info) {
-            tracing::warn!(channel = info.channel, origin = info.origin.as_deref().unwrap_or("-"), "refused a browser: {reason}");
-            let close = Control::Close { channel: info.channel, reason: Some(reason.into()) };
+            tracing::warn!(
+                channel = info.channel,
+                origin = info.origin.as_deref().unwrap_or("-"),
+                "refused a browser: {reason}"
+            );
+            let close = Control::Close {
+                channel: info.channel,
+                reason: Some(reason.into()),
+            };
             let _ = out_tx.send(close.frame());
             return;
         }
-        channels.insert(info.channel, channel::spawn(cfg.clone(), info, out_tx.clone()));
+        channels.insert(
+            info.channel,
+            channel::spawn(cfg.clone(), info, out_tx.clone()),
+        );
     };
     match serde_json::from_str::<Control>(payload) {
         Ok(Control::Sync { channels: live }) => {

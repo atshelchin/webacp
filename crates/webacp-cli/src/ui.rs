@@ -12,12 +12,16 @@ pub struct Paint {
 impl Paint {
     /// For stdout.
     pub fn out() -> Paint {
-        Paint { on: std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal() }
+        Paint {
+            on: std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal(),
+        }
     }
 
     /// For stderr.
     pub fn err() -> Paint {
-        Paint { on: std::env::var_os("NO_COLOR").is_none() && std::io::stderr().is_terminal() }
+        Paint {
+            on: std::env::var_os("NO_COLOR").is_none() && std::io::stderr().is_terminal(),
+        }
     }
 
     /// Whether colors are on.
@@ -26,7 +30,11 @@ impl Paint {
     }
 
     fn wrap(self, code: &str, text: &str) -> String {
-        if self.on { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_string() }
+        if self.on {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_string()
+        }
     }
 
     pub fn bold(self, text: &str) -> String {
@@ -74,7 +82,11 @@ pub fn tilde(path: &Path) -> String {
     if let Some(home) = crate::home::home_dir()
         && let Ok(rest) = path.strip_prefix(&home)
     {
-        return if rest.as_os_str().is_empty() { "~".into() } else { format!("~/{}", rest.display()) };
+        return if rest.as_os_str().is_empty() {
+            "~".into()
+        } else {
+            format!("~/{}", rest.display())
+        };
     }
     path.display().to_string()
 }

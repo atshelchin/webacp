@@ -80,7 +80,12 @@ impl Memory {
             return None;
         }
         let (tx, rx) = mpsc::unbounded_channel();
-        Some(Arc::new(Memory { tx, updating: Mutex::new(None), rx: Mutex::new(Some(rx)), config }))
+        Some(Arc::new(Memory {
+            tx,
+            updating: Mutex::new(None),
+            rx: Mutex::new(Some(rx)),
+            config,
+        }))
     }
 
     pub fn updating(&self) -> Option<PathBuf> {
@@ -91,8 +96,12 @@ impl Memory {
 /// Start the upkeep loop: one run at a time, for conversations whose agent
 /// ended or that went quiet.
 pub fn spawn(cfg: Arc<Config>) {
-    let Some(memory) = cfg.memory.clone() else { return };
-    let Some(mut rx) = memory.rx.lock().unwrap().take() else { return };
+    let Some(memory) = cfg.memory.clone() else {
+        return;
+    };
+    let Some(mut rx) = memory.rx.lock().unwrap().take() else {
+        return;
+    };
     tokio::spawn(async move {
         // (folder, session) → (last activity, agent, its run ended)
         let mut due: HashMap<(PathBuf, String), (Instant, String, bool)> = HashMap::new();
@@ -143,12 +152,26 @@ struct Retry(String);
 
 /// Go over what is new in `session`'s record since the last time, and have
 /// an agent fold it into `memory/`. The summary it gave, if it ran.
-async fn distill(cfg: &Arc<Config>, dir: &Path, session: &str, agent: &str) -> Result<Option<String>, Retry> {
+async fn distill(
+    cfg: &Arc<Config>,
+    dir: &Path,
+    session: &str,
+    agent: &str,
+) -> Result<Option<String>, Retry> {
     let conversations = dir.join(".webacp/conversations");
-    let Some(entry) = record::entry(&conversations, session) else { return Ok(None) };
+    let Some(entry) = record::entry(&conversations, session) else {
+        return Ok(None);
+    };
     let from = entry["distilled"].as_u64().unwrap_or(0) as usize;
-    let file = conversations.join(entry["file"].as_str().map(str::to_owned).unwrap_or_else(|| record::session_file(session)));
-    let total = std::fs::read_to_string(&file).map(|t| t.lines().count()).unwrap_or(0);
+    let file = conversations.join(
+        entry["file"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| record::session_file(session)),
+    );
+    let total = std::fs::read_to_string(&file)
+        .map(|t| t.lines().count())
+        .unwrap_or(0);
     if total <= from {
         return Ok(None);
     }
@@ -157,26 +180,61 @@ async fn distill(cfg: &Arc<Config>, dir: &Path, session: &str, agent: &str) -> R
         record::mark(&conversations, session, |e| e["distilled"] = json!(total));
         return Ok(None);
     }
-    let conversation = handoff::render(&turns, &format!("the full record is .webacp/conversations/{}", file.file_name().unwrap_or_default().to_string_lossy()));
+    let conversation = handoff::render(
+        &turns,
+        &format!(
+            "the full record is .webacp/conversations/{}",
+            file.file_name().unwrap_or_default().to_string_lossy()
+        ),
+    );
     let _ = super::ensure_memory(dir, None, "");
-    let app = serde_json::from_str::<Value>(&std::fs::read_to_string(dir.join(".webacp/app.json")).unwrap_or_default()).unwrap_or_default();
+    let app = serde_json::from_str::<Value>(
+        &std::fs::read_to_string(dir.join(".webacp/app.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
     let setup = app::setup(dir);
-    let prompt = prompt(dir, app["origin"].as_str(), app["name"].as_str().unwrap_or_default(), from > 0, &conversation, setup.as_ref());
+    let prompt = prompt(
+        dir,
+        app["origin"].as_str(),
+        app["name"].as_str().unwrap_or_default(),
+        from > 0,
+        &conversation,
+        setup.as_ref(),
+    );
 
     let memory = cfg.memory.clone().expect("running");
-    let wanted = memory.config.agent.clone().or_else(|| cfg.agents.iter().any(|a| a.id == "claude" && a.available(&cfg.env.path)).then(|| "claude".to_string()));
+    let wanted = memory.config.agent.clone().or_else(|| {
+        cfg.agents
+            .iter()
+            .any(|a| a.id == "claude" && a.available(&cfg.env.path))
+            .then(|| "claude".to_string())
+    });
     let spec = cfg
         .agents
         .iter()
         .filter(|a| a.available(&cfg.env.path))
         .find(|a| Some(&a.id) == wanted.as_ref())
-        .or_else(|| cfg.agents.iter().find(|a| a.id == agent && a.available(&cfg.env.path)))
+        .or_else(|| {
+            cfg.agents
+                .iter()
+                .find(|a| a.id == agent && a.available(&cfg.env.path))
+        })
         .cloned()
         .ok_or_else(|| Retry("no agent to do it".into()))?;
-    let model = memory.config.model.clone().or_else(|| (spec.id == "claude").then(|| "haiku".to_string()));
+    let model = memory
+        .config
+        .model
+        .clone()
+        .or_else(|| (spec.id == "claude").then(|| "haiku".to_string()));
     let run = AgentRun::start(cfg, spec, None, Vec::new(), Some(dir)).map_err(Retry)?;
     tracing::info!(folder = %dir.display(), session, agent = run.spec.id, "going over a conversation for the app's memory");
-    let mut driver = Driver { run, next: 0, said: String::new(), dir: dir.to_path_buf(), setup };
+    let mut driver = Driver {
+        run,
+        next: 0,
+        said: String::new(),
+        dir: dir.to_path_buf(),
+        setup,
+    };
     let outcome = tokio::time::timeout(RUN_LIMIT, driver.go(dir, model.as_deref(), &prompt)).await;
     let Driver { run, said, .. } = driver;
     run.shutdown().await;
@@ -186,7 +244,14 @@ async fn distill(cfg: &Arc<Config>, dir: &Path, session: &str, agent: &str) -> R
                 e["distilled"] = json!(total);
                 e["memoryUpdated"] = json!(crate::home::now_ms());
             });
-            Ok(Some(said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("done").trim().to_string()))
+            Ok(Some(
+                said.lines()
+                    .rev()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("done")
+                    .trim()
+                    .to_string(),
+            ))
         }
         Ok(Err(error)) => {
             // Do not loop on a conversation the agent cannot take.
@@ -198,13 +263,24 @@ async fn distill(cfg: &Arc<Config>, dir: &Path, session: &str, agent: &str) -> R
     }
 }
 
-fn prompt(dir: &Path, origin: Option<&str>, label: &str, later_part: bool, conversation: &str, setup: Option<&Setup>) -> String {
+fn prompt(
+    dir: &Path,
+    origin: Option<&str>,
+    label: &str,
+    later_part: bool,
+    conversation: &str,
+    setup: Option<&Setup>,
+) -> String {
     let whose = match origin {
         Some(origin) => format!("the web app at {origin}"),
         None => format!("the program \"{label}\""),
     };
     let today = crate::ui::date(crate::home::now_ms());
-    let part = if later_part { "the newest part of a conversation" } else { "a conversation" };
+    let part = if later_part {
+        "the newest part of a conversation"
+    } else {
+        "a conversation"
+    };
     let memory = format!(
         "You go over {part} held in this folder, {dir}, for {whose}: what it taught goes where the agents who work \
          here later (maybe other agents, on another computer) will find it. In this order:\n\
@@ -229,7 +305,10 @@ fn prompt(dir: &Path, origin: Option<&str>, label: &str, later_part: bool, conve
                 "" => String::new(),
                 asked => format!("2. What the app asks for its folder:\n{asked}\n\n"),
             };
-            let folders: Vec<String> = std::iter::once("memory").chain(setup.upkeep.writable.iter().map(String::as_str)).map(|f| format!("{f}/")).collect();
+            let folders: Vec<String> = std::iter::once("memory")
+                .chain(setup.upkeep.writable.iter().map(String::as_str))
+                .map(|f| format!("{f}/"))
+                .collect();
             let kept = match setup.upkeep.read_only.as_slice() {
                 [] => String::new(),
                 files => format!(" Not these files: {}.", files.join(", ")),
@@ -297,14 +376,26 @@ impl Driver {
             params["configOptions"] = json!([{ "configId": MODE_CONFIG_ID, "value": ask }]);
         }
         let session = self.request("session/new", params).await?;
-        let id = session["sessionId"].as_str().ok_or("no session id")?.to_string();
+        let id = session["sessionId"]
+            .as_str()
+            .ok_or("no session id")?
+            .to_string();
         if let Some(model) = model
             && let Some((config, value)) = pick_model(&session["configOptions"], model)
         {
-            let _ = self.request("session/set_config_option", json!({ "sessionId": id, "configId": config, "value": value })).await;
+            let _ = self
+                .request(
+                    "session/set_config_option",
+                    json!({ "sessionId": id, "configId": config, "value": value }),
+                )
+                .await;
         }
         self.said.clear();
-        self.request("session/prompt", json!({ "sessionId": id, "prompt": [{ "type": "text", "text": prompt }] })).await?;
+        self.request(
+            "session/prompt",
+            json!({ "sessionId": id, "prompt": [{ "type": "text", "text": prompt }] }),
+        )
+        .await?;
         Ok(())
     }
 
@@ -312,27 +403,53 @@ impl Driver {
     async fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
         self.next += 1;
         let id = self.next;
-        self.run.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        self.run
+            .send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         loop {
             let line = self.run.lines.recv().await.ok_or("the agent exited")?;
-            let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
             if !self.run.observe(&message) {
                 continue;
             }
-            match (message.get("method").and_then(Value::as_str), message.get("id")) {
+            match (
+                message.get("method").and_then(Value::as_str),
+                message.get("id"),
+            ) {
                 (None, Some(got)) if *got == json!(id) => {
                     return match (message.get("result"), message.get("error")) {
                         (Some(result), _) => Ok(result.clone()),
-                        (_, Some(error)) => Err(format!("{method}: {}", error["message"].as_str().unwrap_or("error"))),
+                        (_, Some(error)) => Err(format!(
+                            "{method}: {}",
+                            error["message"].as_str().unwrap_or("error")
+                        )),
                         _ => Err(format!("{method}: an empty answer")),
                     };
                 }
                 (Some("session/request_permission"), Some(request)) => {
                     let allowed = allowed(&message["params"], &self.dir, self.setup.as_ref());
-                    let options = message.pointer("/params/options").and_then(Value::as_array).cloned().unwrap_or_default();
-                    let pick = |kinds: &[&str]| options.iter().find(|o| kinds.contains(&o["kind"].as_str().unwrap_or_default())).and_then(|o| o["optionId"].as_str().map(str::to_owned));
-                    let choice = if allowed { pick(&["allow_once", "allow_always"]) } else { pick(&["reject_once", "reject_always"]) };
-                    let title = message.pointer("/params/toolCall/title").and_then(Value::as_str).unwrap_or("").to_string();
+                    let options = message
+                        .pointer("/params/options")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let pick = |kinds: &[&str]| {
+                        options
+                            .iter()
+                            .find(|o| kinds.contains(&o["kind"].as_str().unwrap_or_default()))
+                            .and_then(|o| o["optionId"].as_str().map(str::to_owned))
+                    };
+                    let choice = if allowed {
+                        pick(&["allow_once", "allow_always"])
+                    } else {
+                        pick(&["reject_once", "reject_always"])
+                    };
+                    let title = message
+                        .pointer("/params/toolCall/title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     tracing::debug!(allowed, title, "memory upkeep permission");
                     let outcome = match choice {
                         Some(option) => json!({ "outcome": "selected", "optionId": option }),
@@ -361,7 +478,10 @@ impl Driver {
 /// The model option whose value or name holds `wanted`: (config id, value).
 fn pick_model(options: &Value, wanted: &str) -> Option<(String, String)> {
     let wanted = wanted.to_lowercase();
-    let option = options.as_array()?.iter().find(|o| o["category"] == "model")?;
+    let option = options
+        .as_array()?
+        .iter()
+        .find(|o| o["category"] == "model")?;
     let flat: Vec<&Value> = option["options"]
         .as_array()?
         .iter()
@@ -371,10 +491,16 @@ fn pick_model(options: &Value, wanted: &str) -> Option<(String, String)> {
         })
         .collect();
     let choice = flat.iter().find(|o| {
-        o["value"].as_str().is_some_and(|v| v.to_lowercase().contains(&wanted)) || o["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&wanted))
+        o["value"]
+            .as_str()
+            .is_some_and(|v| v.to_lowercase().contains(&wanted))
+            || o["name"]
+                .as_str()
+                .is_some_and(|n| n.to_lowercase().contains(&wanted))
     })?;
     let value = choice["value"].as_str()?.to_string();
-    (option["currentValue"].as_str() != Some(value.as_str())).then(|| (option["id"].as_str().unwrap_or("model").to_string(), value))
+    (option["currentValue"].as_str() != Some(value.as_str()))
+        .then(|| (option["id"].as_str().unwrap_or("model").to_string(), value))
 }
 
 /// Where the upkeep run may change files (`docs/DESIGN.md` §12.8).
@@ -386,7 +512,12 @@ const WRITABLE: [&str; 3] = ["memory", "goals", "proposals"];
 fn allowed(params: &Value, dir: &Path, setup: Option<&Setup>) -> bool {
     let call = &params["toolCall"];
     let kind = call["kind"].as_str().unwrap_or("");
-    let mut paths: Vec<&str> = call["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str()).collect();
+    let mut paths: Vec<&str> = call["locations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| l["path"].as_str())
+        .collect();
     for key in ["file_path", "path", "notebook_path"] {
         if let Some(path) = call["rawInput"][key].as_str() {
             paths.push(path);
@@ -397,7 +528,11 @@ fn allowed(params: &Value, dir: &Path, setup: Option<&Setup>) -> bool {
     }
     let inside = |path: &str, within: &Path| {
         let path = Path::new(path);
-        let path = if path.is_absolute() { path.to_path_buf() } else { dir.join(path) };
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            dir.join(path)
+        };
         !path.components().any(|c| matches!(c, Component::ParentDir)) && path.starts_with(within)
     };
     match kind {
@@ -405,16 +540,29 @@ fn allowed(params: &Value, dir: &Path, setup: Option<&Setup>) -> bool {
         "edit" | "delete" | "move" | "" => paths.iter().all(|p| match setup {
             None => {
                 // The guides in goals/ and proposals/ change by proposal, like business/.
-                let guide = Path::new(p).file_name().is_some_and(|n| n == "README.md" || n == "PROBLEMS.md");
+                let guide = Path::new(p)
+                    .file_name()
+                    .is_some_and(|n| n == "README.md" || n == "PROBLEMS.md");
                 !guide && WRITABLE.iter().any(|w| inside(p, &dir.join(w)))
             }
             Some(setup) => {
                 // A read-only file stays, also against a change to a folder
                 // holding it; `readme.md` is `README.md` on macOS and Windows.
-                let parts = |path: &Path| path.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>();
+                let parts = |path: &Path| {
+                    path.components()
+                        .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+                        .collect::<Vec<_>>()
+                };
                 let asked = parts(&dir.join(p));
-                let kept = setup.upkeep.read_only.iter().any(|file| parts(&dir.join(file)).starts_with(&asked));
-                !kept && std::iter::once("memory").chain(setup.upkeep.writable.iter().map(String::as_str)).any(|w| inside(p, &dir.join(w)))
+                let kept = setup
+                    .upkeep
+                    .read_only
+                    .iter()
+                    .any(|file| parts(&dir.join(file)).starts_with(&asked));
+                !kept
+                    && std::iter::once("memory")
+                        .chain(setup.upkeep.writable.iter().map(String::as_str))
+                        .any(|w| inside(p, &dir.join(w)))
             }
         }),
         _ => false,
@@ -432,20 +580,67 @@ mod tests {
     #[test]
     fn the_upkeep_writes_only_in_memory() {
         let dir = Path::new("/apps/a.example");
-        assert!(allowed(&ask("edit", "/apps/a.example/memory/person.md"), dir, None));
+        assert!(allowed(
+            &ask("edit", "/apps/a.example/memory/person.md"),
+            dir,
+            None
+        ));
         assert!(allowed(&ask("edit", "memory/INDEX.md"), dir, None));
-        assert!(!allowed(&ask("edit", "/apps/a.example/data/app.db"), dir, None));
-        assert!(!allowed(&ask("edit", "/apps/a.example/AGENTS.md"), dir, None));
-        assert!(allowed(&ask("edit", "/apps/a.example/goals/run-5k.md"), dir, None));
-        assert!(allowed(&ask("edit", "/apps/a.example/proposals/relax-r2.md"), dir, None));
-        assert!(!allowed(&ask("edit", "/apps/a.example/goals/PROBLEMS.md"), dir, None), "the model changes by proposal");
-        assert!(!allowed(&ask("edit", "/apps/a.example/goals/README.md"), dir, None));
-        assert!(!allowed(&ask("edit", "/apps/a.example/business/rules.md"), dir, None), "the person's commitments: by proposal only");
-        assert!(!allowed(&ask("edit", "/apps/a.example/memory/../AGENTS.md"), dir, None), "no way out with ..");
+        assert!(!allowed(
+            &ask("edit", "/apps/a.example/data/app.db"),
+            dir,
+            None
+        ));
+        assert!(!allowed(
+            &ask("edit", "/apps/a.example/AGENTS.md"),
+            dir,
+            None
+        ));
+        assert!(allowed(
+            &ask("edit", "/apps/a.example/goals/run-5k.md"),
+            dir,
+            None
+        ));
+        assert!(allowed(
+            &ask("edit", "/apps/a.example/proposals/relax-r2.md"),
+            dir,
+            None
+        ));
+        assert!(
+            !allowed(&ask("edit", "/apps/a.example/goals/PROBLEMS.md"), dir, None),
+            "the model changes by proposal"
+        );
+        assert!(!allowed(
+            &ask("edit", "/apps/a.example/goals/README.md"),
+            dir,
+            None
+        ));
+        assert!(
+            !allowed(&ask("edit", "/apps/a.example/business/rules.md"), dir, None),
+            "the person's commitments: by proposal only"
+        );
+        assert!(
+            !allowed(
+                &ask("edit", "/apps/a.example/memory/../AGENTS.md"),
+                dir,
+                None
+            ),
+            "no way out with .."
+        );
         assert!(!allowed(&ask("edit", "/elsewhere/memory/x.md"), dir, None));
-        assert!(allowed(&ask("read", "/apps/a.example/data/notes.md"), dir, None));
-        assert!(!allowed(&ask("execute", "/apps/a.example/memory/x.md"), dir, None), "no commands");
-        assert!(!allowed(&json!({ "toolCall": { "kind": "edit" } }), dir, None), "a change must say where");
+        assert!(allowed(
+            &ask("read", "/apps/a.example/data/notes.md"),
+            dir,
+            None
+        ));
+        assert!(
+            !allowed(&ask("execute", "/apps/a.example/memory/x.md"), dir, None),
+            "no commands"
+        );
+        assert!(
+            !allowed(&json!({ "toolCall": { "kind": "edit" } }), dir, None),
+            "a change must say where"
+        );
         let claude_write = json!({ "toolCall": { "title": "Write", "rawInput": { "file_path": "/apps/a.example/memory/decisions.md", "content": "…" } } });
         assert!(allowed(&claude_write, dir, None));
     }
@@ -454,38 +649,92 @@ mod tests {
     fn the_cheap_model_is_picked_by_name() {
         let options = json!([{ "id": "model", "category": "model", "currentValue": "default",
             "options": [{ "value": "default", "name": "Default" }, { "value": "claude-haiku-5-5", "name": "Haiku 5.5" }] }]);
-        assert_eq!(pick_model(&options, "haiku"), Some(("model".into(), "claude-haiku-5-5".into())));
+        assert_eq!(
+            pick_model(&options, "haiku"),
+            Some(("model".into(), "claude-haiku-5-5".into()))
+        );
         assert_eq!(pick_model(&options, "nonexistent"), None);
         let grouped = json!([{ "id": "m", "category": "model", "currentValue": "x",
             "options": [{ "group": "fast", "options": [{ "value": "mini", "name": "Mini" }] }] }]);
-        assert_eq!(pick_model(&grouped, "MINI"), Some(("m".into(), "mini".into())));
+        assert_eq!(
+            pick_model(&grouped, "MINI"),
+            Some(("m".into(), "mini".into()))
+        );
     }
 
     #[test]
     fn the_prompt_keeps_the_person_moving() {
-        let text = prompt(Path::new("/apps/a"), Some("https://a.example"), "", false, "<turn></turn>", None);
-        assert!(text.contains("never labels") && text.contains("help the person grow") && text.contains("secrets"));
-        assert!(text.contains("self-reported") && text.contains("proposal") && text.contains("goals/"));
-        assert!(text.contains("propose a change to GUIDE.md"), "the guide grows from real use");
-        assert!(text.contains("never conclude from one noisy result") && text.contains("different arena"));
+        let text = prompt(
+            Path::new("/apps/a"),
+            Some("https://a.example"),
+            "",
+            false,
+            "<turn></turn>",
+            None,
+        );
+        assert!(
+            text.contains("never labels")
+                && text.contains("help the person grow")
+                && text.contains("secrets")
+        );
+        assert!(
+            text.contains("self-reported") && text.contains("proposal") && text.contains("goals/")
+        );
+        assert!(
+            text.contains("propose a change to GUIDE.md"),
+            "the guide grows from real use"
+        );
+        assert!(
+            text.contains("never conclude from one noisy result")
+                && text.contains("different arena")
+        );
     }
 
     #[test]
     fn an_app_that_set_up_gets_its_own_upkeep() {
         let setup = Setup {
             rules: String::new(),
-            upkeep: app::Upkeep { prompt: "Keep lists/ current.".into(), writable: vec!["lists".into()], read_only: vec!["lists/README.md".into()] },
+            upkeep: app::Upkeep {
+                prompt: "Keep lists/ current.".into(),
+                writable: vec!["lists".into()],
+                read_only: vec!["lists/README.md".into()],
+            },
         };
-        let text = prompt(Path::new("/apps/a"), Some("https://a.example"), "", false, "<turn></turn>", Some(&setup));
-        assert!(text.contains("never labels") && text.contains("secrets"), "the memory step is the device's");
-        assert!(text.contains("Keep lists/ current.") && text.contains("memory/, lists/ only. Not these files: lists/README.md."));
-        assert!(!text.contains("goals/") && !text.contains("GUIDE.md"), "no built-in goal loop: {text}");
+        let text = prompt(
+            Path::new("/apps/a"),
+            Some("https://a.example"),
+            "",
+            false,
+            "<turn></turn>",
+            Some(&setup),
+        );
+        assert!(
+            text.contains("never labels") && text.contains("secrets"),
+            "the memory step is the device's"
+        );
+        assert!(
+            text.contains("Keep lists/ current.")
+                && text.contains("memory/, lists/ only. Not these files: lists/README.md.")
+        );
+        assert!(
+            !text.contains("goals/") && !text.contains("GUIDE.md"),
+            "no built-in goal loop: {text}"
+        );
 
         let dir = Path::new("/apps/a");
         let may = |kind: &str, path: &str| allowed(&ask(kind, path), dir, Some(&setup));
-        assert!(may("edit", "/apps/a/memory/person.md") && may("edit", "lists/books.md") && may("delete", "/apps/a/lists/old.md"));
-        assert!(!may("edit", "/apps/a/goals/run.md"), "only what the app named");
-        assert!(!may("edit", "/apps/a/lists/README.md") && !may("edit", "/apps/a/lists/./readme.MD"));
+        assert!(
+            may("edit", "/apps/a/memory/person.md")
+                && may("edit", "lists/books.md")
+                && may("delete", "/apps/a/lists/old.md")
+        );
+        assert!(
+            !may("edit", "/apps/a/goals/run.md"),
+            "only what the app named"
+        );
+        assert!(
+            !may("edit", "/apps/a/lists/README.md") && !may("edit", "/apps/a/lists/./readme.MD")
+        );
         assert!(!may("delete", "/apps/a/lists"), "nor the folder holding it");
         assert!(!may("edit", "/apps/a/data/app.db") && !may("edit", "/apps/a/.webacp/setup.json"));
         assert!(!may("edit", "/apps/a/lists/../data/app.db") && !may("execute", "/apps/a/lists/x"));

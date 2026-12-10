@@ -75,9 +75,17 @@ impl AgentSpec {
         }
         let home = crate::home::home_dir();
         let found = d.commands.iter().any(|c| find_command(c, path).is_some())
-            || d.home_dirs.iter().any(|dir| home.as_ref().is_some_and(|h| h.join(dir).is_dir()))
-            || d.env.iter().any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
-        if found { Availability::Ready } else { Availability::NotInstalled }
+            || d.home_dirs
+                .iter()
+                .any(|dir| home.as_ref().is_some_and(|h| h.join(dir).is_dir()))
+            || d.env
+                .iter()
+                .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
+        if found {
+            Availability::Ready
+        } else {
+            Availability::NotInstalled
+        }
     }
 
     pub fn available(&self, path: &OsStr) -> bool {
@@ -112,11 +120,17 @@ pub const MODE_CONFIG_ID: &str = "mode";
 
 /// OpenCode's permission rules that ask before shell commands, edits and
 /// anything outside the folder (from Kajimi's registry, checked there).
-const OPENCODE_ASK_PERMISSION: &str = r#"{"bash":{"*":"ask"},"edit":{"*":"ask"},"external_directory":{"*":"ask"}}"#;
-const OPENCODE_ASK_CONFIG: &str = r#"{"permission":{"bash":{"*":"ask"},"edit":{"*":"ask"},"external_directory":{"*":"ask"}}}"#;
+const OPENCODE_ASK_PERMISSION: &str =
+    r#"{"bash":{"*":"ask"},"edit":{"*":"ask"},"external_directory":{"*":"ask"}}"#;
+const OPENCODE_ASK_CONFIG: &str =
+    r#"{"permission":{"bash":{"*":"ask"},"edit":{"*":"ask"},"external_directory":{"*":"ask"}}}"#;
 
 fn npm(package: &str, bin: &str, args: &[&str]) -> crate::managed::NpmAgent {
-    crate::managed::NpmAgent { package: package.into(), bin: bin.into(), args: args.iter().map(|a| (*a).into()).collect() }
+    crate::managed::NpmAgent {
+        package: package.into(),
+        bin: bin.into(),
+        args: args.iter().map(|a| (*a).into()).collect(),
+    }
 }
 
 /// A spec for tests.
@@ -157,9 +171,22 @@ pub fn builtin() -> Vec<AgentSpec> {
         // person's own Claude Code login.
         AgentSpec {
             ask_mode: Some("default".into()),
-            detect: Detect { commands: strings(&["claude"]), home_dirs: strings(&[".claude"]), env: strings(&["ANTHROPIC_API_KEY"]) },
-            npm: Some(npm("@agentclientprotocol/claude-agent-acp", "claude-agent-acp", &[])),
-            ..spec("claude", "Claude Code", "npx", &["-y", "@agentclientprotocol/claude-agent-acp"])
+            detect: Detect {
+                commands: strings(&["claude"]),
+                home_dirs: strings(&[".claude"]),
+                env: strings(&["ANTHROPIC_API_KEY"]),
+            },
+            npm: Some(npm(
+                "@agentclientprotocol/claude-agent-acp",
+                "claude-agent-acp",
+                &[],
+            )),
+            ..spec(
+                "claude",
+                "Claude Code",
+                "npx",
+                &["-y", "@agentclientprotocol/claude-agent-acp"],
+            )
         },
         // codex-acp's own default `agent` lets a model approve for the
         // person; `read-only` asks before writes and network access. The
@@ -167,9 +194,18 @@ pub fn builtin() -> Vec<AgentSpec> {
         AgentSpec {
             env: vec![("INITIAL_AGENT_MODE".into(), "read-only".into())],
             ask_mode: Some("read-only".into()),
-            detect: Detect { commands: strings(&["codex"]), home_dirs: strings(&[".codex"]), env: strings(&["OPENAI_API_KEY"]) },
+            detect: Detect {
+                commands: strings(&["codex"]),
+                home_dirs: strings(&[".codex"]),
+                env: strings(&["OPENAI_API_KEY"]),
+            },
             npm: Some(npm("@agentclientprotocol/codex-acp", "codex-acp", &[])),
-            ..spec("codex", "Codex", "npx", &["-y", "@agentclientprotocol/codex-acp"])
+            ..spec(
+                "codex",
+                "Codex",
+                "npx",
+                &["-y", "@agentclientprotocol/codex-acp"],
+            )
         },
         AgentSpec {
             env: vec![("GOOSE_MODE".into(), "approve".into())],
@@ -195,9 +231,18 @@ pub fn builtin() -> Vec<AgentSpec> {
         // use, set here in case the person changed their own default.
         AgentSpec {
             ask_mode: Some("default".into()),
-            detect: Detect { commands: strings(&["codebuddy", "cbc"]), home_dirs: strings(&[".codebuddy"]), env: Vec::new() },
+            detect: Detect {
+                commands: strings(&["codebuddy", "cbc"]),
+                home_dirs: strings(&[".codebuddy"]),
+                env: Vec::new(),
+            },
             npm: Some(npm("@tencent-ai/codebuddy-code", "codebuddy", &["--acp"])),
-            ..spec("codebuddy", "CodeBuddy Code", "npx", &["-y", "@tencent-ai/codebuddy-code", "--acp"])
+            ..spec(
+                "codebuddy",
+                "CodeBuddy Code",
+                "npx",
+                &["-y", "@tencent-ai/codebuddy-code", "--acp"],
+            )
         },
         deepseek_harness(),
     ]
@@ -274,14 +319,19 @@ fn is_cursor_cli(path: &Path) -> bool {
         return true;
     }
     let mut buf = [0_u8; 512];
-    let Ok(mut file) = std::fs::File::open(path) else { return false };
-    let Ok(n) = std::io::Read::read(&mut file, &mut buf) else { return false };
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let Ok(n) = std::io::Read::read(&mut file, &mut buf) else {
+        return false;
+    };
     std::str::from_utf8(&buf[..n]).is_ok_and(|text| text.contains("CURSOR_INVOKED_AS"))
 }
 
 /// Where the DeepSeek Harness app keeps its `dsh` launcher on macOS (used
 /// when `dsh` is not on `PATH`).
-const DSH_IN_APP: &str = "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh";
+const DSH_IN_APP: &str =
+    "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh";
 
 /// The ACP profile's own route needs `DEEPSEEK_API_KEY`; without one, this
 /// patch points new sessions at the DeepSeek account signed in to the app.
@@ -296,7 +346,11 @@ const DSH_ACCOUNT_PATCH: &str = "# Written by webacp: new ACP sessions use the D
 /// through the device's handover instead).
 fn deepseek_harness() -> AgentSpec {
     let on_path = std::env::var_os("PATH").is_some_and(|path| find_command("dsh", &path).is_some());
-    let command = if !on_path && Path::new(DSH_IN_APP).is_file() { DSH_IN_APP } else { "dsh" };
+    let command = if !on_path && Path::new(DSH_IN_APP).is_file() {
+        DSH_IN_APP
+    } else {
+        "dsh"
+    };
     let mut args = vec!["--profile".to_string(), "acp".to_string()];
     if std::env::var_os("DEEPSEEK_API_KEY").is_none_or(|key| key.is_empty())
         && let Some(patch) = dsh_account_patch()
@@ -336,7 +390,11 @@ pub fn all(custom: &[CustomAgent]) -> Vec<AgentSpec> {
     for c in custom {
         let spec = AgentSpec {
             id: c.id.clone(),
-            name: if c.name.is_empty() { c.id.clone() } else { c.name.clone() },
+            name: if c.name.is_empty() {
+                c.id.clone()
+            } else {
+                c.name.clone()
+            },
             command: c.command.clone(),
             args: c.args.clone(),
             env: c.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -365,7 +423,11 @@ pub fn find_command(command: &str, path: &OsStr) -> Option<PathBuf> {
     let names: Vec<String> = {
         let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT".into());
         std::iter::once(command.to_string())
-            .chain(exts.split(';').filter(|e| !e.is_empty()).map(|e| format!("{command}{e}")))
+            .chain(
+                exts.split(';')
+                    .filter(|e| !e.is_empty())
+                    .map(|e| format!("{command}{e}")),
+            )
             .collect()
     };
     #[cfg(not(windows))]
@@ -395,14 +457,31 @@ mod tests {
     #[test]
     fn custom_agents_join_or_replace() {
         let custom = vec![
-            CustomAgent { id: "mine".into(), name: String::new(), command: "my-agent".into(), args: vec![], env: Default::default() },
-            CustomAgent { id: "goose".into(), name: "My goose".into(), command: "/opt/goose".into(), args: vec!["acp".into()], env: Default::default() },
+            CustomAgent {
+                id: "mine".into(),
+                name: String::new(),
+                command: "my-agent".into(),
+                args: vec![],
+                env: Default::default(),
+            },
+            CustomAgent {
+                id: "goose".into(),
+                name: "My goose".into(),
+                command: "/opt/goose".into(),
+                args: vec!["acp".into()],
+                env: Default::default(),
+            },
         ];
         let all = all(&custom);
         assert_eq!(all.iter().filter(|a| a.id == "goose").count(), 1);
-        assert_eq!(all.iter().find(|a| a.id == "goose").unwrap().name, "My goose");
+        assert_eq!(
+            all.iter().find(|a| a.id == "goose").unwrap().name,
+            "My goose"
+        );
         assert_eq!(all.last().unwrap().name, "mine");
-        let parsed: CustomAgent = toml::from_str("id = \"x\"\ncommand = \"x\"\nargs = [\"--acp\"]\nenv = { A = \"1\" }").unwrap();
+        let parsed: CustomAgent =
+            toml::from_str("id = \"x\"\ncommand = \"x\"\nargs = [\"--acp\"]\nenv = { A = \"1\" }")
+                .unwrap();
         assert_eq!(parsed.env["A"], "1");
     }
 
@@ -412,12 +491,19 @@ mod tests {
         let path = std::env::join_paths(["/bin"]).unwrap();
         let mut claude = builtin().into_iter().find(|a| a.id == "claude").unwrap();
         claude.command = "sh".into(); // stands in for npx
-        claude.detect = Detect { commands: vec!["no-such-claude-webacp".into()], home_dirs: vec![".no-such-dir-webacp".into()], env: vec!["NO_SUCH_VAR_WEBACP".into()] };
+        claude.detect = Detect {
+            commands: vec!["no-such-claude-webacp".into()],
+            home_dirs: vec![".no-such-dir-webacp".into()],
+            env: vec!["NO_SUCH_VAR_WEBACP".into()],
+        };
         assert_eq!(claude.availability(&path), Availability::NotInstalled);
         claude.detect.commands.push("sh".into());
         assert_eq!(claude.availability(&path), Availability::Ready);
         claude.command = "no-such-npx-webacp".into();
-        assert_eq!(claude.availability(&path), Availability::MissingCommand("no-such-npx-webacp".into()));
+        assert_eq!(
+            claude.availability(&path),
+            Availability::MissingCommand("no-such-npx-webacp".into())
+        );
     }
 
     #[test]
@@ -461,6 +547,9 @@ mod tests {
         let path = std::env::join_paths(["/nonexistent", "/bin"]).unwrap();
         assert_eq!(find_command("sh", &path), Some(PathBuf::from("/bin/sh")));
         assert_eq!(find_command("no-such-command-webacp", &path), None);
-        assert_eq!(find_command("/bin/sh", OsStr::new("")), Some(PathBuf::from("/bin/sh")));
+        assert_eq!(
+            find_command("/bin/sh", OsStr::new("")),
+            Some(PathBuf::from("/bin/sh"))
+        );
     }
 }

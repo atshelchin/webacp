@@ -35,10 +35,14 @@ impl Status {
     }
 
     pub fn open(&self, channel: u32, origin: Option<String>) {
-        self.channels
-            .lock()
-            .unwrap()
-            .insert(channel, ChannelStatus { origin, agent: None, since: now_ms() });
+        self.channels.lock().unwrap().insert(
+            channel,
+            ChannelStatus {
+                origin,
+                agent: None,
+                since: now_ms(),
+            },
+        );
     }
 
     pub fn set_agent(&self, channel: u32, agent: Option<String>) {
@@ -94,4 +98,34 @@ pub fn read(home: &Home) -> Option<Value> {
     let state: Value = serde_json::from_str(&text).ok()?;
     let updated = state["updated"].as_u64()?;
     (now_ms().saturating_sub(updated) < STALE_AFTER_MS).then_some(state)
+}
+
+/// A notification on this computer's desktop, best effort (macOS, Linux
+/// with `notify-send`); it never waits and never fails the caller.
+pub fn notify_desktop(title: &str, body: &str) {
+    let quoted = |t: &str| t.replace('\\', "\\\\").replace('"', "\\\"");
+    let command = if cfg!(target_os = "macos") {
+        Some((
+            "osascript",
+            vec![
+                "-e".to_string(),
+                format!(
+                    "display notification \"{}\" with title \"{}\"",
+                    quoted(body),
+                    quoted(title)
+                ),
+            ],
+        ))
+    } else if cfg!(target_os = "linux") {
+        Some(("notify-send", vec![title.to_string(), body.to_string()]))
+    } else {
+        None
+    };
+    if let Some((program, args)) = command {
+        let _ = std::process::Command::new(program)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
 }

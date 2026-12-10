@@ -29,28 +29,49 @@ pub struct Turn {
 #[derive(Debug, Clone)]
 pub enum Step {
     Said(String),
-    Ran { title: String, input: String, output: String, status: String },
+    Ran {
+        title: String,
+        input: String,
+        output: String,
+        status: String,
+    },
 }
 
 /// The turns of one recorded session, from record line `from` on.
 pub fn turns(record: &Path, from: usize) -> Vec<Turn> {
-    let Ok(file) = std::fs::File::open(record) else { return Vec::new() };
+    let Ok(file) = std::fs::File::open(record) else {
+        return Vec::new();
+    };
     let mut turns: Vec<Turn> = Vec::new();
     // Tool calls by id: (turn, step) to update.
-    let mut tools: std::collections::HashMap<String, (usize, usize)> = std::collections::HashMap::new();
-    for line in std::io::BufReader::new(file).lines().map_while(Result::ok).skip(from) {
-        let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
+    let mut tools: std::collections::HashMap<String, (usize, usize)> =
+        std::collections::HashMap::new();
+    for line in std::io::BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .skip(from)
+    {
+        let Ok(entry) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
         let msg = &entry["msg"];
         let agent = entry["agent"].as_str().unwrap_or_default();
         if entry["from"] == "page" && msg["method"] == "session/prompt" {
-            turns.push(Turn { agent: agent.to_string(), prompt: prompt_text(msg), steps: Vec::new() });
+            turns.push(Turn {
+                agent: agent.to_string(),
+                prompt: prompt_text(msg),
+                steps: Vec::new(),
+            });
             continue;
         }
         if msg["method"] != "session/update" {
             continue;
         }
         if turns.is_empty() {
-            turns.push(Turn { agent: agent.to_string(), ..Turn::default() });
+            turns.push(Turn {
+                agent: agent.to_string(),
+                ..Turn::default()
+            });
         }
         let at = turns.len() - 1;
         let u = &msg["params"]["update"];
@@ -65,7 +86,12 @@ pub fn turns(record: &Path, from: usize) -> Vec<Turn> {
             }
             "tool_call" => {
                 let id = u["toolCallId"].as_str().unwrap_or_default().to_string();
-                turns[at].steps.push(Step::Ran { title: String::new(), input: String::new(), output: String::new(), status: String::new() });
+                turns[at].steps.push(Step::Ran {
+                    title: String::new(),
+                    input: String::new(),
+                    output: String::new(),
+                    status: String::new(),
+                });
                 tools.insert(id, (at, turns[at].steps.len() - 1));
                 apply_tool(&mut turns, &tools, u);
             }
@@ -76,9 +102,23 @@ pub fn turns(record: &Path, from: usize) -> Vec<Turn> {
     turns
 }
 
-fn apply_tool(turns: &mut [Turn], tools: &std::collections::HashMap<String, (usize, usize)>, u: &Value) {
-    let Some(&(t, s)) = u["toolCallId"].as_str().and_then(|id| tools.get(id)) else { return };
-    let Some(Step::Ran { title, input, output, status }) = turns.get_mut(t).and_then(|turn| turn.steps.get_mut(s)) else { return };
+fn apply_tool(
+    turns: &mut [Turn],
+    tools: &std::collections::HashMap<String, (usize, usize)>,
+    u: &Value,
+) {
+    let Some(&(t, s)) = u["toolCallId"].as_str().and_then(|id| tools.get(id)) else {
+        return;
+    };
+    let Some(Step::Ran {
+        title,
+        input,
+        output,
+        status,
+    }) = turns.get_mut(t).and_then(|turn| turn.steps.get_mut(s))
+    else {
+        return;
+    };
     if let Some(new) = u["title"].as_str().filter(|t| !t.is_empty()) {
         *title = new.to_string();
     }
@@ -93,7 +133,10 @@ fn apply_tool(turns: &mut [Turn], tools: &std::collections::HashMap<String, (usi
     }
     let from_content = content_text(&u["content"]);
     if let Some(raw) = u.get("rawOutput").filter(|v| !v.is_null()) {
-        *output = raw.as_str().map(str::to_owned).unwrap_or_else(|| compact(raw));
+        *output = raw
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| compact(raw));
     } else if !from_content.is_empty() && !status.is_empty() {
         *output = from_content;
     }
@@ -123,7 +166,12 @@ fn content_text(content: &Value) -> String {
 fn strip_fence(text: &str) -> &str {
     let t = text.trim();
     match t.strip_prefix("```") {
-        Some(rest) => rest.split_once('\n').map(|(_, body)| body).unwrap_or(rest).trim_end_matches("```").trim_end(),
+        Some(rest) => rest
+            .split_once('\n')
+            .map(|(_, body)| body)
+            .unwrap_or(rest)
+            .trim_end_matches("```")
+            .trim_end(),
         None => text,
     }
 }
@@ -135,13 +183,27 @@ fn compact(value: &Value) -> String {
 
 fn prompt_text(msg: &Value) -> String {
     let mut parts = Vec::new();
-    for block in msg.pointer("/params/prompt").and_then(Value::as_array).into_iter().flatten() {
+    for block in msg
+        .pointer("/params/prompt")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         match block["type"].as_str() {
             Some("text") => parts.push(block["text"].as_str().unwrap_or_default().to_string()),
             Some("resource") => parts.push(format!(
                 "(attached {})\n{}",
-                block.pointer("/resource/uri").and_then(Value::as_str).unwrap_or("a file"),
-                cut(block.pointer("/resource/text").and_then(Value::as_str).unwrap_or_default(), OUTPUT_MAX)
+                block
+                    .pointer("/resource/uri")
+                    .and_then(Value::as_str)
+                    .unwrap_or("a file"),
+                cut(
+                    block
+                        .pointer("/resource/text")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    OUTPUT_MAX
+                )
             )),
             Some(other) => parts.push(format!("(attached an {other})")),
             None => {}
@@ -158,7 +220,10 @@ pub fn cut(text: &str, max: usize) -> String {
     }
     let head: String = text.chars().take(max * 2 / 3).collect();
     let tail: String = text.chars().skip(count - max / 4).collect();
-    format!("{head}\n… [{} characters left out] …\n{tail}", count - head.chars().count() - tail.chars().count())
+    format!(
+        "{head}\n… [{} characters left out] …\n{tail}",
+        count - head.chars().count() - tail.chars().count()
+    )
 }
 
 // ---- Codex's own session file -------------------------------------------------
@@ -166,13 +231,18 @@ pub fn cut(text: &str, max: usize) -> String {
 /// Codex's turns of `session`, from its own session file: what it said and
 /// each tool call with its output (which its ACP messages leave out).
 pub fn codex_native(session: &str) -> Option<Vec<Vec<Step>>> {
-    let home = std::env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| crate::home::home_dir().map(|h| h.join(".codex")))?;
+    let home = std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| crate::home::home_dir().map(|h| h.join(".codex")))?;
     let file = find_file(&home.join("sessions"), &format!("-{session}.jsonl"), 4)?;
     let reader = std::io::BufReader::new(std::fs::File::open(file).ok()?);
     let mut turns: Vec<Vec<Step>> = Vec::new();
-    let mut calls: std::collections::HashMap<String, (usize, usize)> = std::collections::HashMap::new();
+    let mut calls: std::collections::HashMap<String, (usize, usize)> =
+        std::collections::HashMap::new();
     for line in reader.lines().map_while(Result::ok) {
-        let Ok(record) = serde_json::from_str::<Value>(&line) else { continue };
+        let Ok(record) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
         let payload = &record["payload"];
         let kind = payload["type"].as_str().unwrap_or_default();
         if record["type"] == "event_msg" && kind == "task_started" {
@@ -182,29 +252,60 @@ pub fn codex_native(session: &str) -> Option<Vec<Vec<Step>>> {
         if record["type"] != "response_item" {
             continue;
         }
-        let Some(turn) = turns.last_mut() else { continue };
+        let Some(turn) = turns.last_mut() else {
+            continue;
+        };
         match kind {
             "message" if payload["role"] == "assistant" => {
-                let text: Vec<&str> = payload["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
+                let text: Vec<&str> = payload["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c["text"].as_str())
+                    .collect();
                 if !text.is_empty() {
                     turn.push(Step::Said(text.join("")));
                 }
             }
             "custom_tool_call" | "function_call" => {
-                let input = payload["input"].as_str().or(payload["arguments"].as_str()).unwrap_or_default().to_string();
-                turn.push(Step::Ran { title: payload["name"].as_str().unwrap_or("tool").to_string(), input, output: String::new(), status: "completed".into() });
+                let input = payload["input"]
+                    .as_str()
+                    .or(payload["arguments"].as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                turn.push(Step::Ran {
+                    title: payload["name"].as_str().unwrap_or("tool").to_string(),
+                    input,
+                    output: String::new(),
+                    status: "completed".into(),
+                });
                 if let Some(id) = payload["call_id"].as_str() {
-                    calls.insert(id.to_string(), (turns.len() - 1, turns.last().map_or(0, |t| t.len() - 1)));
+                    calls.insert(
+                        id.to_string(),
+                        (turns.len() - 1, turns.last().map_or(0, |t| t.len() - 1)),
+                    );
                 }
             }
             "custom_tool_call_output" | "function_call_output" => {
-                let Some(&(t, s)) = payload["call_id"].as_str().and_then(|id| calls.get(id)) else { continue };
+                let Some(&(t, s)) = payload["call_id"].as_str().and_then(|id| calls.get(id)) else {
+                    continue;
+                };
                 let output = match &payload["output"] {
                     Value::String(text) => text.clone(),
-                    Value::Array(items) => items.iter().filter_map(|i| i["text"].as_str()).collect::<Vec<_>>().join("\n"),
-                    other => other.get("content").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(|| other.to_string()),
+                    Value::Array(items) => items
+                        .iter()
+                        .filter_map(|i| i["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    other => other
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| other.to_string()),
                 };
-                if let Some(Step::Ran { output: slot, .. }) = turns.get_mut(t).and_then(|turn| turn.get_mut(s)) {
+                if let Some(Step::Ran { output: slot, .. }) =
+                    turns.get_mut(t).and_then(|turn| turn.get_mut(s))
+                {
                     *slot = output;
                 }
             }
@@ -217,7 +318,10 @@ pub fn codex_native(session: &str) -> Option<Vec<Vec<Step>>> {
 /// The first file under `dir` (at most `depth` levels down) whose name
 /// ends with `suffix`.
 fn find_file(dir: &Path, suffix: &str, depth: usize) -> Option<PathBuf> {
-    let mut entries: Vec<_> = std::fs::read_dir(dir).ok()?.filter_map(Result::ok).collect();
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .collect();
     // Newest first: session folders are dated.
     entries.sort_by_key(|e| std::cmp::Reverse(e.file_name()));
     for entry in entries {
@@ -239,7 +343,10 @@ fn find_file(dir: &Path, suffix: &str, depth: usize) -> Option<PathBuf> {
 /// session file has more than its ACP messages carried.
 pub fn session_turns(conversations: &Path, entry: &Value, from: usize) -> Vec<Turn> {
     let session = entry["sessionId"].as_str().unwrap_or_default();
-    let file = entry["file"].as_str().map(str::to_owned).unwrap_or_else(|| super::record::session_file(session));
+    let file = entry["file"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| super::record::session_file(session));
     let mut turns = turns(&conversations.join(file), from);
     if entry["agent"] == "codex"
         && let Some(native) = codex_native(session)
@@ -292,15 +399,32 @@ fn render_turn(turn: &Turn) -> String {
     }
     for step in &turn.steps {
         match step {
-            Step::Said(text) if !text.trim().is_empty() => out.push_str(&format!("<agent name=\"{}\">\n{}\n</agent>\n", turn.agent, text.trim())),
+            Step::Said(text) if !text.trim().is_empty() => out.push_str(&format!(
+                "<agent name=\"{}\">\n{}\n</agent>\n",
+                turn.agent,
+                text.trim()
+            )),
             Step::Said(_) => {}
-            Step::Ran { title, input, output, status } => {
-                out.push_str(&format!("<tool agent=\"{}\" title=\"{}\" status=\"{}\">\n", turn.agent, title.replace('"', "'"), status));
+            Step::Ran {
+                title,
+                input,
+                output,
+                status,
+            } => {
+                out.push_str(&format!(
+                    "<tool agent=\"{}\" title=\"{}\" status=\"{}\">\n",
+                    turn.agent,
+                    title.replace('"', "'"),
+                    status
+                ));
                 if !input.is_empty() && input != title {
                     out.push_str(&format!("<input>\n{}\n</input>\n", cut(input, OUTPUT_MAX)));
                 }
                 if !output.is_empty() {
-                    out.push_str(&format!("<output>\n{}\n</output>\n", cut(output.trim_end(), OUTPUT_MAX)));
+                    out.push_str(&format!(
+                        "<output>\n{}\n</output>\n",
+                        cut(output.trim_end(), OUTPUT_MAX)
+                    ));
                 }
                 out.push_str("</tool>\n");
             }
@@ -313,11 +437,21 @@ fn render_turn(turn: &Turn) -> String {
 /// What the device puts in front of the first prompt of a session that
 /// goes on from `segments` (oldest first): the conversation so far.
 pub fn handoff_text(conversations: &Path, segments: &[Value]) -> Option<String> {
-    let turns: Vec<Turn> = segments.iter().flat_map(|entry| session_turns(conversations, entry, 0)).collect();
+    let turns: Vec<Turn> = segments
+        .iter()
+        .flat_map(|entry| session_turns(conversations, entry, 0))
+        .collect();
     if turns.is_empty() {
         return None;
     }
-    let files: Vec<String> = segments.iter().filter_map(|e| e["file"].as_str().map(|f| format!(".webacp/conversations/{f}"))).collect();
+    let files: Vec<String> = segments
+        .iter()
+        .filter_map(|e| {
+            e["file"]
+                .as_str()
+                .map(|f| format!(".webacp/conversations/{f}"))
+        })
+        .collect();
     let agents: Vec<String> = {
         let mut seen = Vec::new();
         for t in &turns {
@@ -358,24 +492,78 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let record = dir.join("s.jsonl");
         let lines = [
-            line("page", json!({ "method": "session/prompt", "params": { "prompt": [{ "type": "text", "text": "Track my books" }] } })),
-            line("agent", update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Terminal", "rawInput": { "command": "sqlite3 a.db 'select 1'" } }))),
-            line("agent", update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "title": "sqlite3 a.db", "status": "completed",
-                "content": [{ "type": "content", "content": { "type": "text", "text": "```console\n1|Dune\n```" } }] }))),
-            line("agent", update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Done: " } }))),
-            line("agent", update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Dune is in." } }))),
-            line("agent", json!({ "id": 2, "result": { "stopReason": "end_turn" } })),
+            line(
+                "page",
+                json!({ "method": "session/prompt", "params": { "prompt": [{ "type": "text", "text": "Track my books" }] } }),
+            ),
+            line(
+                "agent",
+                update(
+                    json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Terminal", "rawInput": { "command": "sqlite3 a.db 'select 1'" } }),
+                ),
+            ),
+            line(
+                "agent",
+                update(
+                    json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "title": "sqlite3 a.db", "status": "completed",
+                "content": [{ "type": "content", "content": { "type": "text", "text": "```console\n1|Dune\n```" } }] }),
+                ),
+            ),
+            line(
+                "agent",
+                update(
+                    json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Done: " } }),
+                ),
+            ),
+            line(
+                "agent",
+                update(
+                    json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Dune is in." } }),
+                ),
+            ),
+            line(
+                "agent",
+                json!({ "id": 2, "result": { "stopReason": "end_turn" } }),
+            ),
         ];
         std::fs::write(&record, lines.join("\n")).unwrap();
         let turns = turns(&record, 0);
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].prompt, "Track my books");
-        let Step::Ran { title, input, output, status } = &turns[0].steps[0] else { panic!("{:?}", turns[0].steps) };
-        assert_eq!((title.as_str(), input.as_str(), output.as_str(), status.as_str()), ("sqlite3 a.db", "sqlite3 a.db 'select 1'", "1|Dune", "completed"));
+        let Step::Ran {
+            title,
+            input,
+            output,
+            status,
+        } = &turns[0].steps[0]
+        else {
+            panic!("{:?}", turns[0].steps)
+        };
+        assert_eq!(
+            (
+                title.as_str(),
+                input.as_str(),
+                output.as_str(),
+                status.as_str()
+            ),
+            (
+                "sqlite3 a.db",
+                "sqlite3 a.db 'select 1'",
+                "1|Dune",
+                "completed"
+            )
+        );
         assert!(matches!(&turns[0].steps[1], Step::Said(s) if s == "Done: Dune is in."));
 
-        let text = handoff_text(&dir, &[json!({ "sessionId": "s", "agent": "claude", "file": "s.jsonl" })]).unwrap();
-        assert!(text.contains("<person>\nTrack my books\n</person>"), "{text}");
+        let text = handoff_text(
+            &dir,
+            &[json!({ "sessionId": "s", "agent": "claude", "file": "s.jsonl" })],
+        )
+        .unwrap();
+        assert!(
+            text.contains("<person>\nTrack my books\n</person>"),
+            "{text}"
+        );
         assert!(text.contains("<output>\n1|Dune\n</output>"), "{text}");
         assert!(text.contains(".webacp/conversations/s.jsonl"));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -384,7 +572,11 @@ mod tests {
     #[test]
     fn long_conversations_keep_the_first_and_the_latest_turns() {
         let turns: Vec<Turn> = (0..400)
-            .map(|i| Turn { agent: "claude".into(), prompt: format!("question {i}"), steps: vec![Step::Said("x".repeat(1_000))] })
+            .map(|i| Turn {
+                agent: "claude".into(),
+                prompt: format!("question {i}"),
+                steps: vec![Step::Said("x".repeat(1_000))],
+            })
             .collect();
         let text = render(&turns, "see the record");
         assert!(text.len() <= BUDGET + 2_000, "{}", text.len());
@@ -397,7 +589,11 @@ mod tests {
     fn outputs_are_cut_in_the_middle() {
         let long = format!("start{}end", "x".repeat(20_000));
         let short = cut(&long, 600);
-        assert!(short.starts_with("start") && short.ends_with("end") && short.contains("characters left out"));
+        assert!(
+            short.starts_with("start")
+                && short.ends_with("end")
+                && short.contains("characters left out")
+        );
     }
 
     #[test]
@@ -415,14 +611,20 @@ mod tests {
             json!({ "type": "event_msg", "payload": { "type": "task_complete" } }),
         ];
         let text: Vec<String> = records.iter().map(Value::to_string).collect();
-        std::fs::write(day.join("rollout-2026-12-07T15-46-48-abc-123.jsonl"), text.join("\n")).unwrap();
+        std::fs::write(
+            day.join("rollout-2026-12-07T15-46-48-abc-123.jsonl"),
+            text.join("\n"),
+        )
+        .unwrap();
         // SAFETY: tests in this module do not read CODEX_HOME concurrently.
         unsafe { std::env::set_var("CODEX_HOME", &home) };
         let turns = codex_native("abc-123").unwrap();
         unsafe { std::env::remove_var("CODEX_HOME") };
         assert_eq!(turns.len(), 1);
         assert!(matches!(&turns[0][0], Step::Said(s) if s == "Checking."));
-        assert!(matches!(&turns[0][1], Step::Ran { input, output, .. } if input == "sqlite3 a.db 'select *'" && output == "1|Dune"));
+        assert!(
+            matches!(&turns[0][1], Step::Ran { input, output, .. } if input == "sqlite3 a.db 'select *'" && output == "1|Dune")
+        );
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

@@ -59,7 +59,12 @@ pub struct InUse(PathBuf);
 
 impl InUse {
     fn new(dir: PathBuf) -> InUse {
-        *IN_USE.lock().unwrap().get_or_insert_with(HashMap::new).entry(dir.clone()).or_insert(0) += 1;
+        *IN_USE
+            .lock()
+            .unwrap()
+            .get_or_insert_with(HashMap::new)
+            .entry(dir.clone())
+            .or_insert(0) += 1;
         InUse(dir)
     }
 }
@@ -78,19 +83,31 @@ impl Drop for InUse {
 }
 
 fn in_use(dir: &Path) -> bool {
-    IN_USE.lock().unwrap().as_ref().is_some_and(|map| map.contains_key(dir))
+    IN_USE
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|map| map.contains_key(dir))
 }
 
 /// `<home>/agents/<package>`, the package's name made a folder name.
 fn package_dir(home: &Home, package: &str) -> PathBuf {
-    let name: String = package.trim_start_matches('@').chars().map(|c| if c == '/' { '+' } else { c }).collect();
+    let name: String = package
+        .trim_start_matches('@')
+        .chars()
+        .map(|c| if c == '/' { '+' } else { c })
+        .collect();
     home.dir().join("agents").join(name)
 }
 
 /// The command a version folder holds for `bin`.
 fn bin_path(version_dir: &Path, bin: &str) -> PathBuf {
     let bin_dir = version_dir.join("node_modules").join(".bin");
-    if cfg!(windows) { bin_dir.join(format!("{bin}.cmd")) } else { bin_dir.join(bin) }
+    if cfg!(windows) {
+        bin_dir.join(format!("{bin}.cmd"))
+    } else {
+        bin_dir.join(bin)
+    }
 }
 
 /// An installed version.
@@ -103,10 +120,17 @@ pub struct Installed {
 /// The version sessions use now, if one is installed.
 pub fn installed(home: &Home, npm: &NpmAgent) -> Option<Installed> {
     let base = package_dir(home, &npm.package);
-    let version = std::fs::read_to_string(base.join("current")).ok()?.trim().to_string();
+    let version = std::fs::read_to_string(base.join("current"))
+        .ok()?
+        .trim()
+        .to_string();
     let dir = base.join(&version);
     let command = bin_path(&dir, &npm.bin);
-    command.is_file().then_some(Installed { version, command, dir })
+    command.is_file().then_some(Installed {
+        version,
+        command,
+        dir,
+    })
 }
 
 /// What a run of `spec` starts: the installed package (and the guard that
@@ -115,7 +139,11 @@ pub fn installed(home: &Home, npm: &NpmAgent) -> Option<Installed> {
 pub fn launch(home: &Home, spec: &AgentSpec) -> (String, Vec<String>, Option<InUse>) {
     if let Some(npm) = &spec.npm {
         if let Some(found) = installed(home, npm) {
-            return (found.command.display().to_string(), npm.args.clone(), Some(InUse::new(found.dir)));
+            return (
+                found.command.display().to_string(),
+                npm.args.clone(),
+                Some(InUse::new(found.dir)),
+            );
         }
         NUDGE.notify_one();
     }
@@ -130,7 +158,9 @@ fn npm(cfg: &Config) -> anyhow::Result<Command> {
     for (name, value) in &cfg.env.extra {
         cmd.env(name, value);
     }
-    cmd.env("PATH", &cfg.env.path).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    cmd.env("PATH", &cfg.env.path)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
     Ok(cmd)
 }
 
@@ -138,9 +168,14 @@ fn npm(cfg: &Config) -> anyhow::Result<Command> {
 async fn latest(cfg: &Config, package: &str) -> anyhow::Result<String> {
     let mut cmd = npm(cfg)?;
     cmd.args(["view", package, "version"]);
-    let out = tokio::time::timeout(VIEW_LIMIT, cmd.output()).await.context("npm view took too long")??;
+    let out = tokio::time::timeout(VIEW_LIMIT, cmd.output())
+        .await
+        .context("npm view took too long")??;
     if !out.status.success() {
-        bail!("npm view {package}: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "npm view {package}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if version.is_empty() || version.contains(char::is_whitespace) {
@@ -160,18 +195,31 @@ async fn install(cfg: &Config, npm_agent: &NpmAgent, version: &str) -> anyhow::R
     let mut cmd = npm(cfg)?;
     cmd.args(["install", "--prefix"])
         .arg(&temp)
-        .args(["--no-save", "--no-package-lock", "--no-audit", "--no-fund", "--loglevel=error"])
+        .args([
+            "--no-save",
+            "--no-package-lock",
+            "--no-audit",
+            "--no-fund",
+            "--loglevel=error",
+        ])
         .arg(format!("{}@{version}", npm_agent.package));
     let out = match tokio::time::timeout(INSTALL_LIMIT, cmd.output()).await {
         Ok(out) => out?,
         Err(_) => {
             let _ = std::fs::remove_dir_all(&temp);
-            bail!("npm install took longer than {} minutes", INSTALL_LIMIT.as_secs() / 60);
+            bail!(
+                "npm install took longer than {} minutes",
+                INSTALL_LIMIT.as_secs() / 60
+            );
         }
     };
     if !out.status.success() || !bin_path(&temp, &npm_agent.bin).is_file() {
         let _ = std::fs::remove_dir_all(&temp);
-        bail!("npm install {}@{version}: {}", npm_agent.package, String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "npm install {}@{version}: {}",
+            npm_agent.package,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     if target.exists() && !in_use(&target) {
         let _ = std::fs::remove_dir_all(&target);
@@ -191,13 +239,22 @@ async fn install(cfg: &Config, npm_agent: &NpmAgent, version: &str) -> anyhow::R
 /// current one among them).
 fn clean(home: &Home, npm_agent: &NpmAgent) {
     let base = package_dir(home, &npm_agent.package);
-    let Some(current) = installed(home, npm_agent) else { return };
+    let Some(current) = installed(home, npm_agent) else {
+        return;
+    };
     let mut versions: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&base)
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
         .filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.'))
-        .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), e.path()))
+        .map(|e| {
+            (
+                e.metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH),
+                e.path(),
+            )
+        })
         .collect();
     versions.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
     for (_, dir) in versions.into_iter().skip(2) {
@@ -206,7 +263,11 @@ fn clean(home: &Home, npm_agent: &NpmAgent) {
         }
     }
     // Installs cut off midway.
-    for entry in std::fs::read_dir(&base).into_iter().flatten().filter_map(Result::ok) {
+    for entry in std::fs::read_dir(&base)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+    {
         let name = entry.file_name().to_string_lossy().to_string();
         if name.contains(".installing-") && !name.ends_with(&format!("-{}", std::process::id())) {
             let _ = std::fs::remove_dir_all(entry.path());
@@ -229,7 +290,10 @@ async fn sweep(cfg: &Arc<Config>) {
         let version = match latest(cfg, &npm_agent.package).await {
             Ok(version) => version,
             Err(error) => {
-                tracing::info!(agent = spec.id, "could not look for a new version: {error:#}");
+                tracing::info!(
+                    agent = spec.id,
+                    "could not look for a new version: {error:#}"
+                );
                 continue;
             }
         };
@@ -237,11 +301,21 @@ async fn sweep(cfg: &Arc<Config>) {
             clean(&cfg.home, npm_agent);
             continue;
         }
-        tracing::info!(agent = spec.id, from = have.as_ref().map(|h| h.version.as_str()).unwrap_or("-"), to = version, "installing in the background");
+        tracing::info!(
+            agent = spec.id,
+            from = have.as_ref().map(|h| h.version.as_str()).unwrap_or("-"),
+            to = version,
+            "installing in the background"
+        );
         let began = std::time::Instant::now();
         match install(cfg, npm_agent, &version).await {
             Ok(()) => {
-                tracing::info!(agent = spec.id, version, seconds = began.elapsed().as_secs(), "installed: new sessions use it");
+                tracing::info!(
+                    agent = spec.id,
+                    version,
+                    seconds = began.elapsed().as_secs(),
+                    "installed: new sessions use it"
+                );
                 clean(&cfg.home, npm_agent);
             }
             Err(error) => tracing::warn!(agent = spec.id, "background install failed: {error:#}"),
@@ -270,9 +344,16 @@ mod tests {
     #[test]
     fn package_folders_and_commands() {
         let home = Home::at(std::env::temp_dir().join("webacp-managed-names"));
-        assert!(package_dir(&home, "@tencent-ai/codebuddy-code").ends_with(Path::new("agents").join("tencent-ai+codebuddy-code")));
+        assert!(
+            package_dir(&home, "@tencent-ai/codebuddy-code")
+                .ends_with(Path::new("agents").join("tencent-ai+codebuddy-code"))
+        );
         let bin = bin_path(Path::new("/x/1.0.0"), "codebuddy");
-        let name = if cfg!(windows) { "codebuddy.cmd" } else { "codebuddy" };
+        let name = if cfg!(windows) {
+            "codebuddy.cmd"
+        } else {
+            "codebuddy"
+        };
         assert!(bin.ends_with(Path::new("node_modules").join(".bin").join(name)));
     }
 
@@ -281,12 +362,26 @@ mod tests {
         let root = std::env::temp_dir().join(format!("webacp-managed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let home = Home::at(root.clone());
-        let npm_agent = NpmAgent { package: "@acme/agent".into(), bin: "acme".into(), args: vec!["--acp".into()] };
-        let spec = AgentSpec { npm: Some(npm_agent.clone()), ..crate::agents::test_spec("acme", "npx", &["-y", "@acme/agent"]) };
+        let npm_agent = NpmAgent {
+            package: "@acme/agent".into(),
+            bin: "acme".into(),
+            args: vec!["--acp".into()],
+        };
+        let spec = AgentSpec {
+            npm: Some(npm_agent.clone()),
+            ..crate::agents::test_spec("acme", "npx", &["-y", "@acme/agent"])
+        };
 
         // Not installed: npx, as before.
         let (command, args, guard) = launch(&home, &spec);
-        assert_eq!((command.as_str(), args.as_slice(), guard.is_none()), ("npx", &["-y".to_string(), "@acme/agent".to_string()][..], true));
+        assert_eq!(
+            (command.as_str(), args.as_slice(), guard.is_none()),
+            (
+                "npx",
+                &["-y".to_string(), "@acme/agent".to_string()][..],
+                true
+            )
+        );
 
         // Installed: the package's own command, directly.
         let base = package_dir(&home, "@acme/agent");
@@ -299,7 +394,10 @@ mod tests {
         std::fs::write(base.join("current"), "1.2.0").unwrap();
         let (command, args, guard) = launch(&home, &spec);
         // Compared by path components: Windows separates them with `\`.
-        let expected = Path::new("1.2.0").join("node_modules").join(".bin").join(if cfg!(windows) { "acme.cmd" } else { "acme" });
+        let expected = Path::new("1.2.0")
+            .join("node_modules")
+            .join(".bin")
+            .join(if cfg!(windows) { "acme.cmd" } else { "acme" });
         assert!(Path::new(&command).ends_with(&expected), "{command}");
         assert_eq!(args, ["--acp"]);
         assert!(guard.is_some() && in_use(&base.join("1.2.0")));
@@ -308,7 +406,10 @@ mod tests {
         let old = InUse::new(base.join("1.0.0"));
         clean(&home, &npm_agent);
         assert!(base.join("1.0.0").exists(), "in use");
-        assert!(base.join("1.1.0").exists() && base.join("1.2.0").exists(), "the newest two stay");
+        assert!(
+            base.join("1.1.0").exists() && base.join("1.2.0").exists(),
+            "the newest two stay"
+        );
         drop(old);
         clean(&home, &npm_agent);
         assert!(!base.join("1.0.0").exists(), "removed once unused");

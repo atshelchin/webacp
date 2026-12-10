@@ -55,11 +55,16 @@ pub fn use_shell_proxy(extra: &[(std::ffi::OsString, std::ffi::OsString)]) {
         .iter()
         .filter_map(|(name, value)| {
             let name = name.to_str()?.to_ascii_lowercase();
-            PROXY_VARS.contains(&name.as_str()).then(|| (name, value.to_string_lossy().into_owned()))
+            PROXY_VARS
+                .contains(&name.as_str())
+                .then(|| (name, value.to_string_lossy().into_owned()))
         })
         .collect();
     if !found.is_empty() {
-        tracing::info!(vars = found.len(), "using the login shell's proxy for updates");
+        tracing::info!(
+            vars = found.len(),
+            "using the login shell's proxy for updates"
+        );
     }
     let _ = SHELL_PROXY.set(found);
 }
@@ -76,7 +81,9 @@ fn client() -> reqwest::Client {
         .user_agent(concat!("webacp/", env!("CARGO_PKG_VERSION")));
     // reqwest reads proxies from this process's environment; add the shell's
     // when this process has none (a service started by launchd or systemd).
-    let own = PROXY_VARS.iter().any(|v| std::env::var_os(v).is_some() || std::env::var_os(v.to_uppercase()).is_some());
+    let own = PROXY_VARS
+        .iter()
+        .any(|v| std::env::var_os(v).is_some() || std::env::var_os(v.to_uppercase()).is_some());
     if !own && let Some(vars) = SHELL_PROXY.get() {
         let get = |name: &str| vars.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
         let no_proxy = get("no_proxy").and_then(|v| reqwest::NoProxy::from_string(&v));
@@ -96,24 +103,44 @@ fn client() -> reqwest::Client {
 
 /// Whether version `a` is newer than `b` (`x.y.z`, a leading `v` ignored).
 pub fn newer(a: &str, b: &str) -> bool {
-    let parts = |v: &str| -> Vec<u64> { v.trim_start_matches('v').split(['.', '-']).take(3).map(|p| p.parse().unwrap_or(0)).collect() };
+    let parts = |v: &str| -> Vec<u64> {
+        v.trim_start_matches('v')
+            .split(['.', '-'])
+            .take(3)
+            .map(|p| p.parse().unwrap_or(0))
+            .collect()
+    };
     parts(a) > parts(b)
 }
 
 /// The latest release's version.
 pub async fn latest() -> anyhow::Result<String> {
     let url = format!("https://api.github.com/repos/{}/releases/latest", repo());
-    let release: serde_json::Value = client().get(&url).send().await?.error_for_status()?.json().await?;
-    let tag = release["tag_name"].as_str().context("the release has no tag")?;
+    let release: serde_json::Value = client()
+        .get(&url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let tag = release["tag_name"]
+        .as_str()
+        .context("the release has no tag")?;
     Ok(tag.trim_start_matches('v').to_string())
 }
 
 /// The binary to replace, unless this is a development build (`cargo run`).
 fn installed_exe() -> anyhow::Result<PathBuf> {
     let exe = std::env::current_exe()?.canonicalize()?;
-    let dev = exe.components().any(|c| c.as_os_str() == "target") && exe.parent().is_some_and(|p| p.ends_with("debug") || p.ends_with("release"));
+    let dev = exe.components().any(|c| c.as_os_str() == "target")
+        && exe
+            .parent()
+            .is_some_and(|p| p.ends_with("debug") || p.ends_with("release"));
     if dev {
-        bail!("this is a development build ({}): it does not update itself", exe.display());
+        bail!(
+            "this is a development build ({}): it does not update itself",
+            exe.display()
+        );
     }
     Ok(exe)
 }
@@ -122,12 +149,20 @@ fn installed_exe() -> anyhow::Result<PathBuf> {
 pub async fn install(version: &str) -> anyhow::Result<()> {
     let target = TARGET.context("there is no prebuilt webacp for this computer")?;
     let exe = installed_exe()?;
-    let archive = if cfg!(windows) { format!("webacp-{target}.zip") } else { format!("webacp-{target}.tar.gz") };
+    let archive = if cfg!(windows) {
+        format!("webacp-{target}.zip")
+    } else {
+        format!("webacp-{target}.tar.gz")
+    };
     let base = format!("https://github.com/{}/releases/download/v{version}", repo());
     let bytes = download(&format!("{base}/{archive}")).await?;
-    let sums = String::from_utf8_lossy(&download(&format!("{base}/{archive}.sha256")).await?).into_owned();
+    let sums =
+        String::from_utf8_lossy(&download(&format!("{base}/{archive}.sha256")).await?).into_owned();
     let expected = sums.split_whitespace().next().unwrap_or("").to_lowercase();
-    let actual = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let actual = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
     if expected != actual {
         bail!("the download does not match its checksum");
     }
@@ -138,11 +173,21 @@ pub async fn install(version: &str) -> anyhow::Result<()> {
     let file = work.join(&archive);
     std::fs::write(&file, &bytes)?;
     // `tar` reads both formats (bsdtar on macOS and Windows 10+).
-    let status = std::process::Command::new("tar").arg("-xf").arg(&file).arg("-C").arg(&work).status().context("running tar")?;
+    let status = std::process::Command::new("tar")
+        .arg("-xf")
+        .arg(&file)
+        .arg("-C")
+        .arg(&work)
+        .status()
+        .context("running tar")?;
     if !status.success() {
         bail!("cannot unpack {archive}");
     }
-    let fresh = work.join(if cfg!(windows) { "webacp.exe" } else { "webacp" });
+    let fresh = work.join(if cfg!(windows) {
+        "webacp.exe"
+    } else {
+        "webacp"
+    });
     replace(&fresh, &exe)?;
     let _ = std::fs::remove_dir_all(&work);
     Ok(())
@@ -154,7 +199,16 @@ pub async fn install(version: &str) -> anyhow::Result<()> {
 async fn download(url: &str) -> anyhow::Result<Vec<u8>> {
     let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
     let mut command = tokio::process::Command::new(curl);
-    command.args(["-fsSL", "--retry", "2", "--connect-timeout", "20", "--max-time", "300", url]);
+    command.args([
+        "-fsSL",
+        "--retry",
+        "2",
+        "--connect-timeout",
+        "20",
+        "--max-time",
+        "300",
+        url,
+    ]);
     // The shell's proxy, for a service that does not have it.
     if let Some(vars) = SHELL_PROXY.get() {
         for (name, value) in vars {
@@ -163,13 +217,25 @@ async fn download(url: &str) -> anyhow::Result<Vec<u8>> {
             }
         }
     }
-    command.stdin(std::process::Stdio::null()).kill_on_drop(true);
+    command
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
     match command.output().await {
         Ok(output) if output.status.success() => return Ok(output.stdout),
-        Ok(output) => bail!("downloading {url}: {}", String::from_utf8_lossy(&output.stderr).trim()),
+        Ok(output) => bail!(
+            "downloading {url}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
         Err(_) => {} // no curl: reqwest below
     }
-    Ok(client().get(url).send().await?.error_for_status()?.bytes().await?.to_vec())
+    Ok(client()
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?
+        .to_vec())
 }
 
 /// Put `fresh` where `exe` is, safely for a running binary.

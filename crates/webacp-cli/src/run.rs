@@ -85,7 +85,10 @@ impl Running {
             if max != 0 && current >= max {
                 return None;
             }
-            match self.0.compare_exchange(current, current + 1, Ordering::SeqCst, Ordering::SeqCst) {
+            match self
+                .0
+                .compare_exchange(current, current + 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
                 Ok(_) => return Some(RunningGuard(self.clone(), None, true)),
                 Err(now) => current = now,
             }
@@ -168,21 +171,31 @@ impl AgentRun {
     /// `dir`: the folder its process starts in (checked by the caller),
     /// else the first shared folder. Some agents run shell commands there
     /// rather than in the session's `cwd`.
-    pub fn start(cfg: &Arc<Config>, spec: AgentSpec, owner: Option<String>, tools: Vec<Value>, dir: Option<&Path>) -> Result<AgentRun, String> {
+    pub fn start(
+        cfg: &Arc<Config>,
+        spec: AgentSpec,
+        owner: Option<String>,
+        tools: Vec<Value>,
+        dir: Option<&Path>,
+    ) -> Result<AgentRun, String> {
         let mut running = cfg.running.claim(cfg.max_agents).ok_or_else(|| {
             format!("This device is at its limit of {} running agent(s); close a session elsewhere first", cfg.max_agents)
         })?;
         let env = &cfg.env;
         // An npm agent runs the version webacp installed, when it has one.
         let (command, args, using) = crate::managed::launch(&cfg.home, &spec);
-        let program = find_command(&command, &env.path)
-            .ok_or_else(|| format!("`{command}` is not installed on this device (searched PATH)"))?;
+        let program = find_command(&command, &env.path).ok_or_else(|| {
+            format!("`{command}` is not installed on this device (searched PATH)")
+        })?;
         let mut cmd = Command::new(program);
         cmd.args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .current_dir(dir.map(Path::to_path_buf).unwrap_or_else(|| cfg.roots()[0].clone()))
+            .current_dir(
+                dir.map(Path::to_path_buf)
+                    .unwrap_or_else(|| cfg.roots()[0].clone()),
+            )
             .kill_on_drop(true);
         for (name, value) in &env.extra {
             cmd.env(name, value);
@@ -198,7 +211,9 @@ impl AgentRun {
         // launchers like `npx` (npx → node → tool subprocesses).
         #[cfg(unix)]
         cmd.process_group(0);
-        let mut child = cmd.spawn().map_err(|e| format!("Could not start {}: {e}", spec.name))?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Could not start {}: {e}", spec.name))?;
         if let Some(pid) = child.id() {
             // The process group's id is the leader's pid.
             cfg.running.1.lock().unwrap().insert(pid);
@@ -271,7 +286,10 @@ impl AgentRun {
             sessions: Vec::new(),
             pending_permissions: HashMap::new(),
             started: Instant::now(),
-            recorder: crate::workspace::Recorder::new(&agent_id, cfg.memory.as_ref().map(|m| m.tx.clone())),
+            recorder: crate::workspace::Recorder::new(
+                &agent_id,
+                cfg.memory.as_ref().map(|m| m.tx.clone()),
+            ),
             _using: using,
         })
     }
@@ -284,7 +302,12 @@ impl AgentRun {
         // reads the MCP server's instructions: Codex does not), then the
         // conversation so far when it goes on from another session.
         let session = (message.get("method").and_then(Value::as_str) == Some("session/prompt"))
-            .then(|| message.pointer("/params/sessionId").and_then(Value::as_str).map(str::to_owned))
+            .then(|| {
+                message
+                    .pointer("/params/sessionId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
             .flatten();
         let context = session.as_ref().and_then(|s| self.context.remove(s));
         let earlier = self.recorder.take_handoff(message);
@@ -293,7 +316,10 @@ impl AgentRun {
             return;
         }
         let mut message = message.clone();
-        if let Some(prompt) = message.pointer_mut("/params/prompt").and_then(Value::as_array_mut) {
+        if let Some(prompt) = message
+            .pointer_mut("/params/prompt")
+            .and_then(Value::as_array_mut)
+        {
             if let Some(earlier) = earlier {
                 prompt.insert(0, serde_json::json!({ "type": "text", "text": earlier }));
             }
@@ -316,9 +342,12 @@ impl AgentRun {
         let id = message.get("id");
         match (message.get("method").and_then(Value::as_str), id) {
             (Some("session/request_permission"), Some(id)) => {
-                self.pending_permissions.insert(id_key(id), (id.clone(), Instant::now()));
+                self.pending_permissions
+                    .insert(id_key(id), (id.clone(), Instant::now()));
             }
-            (Some(method), Some(id)) if method.starts_with("fs/") || method.starts_with("terminal/") => {
+            (Some(method), Some(id))
+                if method.starts_with("fs/") || method.starts_with("terminal/") =>
+            {
                 // Not declared in `initialize`; never passed to the browser.
                 self.send(&json!({ "jsonrpc": "2.0", "id": id, "error": {
                     "code": METHOD_NOT_FOUND, "message": format!("{method} is not offered by this client") } }));
@@ -332,11 +361,17 @@ impl AgentRun {
                     self.takes_options = !caps["sessionCapabilities"]["options"].is_null();
                     self.mcp_http = caps["mcpCapabilities"]["http"].as_bool() == Some(true);
                     self.init_result = message.get("result").cloned();
-                    tracing::info!(run = self.id, takes_options = self.takes_options, mcp_http = self.mcp_http, "agent initialized");
+                    tracing::info!(
+                        run = self.id,
+                        takes_options = self.takes_options,
+                        mcp_http = self.mcp_http,
+                        "agent initialized"
+                    );
                 } else if let Some(known) = self.setups.remove(&key) {
                     let context = self.setup_context.remove(&key);
                     if message.get("result").is_some() {
-                        let session = known.or_else(|| message["result"]["sessionId"].as_str().map(str::to_owned));
+                        let session = known
+                            .or_else(|| message["result"]["sessionId"].as_str().map(str::to_owned));
                         if let Some(session) = session {
                             if let Some(context) = context {
                                 self.context.insert(session.clone(), context);
@@ -390,7 +425,10 @@ impl AgentRun {
 
     pub async fn shutdown(mut self) {
         drop(self.stdin);
-        if tokio::time::timeout(EXIT_GRACE, self.child.wait()).await.is_ok() {
+        if tokio::time::timeout(EXIT_GRACE, self.child.wait())
+            .await
+            .is_ok()
+        {
             return;
         }
         #[cfg(unix)]
@@ -398,7 +436,10 @@ impl AgentRun {
             let group = pid as libc::pid_t;
             // SAFETY: plain syscalls on the agent's own process group.
             unsafe { libc::killpg(group, libc::SIGTERM) };
-            if tokio::time::timeout(TERMINATE_GRACE, self.child.wait()).await.is_ok() {
+            if tokio::time::timeout(TERMINATE_GRACE, self.child.wait())
+                .await
+                .is_ok()
+            {
                 return;
             }
             unsafe { libc::killpg(group, libc::SIGKILL) };
@@ -480,13 +521,30 @@ impl Lot {
         let (resume, mut resumed) = oneshot::channel();
         {
             let mut runs = self.runs.lock().unwrap();
-            runs.insert(id, ParkedRun { summary: run.summary(), owner, since: Instant::now(), resume });
+            runs.insert(
+                id,
+                ParkedRun {
+                    summary: run.summary(),
+                    owner,
+                    since: Instant::now(),
+                    resume,
+                },
+            );
             while runs.len() > MAX_PARKED {
-                let oldest = runs.iter().min_by_key(|(_, p)| p.since).map(|(id, _)| *id).expect("not empty");
+                let oldest = runs
+                    .iter()
+                    .min_by_key(|(_, p)| p.since)
+                    .map(|(id, _)| *id)
+                    .expect("not empty");
                 runs.remove(&oldest);
             }
         }
-        tracing::info!(run = id, agent = run.spec.id, "parked; the page has {} s to come back", RESUME_GRACE.as_secs());
+        tracing::info!(
+            run = id,
+            agent = run.spec.id,
+            "parked; the page has {} s to come back",
+            RESUME_GRACE.as_secs()
+        );
         let lot = self.clone();
         tokio::spawn(async move {
             let mut buffer = Vec::new();

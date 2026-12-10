@@ -24,11 +24,20 @@ const MAX_LIST: usize = 1000;
 /// shared folders), or the shared folders themselves without `path`.
 pub fn list(cfg: &Config, params: &Value) -> Outcome {
     let roots = cfg.roots();
-    let Some(path) = params.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) else {
+    let Some(path) = params
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty())
+    else {
         let folders: Vec<Value> = roots.iter().map(|r| entry(r)).collect();
-        return Ok(json!({ "path": null, "parent": null, "folders": folders, "home": crate::home::home_dir() }));
+        return Ok(
+            json!({ "path": null, "parent": null, "folders": folders, "home": crate::home::home_dir() }),
+        );
     };
-    let hidden = params.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+    let hidden = params
+        .get("hidden")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let dir = inside(cfg, path)?;
     let mut folders: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
         .map_err(|e| (POLICY_DENIED, format!("cannot read {}: {e}", dir.display())))?
@@ -41,7 +50,10 @@ pub fn list(cfg: &Config, params: &Value) -> Outcome {
     let truncated = folders.len() > MAX_LIST;
     folders.truncate(MAX_LIST);
     // The parent, while it is still inside a shared folder.
-    let parent = dir.parent().filter(|p| roots.iter().any(|r| p.starts_with(r))).map(Path::to_path_buf);
+    let parent = dir
+        .parent()
+        .filter(|p| roots.iter().any(|r| p.starts_with(r)))
+        .map(Path::to_path_buf);
     Ok(json!({
         "path": dir,
         "parent": parent,
@@ -55,23 +67,37 @@ pub fn list(cfg: &Config, params: &Value) -> Outcome {
 /// other disks). Each folder says whether it is already shared.
 pub fn browse(cfg: &Config, params: &Value) -> Outcome {
     if cfg.lock_roots {
-        return Err((POLICY_DENIED, "This computer's owner does not let pages add folders (`lock_roots`)".into()));
+        return Err((
+            POLICY_DENIED,
+            "This computer's owner does not let pages add folders (`lock_roots`)".into(),
+        ));
     }
     let roots = cfg.roots();
     let shared = |p: &Path| roots.iter().any(|r| p.starts_with(r));
-    let Some(typed) = params.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) else {
+    let Some(typed) = params
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty())
+    else {
         let mut places: Vec<Value> = Vec::new();
         if let Some(home) = crate::home::home_dir() {
-            places.push(json!({ "name": "Home", "path": home, "shared": shared(&home), "kind": "home" }));
+            places.push(
+                json!({ "name": "Home", "path": home, "shared": shared(&home), "kind": "home" }),
+            );
         }
         for place in other_places() {
             places.push(json!({ "name": place.0, "path": place.1, "shared": shared(&place.1), "kind": "disk" }));
         }
         return Ok(json!({ "path": null, "parent": null, "folders": places }));
     };
-    let hidden = params.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+    let hidden = params
+        .get("hidden")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let path = expand(typed).ok_or((INVALID_PARAMS, format!("{typed:?} is not a full path")))?;
-    let dir = path.canonicalize().map_err(|_| (INVALID_PARAMS, format!("{} does not exist", path.display())))?;
+    let dir = path
+        .canonicalize()
+        .map_err(|_| (INVALID_PARAMS, format!("{} does not exist", path.display())))?;
     let mut folders: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
         .map_err(|e| (POLICY_DENIED, format!("cannot read {}: {e}", dir.display())))?
         .filter_map(Result::ok)
@@ -92,18 +118,33 @@ pub fn browse(cfg: &Config, params: &Value) -> Outcome {
 }
 
 /// System folders nobody shares with an agent.
-const SKIP: &[&str] = &["node_modules", "$RECYCLE.BIN", "System Volume Information", "Library", "AppData"];
+const SKIP: &[&str] = &[
+    "node_modules",
+    "$RECYCLE.BIN",
+    "System Volume Information",
+    "Library",
+    "AppData",
+];
 
 /// Other disks and mount points: (name, path).
 fn other_places() -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
-    let mounts: &[&str] = if cfg!(target_os = "macos") { &["/Volumes"] } else if cfg!(windows) { &[] } else { &["/mnt", "/media", "/srv"] };
+    let mounts: &[&str] = if cfg!(target_os = "macos") {
+        &["/Volumes"]
+    } else if cfg!(windows) {
+        &[]
+    } else {
+        &["/mnt", "/media", "/srv"]
+    };
     for base in mounts {
         if let Ok(entries) = std::fs::read_dir(base) {
             for entry in entries.flatten() {
                 let path = entry.path();
                 // macOS lists the startup disk in /Volumes as a link to /.
-                let is_root = path.canonicalize().map(|p| p == Path::new("/")).unwrap_or(false);
+                let is_root = path
+                    .canonicalize()
+                    .map(|p| p == Path::new("/"))
+                    .unwrap_or(false);
                 if path.is_dir() && !is_root {
                     out.push((entry.file_name().to_string_lossy().into_owned(), path));
                 }
@@ -125,14 +166,30 @@ fn other_places() -> Vec<(String, PathBuf)> {
 
 /// `_webacp/folders/create {parent, name}` → the new folder.
 pub fn create(cfg: &Config, params: &Value) -> Outcome {
-    let parent = params.get("parent").and_then(Value::as_str).ok_or((INVALID_PARAMS, "`parent` is missing".to_string()))?;
-    let name = params.get("name").and_then(Value::as_str).unwrap_or("").trim();
-    let bad = name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) || name.len() > 255;
+    let parent = params
+        .get("parent")
+        .and_then(Value::as_str)
+        .ok_or((INVALID_PARAMS, "`parent` is missing".to_string()))?;
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let bad = name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\\', '\0'])
+        || name.len() > 255;
     if bad {
         return Err((INVALID_PARAMS, format!("{name:?} is not a folder name")));
     }
     let dir = inside(cfg, parent)?.join(name);
-    std::fs::create_dir(&dir).map_err(|e| (POLICY_DENIED, format!("cannot create {}: {e}", dir.display())))?;
+    std::fs::create_dir(&dir).map_err(|e| {
+        (
+            POLICY_DENIED,
+            format!("cannot create {}: {e}", dir.display()),
+        )
+    })?;
     tracing::info!(folder = %dir.display(), "the page made a folder");
     Ok(entry(&dir))
 }
@@ -140,17 +197,35 @@ pub fn create(cfg: &Config, params: &Value) -> Outcome {
 /// `_webacp/roots/add {path}`: share another folder (`~` is the home folder).
 pub fn add_root(cfg: &Config, params: &Value) -> Outcome {
     if cfg.lock_roots {
-        return Err((POLICY_DENIED, "This computer's owner does not let pages add folders (`lock_roots`)".into()));
+        return Err((
+            POLICY_DENIED,
+            "This computer's owner does not let pages add folders (`lock_roots`)".into(),
+        ));
     }
-    let typed = params.get("path").and_then(Value::as_str).unwrap_or("").trim();
-    let path = expand(typed).ok_or((INVALID_PARAMS, format!("{typed:?} is not a full path (start it with / or ~)")))?;
-    let dir = path.canonicalize().map_err(|_| (INVALID_PARAMS, format!("{} does not exist", path.display())))?;
+    let typed = params
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let path = expand(typed).ok_or((
+        INVALID_PARAMS,
+        format!("{typed:?} is not a full path (start it with / or ~)"),
+    ))?;
+    let dir = path
+        .canonicalize()
+        .map_err(|_| (INVALID_PARAMS, format!("{} does not exist", path.display())))?;
     if !dir.is_dir() {
         return Err((INVALID_PARAMS, format!("{} is not a folder", dir.display())));
     }
     // A whole disk is too much to hand an agent.
     if dir.parent().is_none() {
-        return Err((POLICY_DENIED, format!("{} is a whole disk: share a folder inside it", dir.display())));
+        return Err((
+            POLICY_DENIED,
+            format!(
+                "{} is a whole disk: share a folder inside it",
+                dir.display()
+            ),
+        ));
     }
     {
         let mut roots = cfg.roots.write().unwrap();
@@ -168,7 +243,10 @@ pub fn add_root(cfg: &Config, params: &Value) -> Outcome {
 /// `_webacp/roots/remove {path}`: stop sharing a folder (not the last one).
 pub fn remove_root(cfg: &Config, params: &Value) -> Outcome {
     if cfg.lock_roots {
-        return Err((POLICY_DENIED, "This computer's owner does not let pages change folders (`lock_roots`)".into()));
+        return Err((
+            POLICY_DENIED,
+            "This computer's owner does not let pages change folders (`lock_roots`)".into(),
+        ));
     }
     let path = params.get("path").and_then(Value::as_str).unwrap_or("");
     {
@@ -184,7 +262,12 @@ pub fn remove_root(cfg: &Config, params: &Value) -> Outcome {
 
 fn inside(cfg: &Config, path: &str) -> Result<PathBuf, (i64, String)> {
     let path = expand(path).unwrap_or_else(|| PathBuf::from(path));
-    inside_roots(&path, &cfg.roots()).ok_or_else(|| (POLICY_DENIED, format!("{} is not inside a shared folder", path.display())))
+    inside_roots(&path, &cfg.roots()).ok_or_else(|| {
+        (
+            POLICY_DENIED,
+            format!("{} is not inside a shared folder", path.display()),
+        )
+    })
 }
 
 fn expand(typed: &str) -> Option<PathBuf> {
@@ -199,7 +282,10 @@ fn expand(typed: &str) -> Option<PathBuf> {
 }
 
 fn entry(path: &Path) -> Value {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
     json!({ "name": name, "path": path })
 }
 

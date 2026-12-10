@@ -16,6 +16,8 @@ clap = { version = "4", features = ["derive", "env"] }
 aes-gcm = "0.10"
 base64 = "0.22"
 ed25519-dalek = "2"
+k256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+sha3 = "0.10"
 getrandom = "0.3"
 hkdf = "0.12"
 sha2 = "0.10"

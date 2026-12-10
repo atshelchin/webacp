@@ -7,8 +7,20 @@ use std::ffi::OsString;
 /// Variables of the shell session itself, never copied to an agent.
 #[cfg(unix)]
 const SHELL_SESSION_VARS: &[&str] = &[
-    "_", "PWD", "OLDPWD", "SHLVL", "PS1", "PS2", "PROMPT", "RPROMPT", "TERM_SESSION_ID",
-    "ITERM_SESSION_ID", "TMUX", "TMUX_PANE", "STY", "WINDOWID",
+    "_",
+    "PWD",
+    "OLDPWD",
+    "SHLVL",
+    "PS1",
+    "PS2",
+    "PROMPT",
+    "RPROMPT",
+    "TERM_SESSION_ID",
+    "ITERM_SESSION_ID",
+    "TMUX",
+    "TMUX_PANE",
+    "STY",
+    "WINDOWID",
 ];
 
 /// Variables a Claude Code session exports to its children: they identify
@@ -57,8 +69,13 @@ pub async fn capture() -> ShellEnv {
     };
     #[cfg(unix)]
     if vars.is_none() {
-        tracing::warn!("could not read the login shell's environment; looking for agents in the usual places");
-        return ShellEnv { path: with_usual_dirs(own_path), extra: Vec::new() };
+        tracing::warn!(
+            "could not read the login shell's environment; looking for agents in the usual places"
+        );
+        return ShellEnv {
+            path: with_usual_dirs(own_path),
+            extra: Vec::new(),
+        };
     }
     #[cfg(unix)]
     if let Some(vars) = vars {
@@ -77,7 +94,10 @@ pub async fn capture() -> ShellEnv {
             .collect();
         return ShellEnv { path, extra };
     }
-    ShellEnv { path: own_path, extra: Vec::new() }
+    ShellEnv {
+        path: own_path,
+        extra: Vec::new(),
+    }
 }
 
 /// `path` plus the folders agents and Node usually live in, for when the
@@ -94,12 +114,20 @@ fn with_usual_dirs(path: OsString) -> OsString {
     for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
         add(dir.into());
     }
-    for dir in [".local/bin", ".npm-global/bin", ".volta/bin", ".bun/bin", ".cargo/bin", ".deno/bin"] {
+    for dir in [
+        ".local/bin",
+        ".npm-global/bin",
+        ".volta/bin",
+        ".bun/bin",
+        ".cargo/bin",
+        ".deno/bin",
+    ] {
         add(home.join(dir));
     }
     // nvm: the newest installed Node.
     if let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node")) {
-        let mut versions: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path().join("bin")).collect();
+        let mut versions: Vec<std::path::PathBuf> =
+            entries.flatten().map(|e| e.path().join("bin")).collect();
         versions.sort();
         if let Some(newest) = versions.pop() {
             add(newest);

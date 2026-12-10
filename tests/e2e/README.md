@@ -47,4 +47,14 @@ node --experimental-strip-types tests/e2e/app-data.mjs target/debug/webacp /tmp/
 node tests/e2e/app-setup.mjs target/debug/webacp /tmp/webacp-e2e
 ```
 
+```sh
+# accounts (DESIGN.md §14): sign in on the computer, a page signed in with the
+# same wallet connects without pairing, refusals, revoking, the free week and
+# membership (a stand-in sub3 and the fake agent; Foundry's `cast` signs).
+# Needs a relay that trusts the stand-in sub3:
+(cd crates/webacp-relay && npm run dev -- --var GITHUB_REPO:local/webacp --var SUB3:http://127.0.0.1:8799 \
+   --var SUB3_PRODUCT:webacp/test --var TRIAL_MS:25000 --var ACCESS_TTL_MS:500)
+node --experimental-strip-types tests/e2e/account.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
+```
+
 Each test makes its own `WEBACP_HOME` folders and removes them; `sessions.mjs` imports the demo's own `e2e.ts`, so it checks the page code that ships.

@@ -70,7 +70,10 @@ struct InviteRequest {
 
 /// An invitation id: 16 random bytes, base64url.
 fn valid_invite(id: &str) -> bool {
-    id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    id.len() == 22
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 #[derive(Deserialize)]
@@ -91,7 +94,9 @@ struct RejectRequest {
 }
 
 fn stub(env: &Env, code: &str) -> Result<Stub> {
-    env.durable_object("PAIRING")?.id_from_name(code)?.get_stub()
+    env.durable_object("PAIRING")?
+        .id_from_name(code)?
+        .get_stub()
 }
 
 pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
@@ -104,7 +109,13 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
             if !auth::valid_key(&body.key) {
                 return json_error("`key` must be a 32-byte Ed25519 public key, base64url", 400);
             }
-            let name: String = body.name.trim().chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
+            let name: String = body
+                .name
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_NAME)
+                .collect();
             if origin.is_none() && name.is_empty() {
                 return json_error("A program (no Origin header) must give its `name`", 400);
             }
@@ -114,9 +125,14 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
                 Some(_) => return json_error("Malformed invitation", 400),
             };
             if let Some(invite) = &invite {
-                let open = invite.fetch_with_request(internal("/invite/status", &())?).await?;
+                let open = invite
+                    .fetch_with_request(internal("/invite/status", &())?)
+                    .await?;
                 if open.status_code() != 200 {
-                    return json_error("This QR code has expired or was already used: show a new one with `webacp link`", 404);
+                    return json_error(
+                        "This QR code has expired or was already used: show a new one with `webacp link`",
+                        404,
+                    );
                 }
             }
             // A fresh code; on the rare collision with a live one, another.
@@ -132,14 +148,22 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
                     device_name: None,
                     rejected: false,
                 };
-                let response = stub(env, &code)?.fetch_with_request(internal("/create", &record)?).await?;
+                let response = stub(env, &code)?
+                    .fetch_with_request(internal("/create", &record)?)
+                    .await?;
                 if response.status_code() == 200 {
                     if let Some(invite) = &invite {
                         let attached = invite
-                            .fetch_with_request(internal("/invite/attach", &serde_json::json!({ "code": code }))?)
+                            .fetch_with_request(internal(
+                                "/invite/attach",
+                                &serde_json::json!({ "code": code }),
+                            )?)
                             .await?;
                         if attached.status_code() != 200 {
-                            return json_error("This QR code was just used by another browser", 409);
+                            return json_error(
+                                "This QR code was just used by another browser",
+                                409,
+                            );
                         }
                     }
                     return Response::from_json(&serde_json::json!({
@@ -151,16 +175,23 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
             json_error("Could not allocate a pairing code; try again", 503)
         }
         (Method::Get, "/v1/pair/status") => {
-            let (Some(code), Some(key)) = (query(url, "code").and_then(|c| code::normalize(&c)), query(url, "key")) else {
+            let (Some(code), Some(key)) = (
+                query(url, "code").and_then(|c| code::normalize(&c)),
+                query(url, "key"),
+            ) else {
                 return json_error("code and key are required", 400);
             };
-            stub(env, &code)?.fetch_with_request(internal("/status", &serde_json::json!({ "key": key }))?).await
+            stub(env, &code)?
+                .fetch_with_request(internal("/status", &serde_json::json!({ "key": key }))?)
+                .await
         }
         (Method::Get, "/v1/pair/info") => {
             let Some(code) = query(url, "code").and_then(|c| code::normalize(&c)) else {
                 return json_error("A pairing code (8 characters) is required", 400);
             };
-            stub(env, &code)?.fetch_with_request(internal("/info", &())?).await
+            stub(env, &code)?
+                .fetch_with_request(internal("/info", &())?)
+                .await
         }
         (Method::Post, "/v1/pair/approve") => {
             let Ok(body) = req.json::<ApproveRequest>().await else {
@@ -170,12 +201,26 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
                 return json_error("Malformed pairing code", 400);
             };
             if !auth::fresh(body.ts, now_ms()) {
-                return json_error("The timestamp is too far from the relay's clock: check this computer's clock", 401);
+                return json_error(
+                    "The timestamp is too far from the relay's clock: check this computer's clock",
+                    401,
+                );
             }
-            if !auth::verify_device(&body.device, &body.public, &auth::approve_text(&code, &body.device, body.ts), &body.sig) {
+            if !auth::verify_device(
+                &body.device,
+                &body.public,
+                &auth::approve_text(&code, &body.device, body.ts),
+                &body.sig,
+            ) {
                 return json_error("Bad device signature", 401);
             }
-            let device_name: String = body.name.trim().chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
+            let device_name: String = body
+                .name
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_NAME)
+                .collect();
             stub(env, &code)?
                 .fetch_with_request(internal(
                     "/approve",
@@ -184,25 +229,43 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
                 .await
         }
         (Method::Post, "/v1/pair/reject") => {
-            let Some(code) = req.json::<RejectRequest>().await.ok().and_then(|b| code::normalize(&b.code)) else {
+            let Some(code) = req
+                .json::<RejectRequest>()
+                .await
+                .ok()
+                .and_then(|b| code::normalize(&b.code))
+            else {
                 return json_error("Malformed request", 400);
             };
-            stub(env, &code)?.fetch_with_request(internal("/reject", &())?).await
+            stub(env, &code)?
+                .fetch_with_request(internal("/reject", &())?)
+                .await
         }
         (Method::Post, "/v1/invite") => {
             let Ok(body) = req.json::<InviteRequest>().await else {
                 return json_error("Malformed request", 400);
             };
             if !auth::fresh(body.ts, now_ms()) {
-                return json_error("The timestamp is too far from the relay's clock: check this computer's clock", 401);
+                return json_error(
+                    "The timestamp is too far from the relay's clock: check this computer's clock",
+                    401,
+                );
             }
-            if !auth::verify_device(&body.device, &body.public, &auth::invite_text(&body.device, body.ts), &body.sig) {
+            if !auth::verify_device(
+                &body.device,
+                &body.public,
+                &auth::invite_text(&body.device, body.ts),
+                &body.sig,
+            ) {
                 return json_error("Bad device signature", 401);
             }
             let id = auth::b64(&random_bytes::<16>());
             let expires = now_ms() + LIFETIME_MS;
             stub(env, &format!("invite:{id}"))?
-                .fetch_with_request(internal("/invite/create", &serde_json::json!({ "device": body.device, "expires": expires }))?)
+                .fetch_with_request(internal(
+                    "/invite/create",
+                    &serde_json::json!({ "device": body.device, "expires": expires }),
+                )?)
                 .await?;
             Response::from_json(&serde_json::json!({ "id": id, "expires": expires }))
         }
@@ -210,7 +273,9 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
             let Some(id) = query(url, "id").filter(|id| valid_invite(id)) else {
                 return json_error("An invitation id is required", 400);
             };
-            stub(env, &format!("invite:{id}"))?.fetch_with_request(internal("/invite/status", &())?).await
+            stub(env, &format!("invite:{id}"))?
+                .fetch_with_request(internal("/invite/status", &())?)
+                .await
         }
         _ => json_error("Not found", 404),
     }
@@ -256,7 +321,9 @@ impl DurableObject for Pairing {
             }
             "/status" => {
                 let body: serde_json::Value = req.json().await?;
-                let Some(record) = self.record().await? else { return gone() };
+                let Some(record) = self.record().await? else {
+                    return gone();
+                };
                 if body["key"].as_str() != Some(record.key.as_str()) {
                     return gone();
                 }
@@ -266,12 +333,16 @@ impl DurableObject for Pairing {
                         "devicePub": record.device_pub, "deviceName": record.device_name,
                     }),
                     (None, true) => serde_json::json!({ "status": "rejected" }),
-                    (None, false) => serde_json::json!({ "status": "pending", "expires": record.expires }),
+                    (None, false) => {
+                        serde_json::json!({ "status": "pending", "expires": record.expires })
+                    }
                 };
                 Response::from_json(&status)
             }
             "/info" => {
-                let Some(record) = self.record().await? else { return gone() };
+                let Some(record) = self.record().await? else {
+                    return gone();
+                };
                 if record.device.is_some() || record.rejected {
                     return json_error("This pairing code was already used", 410);
                 }
@@ -283,7 +354,9 @@ impl DurableObject for Pairing {
             "/approve" => {
                 let body: serde_json::Value = req.json().await?;
                 let device = body["device"].as_str().unwrap_or_default().to_string();
-                let Some(mut record) = self.record().await? else { return gone() };
+                let Some(mut record) = self.record().await? else {
+                    return gone();
+                };
                 if record.device.is_some() || record.rejected {
                     return json_error("This pairing code was already used", 410);
                 }
@@ -301,7 +374,10 @@ impl DurableObject for Pairing {
                 }
                 record.device = Some(device);
                 record.device_pub = body["pub"].as_str().map(str::to_owned);
-                record.device_name = body["name"].as_str().filter(|n| !n.is_empty()).map(str::to_owned);
+                record.device_name = body["name"]
+                    .as_str()
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_owned);
                 record.expires = now_ms() + ANSWERED_MS;
                 self.state.storage().put("record", &record).await?;
                 self.state.storage().set_alarm(ANSWERED_MS as i64).await?;
@@ -325,7 +401,8 @@ impl DurableObject for Pairing {
             "/invite/attach" => {
                 let body: serde_json::Value = req.json().await?;
                 let invite: Option<Invite> = self.state.storage().get("invite").await?;
-                let Some(mut invite) = invite.filter(|i| i.expires > now_ms() && i.code.is_none()) else {
+                let Some(mut invite) = invite.filter(|i| i.expires > now_ms() && i.code.is_none())
+                else {
                     return json_error("Unknown, expired or used invitation", 409);
                 };
                 invite.code = body["code"].as_str().map(str::to_owned);
@@ -333,7 +410,9 @@ impl DurableObject for Pairing {
                 Response::ok("")
             }
             "/reject" => {
-                let Some(mut record) = self.record().await? else { return gone() };
+                let Some(mut record) = self.record().await? else {
+                    return gone();
+                };
                 if record.device.is_none() {
                     record.rejected = true;
                     record.expires = now_ms() + ANSWERED_MS;

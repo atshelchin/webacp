@@ -38,7 +38,8 @@ pub fn default_apps_dir() -> Option<PathBuf> {
 pub fn apps_dir(home: &Home) -> anyhow::Result<PathBuf> {
     match home.config()?.apps_dir {
         Some(dir) => Ok(dir),
-        None => default_apps_dir().context("no home folder for the app folders: set `apps_dir` in config.toml"),
+        None => default_apps_dir()
+            .context("no home folder for the app folders: set `apps_dir` in config.toml"),
     }
 }
 
@@ -60,7 +61,13 @@ pub fn dir_name(origin: Option<&str>, program: &str) -> Option<String> {
     let name: String = name
         .to_lowercase()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     let name = name.trim_matches(['-', '.']).to_string();
     (!name.is_empty() && name != "program").then_some(name)
@@ -68,12 +75,21 @@ pub fn dir_name(origin: Option<&str>, program: &str) -> Option<String> {
 
 /// `which` as typed on the command line: a folder name or an origin.
 pub fn dir_name_of(which: &str) -> Option<String> {
-    if which.contains("://") { dir_name(Some(which), "") } else { dir_name(None, which).map(|_| which.to_string()) }
+    if which.contains("://") {
+        dir_name(Some(which), "")
+    } else {
+        dir_name(None, which).map(|_| which.to_string())
+    }
 }
 
 /// Make the app's folder if it is not there yet (skeleton only: the agents
 /// add the rest). `(folder, created)`; the folder is resolved.
-pub fn ensure(apps: &Path, name: &str, origin: Option<&str>, label: &str) -> std::io::Result<(PathBuf, bool)> {
+pub fn ensure(
+    apps: &Path,
+    name: &str,
+    origin: Option<&str>,
+    label: &str,
+) -> std::io::Result<(PathBuf, bool)> {
     let dir = apps.join(name);
     let created = !dir.join(".webacp").is_dir();
     if created {
@@ -85,7 +101,10 @@ pub fn ensure(apps: &Path, name: &str, origin: Option<&str>, label: &str) -> std
         // Claude Code reads CLAUDE.md, and follows `@` imports.
         write_new(&dir.join("CLAUDE.md"), "@AGENTS.md\n")?;
         let app = json!({ "origin": origin, "name": label, "created": now_ms() });
-        std::fs::write(dir.join(".webacp/app.json"), serde_json::to_string_pretty(&app)?)?;
+        std::fs::write(
+            dir.join(".webacp/app.json"),
+            serde_json::to_string_pretty(&app)?,
+        )?;
     }
     // Folders made before the memory, and imported ones, get it too.
     ensure_memory(&dir, origin, label)?;
@@ -99,16 +118,43 @@ pub fn ensure_loop(dir: &Path) -> std::io::Result<()> {
     for sub in ["goals", "business/examples", "proposals"] {
         std::fs::create_dir_all(dir.join(sub))?;
     }
-    write_new(&dir.join("goals/README.md"), include_str!("templates/goals-README.md"))?;
-    write_new(&dir.join("goals/PROBLEMS.md"), include_str!("templates/goals-PROBLEMS.md"))?;
-    write_new(&dir.join("proposals/README.md"), include_str!("templates/proposals-README.md"))?;
-    write_new(&dir.join("business/GUIDE.md"), include_str!("templates/business-GUIDE.md"))?;
+    write_new(
+        &dir.join("goals/README.md"),
+        include_str!("templates/goals-README.md"),
+    )?;
+    write_new(
+        &dir.join("goals/PROBLEMS.md"),
+        include_str!("templates/goals-PROBLEMS.md"),
+    )?;
+    write_new(
+        &dir.join("proposals/README.md"),
+        include_str!("templates/proposals-README.md"),
+    )?;
+    write_new(
+        &dir.join("business/GUIDE.md"),
+        include_str!("templates/business-GUIDE.md"),
+    )?;
     for (file, text) in [
-        ("README.md", "# What this is\n\nWho it is for:\n\nWhat it solves:\n\nWhat it does not do:\n"),
-        ("concepts.md", "# Concepts\n\nOne line each: **word**: what it means here.\n"),
-        ("rules.md", "# Rules\n\nNumbered, each one checkable, each with an example in examples/ (see GUIDE.md).\n"),
-        ("experience.md", "# Experience\n\nTone, style, how using this should feel.\n"),
-        ("CHANGES.md", "# Changes\n\nDate · what changed · why · evidence.\n"),
+        (
+            "README.md",
+            "# What this is\n\nWho it is for:\n\nWhat it solves:\n\nWhat it does not do:\n",
+        ),
+        (
+            "concepts.md",
+            "# Concepts\n\nOne line each: **word**: what it means here.\n",
+        ),
+        (
+            "rules.md",
+            "# Rules\n\nNumbered, each one checkable, each with an example in examples/ (see GUIDE.md).\n",
+        ),
+        (
+            "experience.md",
+            "# Experience\n\nTone, style, how using this should feel.\n",
+        ),
+        (
+            "CHANGES.md",
+            "# Changes\n\nDate · what changed · why · evidence.\n",
+        ),
     ] {
         write_new(&dir.join("business").join(file), text)?;
     }
@@ -143,7 +189,11 @@ pub fn ensure_memory(dir: &Path, origin: Option<&str>, label: &str) -> std::io::
 /// Write `text` unless the file is there already (an imported folder, or
 /// one the person made).
 fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
         Ok(mut file) => file.write_all(text.as_bytes()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
         Err(e) => Err(e),
@@ -240,7 +290,10 @@ pub fn instructions(dir: &Path, origin: Option<&str>, label: &str) -> String {
     match app::setup(dir) {
         // The app brings its own way of working.
         Some(setup) if setup.rules.is_empty() => format!("{home}{CONVERSATIONS}"),
-        Some(setup) => format!("{home}{CONVERSATIONS}\n\nThe app's own rules for this folder:\n{}", setup.rules),
+        Some(setup) => format!(
+            "{home}{CONVERSATIONS}\n\nThe app's own rules for this folder:\n{}",
+            setup.rules
+        ),
         // It did not set up: the device's built-in goal loop.
         None => format!("{home}{GOAL_LOOP}{CONVERSATIONS}"),
     }
@@ -277,7 +330,9 @@ const CONVERSATIONS: &str = "- Earlier conversations of this app are in .webacp/
 
 /// Size of a folder in bytes (not following links).
 pub fn size(dir: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
     entries
         .filter_map(Result::ok)
         .map(|e| match e.file_type() {
@@ -291,16 +346,35 @@ pub fn size(dir: &Path) -> u64 {
 /// `webacp export <app> [-o file]`: pack the app's folder.
 pub fn export(home: &Home, which: &str, out: Option<PathBuf>) -> anyhow::Result<()> {
     let apps = apps_dir(home)?;
-    let name = dir_name_of(which).with_context(|| format!("{which:?} is not an origin or an app folder name"))?;
+    let name = dir_name_of(which)
+        .with_context(|| format!("{which:?} is not an origin or an app folder name"))?;
     let dir = apps.join(&name);
-    anyhow::ensure!(dir.is_dir(), "no folder for {which} in {} (see `webacp apps`)", apps.display());
+    anyhow::ensure!(
+        dir.is_dir(),
+        "no folder for {which} in {} (see `webacp apps`)",
+        apps.display()
+    );
     if let Some(state) = crate::status::read(home) {
         let origin = read_app(&dir).and_then(|app| app["origin"].as_str().map(str::to_owned));
-        let busy = state["channels"].as_array().into_iter().flatten().any(|ch| {
-            ch["agent"].is_string() && ch["origin"].as_str().is_some_and(|o| dir_name(Some(o), "").as_deref() == Some(name.as_str()) || Some(o) == origin.as_deref())
+        let busy = state["channels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|ch| {
+                ch["agent"].is_string()
+                    && ch["origin"].as_str().is_some_and(|o| {
+                        dir_name(Some(o), "").as_deref() == Some(name.as_str())
+                            || Some(o) == origin.as_deref()
+                    })
+            });
+        let remembering = state["memory"]["updating"].as_str().is_some_and(|d| {
+            Path::new(d) == dir || dir.canonicalize().is_ok_and(|c| Path::new(d) == c)
         });
-        let remembering = state["memory"]["updating"].as_str().is_some_and(|d| Path::new(d) == dir || dir.canonicalize().is_ok_and(|c| Path::new(d) == c));
-        anyhow::ensure!(!busy && !remembering, "an agent is working in {} now; export when it is done (a database could be half written)", dir.display());
+        anyhow::ensure!(
+            !busy && !remembering,
+            "an agent is working in {} now; export when it is done (a database could be half written)",
+            dir.display()
+        );
     }
     let date = crate::ui::date(now_ms());
     let out = out.unwrap_or_else(|| PathBuf::from(format!("{name}-{date}.tar.gz")));
@@ -314,8 +388,17 @@ pub fn export(home: &Home, which: &str, out: Option<PathBuf>) -> anyhow::Result<
         .context("running tar")?;
     anyhow::ensure!(status.success(), "tar failed ({status})");
     let p = crate::ui::Paint::err();
-    eprintln!("  {} Packed {} into {} ({}).", p.green("✓"), crate::ui::tilde(&dir), out.display(), human_size(std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0)));
-    eprintln!("    {}", p.dim("On the other computer: `webacp import <file>`, then pair the app again."));
+    eprintln!(
+        "  {} Packed {} into {} ({}).",
+        p.green("✓"),
+        crate::ui::tilde(&dir),
+        out.display(),
+        human_size(std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0))
+    );
+    eprintln!(
+        "    {}",
+        p.dim("On the other computer: `webacp import <file>`, then pair the app again.")
+    );
     Ok(())
 }
 
@@ -328,28 +411,68 @@ pub fn import(home: &Home, file: &Path, replace: bool) -> anyhow::Result<()> {
     let _ = std::fs::remove_dir_all(&temp);
     std::fs::create_dir_all(&temp)?;
     let outcome = (|| {
-        let status = std::process::Command::new("tar").arg("-xzf").arg(file).arg("-C").arg(&temp).status().context("running tar")?;
-        anyhow::ensure!(status.success(), "tar could not unpack {} ({status})", file.display());
-        let tops: Vec<PathBuf> = std::fs::read_dir(&temp)?.filter_map(Result::ok).map(|e| e.path()).collect();
-        let [top] = tops.as_slice() else { bail!("{} does not hold one app folder (made by `webacp export`?)", file.display()) };
-        let app = read_app(top).with_context(|| format!("{} has no .webacp/app.json (made by `webacp export`?)", file.display()))?;
+        let status = std::process::Command::new("tar")
+            .arg("-xzf")
+            .arg(file)
+            .arg("-C")
+            .arg(&temp)
+            .status()
+            .context("running tar")?;
+        anyhow::ensure!(
+            status.success(),
+            "tar could not unpack {} ({status})",
+            file.display()
+        );
+        let tops: Vec<PathBuf> = std::fs::read_dir(&temp)?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .collect();
+        let [top] = tops.as_slice() else {
+            bail!(
+                "{} does not hold one app folder (made by `webacp export`?)",
+                file.display()
+            )
+        };
+        let app = read_app(top).with_context(|| {
+            format!(
+                "{} has no .webacp/app.json (made by `webacp export`?)",
+                file.display()
+            )
+        })?;
         let origin = app["origin"].as_str();
         let label = app["name"].as_str().unwrap_or_default();
-        let name = dir_name(origin, label).context("the app's origin in .webacp/app.json is not usable")?;
+        let name = dir_name(origin, label)
+            .context("the app's origin in .webacp/app.json is not usable")?;
         let target = apps.join(&name);
         if target.exists() {
-            anyhow::ensure!(replace, "{} exists; add --replace to put the imported one in its place (the old one is kept beside it)", target.display());
+            anyhow::ensure!(
+                replace,
+                "{} exists; add --replace to put the imported one in its place (the old one is kept beside it)",
+                target.display()
+            );
             let kept = apps.join(format!(".{name}.before-import-{}", now_ms()));
             std::fs::rename(&target, &kept)?;
-            eprintln!("    {}", crate::ui::Paint::err().dim(&format!("The old folder is now {}.", kept.display())));
+            eprintln!(
+                "    {}",
+                crate::ui::Paint::err().dim(&format!("The old folder is now {}.", kept.display()))
+            );
         }
         std::fs::rename(top, &target)?;
-        Ok((target, origin.map(str::to_owned).unwrap_or_else(|| format!("program {label}"))))
+        Ok((
+            target,
+            origin
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("program {label}")),
+        ))
     })();
     let _ = std::fs::remove_dir_all(&temp);
     let (target, who) = outcome?;
     let p = crate::ui::Paint::err();
-    eprintln!("  {} Imported {who} into {}.", p.green("✓"), crate::ui::tilde(&target));
+    eprintln!(
+        "  {} Imported {who} into {}.",
+        p.green("✓"),
+        crate::ui::tilde(&target)
+    );
     eprintln!("    {}", p.dim("Pair the app with this computer (it shows a code or a QR code); it finds its data here."));
     Ok(())
 }
@@ -373,22 +496,46 @@ mod tests {
 
     #[test]
     fn a_session_elsewhere_is_told_where_the_app_data_goes() {
-        let text = instructions_elsewhere(Path::new("/h/webacp-apps/a.example"), Path::new("/code/site"), Some("https://a.example"), "");
-        assert!(text.contains("/h/webacp-apps/a.example") && text.contains("never in /code/site") && text.contains("AGENTS.md"));
+        let text = instructions_elsewhere(
+            Path::new("/h/webacp-apps/a.example"),
+            Path::new("/code/site"),
+            Some("https://a.example"),
+            "",
+        );
+        assert!(
+            text.contains("/h/webacp-apps/a.example")
+                && text.contains("never in /code/site")
+                && text.contains("AGENTS.md")
+        );
         assert!(text.starts_with("The web app at https://a.example"));
     }
 
     #[test]
     fn folder_names() {
-        assert_eq!(dir_name(Some("https://notes.example.com"), "").as_deref(), Some("notes.example.com"));
-        assert_eq!(dir_name(Some("https://Notes.Example.com:8443"), "").as_deref(), Some("notes.example.com-8443"));
-        assert_eq!(dir_name(Some("http://localhost:5173"), "").as_deref(), Some("http-localhost-5173"));
+        assert_eq!(
+            dir_name(Some("https://notes.example.com"), "").as_deref(),
+            Some("notes.example.com")
+        );
+        assert_eq!(
+            dir_name(Some("https://Notes.Example.com:8443"), "").as_deref(),
+            Some("notes.example.com-8443")
+        );
+        assert_eq!(
+            dir_name(Some("http://localhost:5173"), "").as_deref(),
+            Some("http-localhost-5173")
+        );
         assert_eq!(dir_name(None, "My Bot").as_deref(), Some("program-my-bot"));
-        assert_eq!(dir_name(None, "../../etc").as_deref(), Some("program-..-..-etc"));
+        assert_eq!(
+            dir_name(None, "../../etc").as_deref(),
+            Some("program-..-..-etc")
+        );
         assert!(!dir_name(None, "../../etc").unwrap().contains('/'));
         assert_eq!(dir_name(None, ""), None);
         assert_eq!(dir_name(Some("not an origin"), ""), None);
-        assert_eq!(dir_name_of("https://a.example").as_deref(), Some("a.example"));
+        assert_eq!(
+            dir_name_of("https://a.example").as_deref(),
+            Some("a.example")
+        );
         assert_eq!(dir_name_of("a.example").as_deref(), Some("a.example"));
     }
 
@@ -403,13 +550,22 @@ mod tests {
         let apps = temp("ensure");
         let (dir, created) = ensure(&apps, "a.example", Some("https://a.example"), "A").unwrap();
         assert!(created);
-        assert!(dir.join("AGENTS.md").is_file() && dir.join("data").is_dir() && dir.join(".webacp/app.json").is_file());
-        assert_eq!(std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(), "@AGENTS.md\n");
+        assert!(
+            dir.join("AGENTS.md").is_file()
+                && dir.join("data").is_dir()
+                && dir.join(".webacp/app.json").is_file()
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(),
+            "@AGENTS.md\n"
+        );
         std::fs::write(dir.join("AGENTS.md"), "mine").unwrap();
         let (_, again) = ensure(&apps, "a.example", Some("https://a.example"), "A").unwrap();
         assert!(!again);
-        assert_eq!(std::fs::read_to_string(dir.join("AGENTS.md")).unwrap(), "mine");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("AGENTS.md")).unwrap(),
+            "mine"
+        );
         std::fs::remove_dir_all(&apps).unwrap();
     }
-
 }

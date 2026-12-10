@@ -78,13 +78,22 @@ pub struct ChannelInfo {
     /// own record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// Set when the page connected as a sub3 account instead of a pairing:
+    /// the address the relay saw it signed in as (`docs/DESIGN.md` §14). The
+    /// device does not take the relay's word for it: the page must show the
+    /// owner's own signature before anything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 impl Control {
     /// This message as a frame on channel [`CONTROL`].
     #[must_use]
     pub fn frame(&self) -> String {
-        encode(CONTROL, &serde_json::to_string(self).expect("control messages serialize"))
+        encode(
+            CONTROL,
+            &serde_json::to_string(self).expect("control messages serialize"),
+        )
     }
 }
 
@@ -125,7 +134,9 @@ pub fn closed_notification(code: u16, reason: &str) -> String {
 #[must_use]
 pub fn valid_device_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 #[cfg(test)]
@@ -142,21 +153,43 @@ mod tests {
 
     #[test]
     fn bad_frames() {
-        for frame in ["", "12", "\n{}", "-1\n{}", "x\n{}", "99999999999\n{}", "4294967296\n{}"] {
+        for frame in [
+            "",
+            "12",
+            "\n{}",
+            "-1\n{}",
+            "x\n{}",
+            "99999999999\n{}",
+            "4294967296\n{}",
+        ] {
             assert_eq!(decode(frame), None, "{frame:?}");
         }
     }
 
     #[test]
     fn control_messages() {
-        let open = Control::Open(ChannelInfo { channel: 7, origin: Some("https://a.example".into()), key: None });
+        let open = Control::Open(ChannelInfo {
+            channel: 7,
+            origin: Some("https://a.example".into()),
+            key: None,
+            account: None,
+        });
         let frame = open.frame();
-        assert_eq!(frame, "0\n{\"type\":\"open\",\"channel\":7,\"origin\":\"https://a.example\"}");
+        assert_eq!(
+            frame,
+            "0\n{\"type\":\"open\",\"channel\":7,\"origin\":\"https://a.example\"}"
+        );
         let (channel, payload) = decode(&frame).unwrap();
         assert_eq!(channel, CONTROL);
         assert_eq!(serde_json::from_str::<Control>(payload).unwrap(), open);
         let close: Control = serde_json::from_str("{\"type\":\"close\",\"channel\":3}").unwrap();
-        assert_eq!(close, Control::Close { channel: 3, reason: None });
+        assert_eq!(
+            close,
+            Control::Close {
+                channel: 3,
+                reason: None
+            }
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! `webacp`: serves this machine's ACP agents to web apps through a relay.
 
+mod account;
 mod agents;
 mod channel;
 mod e2e;
@@ -28,7 +29,11 @@ use clap::{Parser, Subcommand};
 use crate::home::Home;
 
 #[derive(Parser)]
-#[command(name = "webacp", version, about = "Use the agents on this computer from web apps")]
+#[command(
+    name = "webacp",
+    version,
+    about = "Use the agents on this computer from web apps"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -47,6 +52,17 @@ enum Cmd {
         /// Do not ask (pair, and do not start sharing)
         #[arg(long)]
         yes: bool,
+    },
+    /// Sign in with your wallet (sub3): web apps you sign in to with the same
+    /// wallet can then use this computer, no pairing code needed
+    Login {
+        #[arg(long, env = "WEBACP_RELAY")]
+        relay: Option<String>,
+    },
+    /// Stop this computer belonging to the wallet it signed in with
+    Logout {
+        #[arg(long, env = "WEBACP_RELAY")]
+        relay: Option<String>,
     },
     /// Show a QR code that connects another device (phone, tablet, …) to
     /// this computer's agents through the web app
@@ -174,6 +190,11 @@ pub struct Config {
     pub apps_dir: PathBuf,
     /// Keeping each app's memory after its conversations (§11).
     pub memory: Option<Arc<workspace::memory::Memory>>,
+    /// Which sub3 a page's sign-in must come from (§14).
+    pub sub3: account::Sub3,
+    /// Rung when a browser key or an owner is revoked: every channel checks
+    /// whether it may stay.
+    pub revoked: tokio::sync::broadcast::Sender<()>,
 }
 
 impl Config {
@@ -198,7 +219,8 @@ async fn main() -> std::process::ExitCode {
 }
 
 fn init_logging(file: Option<&std::path::Path>) -> anyhow::Result<()> {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "webacp=info".into());
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "webacp=info".into());
     match file {
         Some(path) => {
             let file = service::open_log(path)?;
@@ -208,7 +230,10 @@ fn init_logging(file: Option<&std::path::Path>) -> anyhow::Result<()> {
                 .with_writer(std::sync::Mutex::new(file))
                 .init();
         }
-        None => tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init(),
+        None => tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(std::io::stderr)
+            .init(),
     }
     Ok(())
 }
@@ -224,9 +249,21 @@ async fn run() -> anyhow::Result<()> {
     let home = Home::locate()?;
 
     match cli.command {
+        Cmd::Login { relay } => {
+            let relay = relay_or_config(relay, &home)?;
+            login(&home, &relay).await
+        }
+        Cmd::Logout { relay } => {
+            let relay = relay_or_config(relay, &home)?;
+            logout(&home, &relay).await
+        }
         Cmd::Pair { code, relay, yes } => {
             let relay = relay_or_config(relay, &home)?;
-            if !pairing::pair(&home, &relay, &code, yes, false).await? || already_sharing(&home, &relay) || yes {
+            first_login(&home, &relay).await?;
+            if !pairing::pair(&home, &relay, &code, yes, false).await?
+                || already_sharing(&home, &relay)
+                || yes
+            {
                 return Ok(());
             }
             after_pairing(home, relay).await
@@ -243,6 +280,7 @@ async fn run() -> anyhow::Result<()> {
         }
         Cmd::Up { relay, roots, .. } => {
             let relay = relay_or_config(relay, &home)?;
+            first_login(&home, &relay).await?;
             let config = home.config()?;
             let roots = if !roots.is_empty() {
                 roots
@@ -253,22 +291,41 @@ async fn run() -> anyhow::Result<()> {
             };
             up(home, relay, roots).await
         }
-        Cmd::Service { action: ServiceAction::Install { roots } } => {
+        Cmd::Service {
+            action: ServiceAction::Install { roots },
+        } => {
             relay_or_config(None, &home)?;
             let mut config = home.config()?;
             if !roots.is_empty() || config.roots.is_empty() {
-                let roots = if roots.is_empty() { vec![std::env::current_dir()?] } else { roots };
+                let roots = if roots.is_empty() {
+                    vec![std::env::current_dir()?]
+                } else {
+                    roots
+                };
                 config.roots = roots
                     .iter()
-                    .map(|r| r.canonicalize().with_context(|| format!("folder {}", r.display())))
+                    .map(|r| {
+                        r.canonicalize()
+                            .with_context(|| format!("folder {}", r.display()))
+                    })
                     .collect::<anyhow::Result<_>>()?;
                 home.save_config(&config)?;
             }
             println!("Installed {}.", service::install(&home)?);
-            println!("Sharing {}.", config.roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", "));
+            println!(
+                "Sharing {}.",
+                config
+                    .roots
+                    .iter()
+                    .map(|r| r.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
             Ok(())
         }
-        Cmd::Service { action: ServiceAction::Uninstall } => {
+        Cmd::Service {
+            action: ServiceAction::Uninstall,
+        } => {
             println!("{}.", service::uninstall()?);
             Ok(())
         }
@@ -278,11 +335,19 @@ async fn run() -> anyhow::Result<()> {
             let p = ui::Paint::err();
             let latest = update::latest().await?;
             if !update::newer(&latest, env!("CARGO_PKG_VERSION")) {
-                eprintln!("  {} webacp {} is the latest.", p.green("✓"), env!("CARGO_PKG_VERSION"));
+                eprintln!(
+                    "  {} webacp {} is the latest.",
+                    p.green("✓"),
+                    env!("CARGO_PKG_VERSION")
+                );
                 return Ok(());
             }
             update::install(&latest).await?;
-            eprintln!("  {} Updated webacp {} → {latest}.", p.green("✓"), env!("CARGO_PKG_VERSION"));
+            eprintln!(
+                "  {} Updated webacp {} → {latest}.",
+                p.green("✓"),
+                env!("CARGO_PKG_VERSION")
+            );
             if service::runs_this() {
                 service::install(&home)?;
                 eprintln!("    {}", p.dim("Restarted the background service."));
@@ -297,7 +362,12 @@ async fn run() -> anyhow::Result<()> {
             let agents = agents::all(&config.agents);
             const W: usize = 9;
             println!();
-            println!("  {} {}  {}", p.bold("webacp"), p.dim(env!("CARGO_PKG_VERSION")), p.dim(&format!("· {}", hostname())));
+            println!(
+                "  {} {}  {}",
+                p.bold("webacp"),
+                p.dim(env!("CARGO_PKG_VERSION")),
+                p.dim(&format!("· {}", hostname()))
+            );
             println!();
             match status::read(&home) {
                 None => {
@@ -307,10 +377,22 @@ async fn run() -> anyhow::Result<()> {
                 Some(state) => {
                     let connected = state["connected"].as_bool() == Some(true);
                     let relay = state["relay"].as_str().unwrap_or_default();
-                    let (dot, what) = if connected { (ui::Dot::On, "Sharing") } else { (ui::Dot::Waiting, "Reconnecting") };
-                    println!("  {} {}  {}", p.dot(dot), p.bold(what), p.dim(&format!("{relay} · pid {}", state["pid"])));
+                    let (dot, what) = if connected {
+                        (ui::Dot::On, "Sharing")
+                    } else {
+                        (ui::Dot::Waiting, "Reconnecting")
+                    };
+                    println!(
+                        "  {} {}  {}",
+                        p.dot(dot),
+                        p.bold(what),
+                        p.dim(&format!("{relay} · pid {}", state["pid"]))
+                    );
                     for root in state["roots"].as_array().into_iter().flatten() {
-                        println!("    {}", ui::tilde(std::path::Path::new(root.as_str().unwrap_or_default())));
+                        println!(
+                            "    {}",
+                            ui::tilde(std::path::Path::new(root.as_str().unwrap_or_default()))
+                        );
                     }
                     let running = state["running"].as_u64().unwrap_or(0);
                     let parked = state["parked"].as_u64().unwrap_or(0);
@@ -320,7 +402,13 @@ async fn run() -> anyhow::Result<()> {
                     }
                     println!("    {}", p.dim(&busy));
                     if let Some(dir) = state["memory"]["updating"].as_str() {
-                        println!("    {}", p.dim(&format!("going over a conversation for the memory of {}", ui::tilde(std::path::Path::new(dir)))));
+                        println!(
+                            "    {}",
+                            p.dim(&format!(
+                                "going over a conversation for the memory of {}",
+                                ui::tilde(std::path::Path::new(dir))
+                            ))
+                        );
                     }
                     let channels = state["channels"].as_array().cloned().unwrap_or_default();
                     if !channels.is_empty() {
@@ -328,21 +416,62 @@ async fn run() -> anyhow::Result<()> {
                     }
                     for ch in channels {
                         let page = ch["origin"].as_str().unwrap_or("a program");
-                        let agent = ch["agent"].as_str().and_then(|id| agents.iter().find(|a| a.id == id)).map(|a| a.name.clone());
-                        println!("    {} {}  {}", p.cyan("→"), page, p.dim(&agent.unwrap_or_else(|| "connected, no agent yet".into())));
+                        let agent = ch["agent"]
+                            .as_str()
+                            .and_then(|id| agents.iter().find(|a| a.id == id))
+                            .map(|a| a.name.clone());
+                        println!(
+                            "    {} {}  {}",
+                            p.cyan("→"),
+                            page,
+                            p.dim(&agent.unwrap_or_else(|| "connected, no agent yet".into()))
+                        );
                     }
                 }
             }
             println!();
             println!("{}", p.row("Device", &identity.device, W));
-            println!("{}", p.row("Relay", config.relay.as_deref().unwrap_or(DEFAULT_RELAY), W));
-            let folders = if config.roots.is_empty() { p.dim("the folder `webacp up` runs in") } else { config.roots.iter().map(|r| ui::tilde(r)).collect::<Vec<_>>().join(", ") };
+            println!(
+                "{}",
+                p.row("Relay", config.relay.as_deref().unwrap_or(DEFAULT_RELAY), W)
+            );
+            let folders = if config.roots.is_empty() {
+                p.dim("the folder `webacp up` runs in")
+            } else {
+                config
+                    .roots
+                    .iter()
+                    .map(|r| ui::tilde(r))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
             println!("{}", p.row("Folders", &folders, W));
             let apps = home.pairings()?.len();
-            println!("{}", p.row("Apps", &format!("{apps} paired  {}", p.dim("webacp apps")), W));
-            let ready: Vec<String> = agents.into_iter().filter(|a| a.available(&env.path)).map(|a| a.name).collect();
-            let found = if ready.is_empty() { p.yellow("none found") } else { ready.join(", ") };
-            println!("{}", p.row("Agents", &format!("{found}  {}", p.dim("webacp agents")), W));
+            let signed_in = home.grants().map(|g| g.len()).unwrap_or(0);
+            let apps = if signed_in > 0 {
+                format!("{apps} paired, {signed_in} signed in")
+            } else {
+                format!("{apps} paired")
+            };
+            println!(
+                "{}",
+                p.row("Apps", &format!("{apps}  {}", p.dim("webacp apps")), W)
+            );
+            println!("{}", p.row("Account", &account_line(&home, &p).await, W));
+            let ready: Vec<String> = agents
+                .into_iter()
+                .filter(|a| a.available(&env.path))
+                .map(|a| a.name)
+                .collect();
+            let found = if ready.is_empty() {
+                p.yellow("none found")
+            } else {
+                ready.join(", ")
+            };
+            println!(
+                "{}",
+                p.row("Agents", &format!("{found}  {}", p.dim("webacp agents")), W)
+            );
             println!("{}", p.row("Settings", &ui::tilde(home.dir()), W));
             println!();
             Ok(())
@@ -357,25 +486,82 @@ async fn run() -> anyhow::Result<()> {
                 let (dot, state) = match spec.availability(&env.path) {
                     agents::Availability::Ready => (ui::Dot::On, p.green("ready")),
                     agents::Availability::NotInstalled => (ui::Dot::Off, p.dim("not set up here")),
-                    agents::Availability::MissingCommand(c) => (ui::Dot::Off, p.dim(&format!("`{c}` not found"))),
+                    agents::Availability::MissingCommand(c) => {
+                        (ui::Dot::Off, p.dim(&format!("`{c}` not found")))
+                    }
                 };
-                let custom = if spec.custom { p.dim("  from config.toml") } else { String::new() };
-                let custom = match spec.npm.as_ref().and_then(|npm| managed::installed(&home, npm)) {
-                    Some(found) => format!("{custom}{}", p.dim(&format!("  {} (kept up to date by webacp)", found.version))),
+                let custom = if spec.custom {
+                    p.dim("  from config.toml")
+                } else {
+                    String::new()
+                };
+                let custom = match spec
+                    .npm
+                    .as_ref()
+                    .and_then(|npm| managed::installed(&home, npm))
+                {
+                    Some(found) => format!(
+                        "{custom}{}",
+                        p.dim(&format!("  {} (kept up to date by webacp)", found.version))
+                    ),
                     None => custom,
                 };
-                println!("  {} {:<17} {:<12} {state}{custom}", p.dot(dot), spec.name, p.dim(&spec.id));
+                println!(
+                    "  {} {:<17} {:<12} {state}{custom}",
+                    p.dot(dot),
+                    spec.name,
+                    p.dim(&spec.id)
+                );
             }
             println!();
-            println!("  {}", p.dim(&format!("Add any other ACP agent in {} with [[agents]].", ui::tilde(&home.dir().join("config.toml")))));
+            println!(
+                "  {}",
+                p.dim(&format!(
+                    "Add any other ACP agent in {} with [[agents]].",
+                    ui::tilde(&home.dir().join("config.toml"))
+                ))
+            );
             println!();
             Ok(())
         }
-        Cmd::Apps => pairing::list(&home),
+        Cmd::Apps => {
+            pairing::list(&home)?;
+            list_grants(&home)
+        }
         Cmd::Export { app, output } => workspace::export(&home, &app, output),
         Cmd::Import { file, replace } => workspace::import(&home, &file, replace),
         Cmd::Revoke { app, relay } => {
-            let relay = relay.or(home.config()?.relay).or_else(|| Some(DEFAULT_RELAY.to_string()));
+            let relay = relay
+                .or(home.config()?.relay)
+                .or_else(|| Some(DEFAULT_RELAY.to_string()));
+            // A browser the owner signed in from (by origin or key), else a pairing.
+            let grants: Vec<account::Grant> = home
+                .grants()?
+                .into_iter()
+                .filter(|g| g.origin == app || (app.len() >= 6 && g.key.starts_with(&app)))
+                .collect();
+            if grants.is_empty() {
+                return pairing::revoke(&home, relay.as_deref(), &app).await;
+            }
+            for g in &grants {
+                account::revoke_key(&home, &g.key)?;
+                eprintln!(
+                    "Revoked {} (key {}…, signed in {}).",
+                    g.origin,
+                    &g.key[..8],
+                    ui::date(g.issued)
+                );
+            }
+            eprintln!(
+                "A running `webacp up` disconnects it now. Revoke it at the relay too from the web app (Devices), so a computer that is off refuses it as well."
+            );
+            if !home
+                .pairings()?
+                .iter()
+                .any(|p| p.origin.as_deref() == Some(app.as_str()))
+            {
+                return Ok(());
+            }
             pairing::revoke(&home, relay.as_deref(), &app).await
         }
         Cmd::McpStdio { .. } => unreachable!(),
@@ -386,20 +572,38 @@ async fn run() -> anyhow::Result<()> {
 /// `up` elsewhere): the new app can use it at once, nothing to set up. If
 /// the app is on another relay, the running copy moves there.
 fn already_sharing(home: &Home, relay: &str) -> bool {
-    let Some(state) = status::read(home) else { return false };
+    let Some(state) = status::read(home) else {
+        return false;
+    };
     let p = ui::Paint::err();
     let current = state["relay"].as_str().unwrap_or_default();
     if current == relay {
-        eprintln!("  {}", p.dim("This computer is already sharing: the app can use it now."));
+        eprintln!(
+            "  {}",
+            p.dim("This computer is already sharing: the app can use it now.")
+        );
         return true;
     }
     eprintln!();
-    eprintln!("  {} This computer was sharing through {current}; it now uses {relay}.", p.yellow("!"));
-    eprintln!("    {}", p.dim(&format!("Apps paired through {current} need to pair again (a computer uses one relay).")));
+    eprintln!(
+        "  {} This computer was sharing through {current}; it now uses {relay}.",
+        p.yellow("!")
+    );
+    eprintln!(
+        "    {}",
+        p.dim(&format!(
+            "Apps paired through {current} need to pair again (a computer uses one relay)."
+        ))
+    );
     if service::runs_this() {
         match service::install(home) {
-            Ok(_) => eprintln!("  {} Restarted the background service on the new relay.", p.green("✓")),
-            Err(error) => eprintln!("  Could not restart the service ({error:#}): run `webacp service install`."),
+            Ok(_) => eprintln!(
+                "  {} Restarted the background service on the new relay.",
+                p.green("✓")
+            ),
+            Err(error) => eprintln!(
+                "  Could not restart the service ({error:#}): run `webacp service install`."
+            ),
         }
     } else {
         eprintln!("    Restart `webacp up` to use the new relay.");
@@ -411,9 +615,20 @@ fn already_sharing(home: &Home, relay: &str) -> bool {
 /// background service), else here in the foreground.
 async fn after_pairing(home: Home, relay: String) -> anyhow::Result<()> {
     let mut config = home.config()?;
-    let roots = if config.roots.is_empty() { vec![std::env::current_dir()?] } else { config.roots.clone() };
-    let shown = roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", ");
-    if !pairing::confirm(&format!("Share your agents in {shown}, now and whenever you log in?"), true) {
+    let roots = if config.roots.is_empty() {
+        vec![std::env::current_dir()?]
+    } else {
+        config.roots.clone()
+    };
+    let shown = roots
+        .iter()
+        .map(|r| r.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if !pairing::confirm(
+        &format!("Share your agents in {shown}, now and whenever you log in?"),
+        true,
+    ) {
         eprintln!("Run `webacp up` in the folder you want to share when you are ready.");
         return Ok(());
     }
@@ -424,11 +639,15 @@ async fn after_pairing(home: Home, relay: String) -> anyhow::Result<()> {
     match service::install(&home) {
         Ok(done) => {
             eprintln!("Sharing in the background: {done}.");
-            eprintln!("`webacp status` shows what it is doing; `webacp service uninstall` stops it.");
+            eprintln!(
+                "`webacp status` shows what it is doing; `webacp service uninstall` stops it."
+            );
             Ok(())
         }
         Err(error) => {
-            eprintln!("Could not start a background service ({error:#}); sharing here until you press Ctrl-C.");
+            eprintln!(
+                "Could not start a background service ({error:#}); sharing here until you press Ctrl-C."
+            );
             up(home, relay, roots).await
         }
     }
@@ -437,8 +656,241 @@ async fn after_pairing(home: Home, relay: String) -> anyhow::Result<()> {
 /// The public relay, used when neither `--relay` nor the config names one.
 pub const DEFAULT_RELAY: &str = "wss://relay.webacp.dev";
 
+/// `webacp login`: sign in with the wallet, tell the relay.
+async fn login(home: &Home, relay: &str) -> anyhow::Result<()> {
+    let p = ui::Paint::err();
+    let sub3 = account::Sub3::from_config(&home.config()?.account);
+    let (mut owner, token) = account::login(home, &sub3).await?;
+    let shown = account::checksum(&owner.owner).unwrap_or_else(|| owner.owner.clone());
+    eprintln!(
+        "  {} This computer now belongs to {}",
+        p.green("✓"),
+        p.bold(&shown)
+    );
+    eprintln!(
+        "    {}",
+        p.dim("Check that it is your wallet's address; if not, run `webacp logout`.")
+    );
+    let identity = home.identity()?;
+    match account::tell_relay(relay, &identity, &hostname(), Some((&owner.owner, &token))).await {
+        Ok(answer) => {
+            owner.token = None;
+            home.save_owner(Some(&owner))?;
+            if let Some(ends) = answer["account"]["trialEnds"].as_u64()
+                && answer["account"]["member"] != true
+            {
+                eprintln!(
+                    "    {}",
+                    p.dim(&format!(
+                        "Free until {}; then a membership keeps it working.",
+                        ui::date(ends)
+                    ))
+                );
+            }
+        }
+        Err(e) => eprintln!(
+            "  {} The relay was not told yet ({e:#}); `webacp up` tries again.",
+            p.yellow("!")
+        ),
+    }
+    eprintln!(
+        "    {}",
+        p.dim("Sign in with the same wallet in a web app to use this computer from there.")
+    );
+    restart_if_sharing(home);
+    Ok(())
+}
+
+/// `webacp logout`: belong to nobody; browsers signed in with the wallet are
+/// refused from now on (pairings stay).
+async fn logout(home: &Home, relay: &str) -> anyhow::Result<()> {
+    let p = ui::Paint::err();
+    let Some(owner) = home.owner()? else {
+        eprintln!("  This computer is not signed in.");
+        return Ok(());
+    };
+    home.save_owner(None)?;
+    home.save_grants(&[])?;
+    if let Err(e) = account::tell_relay(relay, &home.identity()?, &hostname(), None).await {
+        eprintln!(
+            "  {} The relay was not told ({e:#}); this computer refuses those browsers anyway.",
+            p.yellow("!")
+        );
+    }
+    eprintln!("  {} Signed out of {}.", p.green("✓"), owner.owner);
+    restart_if_sharing(home);
+    Ok(())
+}
+
+/// The first time webacp is used on a computer (no owner, no pairing), and
+/// someone is at the terminal: sign in first.
+async fn first_login(home: &Home, relay: &str) -> anyhow::Result<()> {
+    use std::io::IsTerminal as _;
+    if home.owner()?.is_some() || !home.pairings()?.is_empty() || !std::io::stdin().is_terminal() {
+        return Ok(());
+    }
+    let p = ui::Paint::err();
+    eprintln!();
+    eprintln!("  {}", p.bold("First, sign in with your wallet."));
+    eprintln!("    {}", p.dim("Web apps you sign in to with the same wallet can then use this computer; nothing else can."));
+    eprintln!();
+    login(home, relay).await
+}
+
+/// A running `up` picks up a new owner by restarting (the service), or is told to.
+fn restart_if_sharing(home: &Home) {
+    if status::read(home).is_none() {
+        return;
+    }
+    let p = ui::Paint::err();
+    if service::runs_this() {
+        match service::install(home) {
+            Ok(_) => eprintln!("    {}", p.dim("Restarted the background service.")),
+            Err(e) => {
+                eprintln!("  Could not restart the service ({e:#}): run `webacp service install`.")
+            }
+        }
+    } else {
+        eprintln!(
+            "    {}",
+            p.dim("Restart `webacp up` for it to take effect.")
+        );
+    }
+}
+
+/// `up`: tell the relay about an owner it has not heard of yet, and ring
+/// `revoked` when account.json, grants.json or revoked.json change (a
+/// `webacp revoke` or `logout` in another process).
+fn account_watch(cfg: Arc<Config>) {
+    tokio::spawn(async move {
+        if let Ok(Some(mut owner)) = cfg.home.owner()
+            && let Some(token) = owner.token.clone()
+        {
+            match account::tell_relay(
+                &cfg.relay,
+                &cfg.identity,
+                &cfg.name,
+                Some((&owner.owner, &token)),
+            )
+            .await
+            {
+                Ok(_) => {
+                    owner.token = None;
+                    let _ = cfg.home.save_owner(Some(&owner));
+                }
+                Err(e) => tracing::warn!("could not tell the relay whose this computer is: {e:#}"),
+            }
+        }
+        let stamp = |home: &Home| {
+            ["account.json", "grants.json", "revoked.json"].map(|f| {
+                std::fs::metadata(home.dir().join(f))
+                    .and_then(|m| m.modified())
+                    .ok()
+            })
+        };
+        let mut last = stamp(&cfg.home);
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let now = stamp(&cfg.home);
+            if now != last {
+                last = now;
+                let _ = cfg.revoked.send(());
+            }
+        }
+    });
+}
+
+/// The `Account` row of `webacp status`.
+async fn account_line(home: &Home, p: &ui::Paint) -> String {
+    let Ok(Some(owner)) = home.owner() else {
+        return p.dim("not signed in  webacp login");
+    };
+    let shown = account::checksum(&owner.owner).unwrap_or(owner.owner);
+    let relay = home
+        .config()
+        .ok()
+        .and_then(|c| c.relay)
+        .unwrap_or_else(|| DEFAULT_RELAY.to_string());
+    let Ok(identity) = home.identity() else {
+        return shown;
+    };
+    let state = match account::relay_status(&relay, &identity).await {
+        Ok(answer) => {
+            let a = &answer["account"];
+            if a["member"] == true {
+                "member".to_string()
+            } else if let Some(ends) = a["trialEnds"].as_u64() {
+                if ends > home::now_ms() {
+                    format!("free until {}", ui::date(ends))
+                } else {
+                    "free week over: membership needed".to_string()
+                }
+            } else {
+                String::new()
+            }
+        }
+        Err(_) => String::new(),
+    };
+    format!("{shown}  {}", p.dim(&state))
+}
+
+/// The browsers the owner signed in from, for `webacp apps`.
+fn list_grants(home: &Home) -> anyhow::Result<()> {
+    let p = ui::Paint::out();
+    let Some(owner) = home.owner()? else {
+        return Ok(());
+    };
+    let now = home::now_ms();
+    let grants: Vec<_> = home
+        .grants()?
+        .into_iter()
+        .filter(|g| g.expires > now)
+        .collect();
+    println!(
+        "  {}",
+        p.bold(&format!(
+            "Signed in as {}",
+            account::checksum(&owner.owner).unwrap_or(owner.owner)
+        ))
+    );
+    println!();
+    if grants.is_empty() {
+        println!(
+            "  {}",
+            p.dim("No browser has used this computer through the account yet.")
+        );
+    }
+    for g in &grants {
+        let label = if g.label.is_empty() {
+            String::new()
+        } else {
+            format!("{} · ", g.label)
+        };
+        println!(
+            "  {} {:<34} {}",
+            p.green("●"),
+            g.origin,
+            p.dim(&format!(
+                "{label}key {}… · last used {} · until {}",
+                &g.key[..8],
+                ui::date(g.last_used),
+                ui::date(g.expires)
+            ))
+        );
+    }
+    println!();
+    println!(
+        "  {}",
+        p.dim("Revoke one with `webacp revoke <origin or key>`; sign out with `webacp logout`.")
+    );
+    println!();
+    Ok(())
+}
+
 fn relay_or_config(flag: Option<String>, home: &Home) -> anyhow::Result<String> {
-    let relay = flag.or(home.config()?.relay).unwrap_or_else(|| DEFAULT_RELAY.to_string());
+    let relay = flag
+        .or(home.config()?.relay)
+        .unwrap_or_else(|| DEFAULT_RELAY.to_string());
     anyhow::ensure!(
         relay.starts_with("wss://") || relay.starts_with("ws://"),
         "the relay address must start with wss:// (or ws:// for a local relay): {relay}"
@@ -482,7 +934,10 @@ pub fn hostname() -> String {
 async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()> {
     let roots = roots
         .iter()
-        .map(|r| r.canonicalize().with_context(|| format!("folder {}", r.display())))
+        .map(|r| {
+            r.canonicalize()
+                .with_context(|| format!("folder {}", r.display()))
+        })
         .collect::<anyhow::Result<Vec<_>>>()?;
     let identity = home.identity()?;
     let config = home.config()?;
@@ -497,13 +952,35 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
     let p = ui::Paint::err();
     const W: usize = 7;
     eprintln!();
-    eprintln!("  {} {}  {}", p.bold("webacp"), p.dim(env!("CARGO_PKG_VERSION")), p.dim(&format!("· {} · {}", hostname(), identity.device)));
+    eprintln!(
+        "  {} {}  {}",
+        p.bold("webacp"),
+        p.dim(env!("CARGO_PKG_VERSION")),
+        p.dim(&format!("· {} · {}", hostname(), identity.device))
+    );
     eprintln!();
     eprintln!("{}", p.row("Relay", &relay, W));
-    eprintln!("{}", p.row("Folders", &roots.iter().map(|r| ui::tilde(r)).collect::<Vec<_>>().join(", "), W));
+    eprintln!(
+        "{}",
+        p.row(
+            "Folders",
+            &roots
+                .iter()
+                .map(|r| ui::tilde(r))
+                .collect::<Vec<_>>()
+                .join(", "),
+            W
+        )
+    );
     let shown: Vec<String> = agents
         .iter()
-        .map(|spec| if spec.available(&env.path) { format!("{} {}", p.green("●"), spec.name) } else { p.dim(&format!("○ {}", spec.name)) })
+        .map(|spec| {
+            if spec.available(&env.path) {
+                format!("{} {}", p.green("●"), spec.name)
+            } else {
+                p.dim(&format!("○ {}", spec.name))
+            }
+        })
         .collect();
     eprintln!("{}", p.row("Agents", &shown.join("  "), W));
     let apps = match pairings.len() {
@@ -512,7 +989,12 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
     };
     eprintln!("{}", p.row("Apps", &apps, W));
     let speech = speech::Engine::detect(&config.speech, &env.path);
-    let stt = speech::Stt::new(config.speech.stt.clone(), config.speech.diarization == Some(true), config.speech.main_speaker.clone(), env.path.clone());
+    let stt = speech::Stt::new(
+        config.speech.stt.clone(),
+        config.speech.diarization == Some(true),
+        config.speech.main_speaker.clone(),
+        env.path.clone(),
+    );
     let voice = match &speech {
         Some(engine) => format!("{} {}", p.green("●"), engine.name()),
         None => p.dim("○ none (pages use their own)"),
@@ -542,7 +1024,10 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         restart: tokio::sync::Notify::new(),
         apps_dir,
         memory: workspace::memory::Memory::new(config.memory.clone()),
+        sub3: account::Sub3::from_config(&config.account),
+        revoked: tokio::sync::broadcast::channel(16).0,
     });
+    account_watch(cfg.clone());
     status::spawn_writer(cfg.clone());
     update::spawn(cfg.clone());
     managed::spawn(cfg.clone());

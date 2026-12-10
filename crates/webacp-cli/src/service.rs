@@ -46,13 +46,25 @@ fn run(cmd: &mut Command) -> anyhow::Result<()> {
 #[cfg(unix)]
 fn passed_env() -> Vec<(String, String)> {
     [
-        "HOME", "SHELL", "USER", "LANG", "WEBACP_HOME", "WEBACP_RELAY",
+        "HOME",
+        "SHELL",
+        "USER",
+        "LANG",
+        "WEBACP_HOME",
+        "WEBACP_RELAY",
         // A network that needs a proxy for GitHub (updates).
-        "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy", "no_proxy",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "https_proxy",
+        "http_proxy",
+        "all_proxy",
+        "no_proxy",
     ]
-        .iter()
-        .filter_map(|name| std::env::var(name).ok().map(|v| (name.to_string(), v)))
-        .collect()
+    .iter()
+    .filter_map(|name| std::env::var(name).ok().map(|v| (name.to_string(), v)))
+    .collect()
 }
 
 /// Install the service, or replace and restart the one installed (so it
@@ -66,13 +78,20 @@ pub fn install(home: &Home) -> anyhow::Result<String> {
 #[cfg(target_os = "macos")]
 fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
     fn xml(text: &str) -> String {
-        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
     }
     let home = std::env::var("HOME").context("HOME is not set")?;
     let dir = PathBuf::from(&home).join("Library/LaunchAgents");
     std::fs::create_dir_all(&dir)?;
     let plist = dir.join(format!("{LABEL}.plist"));
-    let args = [exe.display().to_string(), "up".into(), "--log-file".into(), log.display().to_string()];
+    let args = [
+        exe.display().to_string(),
+        "up".into(),
+        "--log-file".into(),
+        log.display().to_string(),
+    ];
     let env = passed_env()
         .iter()
         .map(|(k, v)| format!("\t\t<key>{}</key><string>{}</string>\n", xml(k), xml(v)))
@@ -98,7 +117,9 @@ fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
 </dict>
 </plist>
 "#,
-        args.iter().map(|a| format!("\t\t<string>{}</string>\n", xml(a))).collect::<String>(),
+        args.iter()
+            .map(|a| format!("\t\t<string>{}</string>\n", xml(a)))
+            .collect::<String>(),
         xml(&home),
         xml(&log.display().to_string()),
         xml(&log.display().to_string()),
@@ -107,10 +128,18 @@ fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
     let domain = format!("gui/{}", unsafe { libc::getuid() });
     // Replace a loaded copy; an error here only means none was loaded.
     let target = format!("{domain}/{LABEL}");
-    let _ = Command::new("launchctl").args(["bootout", &target]).output();
+    let _ = Command::new("launchctl")
+        .args(["bootout", &target])
+        .output();
     // `bootout` returns before the old job is gone, and a `bootstrap` too
     // soon fails ("5: Input/output error"): wait for it, then retry a bit.
-    let loaded = || Command::new("launchctl").args(["print", &target]).output().map(|o| o.status.success()).unwrap_or(false);
+    let loaded = || {
+        Command::new("launchctl")
+            .args(["print", &target])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    };
     for _ in 0..50 {
         if !loaded() {
             break;
@@ -119,7 +148,10 @@ fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
     }
     let mut attempt = 0;
     loop {
-        match run(Command::new("launchctl").args(["bootstrap", &domain]).arg(&plist)) {
+        match run(Command::new("launchctl")
+            .args(["bootstrap", &domain])
+            .arg(&plist))
+        {
             Ok(()) => break,
             Err(_) if attempt < 10 => {
                 attempt += 1;
@@ -158,7 +190,12 @@ fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
     run(Command::new("systemctl").args(["--user", "restart", "webacp.service"]))?;
     let lingering = std::env::var("USER")
         .ok()
-        .and_then(|user| Command::new("loginctl").args(["show-user", &user, "-p", "Linger"]).output().ok())
+        .and_then(|user| {
+            Command::new("loginctl")
+                .args(["show-user", &user, "-p", "Linger"])
+                .output()
+                .ok()
+        })
         .is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("Linger=yes"));
     let mut done = format!("systemd user unit webacp.service ({})", unit.display());
     if !lingering {
@@ -169,9 +206,17 @@ fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
 
 #[cfg(windows)]
 fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
-    let action = format!("conhost.exe --headless \"{}\" up --log-file \"{}\"", exe.display(), log.display());
-    run(Command::new("schtasks").args(["/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED", "/TN", "webacp", "/TR", &action]))?;
-    let _ = Command::new("schtasks").args(["/End", "/TN", "webacp"]).output();
+    let action = format!(
+        "conhost.exe --headless \"{}\" up --log-file \"{}\"",
+        exe.display(),
+        log.display()
+    );
+    run(Command::new("schtasks").args([
+        "/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED", "/TN", "webacp", "/TR", &action,
+    ]))?;
+    let _ = Command::new("schtasks")
+        .args(["/End", "/TN", "webacp"])
+        .output();
     run(Command::new("schtasks").args(["/Run", "/TN", "webacp"]))?;
     Ok("scheduled task webacp (at logon)".into())
 }
@@ -180,7 +225,9 @@ fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
 /// and the same settings folder (`WEBACP_HOME`). Only that one may be
 /// restarted on its behalf, never another installation's.
 pub fn runs_this() -> bool {
-    let Some(text) = definition() else { return false };
+    let Some(text) = definition() else {
+        return false;
+    };
     let Ok(exe) = exe() else { return false };
     let same_exe = text.contains(&*exe.to_string_lossy());
     let same_home = match std::env::var("WEBACP_HOME") {
@@ -195,7 +242,10 @@ fn definition() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME")?;
-        std::fs::read_to_string(PathBuf::from(home).join(format!("Library/LaunchAgents/{LABEL}.plist"))).ok()
+        std::fs::read_to_string(
+            PathBuf::from(home).join(format!("Library/LaunchAgents/{LABEL}.plist")),
+        )
+        .ok()
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -207,11 +257,16 @@ fn definition() -> Option<String> {
     }
     #[cfg(windows)]
     {
-        let output = Command::new("schtasks").args(["/Query", "/TN", "webacp", "/XML"]).output().ok()?;
-        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        let output = Command::new("schtasks")
+            .args(["/Query", "/TN", "webacp", "/XML"])
+            .output()
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
     }
 }
-
 
 pub fn uninstall() -> anyhow::Result<String> {
     uninstall_impl()
@@ -222,7 +277,9 @@ fn uninstall_impl() -> anyhow::Result<String> {
     let home = std::env::var("HOME").context("HOME is not set")?;
     let plist = PathBuf::from(home).join(format!("Library/LaunchAgents/{LABEL}.plist"));
     let domain = format!("gui/{}", unsafe { libc::getuid() });
-    let _ = Command::new("launchctl").args(["bootout", &format!("{domain}/{LABEL}")]).output();
+    let _ = Command::new("launchctl")
+        .args(["bootout", &format!("{domain}/{LABEL}")])
+        .output();
     match std::fs::remove_file(&plist) {
         Ok(()) => Ok(format!("removed launchd agent {LABEL}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("no service was installed".into()),
@@ -232,7 +289,9 @@ fn uninstall_impl() -> anyhow::Result<String> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn uninstall_impl() -> anyhow::Result<String> {
-    let _ = Command::new("systemctl").args(["--user", "disable", "--now", "webacp.service"]).output();
+    let _ = Command::new("systemctl")
+        .args(["--user", "disable", "--now", "webacp.service"])
+        .output();
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -240,13 +299,21 @@ fn uninstall_impl() -> anyhow::Result<String> {
         .context("HOME is not set")?;
     let unit = base.join("systemd/user/webacp.service");
     let removed = std::fs::remove_file(&unit).is_ok();
-    let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).output();
-    Ok(if removed { "removed systemd user unit webacp.service".into() } else { "no service was installed".into() })
+    let _ = Command::new("systemctl")
+        .args(["--user", "daemon-reload"])
+        .output();
+    Ok(if removed {
+        "removed systemd user unit webacp.service".into()
+    } else {
+        "no service was installed".into()
+    })
 }
 
 #[cfg(windows)]
 fn uninstall_impl() -> anyhow::Result<String> {
-    let _ = Command::new("schtasks").args(["/End", "/TN", "webacp"]).output();
+    let _ = Command::new("schtasks")
+        .args(["/End", "/TN", "webacp"])
+        .output();
     match run(Command::new("schtasks").args(["/Delete", "/F", "/TN", "webacp"])) {
         Ok(()) => Ok("removed scheduled task webacp".into()),
         Err(_) => Ok("no service was installed".into()),
@@ -258,8 +325,12 @@ fn uninstall_impl() -> anyhow::Result<String> {
 pub async fn logs(home: &Home, lines: usize, follow: bool) -> anyhow::Result<()> {
     use std::io::{Read as _, Seek as _, SeekFrom};
     let path = log_path(home);
-    let mut file = std::fs::File::open(&path)
-        .with_context(|| format!("no log at {} (logs are written by `webacp service install`)", path.display()))?;
+    let mut file = std::fs::File::open(&path).with_context(|| {
+        format!(
+            "no log at {} (logs are written by `webacp service install`)",
+            path.display()
+        )
+    })?;
     let mut text = String::new();
     file.read_to_string(&mut text)?;
     let all: Vec<&str> = text.lines().collect();

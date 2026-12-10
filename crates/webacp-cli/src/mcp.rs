@@ -88,7 +88,10 @@ impl Hub {
             inflight: Mutex::new(HashMap::new()),
         });
         let app = Router::new()
-            .route("/mcp/{secret}/{slot}", post(handle).get(changes_stream).delete(end_session))
+            .route(
+                "/mcp/{secret}/{slot}",
+                post(handle).get(changes_stream).delete(end_session),
+            )
             .with_state(hub.clone());
         tokio::spawn(async move {
             if let Err(error) = axum::serve(listener, app).await {
@@ -109,8 +112,23 @@ impl Hub {
     pub fn register(self: &Arc<Self>, slot: u64) -> (SlotGuard, mpsc::UnboundedReceiver<ToolCall>) {
         let (calls, rx) = mpsc::unbounded_channel();
         let (changes, _) = broadcast::channel(4);
-        self.slots.lock().unwrap().insert(slot, Slot { tools: Vec::new(), instructions: None, workspace: None, calls, changes });
-        (SlotGuard { hub: self.clone(), slot }, rx)
+        self.slots.lock().unwrap().insert(
+            slot,
+            Slot {
+                tools: Vec::new(),
+                instructions: None,
+                workspace: None,
+                calls,
+                changes,
+            },
+        );
+        (
+            SlotGuard {
+                hub: self.clone(),
+                slot,
+            },
+            rx,
+        )
     }
 
     pub fn set_tools(&self, slot: u64, tools: Vec<Value>) {
@@ -136,22 +154,40 @@ impl Hub {
     }
 
     pub fn has_tools(&self, slot: u64) -> bool {
-        self.slots.lock().unwrap().get(&slot).is_some_and(|s| !s.tools.is_empty())
+        self.slots
+            .lock()
+            .unwrap()
+            .get(&slot)
+            .is_some_and(|s| !s.tools.is_empty())
     }
 
     fn cancel(&self, slot: u64, request: &Value) {
-        if let Some(cancel) = self.inflight.lock().unwrap().remove(&(slot, request.to_string())) {
+        if let Some(cancel) = self
+            .inflight
+            .lock()
+            .unwrap()
+            .remove(&(slot, request.to_string()))
+        {
             let _ = cancel.send(());
         }
     }
 }
 
 /// `GET`: the slot's stream of tool-list changes, kept alive with comments.
-async fn changes_stream(State(hub): State<Arc<Hub>>, Path((secret, slot)): Path<(String, u64)>) -> Response {
+async fn changes_stream(
+    State(hub): State<Arc<Hub>>,
+    Path((secret, slot)): Path<(String, u64)>,
+) -> Response {
     if secret != hub.secret {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let Some(mut changes) = hub.slots.lock().unwrap().get(&slot).map(|s| s.changes.subscribe()) else {
+    let Some(mut changes) = hub
+        .slots
+        .lock()
+        .unwrap()
+        .get(&slot)
+        .map(|s| s.changes.subscribe())
+    else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let (tx, rx) = mpsc::channel::<String>(4);
@@ -178,7 +214,9 @@ async fn changes_stream(State(hub): State<Arc<Hub>>, Path((secret, slot)): Path<
 
 fn sse(rx: mpsc::Receiver<String>) -> Response {
     let body = futures_util::stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|chunk| (Ok::<_, std::convert::Infallible>(chunk), rx))
+        rx.recv()
+            .await
+            .map(|chunk| (Ok::<_, std::convert::Infallible>(chunk), rx))
     });
     Response::builder()
         .header(header::CONTENT_TYPE, "text/event-stream")
@@ -224,7 +262,13 @@ async fn handle(
                 .lock()
                 .unwrap()
                 .get(&slot)
-                .map(|s| (s.instructions.clone(), s.workspace.clone(), !s.tools.is_empty()))
+                .map(|s| {
+                    (
+                        s.instructions.clone(),
+                        s.workspace.clone(),
+                        !s.tools.is_empty(),
+                    )
+                })
                 .unwrap_or_default();
             let mut parts = Vec::new();
             if let Some(workspace) = workspace {
@@ -268,28 +312,45 @@ async fn handle(
 }
 
 async fn call_tool(hub: &Hub, slot: u64, request: &Value, params: &Value) -> Value {
-    let name = params.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
     let (reply, answer) = oneshot::channel();
     let (cancel, cancelled) = oneshot::channel();
     let key = (slot, request.to_string());
     hub.inflight.lock().unwrap().insert(key.clone(), cancel);
-    let sent = hub
-        .slots
-        .lock()
-        .unwrap()
-        .get(&slot)
-        .is_some_and(|s| s.calls.send(ToolCall { name: name.clone(), arguments, reply, cancelled }).is_ok());
+    let sent = hub.slots.lock().unwrap().get(&slot).is_some_and(|s| {
+        s.calls
+            .send(ToolCall {
+                name: name.clone(),
+                arguments,
+                reply,
+                cancelled,
+            })
+            .is_ok()
+    });
     let result = if !sent {
-        error_result(&format!("webacp: the web page that provides `{name}` is gone"))
+        error_result(&format!(
+            "webacp: the web page that provides `{name}` is gone"
+        ))
     } else {
         match tokio::time::timeout(CALL_TIMEOUT, answer).await {
             Ok(Ok(Ok(result))) => limit_text(result),
-            Ok(Ok(Err(message))) => error_result(&format!("webacp: `{name}` failed in the web page: {message}")),
-            Ok(Err(_)) => error_result(&format!("webacp: the web page closed before `{name}` finished")),
+            Ok(Ok(Err(message))) => error_result(&format!(
+                "webacp: `{name}` failed in the web page: {message}"
+            )),
+            Ok(Err(_)) => error_result(&format!(
+                "webacp: the web page closed before `{name}` finished"
+            )),
             Err(_) => {
                 hub.cancel(slot, request);
-                error_result(&format!("webacp: `{name}` did not finish within {} s", CALL_TIMEOUT.as_secs()))
+                error_result(&format!(
+                    "webacp: `{name}` did not finish within {} s",
+                    CALL_TIMEOUT.as_secs()
+                ))
             }
         }
     };
@@ -300,7 +361,10 @@ async fn call_tool(hub: &Hub, slot: u64, request: &Value, params: &Value) -> Val
 /// Answer a `tools/call` on an SSE stream (see the module docs). If the
 /// agent drops the stream, the call is cancelled.
 fn stream_call(hub: Arc<Hub>, slot: u64, id: Value, params: Value) -> Response {
-    let token = params.get("_meta").and_then(|m| m.get("progressToken")).cloned();
+    let token = params
+        .get("_meta")
+        .and_then(|m| m.get("progressToken"))
+        .cloned();
     let (tx, rx) = mpsc::channel::<String>(16);
     tokio::spawn(async move {
         let call = call_tool(&hub, slot, &id, &params);
@@ -353,8 +417,12 @@ fn limit_text(mut result: Value) -> Value {
         }
     }
     // MCP wants an object here; agents may reject the whole result otherwise.
-    if result.get("structuredContent").is_some_and(|v| !v.is_object())
-        && let Some(structured) = result.as_object_mut().and_then(|o| o.remove("structuredContent"))
+    if result
+        .get("structuredContent")
+        .is_some_and(|v| !v.is_object())
+        && let Some(structured) = result
+            .as_object_mut()
+            .and_then(|o| o.remove("structuredContent"))
         && let Some(items) = result["content"].as_array_mut()
         && !items.iter().any(|i| i["type"] == "text")
     {
@@ -363,7 +431,11 @@ fn limit_text(mut result: Value) -> Value {
     if let Some(structured) = result.get("structuredContent").cloned() {
         let carried = result["content"].as_array().is_some_and(|items| {
             items.iter().any(|i| {
-                i["text"].as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()).as_ref() == Some(&structured)
+                i["text"]
+                    .as_str()
+                    .and_then(|t| serde_json::from_str::<Value>(t).ok())
+                    .as_ref()
+                    == Some(&structured)
             })
         });
         if !carried && let Some(items) = result["content"].as_array_mut() {
@@ -433,7 +505,10 @@ pub async fn stdio_bridge(url: String) -> anyhow::Result<()> {
     let rest = url
         .strip_prefix("http://")
         .ok_or_else(|| anyhow::anyhow!("expected an http:// URL"))?;
-    let (host, path) = rest.split_once('/').map(|(h, p)| (h.to_string(), format!("/{p}"))).unwrap_or((rest.into(), "/".into()));
+    let (host, path) = rest
+        .split_once('/')
+        .map(|(h, p)| (h.to_string(), format!("/{p}")))
+        .unwrap_or((rest.into(), "/".into()));
     let stdout = Arc::new(tokio::sync::Mutex::new(tokio::io::stdout()));
     let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = lines.next_line().await? {
@@ -472,7 +547,10 @@ async fn post_json(host: &str, path: &str, body: &str) -> anyhow::Result<String>
     let (head, body) = response
         .split_once("\r\n\r\n")
         .ok_or_else(|| anyhow::anyhow!("malformed HTTP response"))?;
-    if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+    if head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked")
+    {
         anyhow::bail!("chunked responses are not expected from the local endpoint");
     }
     Ok(body.to_string())
@@ -492,7 +570,8 @@ mod tests {
 
     #[test]
     fn long_text_is_cut() {
-        let result = limit_text(json!({ "content": [{ "type": "text", "text": "é".repeat(MAX_TEXT) }] }));
+        let result =
+            limit_text(json!({ "content": [{ "type": "text", "text": "é".repeat(MAX_TEXT) }] }));
         let text = result["content"][0]["text"].as_str().unwrap();
         assert!(text.len() < MAX_TEXT + 100);
         assert!(text.ends_with("bytes]"));
@@ -510,7 +589,9 @@ mod tests {
 
     #[test]
     fn structured_content_that_is_not_an_object_is_dropped() {
-        let result = limit_text(json!({ "content": [{ "type": "text", "text": "[1,2]" }], "structuredContent": [1, 2] }));
+        let result = limit_text(
+            json!({ "content": [{ "type": "text", "text": "[1,2]" }], "structuredContent": [1, 2] }),
+        );
         assert!(result.get("structuredContent").is_none());
         assert_eq!(result["content"].as_array().unwrap().len(), 1);
     }
@@ -520,7 +601,9 @@ mod tests {
         let result = limit_text(json!({ "content": [], "structuredContent": { "rows": 3 } }));
         assert_eq!(result["content"][0]["text"], "{\"rows\":3}");
         // Already carried in the text: not added twice.
-        let carried = limit_text(json!({ "content": [{ "type": "text", "text": "{\"rows\":3}" }], "structuredContent": { "rows": 3 } }));
+        let carried = limit_text(
+            json!({ "content": [{ "type": "text", "text": "{\"rows\":3}" }], "structuredContent": { "rows": 3 } }),
+        );
         assert_eq!(carried["content"].as_array().unwrap().len(), 1);
         // Only structured content, no `content` at all.
         let bare = limit_text(json!({ "structuredContent": { "ok": true }, "isError": false }));
@@ -533,17 +616,29 @@ mod tests {
         let hub = Hub::start().await.unwrap();
         let (_guard, mut calls) = hub.register(3);
         let url = hub.url(3);
-        let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+        let (host, path) = url
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
         let (host, path) = (host.to_string(), format!("/{path}"));
         let (h, p) = (host.clone(), path.clone());
         let pending = tokio::spawn(async move {
-            post_json(&h, &p, r#"{"jsonrpc":"2.0","id":"call-1","method":"tools/call","params":{"name":"slow"}}"#).await
+            post_json(
+                &h,
+                &p,
+                r#"{"jsonrpc":"2.0","id":"call-1","method":"tools/call","params":{"name":"slow"}}"#,
+            )
+            .await
         });
         let call = calls.recv().await.unwrap();
         post_json(&host, &path, r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"call-1"}}"#)
             .await
             .unwrap();
-        tokio::time::timeout(Duration::from_secs(2), call.cancelled).await.expect("in time").expect("cancelled");
+        tokio::time::timeout(Duration::from_secs(2), call.cancelled)
+            .await
+            .expect("in time")
+            .expect("cancelled");
         drop(call.reply); // the page never answers
         let answer = pending.await.unwrap().unwrap();
         assert!(answer.contains("isError"), "{answer}");
@@ -555,13 +650,29 @@ mod tests {
         let (_guard, _calls) = hub.register(6);
         hub.set_instructions(6, Some("Use show_widget for charts.".into()));
         let url = hub.url(6);
-        let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
-        let body = post_json(host, &format!("/{path}"), r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#).await.unwrap();
+        let (host, path) = url
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        let body = post_json(
+            host,
+            &format!("/{path}"),
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        )
+        .await
+        .unwrap();
         assert!(body.contains("Use show_widget for charts."), "{body}");
 
         // An app folder's rules come first.
         hub.set_workspace(6, Some("Read AGENTS.md first.".into()));
-        let body = post_json(host, &format!("/{path}"), r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#).await.unwrap();
+        let body = post_json(
+            host,
+            &format!("/{path}"),
+            r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#,
+        )
+        .await
+        .unwrap();
         let rules = body.find("Read AGENTS.md first.").expect("the rules");
         assert!(rules < body.find("Use show_widget").unwrap(), "{body}");
     }
@@ -570,7 +681,14 @@ mod tests {
     async fn tool_list_changes_are_announced() {
         let hub = Hub::start().await.unwrap();
         let (_guard, _calls) = hub.register(4);
-        let mut changes = hub.slots.lock().unwrap().get(&4).unwrap().changes.subscribe();
+        let mut changes = hub
+            .slots
+            .lock()
+            .unwrap()
+            .get(&4)
+            .unwrap()
+            .changes
+            .subscribe();
         hub.set_tools(4, vec![json!({ "name": "a", "inputSchema": {} })]);
         assert!(changes.try_recv().is_ok());
         hub.set_tools(4, vec![json!({ "name": "a", "inputSchema": {} })]);
@@ -586,10 +704,16 @@ mod tests {
         tokio::spawn(async move {
             let call = calls.recv().await.unwrap();
             tokio::time::sleep(Duration::from_millis(2500)).await;
-            let _ = call.reply.send(Ok(json!({ "content": [{ "type": "text", "text": "late" }] })));
+            let _ = call.reply.send(Ok(
+                json!({ "content": [{ "type": "text", "text": "late" }] }),
+            ));
         });
         let url = hub.url(9);
-        let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+        let (host, path) = url
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
         let body = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":"p1"}}}"#;
         let mut stream = tokio::net::TcpStream::connect(host).await.unwrap();
         let request = format!(
@@ -609,19 +733,30 @@ mod tests {
     async fn endpoint_lists_and_calls_tools() {
         let hub = Hub::start().await.unwrap();
         let (_guard, mut calls) = hub.register(5);
-        hub.set_tools(5, vec![json!({ "name": "echo", "inputSchema": { "type": "object" } })]);
+        hub.set_tools(
+            5,
+            vec![json!({ "name": "echo", "inputSchema": { "type": "object" } })],
+        );
         let url = hub.url(5);
         let rest = url.strip_prefix("http://").unwrap();
         let (host, path) = rest.split_once('/').unwrap();
         let path = format!("/{path}");
 
-        let list = post_json(host, &path, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await.unwrap();
+        let list = post_json(
+            host,
+            &path,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        )
+        .await
+        .unwrap();
         assert!(list.contains("\"echo\""), "{list}");
 
         tokio::spawn(async move {
             let call = calls.recv().await.unwrap();
             assert_eq!(call.name, "echo");
-            let _ = call.reply.send(Ok(json!({ "content": [{ "type": "text", "text": call.arguments["say"] }] })));
+            let _ = call.reply.send(Ok(
+                json!({ "content": [{ "type": "text", "text": call.arguments["say"] }] }),
+            ));
         });
         let called = post_json(
             host,
@@ -632,7 +767,13 @@ mod tests {
         .unwrap();
         assert!(called.contains("\"text\":\"hi\""), "{called}");
 
-        let wrong = post_json(host, "/mcp/nope/5", r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#).await.unwrap();
+        let wrong = post_json(
+            host,
+            "/mcp/nope/5",
+            r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#,
+        )
+        .await
+        .unwrap();
         assert!(wrong.is_empty());
     }
 }

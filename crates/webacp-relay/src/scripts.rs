@@ -29,7 +29,11 @@ pub fn serve(url: &Url, env: &Env) -> Result<Response> {
         (Some(host), None) => host.to_string(),
         (None, _) => String::new(),
     };
-    let relay = if host.is_empty() { String::new() } else { format!("{scheme}://{host}") };
+    let relay = if host.is_empty() {
+        String::new()
+    } else {
+        format!("{scheme}://{host}")
+    };
     let pair = query(url, "pair")
         .and_then(|c| code::normalize(&c))
         .map(|c| code::display(&c))
@@ -46,7 +50,10 @@ pub fn serve(url: &Url, env: &Env) -> Result<Response> {
 
 fn valid_repo(repo: &str) -> bool {
     let ok = |part: &str| {
-        !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     };
     matches!(repo.split_once('/'), Some((owner, name)) if ok(owner) && ok(name))
 }

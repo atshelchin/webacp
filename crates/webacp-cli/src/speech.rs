@@ -73,14 +73,24 @@ pub struct SpeechConfig {
 
 #[derive(Debug, Clone)]
 pub enum Engine {
-    Custom { command: PathBuf, args: Vec<String> },
-    Piper { command: PathBuf, model: PathBuf },
+    Custom {
+        command: PathBuf,
+        args: Vec<String>,
+    },
+    Piper {
+        command: PathBuf,
+        model: PathBuf,
+    },
     Say,
     Sapi,
-    Espeak { command: PathBuf },
+    Espeak {
+        command: PathBuf,
+    },
     /// sherpa-onnx, through a resident Python helper: local models, downloaded
     /// on first use. `model` is a model id (see `crate::models`).
-    Sherpa { model: String },
+    Sherpa {
+        model: String,
+    },
 }
 
 /// Longest text spoken at once.
@@ -89,7 +99,8 @@ const SPEAK_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Python to run sherpa-onnx helpers with, if this computer has one.
 fn find_python(path: &std::ffi::OsStr) -> Option<PathBuf> {
-    crate::agents::find_command("python3", path).or_else(|| crate::agents::find_command("python", path))
+    crate::agents::find_command("python3", path)
+        .or_else(|| crate::agents::find_command("python", path))
 }
 
 /// Whether `python` can import `sherpa_onnx`.
@@ -113,7 +124,10 @@ fn ensure_voice_python() -> Result<PathBuf, String> {
     {
         return Ok(py);
     }
-    let venv = crate::home::Home::locate().map_err(|e| e.to_string())?.data_dir().join("voice-venv");
+    let venv = crate::home::Home::locate()
+        .map_err(|e| e.to_string())?
+        .data_dir()
+        .join("voice-venv");
     let py = venv_python(&venv);
     if py.is_file() && sherpa_importable(&py) {
         return Ok(py);
@@ -136,7 +150,11 @@ fn voice_python() -> Result<PathBuf, String> {
 }
 
 fn venv_python(venv: &std::path::Path) -> PathBuf {
-    if cfg!(windows) { venv.join("Scripts/python.exe") } else { venv.join("bin/python") }
+    if cfg!(windows) {
+        venv.join("Scripts/python.exe")
+    } else {
+        venv.join("bin/python")
+    }
 }
 
 /// Create webacp's speech venv (if needed) and install sherpa-onnx into it.
@@ -155,7 +173,15 @@ fn build_voice_venv(base: &std::path::Path, venv: &std::path::Path) -> Result<()
     }
     tracing::info!("installing sherpa-onnx for speech (first run; one time)");
     let status = std::process::Command::new(&py)
-        .args(["-m", "pip", "install", "--upgrade", "--quiet", "sherpa-onnx", "numpy"])
+        .args([
+            "-m",
+            "pip",
+            "install",
+            "--upgrade",
+            "--quiet",
+            "sherpa-onnx",
+            "numpy",
+        ])
         .status()
         .map_err(|e| format!("cannot run pip: {e}"))?;
     if !status.success() {
@@ -183,13 +209,23 @@ fn default_stt_model() -> String {
 
 /// Speak through the resident sherpa-onnx helper (a 16-bit WAV). The model is
 /// downloaded on first use.
-async fn speak_sherpa(model: &str, text: &str, voice: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
-    let python = tokio::task::spawn_blocking(voice_python).await.map_err(|e| e.to_string())??;
+async fn speak_sherpa(
+    model: &str,
+    text: &str,
+    voice: Option<&str>,
+) -> Result<(&'static str, Vec<u8>), String> {
+    let python = tokio::task::spawn_blocking(voice_python)
+        .await
+        .map_err(|e| e.to_string())??;
     let id = tts_model_for(model, text);
-    let dir = tokio::task::spawn_blocking(move || crate::models::ensure(&id)).await.map_err(|e| e.to_string())??;
+    let dir = tokio::task::spawn_blocking(move || crate::models::ensure(&id))
+        .await
+        .map_err(|e| e.to_string())??;
     let out = scratch_dir("speak")?.join(format!("sherpa-{}-{}.wav", std::process::id(), unique()));
     let request = json!({ "text": text, "voice": voice, "out": out.to_string_lossy() });
-    sherpa_tts_worker(&tts_model_for(model, text), python, dir).ask(&request, Duration::from_secs(600), SPEAK_TIMEOUT).await?;
+    sherpa_tts_worker(&tts_model_for(model, text), python, dir)
+        .ask(&request, Duration::from_secs(600), SPEAK_TIMEOUT)
+        .await?;
     let audio = std::fs::read(&out).map_err(|e| format!("sherpa-onnx wrote no audio: {e}"))?;
     let _ = std::fs::remove_file(&out);
     Ok(("audio/wav", audio))
@@ -204,8 +240,15 @@ fn tts_model_for(configured: &str, text: &str) -> String {
         return configured.to_string();
     }
     let latin = text.chars().filter(|c| c.is_ascii_alphabetic()).count();
-    let other = text.chars().filter(|c| c.is_alphabetic() && !c.is_ascii_alphabetic()).count();
-    if latin > 0 && other == 0 { ENGLISH_TTS_MODEL.to_string() } else { configured.to_string() }
+    let other = text
+        .chars()
+        .filter(|c| c.is_alphabetic() && !c.is_ascii_alphabetic())
+        .count();
+    if latin > 0 && other == 0 {
+        ENGLISH_TTS_MODEL.to_string()
+    } else {
+        configured.to_string()
+    }
 }
 
 /// One resident sherpa-onnx TTS helper per model for this process (each loads
@@ -214,20 +257,44 @@ fn sherpa_tts_worker(model: &str, python: PathBuf, model_dir: PathBuf) -> Arc<Wo
     static ZH: std::sync::OnceLock<Arc<Worker>> = std::sync::OnceLock::new();
     static EN: std::sync::OnceLock<Arc<Worker>> = std::sync::OnceLock::new();
     let slot = if model == ENGLISH_TTS_MODEL { &EN } else { &ZH };
-    slot.get_or_init(|| Worker::new("the sherpa voice", python, vec!["-c".into(), SHERPA_TTS_WORKER.into(), model_dir.to_string_lossy().into_owned()], None))
-        .clone()
+    slot.get_or_init(|| {
+        Worker::new(
+            "the sherpa voice",
+            python,
+            vec![
+                "-c".into(),
+                SHERPA_TTS_WORKER.into(),
+                model_dir.to_string_lossy().into_owned(),
+            ],
+            None,
+        )
+    })
+    .clone()
 }
 
 /// One resident sherpa-onnx STT helper (SenseVoice, plus diarization if asked).
-fn sherpa_stt_worker(python: PathBuf, model_dir: PathBuf, diarization: Option<Diarization>) -> Arc<Worker> {
+fn sherpa_stt_worker(
+    python: PathBuf,
+    model_dir: PathBuf,
+    diarization: Option<Diarization>,
+) -> Arc<Worker> {
     static WORKER: std::sync::OnceLock<Arc<Worker>> = std::sync::OnceLock::new();
     WORKER
         .get_or_init(|| {
-            let mut args = vec!["-c".into(), SHERPA_STT_WORKER.into(), model_dir.to_string_lossy().into_owned()];
+            let mut args = vec![
+                "-c".into(),
+                SHERPA_STT_WORKER.into(),
+                model_dir.to_string_lossy().into_owned(),
+            ];
             if let Some(d) = &diarization {
                 args.push(d.seg_dir.to_string_lossy().into_owned());
                 args.push(d.emb_model.to_string_lossy().into_owned());
-                args.push(d.main_speaker.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+                args.push(
+                    d.main_speaker
+                        .as_ref()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                );
             }
             Worker::new("the speech model", python, args, None)
         })
@@ -367,9 +434,10 @@ impl Engine {
     /// What to tell the page.
     pub fn name(&self) -> String {
         match self {
-            Engine::Custom { command, .. } => {
-                command.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "custom".into())
-            }
+            Engine::Custom { command, .. } => command
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "custom".into()),
             Engine::Piper { .. } => "piper".into(),
             Engine::Say => "say".into(),
             Engine::Sapi => "sapi".into(),
@@ -385,7 +453,10 @@ impl Engine {
         }
         if let Some(command) = &config.command {
             return match crate::agents::find_command(command, path) {
-                Some(command) => Some(Engine::Custom { command, args: config.args.clone() }),
+                Some(command) => Some(Engine::Custom {
+                    command,
+                    args: config.args.clone(),
+                }),
                 None => {
                     tracing::warn!(command, "the speech command in config.toml was not found");
                     None
@@ -396,7 +467,10 @@ impl Engine {
         // downloaded on first use, through a resident Python helper.
         let engine_setting = config.engine.as_deref().unwrap_or("auto");
         if engine_setting != "system" {
-            let model = config.tts_model.clone().unwrap_or_else(|| default_tts_model(config.language.as_deref()));
+            let model = config
+                .tts_model
+                .clone()
+                .unwrap_or_else(|| default_tts_model(config.language.as_deref()));
             if crate::models::known(&model) {
                 // Optimistic: webacp builds its own Python env for sherpa on
                 // first use, so only a missing python3 keeps it off.
@@ -404,7 +478,9 @@ impl Engine {
                     return Some(Engine::Sherpa { model });
                 }
                 if engine_setting == "sherpa" {
-                    tracing::warn!("[speech] engine = \"sherpa\" but python3 was not found; falling back");
+                    tracing::warn!(
+                        "[speech] engine = \"sherpa\" but python3 was not found; falling back"
+                    );
                 }
             }
         }
@@ -424,7 +500,11 @@ impl Engine {
 
     /// `text` spoken: (MIME type, audio). The system voices go through a
     /// resident synthesizer when they can; a process per text otherwise.
-    pub async fn speak(&self, text: &str, voice: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
+    pub async fn speak(
+        &self,
+        text: &str,
+        voice: Option<&str>,
+    ) -> Result<(&'static str, Vec<u8>), String> {
         if let Engine::Sherpa { model } = self {
             match speak_sherpa(model, text, voice).await {
                 Ok(audio) => return Ok(audio),
@@ -437,7 +517,10 @@ impl Engine {
                     if cfg!(windows) {
                         return Engine::Sapi.speak_once(text, voice).await;
                     }
-                    if let Some(command) = crate::agents::find_command("espeak-ng", &std::env::var_os("PATH").unwrap_or_default()) {
+                    if let Some(command) = crate::agents::find_command(
+                        "espeak-ng",
+                        &std::env::var_os("PATH").unwrap_or_default(),
+                    ) {
                         return Engine::Espeak { command }.speak_once(text, voice).await;
                     }
                     return Err(error);
@@ -455,7 +538,11 @@ impl Engine {
         self.speak_once(text, voice).await
     }
 
-    async fn speak_once(&self, text: &str, voice: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
+    async fn speak_once(
+        &self,
+        text: &str,
+        voice: Option<&str>,
+    ) -> Result<(&'static str, Vec<u8>), String> {
         let dir = scratch_dir("speak")?;
         let stamp = format!("{}-{}", std::process::id(), unique());
         let text_file = dir.join(format!("{stamp}.txt"));
@@ -467,7 +554,10 @@ impl Engine {
         let mut command = match self {
             Engine::Custom { command, args } => {
                 let mut c = Command::new(command);
-                c.args(args.iter().map(|a| a.replace("{text}", &text_file.to_string_lossy()).replace("{out}", &out.to_string_lossy())));
+                c.args(args.iter().map(|a| {
+                    a.replace("{text}", &text_file.to_string_lossy())
+                        .replace("{out}", &out.to_string_lossy())
+                }));
                 c
             }
             Engine::Piper { command, model } => {
@@ -481,7 +571,10 @@ impl Engine {
                 if let Some(voice) = voice.map(str::to_owned).or_else(|| say_voice(text)) {
                     c.arg("-v").arg(voice);
                 }
-                c.args(["--file-format=m4af", "--data-format=aac", "-o"]).arg(&out).arg("-f").arg(&text_file);
+                c.args(["--file-format=m4af", "--data-format=aac", "-o"])
+                    .arg(&out)
+                    .arg("-f")
+                    .arg(&text_file);
                 c
             }
             Engine::Sapi => {
@@ -514,7 +607,10 @@ impl Engine {
             }
             Engine::Sherpa { .. } => return Err("sherpa speaks through its resident helper".into()),
         };
-        command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+        command
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
         let outcome = tokio::time::timeout(SPEAK_TIMEOUT, command.output()).await;
         let _ = std::fs::remove_file(&text_file);
         let result = match outcome {
@@ -522,9 +618,15 @@ impl Engine {
             Ok(Err(e)) => Err(format!("cannot run {}: {e}", self.name())),
             Ok(Ok(output)) if !output.status.success() => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                Err(format!("{} failed: {}", self.name(), stderr.lines().last().unwrap_or("no message")))
+                Err(format!(
+                    "{} failed: {}",
+                    self.name(),
+                    stderr.lines().last().unwrap_or("no message")
+                ))
             }
-            Ok(Ok(_)) => std::fs::read(&out).map(|audio| (mime, audio)).map_err(|e| format!("{} wrote no audio: {e}", self.name())),
+            Ok(Ok(_)) => std::fs::read(&out)
+                .map(|audio| (mime, audio))
+                .map_err(|e| format!("{} wrote no audio: {e}", self.name())),
         };
         let _ = std::fs::remove_file(&out);
         result
@@ -573,8 +675,20 @@ pub struct Worker {
 }
 
 impl Worker {
-    fn new(name: &'static str, program: PathBuf, args: Vec<String>, script: Option<(&'static str, &'static str)>) -> Arc<Worker> {
-        Arc::new(Worker { name, program, args, script, io: tokio::sync::Mutex::new(None), state: tokio::sync::watch::channel(WorkerState::Off).0 })
+    fn new(
+        name: &'static str,
+        program: PathBuf,
+        args: Vec<String>,
+        script: Option<(&'static str, &'static str)>,
+    ) -> Arc<Worker> {
+        Arc::new(Worker {
+            name,
+            program,
+            args,
+            script,
+            io: tokio::sync::Mutex::new(None),
+            state: tokio::sync::watch::channel(WorkerState::Off).0,
+        })
     }
 
     /// Start it in the background, unless it runs, is starting, or failed
@@ -602,12 +716,17 @@ impl Worker {
             match me.start().await {
                 Ok(io) => {
                     *me.io.lock().await = Some(io);
-                    tracing::info!(helper = me.name, ms = began.elapsed().as_millis() as u64, "speech helper ready");
+                    tracing::info!(
+                        helper = me.name,
+                        ms = began.elapsed().as_millis() as u64,
+                        "speech helper ready"
+                    );
                     me.state.send_replace(WorkerState::Ready);
                 }
                 Err(error) => {
                     tracing::warn!(helper = me.name, "speech helper did not start: {error}");
-                    me.state.send_replace(WorkerState::Failed(error, Instant::now()));
+                    me.state
+                        .send_replace(WorkerState::Failed(error, Instant::now()));
                 }
             }
         });
@@ -617,7 +736,8 @@ impl Worker {
         let mut args = self.args.clone();
         if let Some((file, body)) = self.script {
             let path = scratch_dir("helpers")?.join(file);
-            std::fs::write(&path, body).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            std::fs::write(&path, body)
+                .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
             args.push(path.to_string_lossy().into_owned());
         }
         let mut child = Command::new(&self.program)
@@ -640,17 +760,34 @@ impl Worker {
         };
         let first: Value = serde_json::from_str(&first).unwrap_or(json!({ "error": first }));
         if first["ready"] != json!(true) {
-            return Err(first["error"].as_str().unwrap_or("it did not say it is ready").to_string());
+            return Err(first["error"]
+                .as_str()
+                .unwrap_or("it did not say it is ready")
+                .to_string());
         }
-        Ok(WorkerIo { child, stdin, lines })
+        Ok(WorkerIo {
+            child,
+            stdin,
+            lines,
+        })
     }
 
     /// One request. Waits up to `wait_ready` for the helper to be ready (it
     /// keeps loading after that, for next time).
-    async fn ask(self: &Arc<Self>, request: &Value, wait_ready: Duration, answer_within: Duration) -> Result<Value, String> {
+    async fn ask(
+        self: &Arc<Self>,
+        request: &Value,
+        wait_ready: Duration,
+        answer_within: Duration,
+    ) -> Result<Value, String> {
         self.warm();
         let mut rx = self.state.subscribe();
-        let state = match tokio::time::timeout(wait_ready, rx.wait_for(|s| matches!(s, WorkerState::Ready | WorkerState::Failed(..)))).await {
+        let state = match tokio::time::timeout(
+            wait_ready,
+            rx.wait_for(|s| matches!(s, WorkerState::Ready | WorkerState::Failed(..))),
+        )
+        .await
+        {
             Err(_) => return Err(format!("{} is still loading", self.name)),
             Ok(Err(_)) => return Err("closed".into()),
             Ok(Ok(state)) => state.clone(),
@@ -684,7 +821,8 @@ impl Worker {
                 });
             }
         };
-        let answer: Value = serde_json::from_str(&answer).map_err(|_| format!("{} said something odd", self.name))?;
+        let answer: Value = serde_json::from_str(&answer)
+            .map_err(|_| format!("{} said something odd", self.name))?;
         match answer.get("error").and_then(Value::as_str) {
             Some(error) => Err(error.to_string()),
             None => Ok(answer),
@@ -762,10 +900,28 @@ fn synthesizer() -> Option<&'static Arc<Worker>> {
     WORKER
         .get_or_init(|| {
             if cfg!(target_os = "macos") {
-                Some(Worker::new("the macOS synthesizer", "osascript".into(), vec!["-l".into(), "JavaScript".into()], Some(("synth.js", MAC_SYNTH))))
+                Some(Worker::new(
+                    "the macOS synthesizer",
+                    "osascript".into(),
+                    vec!["-l".into(), "JavaScript".into()],
+                    Some(("synth.js", MAC_SYNTH)),
+                ))
             } else if cfg!(windows) {
-                let args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"].map(String::from).to_vec();
-                Some(Worker::new("the Windows synthesizer", "powershell".into(), args, Some(("synth.ps1", WIN_SYNTH))))
+                let args = [
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                ]
+                .map(String::from)
+                .to_vec();
+                Some(Worker::new(
+                    "the Windows synthesizer",
+                    "powershell".into(),
+                    args,
+                    Some(("synth.ps1", WIN_SYNTH)),
+                ))
             } else {
                 None
             }
@@ -780,26 +936,48 @@ pub fn warm_synthesizer(lang: Option<String>) {
     let Some(worker) = synthesizer() else { return };
     worker.warm();
     tokio::spawn(async move {
-        let Ok(dir) = scratch_dir("speak") else { return };
-        let out = dir.join(format!("warm-{}.{}", unique(), if cfg!(target_os = "macos") { "aiff" } else { "wav" }));
+        let Ok(dir) = scratch_dir("speak") else {
+            return;
+        };
+        let out = dir.join(format!(
+            "warm-{}.{}",
+            unique(),
+            if cfg!(target_os = "macos") {
+                "aiff"
+            } else {
+                "wav"
+            }
+        ));
         let request = json!({ "text": ".", "lang": lang, "voice": null, "out": out });
-        if let Err(error) = worker.ask(&request, LOAD_TIMEOUT, Duration::from_secs(30)).await {
+        if let Err(error) = worker
+            .ask(&request, LOAD_TIMEOUT, Duration::from_secs(30))
+            .await
+        {
             tracing::debug!("warming the synthesizer: {error}");
         }
         let _ = std::fs::remove_file(&out);
     });
 }
 
-async fn speak_resident(worker: &Arc<Worker>, text: &str, voice: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
+async fn speak_resident(
+    worker: &Arc<Worker>,
+    text: &str,
+    voice: Option<&str>,
+) -> Result<(&'static str, Vec<u8>), String> {
     let dir = scratch_dir("speak")?;
     let stamp = format!("{}-{}", std::process::id(), unique());
     let mac = cfg!(target_os = "macos");
     let raw = dir.join(format!("{stamp}.{}", if mac { "aiff" } else { "wav" }));
-    let request = json!({ "text": text, "lang": script_language(text), "voice": voice, "out": raw });
+    let request =
+        json!({ "text": text, "lang": script_language(text), "voice": voice, "out": raw });
     let result = async {
-        worker.ask(&request, Duration::from_secs(5), Duration::from_secs(30)).await?;
+        worker
+            .ask(&request, Duration::from_secs(5), Duration::from_secs(30))
+            .await?;
         if !mac {
-            return std::fs::read(&raw).map(|audio| ("audio/wav", audio)).map_err(|e| e.to_string());
+            return std::fs::read(&raw)
+                .map(|audio| ("audio/wav", audio))
+                .map_err(|e| e.to_string());
         }
         // AIFF is big and Chrome cannot play it: AAC (~30 ms, a sixth of the size).
         let m4a = raw.with_extension("m4a");
@@ -810,7 +988,11 @@ async fn speak_resident(worker: &Arc<Worker>, text: &str, voice: Option<&str>) -
             .status()
             .await
             .map_err(|e| format!("cannot run afconvert: {e}"))?;
-        let audio = if status.success() { std::fs::read(&m4a).map_err(|e| e.to_string()) } else { Err("afconvert failed".into()) };
+        let audio = if status.success() {
+            std::fs::read(&m4a).map_err(|e| e.to_string())
+        } else {
+            Err("afconvert failed".into())
+        };
         let _ = std::fs::remove_file(&m4a);
         audio.map(|audio| ("audio/mp4", audio))
     }
@@ -846,11 +1028,18 @@ pub struct Transcript {
 #[derive(Debug, Clone)]
 enum SttEngine {
     /// A resident Python helper: `mlx` (mlx-whisper) or `faster` (faster-whisper).
-    Python { python: PathBuf, backend: &'static str, model: String },
+    Python {
+        python: PathBuf,
+        backend: &'static str,
+        model: String,
+    },
     /// whisper.cpp's `whisper-cli`, a process per message (it loads fast).
     WhisperCpp { cli: PathBuf, model: PathBuf },
     /// sherpa-onnx (SenseVoice) through a resident Python helper, local model.
-    Sherpa { model_dir: PathBuf, diarization: Option<Diarization> },
+    Sherpa {
+        model_dir: PathBuf,
+        diarization: Option<Diarization>,
+    },
 }
 
 /// Speaker separation for a sherpa STT: the segmentation and embedding models,
@@ -928,8 +1117,20 @@ pub struct Stt {
 }
 
 impl Stt {
-    pub fn new(setting: Option<String>, diarization: bool, main_speaker: Option<String>, path: std::ffi::OsString) -> Stt {
-        Stt { setting, diarization, main_speaker, path, engine: tokio::sync::OnceCell::new(), worker: OnceLock::new() }
+    pub fn new(
+        setting: Option<String>,
+        diarization: bool,
+        main_speaker: Option<String>,
+        path: std::ffi::OsString,
+    ) -> Stt {
+        Stt {
+            setting,
+            diarization,
+            main_speaker,
+            path,
+            engine: tokio::sync::OnceCell::new(),
+            worker: OnceLock::new(),
+        }
     }
 
     async fn engine(&self) -> Option<&SttEngine> {
@@ -960,8 +1161,23 @@ impl Stt {
 
     fn worker(&self, engine: &SttEngine) -> Option<&Arc<Worker>> {
         match engine {
-            SttEngine::Python { python, backend, model } => Some(self.worker.get_or_init(|| {
-                Worker::new("the speech model", python.clone(), vec!["-I".into(), "-c".into(), STT_WORKER.into(), (*backend).into(), model.clone()], None)
+            SttEngine::Python {
+                python,
+                backend,
+                model,
+            } => Some(self.worker.get_or_init(|| {
+                Worker::new(
+                    "the speech model",
+                    python.clone(),
+                    vec![
+                        "-I".into(),
+                        "-c".into(),
+                        STT_WORKER.into(),
+                        (*backend).into(),
+                        model.clone(),
+                    ],
+                    None,
+                )
             })),
             SttEngine::Sherpa { .. } => None, // it has its own worker (sherpa_stt_worker)
             SttEngine::WhisperCpp { .. } => None,
@@ -979,18 +1195,39 @@ impl Stt {
 
     /// The words in `wav`. Waits up to `wait_ready` for a model still loading.
     pub async fn transcribe(&self, wav: &Path, wait_ready: Duration) -> Result<Transcript, String> {
-        let engine = self.engine().await.ok_or("no speech to text on this computer")?.clone();
+        let engine = self
+            .engine()
+            .await
+            .ok_or("no speech to text on this computer")?
+            .clone();
         let began = Instant::now();
         let transcript = match &engine {
             SttEngine::Python { .. } => {
                 let worker = self.worker(&engine).expect("a worker engine has a worker");
-                let answer = worker.ask(&json!({ "path": wav }), wait_ready, Duration::from_secs(60)).await?;
-                Transcript { text: answer["text"].as_str().unwrap_or("").trim().to_string(), language: answer["language"].as_str().map(str::to_owned), ..Default::default() }
+                let answer = worker
+                    .ask(&json!({ "path": wav }), wait_ready, Duration::from_secs(60))
+                    .await?;
+                Transcript {
+                    text: answer["text"].as_str().unwrap_or("").trim().to_string(),
+                    language: answer["language"].as_str().map(str::to_owned),
+                    ..Default::default()
+                }
             }
-            SttEngine::Sherpa { model_dir, diarization } => {
-                let python = tokio::task::spawn_blocking(voice_python).await.map_err(|e| e.to_string())??;
+            SttEngine::Sherpa {
+                model_dir,
+                diarization,
+            } => {
+                let python = tokio::task::spawn_blocking(voice_python)
+                    .await
+                    .map_err(|e| e.to_string())??;
                 let worker = sherpa_stt_worker(python, model_dir.clone(), diarization.clone());
-                let answer = worker.ask(&json!({ "path": wav }), wait_ready, Duration::from_secs(120)).await?;
+                let answer = worker
+                    .ask(
+                        &json!({ "path": wav }),
+                        wait_ready,
+                        Duration::from_secs(120),
+                    )
+                    .await?;
                 let segments = answer["segments"]
                     .as_array()
                     .map(|list| {
@@ -1015,7 +1252,14 @@ impl Stt {
             SttEngine::WhisperCpp { cli, model } => {
                 let output = tokio::time::timeout(
                     Duration::from_secs(60),
-                    Command::new(cli).arg("-m").arg(model).arg("-f").arg(wav).args(["-l", "auto", "-nt", "-np"]).kill_on_drop(true).output(),
+                    Command::new(cli)
+                        .arg("-m")
+                        .arg(model)
+                        .arg("-f")
+                        .arg(wav)
+                        .args(["-l", "auto", "-nt", "-np"])
+                        .kill_on_drop(true)
+                        .output(),
                 )
                 .await
                 .map_err(|_| "whisper.cpp took too long".to_string())?
@@ -1023,10 +1267,17 @@ impl Stt {
                 if !output.status.success() {
                     return Err("whisper.cpp failed".into());
                 }
-                Transcript { text: String::from_utf8_lossy(&output.stdout).trim().to_string(), ..Default::default() }
+                Transcript {
+                    text: String::from_utf8_lossy(&output.stdout).trim().to_string(),
+                    ..Default::default()
+                }
             }
         };
-        tracing::info!(ms = began.elapsed().as_millis() as u64, chars = transcript.text.chars().count(), "transcribed a voice message");
+        tracing::info!(
+            ms = began.elapsed().as_millis() as u64,
+            chars = transcript.text.chars().count(),
+            "transcribed a voice message"
+        );
         Ok(transcript)
     }
 }
@@ -1041,11 +1292,20 @@ fn diarization_setup(main_speaker: Option<&str>) -> Result<Diarization, String> 
         return Err("the speaker embedding model is missing".into());
     }
     let main_speaker = main_speaker.map(PathBuf::from).filter(|p| p.is_file());
-    Ok(Diarization { seg_dir, emb_model, main_speaker })
+    Ok(Diarization {
+        seg_dir,
+        emb_model,
+        main_speaker,
+    })
 }
 
 /// What this computer can transcribe with (blocking: it asks Python).
-fn detect_stt(setting: Option<&str>, diarization: bool, main_speaker: Option<&str>, path: &std::ffi::OsStr) -> Option<SttEngine> {
+fn detect_stt(
+    setting: Option<&str>,
+    diarization: bool,
+    main_speaker: Option<&str>,
+    path: &std::ffi::OsStr,
+) -> Option<SttEngine> {
     if setting == Some("off") {
         return None;
     }
@@ -1068,7 +1328,10 @@ fn detect_stt(setting: Option<&str>, diarization: bool, main_speaker: Option<&st
                     } else {
                         None
                     };
-                    return Some(SttEngine::Sherpa { model_dir, diarization: diar });
+                    return Some(SttEngine::Sherpa {
+                        model_dir,
+                        diarization: diar,
+                    });
                 }
                 Err(e) => tracing::warn!("sherpa-onnx model {model}: {e}"),
             }
@@ -1086,7 +1349,11 @@ fn detect_stt(setting: Option<&str>, diarization: bool, main_speaker: Option<&st
         })
     };
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) && imports("mlx_whisper") {
-        return Some(SttEngine::Python { python: python.clone()?, backend: "mlx", model: chosen.unwrap_or_else(mlx_model) });
+        return Some(SttEngine::Python {
+            python: python.clone()?,
+            backend: "mlx",
+            model: chosen.unwrap_or_else(mlx_model),
+        });
     }
     for name in ["whisper-cli", "whisper-cpp"] {
         if let Some(cli) = crate::agents::find_command(name, path)
@@ -1096,7 +1363,11 @@ fn detect_stt(setting: Option<&str>, diarization: bool, main_speaker: Option<&st
         }
     }
     if imports("faster_whisper") {
-        return Some(SttEngine::Python { python: python?, backend: "faster", model: chosen.unwrap_or_else(|| "small".into()) });
+        return Some(SttEngine::Python {
+            python: python?,
+            backend: "faster",
+            model: chosen.unwrap_or_else(|| "small".into()),
+        });
     }
     None
 }
@@ -1115,37 +1386,83 @@ fn hf_cache() -> Option<PathBuf> {
 /// An mlx-whisper model already downloaded, fastest first; else the small one
 /// (downloaded on first use, ≈0.5 GB).
 fn mlx_model() -> String {
-    const MODELS: [&str; 4] = ["mlx-community/whisper-small-mlx", "mlx-community/whisper-large-v3-turbo", "mlx-community/whisper-base-mlx", "mlx-community/whisper-tiny-mlx"];
+    const MODELS: [&str; 4] = [
+        "mlx-community/whisper-small-mlx",
+        "mlx-community/whisper-large-v3-turbo",
+        "mlx-community/whisper-base-mlx",
+        "mlx-community/whisper-tiny-mlx",
+    ];
     let cached = |repo: &str| {
-        let Some(snapshots) = hf_cache().map(|c| c.join(format!("models--{}", repo.replace('/', "--"))).join("snapshots")) else { return false };
-        std::fs::read_dir(snapshots).into_iter().flatten().flatten().any(|snap| {
-            ["weights.npz", "weights.safetensors", "model.safetensors"].iter().any(|f| snap.path().join(f).exists())
-        })
+        let Some(snapshots) = hf_cache().map(|c| {
+            c.join(format!("models--{}", repo.replace('/', "--")))
+                .join("snapshots")
+        }) else {
+            return false;
+        };
+        std::fs::read_dir(snapshots)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|snap| {
+                ["weights.npz", "weights.safetensors", "model.safetensors"]
+                    .iter()
+                    .any(|f| snap.path().join(f).exists())
+            })
     };
-    MODELS.iter().find(|m| cached(m)).unwrap_or(&MODELS[0]).to_string()
+    MODELS
+        .iter()
+        .find(|m| cached(m))
+        .unwrap_or(&MODELS[0])
+        .to_string()
 }
 
 /// A whisper.cpp model: `$WHISPER_MODEL`, or the smallest multilingual
 /// `ggml-*.bin` in the usual places.
 fn whisper_cpp_model() -> Option<PathBuf> {
-    if let Some(model) = std::env::var_os("WHISPER_MODEL").map(PathBuf::from).filter(|p| p.is_file()) {
+    if let Some(model) = std::env::var_os("WHISPER_MODEL")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    {
         return Some(model);
     }
     let home = crate::home::home_dir()?;
-    let dirs = [home.join(".cache/whisper"), home.join(".local/share/whisper"), "/opt/homebrew/share/whisper-cpp".into(), "/usr/local/share/whisper-cpp".into()];
+    let dirs = [
+        home.join(".cache/whisper"),
+        home.join(".local/share/whisper"),
+        "/opt/homebrew/share/whisper-cpp".into(),
+        "/usr/local/share/whisper-cpp".into(),
+    ];
     let mut models: Vec<PathBuf> = dirs
         .iter()
-        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()))
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("ggml-") && n.ends_with(".bin") && !n.contains(".en")))
+        .flat_map(|d| {
+            std::fs::read_dir(d)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+        })
+        .filter(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.starts_with("ggml-") && n.ends_with(".bin") && !n.contains(".en")
+            })
+        })
         .collect();
-    let rank = |p: &PathBuf| ["small", "base", "medium", "turbo", "large", "tiny"].iter().position(|s| p.to_string_lossy().contains(s)).unwrap_or(9);
+    let rank = |p: &PathBuf| {
+        ["small", "base", "medium", "turbo", "large", "tiny"]
+            .iter()
+            .position(|s| p.to_string_lossy().contains(s))
+            .unwrap_or(9)
+    };
     models.sort_by_key(rank);
     models.into_iter().next()
 }
 
 /// The first Piper model (`*.onnx`) in `$PIPER_MODEL` or `~/.local/share/piper`.
 fn piper_model() -> Option<PathBuf> {
-    if let Some(model) = std::env::var_os("PIPER_MODEL").map(PathBuf::from).filter(|p| p.is_file()) {
+    if let Some(model) = std::env::var_os("PIPER_MODEL")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    {
         return Some(model);
     }
     let dir = crate::home::home_dir()?.join(".local/share/piper");
@@ -1196,18 +1513,29 @@ fn say_voice(text: &str) -> Option<String> {
     let voices = say_voices();
     let of_language = |v: &&(String, String)| v.1.starts_with(&locale[..2]);
     for name in preferred {
-        if voices.iter().filter(of_language).any(|v| v.0 == *name || v.0.starts_with(&format!("{name} ("))) {
+        if voices
+            .iter()
+            .filter(of_language)
+            .any(|v| v.0 == *name || v.0.starts_with(&format!("{name} (")))
+        {
             return Some((*name).to_string());
         }
     }
-    voices.iter().filter(|v| v.1 == locale).chain(voices.iter().filter(of_language)).map(|v| v.0.clone()).next()
+    voices
+        .iter()
+        .filter(|v| v.1 == locale)
+        .chain(voices.iter().filter(of_language))
+        .map(|v| v.0.clone())
+        .next()
 }
 
 /// `say -v '?'`: (name, locale), read once.
 fn say_voices() -> &'static [(String, String)] {
     static VOICES: OnceLock<Vec<(String, String)>> = OnceLock::new();
     VOICES.get_or_init(|| {
-        let Ok(output) = std::process::Command::new("say").args(["-v", "?"]).output() else { return Vec::new() };
+        let Ok(output) = std::process::Command::new("say").args(["-v", "?"]).output() else {
+            return Vec::new();
+        };
         parse_say_voices(&String::from_utf8_lossy(&output.stdout))
     })
 }
@@ -1241,10 +1569,17 @@ fn scratch_dir(kind: &str) -> Result<PathBuf, String> {
 }
 
 fn prune(dir: &Path, age: Duration) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     let now = SystemTime::now();
     for entry in entries.flatten() {
-        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|d| d > age);
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|d| d > age);
         if old {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -1254,7 +1589,10 @@ fn prune(dir: &Path, age: Duration) {
 fn unique() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let ms = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
     ms * 1000 + NEXT.fetch_add(1, Ordering::Relaxed) % 1000
 }
 
@@ -1262,7 +1600,9 @@ fn unique() -> u64 {
 /// audio, and say what to do with it. The file stays a day.
 pub fn save_voice(data: &str, mime: &str) -> Result<(PathBuf, String), String> {
     use base64::Engine as _;
-    let audio = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|_| "the audio is not base64".to_string())?;
+    let audio = base64::engine::general_purpose::STANDARD
+        .decode(data.trim())
+        .map_err(|_| "the audio is not base64".to_string())?;
     let extension = match mime.split(';').next().unwrap_or("").trim() {
         "audio/wav" | "audio/x-wav" | "audio/wave" => "wav",
         "audio/webm" => "webm",
@@ -1275,7 +1615,11 @@ pub fn save_voice(data: &str, mime: &str) -> Result<(PathBuf, String), String> {
     let dir = scratch_dir("voice")?;
     let path = dir.join(format!("voice-{}.{extension}", unique()));
     std::fs::write(&path, &audio).map_err(|e| format!("cannot save the voice message: {e}"))?;
-    let seconds = if extension == "wav" { wav_seconds(&audio) } else { None };
+    let seconds = if extension == "wav" {
+        wav_seconds(&audio)
+    } else {
+        None
+    };
     let length = seconds.map(|s| format!(", {s:.0} s")).unwrap_or_default();
     let note = format!(
         "[The person sent a voice message instead of typing. It is saved at {} ({mime}{length}). \
@@ -1319,7 +1663,10 @@ mod tests {
         assert_eq!(script_language("안녕하세요"), Some("ko"));
         assert_eq!(script_language("Hello there, how are you?"), None);
         assert_eq!(script_language("Run `cargo test` 然后看看"), Some("zh"));
-        assert_eq!(script_language("The word 你好 means hello in Chinese, used widely."), None);
+        assert_eq!(
+            script_language("The word 你好 means hello in Chinese, used widely."),
+            None
+        );
     }
 
     #[tokio::test]
@@ -1327,19 +1674,34 @@ mod tests {
     async fn sherpa_speaks() {
         // Manual: python3 + sherpa-onnx + the model in the data dir. The default
         // (MeloTTS) must speak English too, not only Chinese.
-        let (mime, audio) = speak_sherpa(&default_tts_model(None), "Hello, how are you today?", None).await.expect("speech");
+        let (mime, audio) =
+            speak_sherpa(&default_tts_model(None), "Hello, how are you today?", None)
+                .await
+                .expect("speech");
         assert_eq!(mime, "audio/wav");
         assert!(audio.len() > 20000, "got {} bytes of English", audio.len());
         // Plain Chinese goes to the Chinese-and-English model and speaks too.
-        let (_, chinese) = speak_sherpa(&default_tts_model(None), "你好，今天过得怎么样？", None).await.expect("speech");
-        assert!(chinese.len() > 20000, "got {} bytes of Chinese", chinese.len());
+        let (_, chinese) = speak_sherpa(&default_tts_model(None), "你好，今天过得怎么样？", None)
+            .await
+            .expect("speech");
+        assert!(
+            chinese.len() > 20000,
+            "got {} bytes of Chinese",
+            chinese.len()
+        );
     }
 
     #[test]
     fn system_engine_never_uses_sherpa() {
-        let setting = SpeechConfig { engine: Some("system".into()), ..Default::default() };
+        let setting = SpeechConfig {
+            engine: Some("system".into()),
+            ..Default::default()
+        };
         let path = std::env::var_os("PATH").unwrap_or_default();
-        assert!(!matches!(Engine::detect(&setting, path.as_os_str()), Some(Engine::Sherpa { .. })));
+        assert!(!matches!(
+            Engine::detect(&setting, path.as_os_str()),
+            Some(Engine::Sherpa { .. })
+        ));
     }
 
     #[tokio::test]
@@ -1349,9 +1711,18 @@ mod tests {
         // and a 16 kHz WAV at WEBACP_TEST_WAV (default /tmp/sherpa-test/zh.wav).
         let path = std::env::var_os("PATH").unwrap_or_default();
         let stt = Stt::new(None, false, None, path);
-        let wav = PathBuf::from(std::env::var("WEBACP_TEST_WAV").unwrap_or_else(|_| "/tmp/sherpa-test/zh.wav".into()));
-        let t = stt.transcribe(&wav, Duration::from_secs(180)).await.expect("transcribe");
-        assert!(t.text.contains("语音") || t.text.contains("你好"), "got: {}", t.text);
+        let wav = PathBuf::from(
+            std::env::var("WEBACP_TEST_WAV").unwrap_or_else(|_| "/tmp/sherpa-test/zh.wav".into()),
+        );
+        let t = stt
+            .transcribe(&wav, Duration::from_secs(180))
+            .await
+            .expect("transcribe");
+        assert!(
+            t.text.contains("语音") || t.text.contains("你好"),
+            "got: {}",
+            t.text
+        );
         assert_eq!(t.language.as_deref(), Some("zh"));
     }
 
@@ -1360,9 +1731,18 @@ mod tests {
     async fn sherpa_diarizes() {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let stt = Stt::new(None, true, None, path);
-        let wav = PathBuf::from(std::env::var("WEBACP_TEST_WAV").unwrap_or_else(|_| "/tmp/sherpa-test/zh.wav".into()));
-        let t = stt.transcribe(&wav, Duration::from_secs(180)).await.expect("transcribe");
-        assert!(t.text.contains("语音") || t.text.contains("你好"), "got: {}", t.text);
+        let wav = PathBuf::from(
+            std::env::var("WEBACP_TEST_WAV").unwrap_or_else(|_| "/tmp/sherpa-test/zh.wav".into()),
+        );
+        let t = stt
+            .transcribe(&wav, Duration::from_secs(180))
+            .await
+            .expect("transcribe");
+        assert!(
+            t.text.contains("语音") || t.text.contains("你好"),
+            "got: {}",
+            t.text
+        );
         assert!(!t.segments.is_empty(), "no speaker segments");
         assert!(t.speaker.is_some());
     }
@@ -1374,7 +1754,10 @@ mod tests {
                        Meijia              zh_TW    # 你好，我叫美佳。\n";
         let voices = parse_say_voices(listing);
         assert_eq!(voices[0], ("Albert".into(), "en_US".into()));
-        assert_eq!(voices[1], ("Tingting (Chinese (China mainland))".into(), "zh_CN".into()));
+        assert_eq!(
+            voices[1],
+            ("Tingting (Chinese (China mainland))".into(), "zh_CN".into())
+        );
         assert_eq!(voices[2].1, "zh_TW");
     }
 

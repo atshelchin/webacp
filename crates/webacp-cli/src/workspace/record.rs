@@ -15,7 +15,16 @@ use crate::run::id_key;
 /// A file name for session id `id` (ids are the agent's; keep them out of
 /// paths).
 pub fn session_file(id: &str) -> String {
-    let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' }).collect();
+    let safe: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     format!("{}.jsonl", safe.trim_start_matches('.'))
 }
 
@@ -47,14 +56,19 @@ fn update_index(conversations: &Path, session: &str, change: impl FnOnce(&mut Va
     change(&mut entries[at]);
     let text = serde_json::to_string_pretty(&entries).unwrap_or_default();
     let temp = conversations.join(".index.json.tmp");
-    if std::fs::write(&temp, text).and_then(|()| std::fs::rename(&temp, index_path(conversations))).is_err() {
+    if std::fs::write(&temp, text)
+        .and_then(|()| std::fs::rename(&temp, index_path(conversations)))
+        .is_err()
+    {
         tracing::warn!(folder = %conversations.display(), "could not write the conversation index");
     }
 }
 
 /// The index entry of `session`.
 pub fn entry(conversations: &Path, session: &str) -> Option<Value> {
-    read_index(conversations).into_iter().find(|e| e["sessionId"] == session)
+    read_index(conversations)
+        .into_iter()
+        .find(|e| e["sessionId"] == session)
 }
 
 /// Set fields of `session`'s index entry (it must exist).
@@ -72,7 +86,9 @@ pub fn chain(conversations: &Path, session: &str) -> Vec<Value> {
         if out.iter().any(|e: &Value| e["sessionId"] == id.as_str()) {
             break; // a loop: stop
         }
-        let Some(entry) = index.iter().find(|e| e["sessionId"] == id.as_str()) else { break };
+        let Some(entry) = index.iter().find(|e| e["sessionId"] == id.as_str()) else {
+            break;
+        };
         at = entry["continues"].as_str().map(str::to_owned);
         out.push(entry.clone());
     }
@@ -90,12 +106,20 @@ pub fn list(dir: &Path) -> Value {
     // the person wrote) has no record yet: not a conversation.
     let index: Vec<Value> = read_index(&conversations)
         .into_iter()
-        .filter(|e| e["file"].as_str().is_some_and(|f| conversations.join(f).is_file()))
+        .filter(|e| {
+            e["file"]
+                .as_str()
+                .is_some_and(|f| conversations.join(f).is_file())
+        })
         .collect();
     let root_of = |entry: &Value| -> String {
         let mut id = entry["sessionId"].as_str().unwrap_or_default().to_string();
         for _ in 0..1000 {
-            match index.iter().find(|e| e["sessionId"] == id.as_str()).and_then(|e| e["continues"].as_str()) {
+            match index
+                .iter()
+                .find(|e| e["sessionId"] == id.as_str())
+                .and_then(|e| e["continues"].as_str())
+            {
                 Some(prev) if index.iter().any(|e| e["sessionId"] == prev) => id = prev.to_string(),
                 _ => break,
             }
@@ -138,15 +162,29 @@ const READ_BYTES: usize = 8_000_000;
 /// next}`: the records of one conversation from line `offset` on; `next`
 /// is the offset to read on from, or null at the end.
 pub fn read(dir: &Path, params: &Value) -> Result<Value, String> {
-    let session = params.get("sessionId").and_then(Value::as_str).ok_or("`sessionId` is required")?;
+    let session = params
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .ok_or("`sessionId` is required")?;
     let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(1000).clamp(1, 10_000) as usize;
-    let path = dir.join(".webacp/conversations").join(session_file(session));
-    let file = std::fs::File::open(&path).map_err(|_| format!("No conversation {session:?} in this app's folder"))?;
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(1000)
+        .clamp(1, 10_000) as usize;
+    let path = dir
+        .join(".webacp/conversations")
+        .join(session_file(session));
+    let file = std::fs::File::open(&path)
+        .map_err(|_| format!("No conversation {session:?} in this app's folder"))?;
     let mut entries = Vec::new();
     let mut bytes = 0;
     let mut next = None;
-    for (index, line) in std::io::BufReader::new(file).lines().enumerate().skip(offset) {
+    for (index, line) in std::io::BufReader::new(file)
+        .lines()
+        .enumerate()
+        .skip(offset)
+    {
         let Ok(line) = line else { break };
         if entries.len() == limit || (bytes + line.len() > READ_BYTES && !entries.is_empty()) {
             next = Some(index);
@@ -222,7 +260,15 @@ impl Recorder {
     /// session of the app whose folder is `dir`, working in `cwd` (the app
     /// folder or another); `continues`: the recorded session this one goes on
     /// from (its first prompt gets the conversation so far).
-    pub fn setup(&mut self, id: &Value, dir: &Path, session: Option<String>, load: bool, continues: Option<String>, cwd: Option<String>) {
+    pub fn setup(
+        &mut self,
+        id: &Value,
+        dir: &Path,
+        session: Option<String>,
+        load: bool,
+        continues: Option<String>,
+        cwd: Option<String>,
+    ) {
         let folder = dir.join(".webacp/conversations");
         if std::fs::create_dir_all(&folder).is_err() {
             return;
@@ -231,7 +277,14 @@ impl Recorder {
         if load && let Some(session) = &session {
             self.loading.insert(session.clone());
         }
-        self.setups.insert(id_key(id), Setup { known: session, continues, cwd });
+        self.setups.insert(
+            id_key(id),
+            Setup {
+                known: session,
+                continues,
+                cwd,
+            },
+        );
     }
 
     /// The conversation so far, for the first prompt of a session that goes
@@ -240,7 +293,9 @@ impl Recorder {
         if message.get("method").and_then(Value::as_str) != Some("session/prompt") {
             return None;
         }
-        let session = message.pointer("/params/sessionId").and_then(Value::as_str)?;
+        let session = message
+            .pointer("/params/sessionId")
+            .and_then(Value::as_str)?;
         self.handoffs.remove(session)
     }
 
@@ -250,7 +305,12 @@ impl Recorder {
 
     fn tell_memory(&self, session: &str, ended: bool) {
         if let (Some(memory), Some(dir)) = (&self.memory, self.conversation_dir()) {
-            let _ = memory.send(super::memory::Event { dir, session: session.to_string(), agent: self.agent.clone(), ended });
+            let _ = memory.send(super::memory::Event {
+                dir,
+                session: session.to_string(),
+                agent: self.agent.clone(),
+                ended,
+            });
         }
     }
 
@@ -259,7 +319,9 @@ impl Recorder {
         if message.get("method").and_then(Value::as_str) != Some("session/prompt") {
             return;
         }
-        let Some(session) = message.pointer("/params/sessionId").and_then(Value::as_str) else { return };
+        let Some(session) = message.pointer("/params/sessionId").and_then(Value::as_str) else {
+            return;
+        };
         if !self.sessions.contains(session) {
             return;
         }
@@ -285,18 +347,32 @@ impl Recorder {
         if self.folder.is_none() {
             return;
         }
-        match (message.get("method").and_then(Value::as_str), message.get("id")) {
+        match (
+            message.get("method").and_then(Value::as_str),
+            message.get("id"),
+        ) {
             (None, Some(id)) => {
                 let key = id_key(id);
-                if let Some(Setup { known, continues, cwd }) = self.setups.remove(&key) {
-                    let session = known.or_else(|| message.pointer("/result/sessionId").and_then(Value::as_str).map(str::to_owned));
+                if let Some(Setup {
+                    known,
+                    continues,
+                    cwd,
+                }) = self.setups.remove(&key)
+                {
+                    let session = known.or_else(|| {
+                        message
+                            .pointer("/result/sessionId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    });
                     let Some(session) = session else { return };
                     self.loading.remove(&session);
                     if message.get("result").is_some() {
                         let agent = self.agent.clone();
                         let folder = self.folder.clone().expect("checked above");
                         // Goes on from a recorded session: linked, and the agent gets it all.
-                        let continues = continues.filter(|prev| *prev != session && entry(&folder, prev).is_some());
+                        let continues = continues
+                            .filter(|prev| *prev != session && entry(&folder, prev).is_some());
                         update_index(&folder, &session, |entry| {
                             entry["agent"] = json!(agent);
                             // Where it worked: a page on another device opens it there.
@@ -308,9 +384,15 @@ impl Recorder {
                             }
                         });
                         if let Some(prev) = &continues
-                            && let Some(text) = super::handoff::handoff_text(&folder, &chain(&folder, prev))
+                            && let Some(text) =
+                                super::handoff::handoff_text(&folder, &chain(&folder, prev))
                         {
-                            tracing::info!(session, from = prev, chars = text.len(), "handing the conversation over");
+                            tracing::info!(
+                                session,
+                                from = prev,
+                                chars = text.len(),
+                                "handing the conversation over"
+                            );
                             self.handoffs.insert(session.clone(), text);
                         }
                         self.sessions.insert(session);
@@ -325,7 +407,10 @@ impl Recorder {
                 }
             }
             (Some("session/update"), None) => {
-                let Some(session) = message.pointer("/params/sessionId").and_then(Value::as_str) else { return };
+                let Some(session) = message.pointer("/params/sessionId").and_then(Value::as_str)
+                else {
+                    return;
+                };
                 if !self.sessions.contains(session) || self.loading.contains(session) {
                     return;
                 }
@@ -333,17 +418,26 @@ impl Recorder {
                 let update = &message["params"]["update"];
                 let kind = update["sessionUpdate"].as_str().unwrap_or_default();
                 // About the agent and the bill, not the conversation.
-                if matches!(kind, "available_commands_update" | "usage_update" | "session_info_update") {
+                if matches!(
+                    kind,
+                    "available_commands_update" | "usage_update" | "session_info_update"
+                ) {
                     return;
                 }
                 let text = update.pointer("/content/text").and_then(Value::as_str);
-                if let (true, Some(text)) = (matches!(kind, "agent_message_chunk" | "agent_thought_chunk"), text)
-                    && update["content"]["type"] == "text"
+                if let (true, Some(text)) = (
+                    matches!(kind, "agent_message_chunk" | "agent_thought_chunk"),
+                    text,
+                ) && update["content"]["type"] == "text"
                 {
                     if self.pending.get(&session).is_some_and(|p| p.kind != kind) {
                         self.flush(&session);
                     }
-                    let pending = self.pending.entry(session).or_insert_with(|| Pending { t: now_ms(), kind: kind.to_string(), text: String::new() });
+                    let pending = self.pending.entry(session).or_insert_with(|| Pending {
+                        t: now_ms(),
+                        kind: kind.to_string(),
+                        text: String::new(),
+                    });
                     pending.text.push_str(text);
                     return;
                 }
@@ -356,16 +450,24 @@ impl Recorder {
 
     /// Write the joined chunks of `session`.
     fn flush(&mut self, session: &str) {
-        let Some(pending) = self.pending.remove(session) else { return };
+        let Some(pending) = self.pending.remove(session) else {
+            return;
+        };
         let message = json!({ "jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": session,
             "update": { "sessionUpdate": pending.kind, "content": { "type": "text", "text": pending.text } },
         } });
-        self.append(session, json!({ "t": pending.t, "from": "agent", "agent": self.agent, "msg": message }));
+        self.append(
+            session,
+            json!({ "t": pending.t, "from": "agent", "agent": self.agent, "msg": message }),
+        );
     }
 
     fn write(&self, session: &str, from: &str, message: &Value) {
-        self.append(session, json!({ "t": now_ms(), "from": from, "agent": self.agent, "msg": message }));
+        self.append(
+            session,
+            json!({ "t": now_ms(), "from": from, "agent": self.agent, "msg": message }),
+        );
     }
 
     fn append(&self, session: &str, record: Value) {
@@ -402,7 +504,11 @@ fn prompt_title(message: &Value) -> String {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .find_map(|block| (block["type"] == "text").then(|| block["text"].as_str()).flatten())
+        .find_map(|block| {
+            (block["type"] == "text")
+                .then(|| block["text"].as_str())
+                .flatten()
+        })
         .unwrap_or_default();
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut title: String = line.chars().take(80).collect();
@@ -411,7 +517,6 @@ fn prompt_title(message: &Value) -> String {
     }
     title
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -441,7 +546,14 @@ mod tests {
         let (dir, _) = ensure(&apps, "a.example", Some("https://a.example"), "A").unwrap();
         let mut rec = Recorder::new("claude", None);
         // session/new → s1
-        rec.setup(&json!(1), &dir, None, false, None, Some("/code/project".into()));
+        rec.setup(
+            &json!(1),
+            &dir,
+            None,
+            false,
+            None,
+            Some("/code/project".into()),
+        );
         rec.agent_said(&json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "s1" } }));
         rec.agent_said(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1",
             "update": { "sessionUpdate": "available_commands_update", "availableCommands": [] } } }));
@@ -451,7 +563,9 @@ mod tests {
         rec.agent_said(&chunk("s1", "agent_message_chunk", "Sure, "));
         rec.agent_said(&chunk("s1", "agent_message_chunk", "done."));
         rec.agent_said(&chunk("other", "agent_message_chunk", "not this one"));
-        rec.agent_said(&json!({ "jsonrpc": "2.0", "id": 2, "result": { "stopReason": "end_turn" } }));
+        rec.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": 2, "result": { "stopReason": "end_turn" } }),
+        );
         drop(rec);
 
         // A later run loads s1: the replay is not recorded again.
@@ -466,18 +580,42 @@ mod tests {
         let entries = read["entries"].as_array().unwrap();
         let kinds: Vec<String> = entries
             .iter()
-            .map(|e| e["msg"]["params"]["update"]["sessionUpdate"].as_str().or(e["msg"]["method"].as_str()).unwrap_or("result").to_string())
+            .map(|e| {
+                e["msg"]["params"]["update"]["sessionUpdate"]
+                    .as_str()
+                    .or(e["msg"]["method"].as_str())
+                    .unwrap_or("result")
+                    .to_string()
+            })
             .collect();
-        assert_eq!(kinds, ["session/prompt", "agent_thought_chunk", "agent_message_chunk", "result", "agent_message_chunk"]);
-        assert_eq!(entries[2]["msg"]["params"]["update"]["content"]["text"], "Sure, done.");
-        assert_eq!(entries[4]["msg"]["params"]["update"]["content"]["text"], "later");
+        assert_eq!(
+            kinds,
+            [
+                "session/prompt",
+                "agent_thought_chunk",
+                "agent_message_chunk",
+                "result",
+                "agent_message_chunk"
+            ]
+        );
+        assert_eq!(
+            entries[2]["msg"]["params"]["update"]["content"]["text"],
+            "Sure, done."
+        );
+        assert_eq!(
+            entries[4]["msg"]["params"]["update"]["content"]["text"],
+            "later"
+        );
         assert_eq!(read["next"], Value::Null);
 
         let listed = list(&dir);
         let conv = &listed["conversations"][0];
         assert_eq!(conv["sessionId"], "s1");
         assert_eq!(conv["title"], "Track my reading list");
-        assert_eq!(conv["cwd"], "/code/project", "where it worked, for a page on another device");
+        assert_eq!(
+            conv["cwd"], "/code/project",
+            "where it worked, for a page on another device"
+        );
         assert_eq!(conv["agent"], "claude");
 
         let page = super::read(&dir, &json!({ "sessionId": "s1", "limit": 2 })).unwrap();
@@ -496,7 +634,9 @@ mod tests {
         claude.page_said(&json!({ "jsonrpc": "2.0", "id": 2, "method": "session/prompt",
             "params": { "sessionId": "s1", "prompt": [{ "type": "text", "text": "Start a reading list" }] } }));
         claude.agent_said(&chunk("s1", "agent_message_chunk", "Made it, with Dune."));
-        claude.agent_said(&json!({ "jsonrpc": "2.0", "id": 2, "result": { "stopReason": "end_turn" } }));
+        claude.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": 2, "result": { "stopReason": "end_turn" } }),
+        );
         drop(claude);
 
         // Codex goes on from s1 in s2.
@@ -506,10 +646,17 @@ mod tests {
         let prompt = json!({ "jsonrpc": "2.0", "id": 6, "method": "session/prompt",
             "params": { "sessionId": "s2", "prompt": [{ "type": "text", "text": "Add Hyperion" }] } });
         codex.page_said(&prompt);
-        let earlier = codex.take_handoff(&prompt).expect("the conversation so far");
-        assert!(earlier.contains("Start a reading list") && earlier.contains("Made it, with Dune."), "{earlier}");
+        let earlier = codex
+            .take_handoff(&prompt)
+            .expect("the conversation so far");
+        assert!(
+            earlier.contains("Start a reading list") && earlier.contains("Made it, with Dune."),
+            "{earlier}"
+        );
         assert!(codex.take_handoff(&prompt).is_none(), "only once");
-        codex.agent_said(&json!({ "jsonrpc": "2.0", "id": 6, "result": { "stopReason": "end_turn" } }));
+        codex.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": 6, "result": { "stopReason": "end_turn" } }),
+        );
         drop(codex);
 
         // The record of s2 holds the person's words, not the handover.
@@ -522,7 +669,12 @@ mod tests {
         assert_eq!(conversations[0]["sessionId"], "s2");
         assert_eq!(conversations[0]["agent"], "codex");
         assert_eq!(conversations[0]["title"], "Start a reading list");
-        let segments: Vec<&str> = conversations[0]["segments"].as_array().unwrap().iter().map(|s| s["sessionId"].as_str().unwrap()).collect();
+        let segments: Vec<&str> = conversations[0]["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["sessionId"].as_str().unwrap())
+            .collect();
         assert_eq!(segments, ["s1", "s2"]);
         assert_eq!(chain(&dir.join(".webacp/conversations"), "s2").len(), 2);
 
@@ -531,13 +683,23 @@ mod tests {
         empty.setup(&json!(11), &dir, None, false, None, None);
         empty.agent_said(&json!({ "jsonrpc": "2.0", "id": 11, "result": { "sessionId": "s9" } }));
         drop(empty);
-        assert_eq!(list(&dir)["conversations"].as_array().unwrap().len(), 1, "no empty conversation");
+        assert_eq!(
+            list(&dir)["conversations"].as_array().unwrap().len(),
+            1,
+            "no empty conversation"
+        );
 
         // A session that names an unknown one is not linked.
         let mut other = Recorder::new("claude", None);
         other.setup(&json!(9), &dir, None, false, Some("nope".into()), None);
         other.agent_said(&json!({ "jsonrpc": "2.0", "id": 9, "result": { "sessionId": "s3" } }));
-        assert!(other.take_handoff(&json!({ "method": "session/prompt", "params": { "sessionId": "s3" } })).is_none());
+        assert!(
+            other
+                .take_handoff(
+                    &json!({ "method": "session/prompt", "params": { "sessionId": "s3" } })
+                )
+                .is_none()
+        );
         std::fs::remove_dir_all(&apps).unwrap();
     }
 }
