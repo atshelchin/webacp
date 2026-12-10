@@ -12,6 +12,10 @@ custom_domain = true
 [vars]
 # Where the installers download webacp from: GitHub releases of owner/name.
 GITHUB_REPO = "atshelchin/webacp"
+# Accounts (docs/DESIGN.md §14): the sub3 membership that keeps a signed-in
+# computer working after its free week. Until the product exists on sub3,
+# nobody is shut out.
+SUB3_PRODUCT = "webacp/pro"
 
 [observability]
 enabled = true
