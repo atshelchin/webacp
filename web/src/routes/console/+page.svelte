@@ -87,6 +87,9 @@ webacp login</pre>
 			{:else}
 				<p class="hint">The free week starts when your first computer signs in.</p>
 			{/if}
+			{#if m?.member || m?.trialEnds}
+				<a class="link-out" href={app.manage} target="_blank" rel="noopener noreferrer">Your payments and plans on sub3 ↗</a>
+			{/if}
 		</section>
 
 		{#if !app.selected}
@@ -313,6 +316,12 @@ webacp login</pre>
 		border: 1px solid var(--line);
 		border-radius: 6px;
 		padding: 0 5px;
+	}
+	.link-out {
+		display: block;
+		margin-top: 10px;
+		font-size: 13px;
+		color: var(--muted);
 	}
 	.hint {
 		color: var(--muted);

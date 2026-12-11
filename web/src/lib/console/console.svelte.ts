@@ -126,6 +126,11 @@ export class Console {
 		return `${sub3Base()}/checkout?product=${PRODUCT}&item=${TIER}${user}`;
 	}
 
+	/** The membership on sub3's own page: when it ends, the payments made, renewing (sub3.dev/account). */
+	get manage() {
+		return `${sub3Base()}/account?product=${PRODUCT}`;
+	}
+
 	async init() {
 		this.#pairing = (await loadPairing(this.relay)) ?? null;
 		this.account = loadAccount(this.relay);
