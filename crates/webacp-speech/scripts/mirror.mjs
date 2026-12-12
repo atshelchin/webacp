@@ -67,6 +67,13 @@ function uploadText(key, body, type) {
 	);
 }
 
+/** A file with no source to download from (data that came inside a package): put it in the cache by hand. */
+function cached(file) {
+	const path = join(CACHE, file.sha256);
+	if (!existsSync(path)) throw new Error(`${file.path}: no source; put the file in ${path}`);
+	return path;
+}
+
 async function fetchSource(file) {
 	const path = join(CACHE, file.sha256);
 	if (existsSync(path) && statSync(path).size === file.size && (await sha256File(path)) === file.sha256) return path;
@@ -94,7 +101,7 @@ async function mirrorFile(file) {
 	if (file.size <= PART) {
 		delete file.parts;
 		if (await present(file.sha256, file.size)) return;
-		const path = file.source ? await fetchSource(file) : file.local;
+		const path = file.source ? await fetchSource(file) : (file.local ?? cached(file));
 		console.log(`  uploading ${file.path}`);
 		upload(path, file.sha256);
 		return;
@@ -154,7 +161,7 @@ ${rows}
 for (const [id, model] of Object.entries(catalog.models)) {
 	if (wanted.length && !wanted.includes(id)) continue;
 	console.log(id);
-	model.files = model.files.filter((f) => f.source);
+	model.files = model.files.filter((f) => f.path !== 'LICENSE' && f.path !== 'NOTICE.md');
 	const licenses = await licenseFiles(id);
 	for (const f of [...model.files, ...licenses]) await mirrorFile(f);
 	model.files.push(...licenses.map(({ local, ...f }) => f));

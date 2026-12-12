@@ -3,7 +3,7 @@
 // words. Needs the local relay (crates/webacp-relay: npm run dev), a built speech program and installed models.
 //
 // node tests/e2e/speech.mjs <webacp> <root> <speech-models-dir>
-//   <speech-models-dir>: a `speech/models` folder with Japanese and Russian installed (`webacp speech add ja ru`).
+//   <speech-models-dir>: a `speech/models` folder with Japanese, Russian, Mandarin and Cantonese installed (`webacp speech add ja ru zh yue`).
 //   WEBACP_SPEECH_BIN: the speech program (default: target/release/webacp-speech).
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -157,6 +157,19 @@ try {
   const ruHeard = (await page.request("_webacp/speech/transcribe", { data: wav(ruPcm, 24000).toString("base64"), lang: "ru" })).result;
   check(/погод/i.test(ruHeard?.text ?? "") && /парк/i.test(ruHeard?.text ?? ""), "Russian said and heard back", str(ruHeard));
   await hear(page, (m) => m.method === "_webacp/speech/done" && m.params.stream === "v2");
+
+  // Mandarin (MOSS) and Cantonese (canto): spoken frame by frame, so the first sound comes early; heard back.
+  for (const [lang, text, words] of [["zh", "今天天气很好，我们一起去公园散步吧。", ["天气", "公园"]], ["yue", "我哋下次再嚟啦。", ["下次"]]]) {
+    page.heard = [];
+    const asked = performance.now();
+    await page.request("_webacp/speech/say", { stream: lang, text, lang });
+    const first = await hear(page, (m) => m.method === "_webacp/speech/audio" && m.params.stream === lang);
+    await hear(page, (m) => m.method === "_webacp/speech/done" && m.params.stream === lang);
+    const pcm = Buffer.concat(page.heard.filter((m) => m.method === "_webacp/speech/audio").map((m) => Buffer.from(m.params.data, "base64")));
+    const back = (await page.request("_webacp/speech/transcribe", { data: wav(pcm, 24000).toString("base64"), lang })).result;
+    const latency = (first?.at ?? Infinity) - asked;
+    check(words.every((w) => back?.text?.includes(w)), `${lang}: said and heard back (first sound after ${latency.toFixed(0)} ms)`, str(back));
+  }
 
   // Stop in the middle.
   page.heard = [];

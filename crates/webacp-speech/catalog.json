@@ -328,6 +328,252 @@
         "steps": 8,
         "speed": 1.05
       }
+    },
+    "moss-nano": {
+      "task": "tts",
+      "engine": "moss",
+      "name": "MOSS-TTS-Nano",
+      "langs": [
+        "zh",
+        "en"
+      ],
+      "license": "Apache-2.0 (OpenMOSS)",
+      "rate": 48000,
+      "voices": [
+        {
+          "id": "Junhao",
+          "name": "Junhao",
+          "gender": "male"
+        },
+        {
+          "id": "Zhiming",
+          "name": "Zhiming",
+          "gender": "male"
+        },
+        {
+          "id": "Yuewen",
+          "name": "Yuewen",
+          "gender": "female"
+        },
+        {
+          "id": "Lingyu",
+          "name": "Lingyu",
+          "gender": "female"
+        }
+      ],
+      "files": [
+        {
+          "path": "browser_poc_manifest.json",
+          "size": 503354,
+          "sha256": "097d80e993dc29f0bae427590b4f77084a161cb578b50d82c29f455d5faa9eee",
+          "source": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M-ONNX/resolve/1a901c370ea95b087bb36ed0b6e227c51c9801ef/browser_poc_manifest.json"
+        },
+        {
+          "path": "tokenizer.model",
+          "size": 470897,
+          "sha256": "c353ee1479b536bf414c1b247f5542b6607fb8ae91320e5af1781fee200fddff",
+          "source": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M-ONNX/resolve/1a901c370ea95b087bb36ed0b6e227c51c9801ef/tokenizer.model"
+        },
+        {
+          "path": "moss_tts_prefill.onnx",
+          "size": 283305,
+          "sha256": "d56126dcd0574c2f15d98fc6b35eda68d0386b5bd9c5e38e28548d6f2ea8f3db",
+          "source": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M-ONNX/resolve/1a901c370ea95b087bb36ed0b6e227c51c9801ef/moss_tts_prefill.onnx"
+        },
+        {
+          "path": "moss_tts_decode_step.onnx",
+          "size": 291483,
+          "sha256": "698cbc2fc1c2feca16e5895614ed52bbb32ded10f236c076f477b2e69abf32d8",
+          "source": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M-ONNX/resolve/1a901c370ea95b087bb36ed0b6e227c51c9801ef/moss_tts_decode_step.onnx"
+        },
+        {
+          "path": "moss_tts_global_shared.data",
+          "size": 440813568,
+          "sha256": "bce8312c3df6a44545302cae229b61054fe0672e0b252ba59cba47adeed831dc",
+          "source": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M-ONNX/resolve/1a901c370ea95b087bb36ed0b6e227c51c9801ef/moss_tts_global_shared.data",
+          "parts": [
+            {
+              "size": 268435456,
+              "sha256": "deaef1841252b3a284d38b550b72d86612339d5301434409eb5187cf4fe2b46a"
+            },
+            {
+              "size": 172378112,
+              "sha256": "9a0584241ffbcfae03242fe086e07a6f2b4bd59ca6cc4001df4bee79801fcedb"
+            }
+          ]
+        },
+        {
+          "path": "moss_tts_local_fixed_sampled_frame.onnx",
+          "size": 471262,
+          "sha256": "40cdb00efc171c450cf91468e01429caa41b0252222cd308e978f58fe354afa8",
+          "source": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M-ONNX/resolve/1a901c370ea95b087bb36ed0b6e227c51c9801ef/moss_tts_local_fixed_sampled_frame.onnx"
+        },
+        {
+          "path": "moss_tts_local_shared.data",
+          "size": 229678080,
+          "sha256": "bae7782032c0fb12490ab42afe009f87ae6c75a0f0596fc7b5c08e4d5ee93916",
+          "source": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M-ONNX/resolve/1a901c370ea95b087bb36ed0b6e227c51c9801ef/moss_tts_local_shared.data"
+        },
+        {
+          "path": "codec_browser_onnx_meta.json",
+          "size": 17036,
+          "sha256": "3e291c883bb7d11ff2fe8e964e3e495519760358859f35c951254c7741592731",
+          "source": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX/resolve/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/codec_browser_onnx_meta.json"
+        },
+        {
+          "path": "moss_audio_tokenizer_decode_step.onnx",
+          "size": 351400,
+          "sha256": "9527c86a29e1837edec1f74db57d5eeaadb3a715af3382703566460afed25855",
+          "source": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX/resolve/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_decode_step.onnx"
+        },
+        {
+          "path": "moss_audio_tokenizer_decode_shared.data",
+          "size": 44198912,
+          "sha256": "e69d52e0f4e84ca27850557ee54face46632d3a5a16c89bd246c7c408466dcad",
+          "source": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX/resolve/ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae/moss_audio_tokenizer_decode_shared.data"
+        },
+        {
+          "path": "LICENSE",
+          "size": 11358,
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "NOTICE.md",
+          "size": 604,
+          "sha256": "8f5c4d722bac4632b4e5939eba7c42728cac4bf3a9b882cf71ff7d595bff7c65"
+        }
+      ]
+    },
+    "canto-nano": {
+      "task": "tts",
+      "engine": "canto",
+      "name": "canto-tts-nano",
+      "langs": [
+        "yue",
+        "en"
+      ],
+      "license": "Apache-2.0 (typangaa; MOSS-TTS-Nano by OpenMOSS); Jyutping data: CC-BY-4.0, Unicode License v3",
+      "rate": 48000,
+      "voices": [
+        {
+          "id": "male_default",
+          "name": "Default",
+          "gender": "male"
+        }
+      ],
+      "files": [
+        {
+          "path": "browser_poc_manifest.json",
+          "size": 11740,
+          "sha256": "db6c56a975ae5b6fa8bc00933cc1eb7046a4d74a00b04c51a7fce0584b5bbfd1",
+          "source": "https://huggingface.co/typangaa/canto-tts-nano/resolve/fe17418a293d9be85685ddf750b0cfef9c88abb4/browser_poc_manifest.json"
+        },
+        {
+          "path": "added_tokens.json",
+          "size": 1677,
+          "sha256": "32eea80bb2cee76ecfb423ab8be32dbdc70c2ee6b319670e212f9be4fab26e98",
+          "source": "https://huggingface.co/typangaa/canto-tts-nano/resolve/fe17418a293d9be85685ddf750b0cfef9c88abb4/added_tokens.json"
+        },
+        {
+          "path": "tokenizer.model",
+          "size": 470897,
+          "sha256": "c353ee1479b536bf414c1b247f5542b6607fb8ae91320e5af1781fee200fddff",
+          "source": "https://huggingface.co/typangaa/canto-tts-nano/resolve/fe17418a293d9be85685ddf750b0cfef9c88abb4/tokenizer.model"
+        },
+        {
+          "path": "moss_tts_prefill.onnx",
+          "size": 283305,
+          "sha256": "22844a9cd0bd48c61006301d1eb75d6a78085b3e038f405fb990b2994adb78b2",
+          "source": "https://huggingface.co/typangaa/canto-tts-nano/resolve/fe17418a293d9be85685ddf750b0cfef9c88abb4/MOSS-TTS-Nano-cantophon-ONNX/moss_tts_prefill.onnx"
+        },
+        {
+          "path": "moss_tts_decode_step.onnx",
+          "size": 291483,
+          "sha256": "245846789d1a7186c3087de756c38f698252dbafe47eb73ac243ee9df1292e81",
+          "source": "https://huggingface.co/typangaa/canto-tts-nano/resolve/fe17418a293d9be85685ddf750b0cfef9c88abb4/MOSS-TTS-Nano-cantophon-ONNX/moss_tts_decode_step.onnx"
+        },
+        {
+          "path": "moss_tts_global_shared.data",
+          "size": 441083904,
+          "sha256": "6cf65e309adf12f837af995a7f81f6b13ded287af21763df9f9421c1c96c5137",
+          "source": "https://huggingface.co/typangaa/canto-tts-nano/resolve/fe17418a293d9be85685ddf750b0cfef9c88abb4/MOSS-TTS-Nano-cantophon-ONNX/moss_tts_global_shared.data",
+          "parts": [
+            {
+              "size": 268435456,
+              "sha256": "3c19b0fe470643afe23b58e1e47ffd6a16d8bb231ea07c6b817fbc3e73c41226"
+            },
+            {
+              "size": 172648448,
+              "sha256": "9c5b9620888c496a6c8f7b1f4384e5bfa117f88ca9b45ec63e47e6a104d491df"
+            }
+          ]
+        },
+        {
+          "path": "moss_tts_local_fixed_sampled_frame.onnx",
+          "size": 471262,
+          "sha256": "c3108436e014123ad860c17f841b24cf7b9926699a0da7095ff83b2106af2359",
+          "source": "https://huggingface.co/typangaa/canto-tts-nano/resolve/fe17418a293d9be85685ddf750b0cfef9c88abb4/MOSS-TTS-Nano-cantophon-ONNX/moss_tts_local_fixed_sampled_frame.onnx"
+        },
+        {
+          "path": "moss_tts_local_shared.data",
+          "size": 230218752,
+          "sha256": "8467ffced719677e4e2563ac41cadac5b55b20315a7b8c0fc866484c46485822",
+          "source": "https://huggingface.co/typangaa/canto-tts-nano/resolve/fe17418a293d9be85685ddf750b0cfef9c88abb4/MOSS-TTS-Nano-cantophon-ONNX/moss_tts_local_shared.data"
+        },
+        {
+          "path": "codec_browser_onnx_meta.json",
+          "size": 17036,
+          "sha256": "3e291c883bb7d11ff2fe8e964e3e495519760358859f35c951254c7741592731",
+          "source": "https://huggingface.co/typangaa/canto-tts-nano/resolve/fe17418a293d9be85685ddf750b0cfef9c88abb4/MOSS-Audio-Tokenizer-Nano-ONNX/codec_browser_onnx_meta.json"
+        },
+        {
+          "path": "moss_audio_tokenizer_decode_step.onnx",
+          "size": 351400,
+          "sha256": "9527c86a29e1837edec1f74db57d5eeaadb3a715af3382703566460afed25855",
+          "source": "https://huggingface.co/typangaa/canto-tts-nano/resolve/fe17418a293d9be85685ddf750b0cfef9c88abb4/MOSS-Audio-Tokenizer-Nano-ONNX/moss_audio_tokenizer_decode_step.onnx"
+        },
+        {
+          "path": "moss_audio_tokenizer_decode_shared.data",
+          "size": 44198912,
+          "sha256": "e69d52e0f4e84ca27850557ee54face46632d3a5a16c89bd246c7c408466dcad",
+          "source": "https://huggingface.co/typangaa/canto-tts-nano/resolve/fe17418a293d9be85685ddf750b0cfef9c88abb4/MOSS-Audio-Tokenizer-Nano-ONNX/moss_audio_tokenizer_decode_shared.data"
+        },
+        {
+          "path": "g2p/word.bin",
+          "size": 1785754,
+          "sha256": "839593ec3a019956ebce7d75cbaf405d4f7a5b771653afb7341ba9b3ff4ebd98"
+        },
+        {
+          "path": "g2p/char.bin",
+          "size": 631002,
+          "sha256": "509bc281ddaf4d3fb09163d67484de603dbf46427f20219b9cca0837000726d6"
+        },
+        {
+          "path": "g2p/separable.bin",
+          "size": 44,
+          "sha256": "c597decbbed63f3f0949f89fd42443abdea4c234accfa1b3d93a98d2bb61af0b"
+        },
+        {
+          "path": "g2p/romanized_slang.bin",
+          "size": 37,
+          "sha256": "eaa5c2b5667b586d79a843cb4372a2054cbc2233df9ea4a82e731b903889bbb6"
+        },
+        {
+          "path": "g2p/classifier_words.bin",
+          "size": 178,
+          "sha256": "91d5e6949691b01c6cedba84e0e5363f17e98a358b58e76c2637f009464fac24"
+        },
+        {
+          "path": "LICENSE",
+          "size": 13882,
+          "sha256": "d62fce8ffefe6b28eeca234f787f6e1731db6968487fcf8fb3f2d22c84969b72"
+        },
+        {
+          "path": "NOTICE.md",
+          "size": 1032,
+          "sha256": "e9c0de7b984a72490e26a68385535eadb78305e27e2fe14c2429c9d92941b5e3"
+        }
+      ]
     }
   },
   "languages": {
@@ -348,6 +594,18 @@
       "stt": "sensevoice",
       "tts": "supertonic3",
       "voice": "supertonic3:F1"
+    },
+    "zh": {
+      "name": "普通话",
+      "stt": "sensevoice",
+      "tts": "moss-nano",
+      "voice": "moss-nano:Junhao"
+    },
+    "yue": {
+      "name": "粵語",
+      "stt": "sensevoice",
+      "tts": "canto-nano",
+      "voice": "canto-nano:male_default"
     }
   }
 }

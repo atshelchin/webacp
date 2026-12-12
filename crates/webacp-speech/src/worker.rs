@@ -29,8 +29,12 @@ use crate::text::{self, Splitter};
 
 /// The rate of all speech sent out.
 pub const RATE: u32 = 24_000;
-/// At most this much audio per `audio` event.
+/// At most this much audio per `audio` event (longer pieces are split).
 const PIECE: usize = RATE as usize;
+/// Audio goes out as soon as the engine gives it, once there is at least
+/// this much (40 ms): frame-by-frame engines start sounding within their
+/// first frame.
+const MIN_PIECE: usize = RATE as usize / 25;
 const IDLE: Duration = Duration::from_secs(600);
 
 fn emit(event: &Event) {
@@ -352,7 +356,7 @@ fn synthesis(shared: Arc<Shared>) {
                 return false;
             }
             pending.extend_from_slice(samples);
-            while pending.len() >= PIECE || (last && !pending.is_empty()) {
+            while pending.len() >= MIN_PIECE || (last && !pending.is_empty()) {
                 let n = pending.len().min(PIECE);
                 let chunk: Vec<f32> = pending.drain(..n).collect();
                 let seq = {
