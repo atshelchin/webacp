@@ -18,6 +18,7 @@ mod canto;
 mod moss;
 mod moss_text;
 mod parakeet;
+mod pocket;
 mod sensevoice;
 mod supertonic;
 
@@ -60,6 +61,7 @@ pub fn open_tts(dir: &Path, model: &Model) -> Result<Box<dyn Synthesizer>> {
             let front = canto::Canto::open(dir)?;
             Ok(Box::new(moss::Moss::open(dir, model, Box::new(front))?))
         }
+        "pocket" => Ok(Box::new(pocket::Pocket::open(dir, model)?)),
         other => Err(format!(
             "this speech program has no engine {other:?} (update webacp)"
         )),
