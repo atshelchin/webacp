@@ -14,7 +14,7 @@ required-features = ["runtime"]
 default = ["runtime"]
 # The engines and the speech program. Without it the crate is the model
 # catalog, the install layout and the messages, which webacp itself uses.
-runtime = ["dep:ort", "dep:ndarray", "dep:realfft", "dep:base64", "dep:regex", "dep:unicode-normalization"]
+runtime = ["dep:ort", "dep:ndarray", "dep:realfft", "dep:base64", "dep:regex", "dep:unicode-normalization", "dep:sentencepiece-rust"]
 
 [dependencies]
 serde.workspace = true
@@ -25,6 +25,7 @@ realfft = { version = "3", optional = true }
 base64 = { version = "0.22", optional = true }
 regex = { version = "1", optional = true }
 unicode-normalization = { version = "0.1", optional = true }
+sentencepiece-rust = { version = "=0.1.1", optional = true }
 
 [dev-dependencies]
 sha2 = "0.10"
