@@ -3,7 +3,7 @@
 // words. Needs the local relay (crates/webacp-relay: npm run dev), a built speech program and installed models.
 //
 // node tests/e2e/speech.mjs <webacp> <root> <speech-models-dir>
-//   <speech-models-dir>: a `speech/models` folder with Japanese installed (`webacp speech add ja`).
+//   <speech-models-dir>: a `speech/models` folder with Japanese and Russian installed (`webacp speech add ja ru`).
 //   WEBACP_SPEECH_BIN: the speech program (default: target/release/webacp-speech).
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -104,7 +104,9 @@ try {
   const ja = sinfo?.languages?.ja;
   check(ja?.installed === true && ja.voice === "supertonic3:F1", "speech info: Japanese installed, its default voice", str(ja));
   check(ja?.voices?.length === 10 && ja.voices.some((v) => v.id === "supertonic3:M2"), "speech info: its ten voices", str(ja?.voices?.map((v) => v.id)));
-  check(sinfo?.languages?.ru?.installed === false && sinfo.languages.ru.download > 0, "speech info: a language not installed, and its download size", str(sinfo?.languages?.ru));
+  check(sinfo?.languages?.ru?.installed === true && sinfo.languages.ru.recognizer.startsWith("Parakeet"), "speech info: Russian, heard by Parakeet", str(sinfo?.languages?.ru));
+  const missing = Object.entries(sinfo?.languages ?? {}).find(([, l]) => !l.installed);
+  check(!missing || missing[1].download > 0, "speech info: a language not installed, and its download size", str(missing));
 
   // Warm the models, then read a reply aloud as it "arrives".
   const warm = (await page.request("_webacp/speech/warm", { lang: "ja" })).result;
@@ -144,8 +146,16 @@ try {
   check(m2?.voice === "supertonic3:M2", "a voice the page chose", str(m2));
   const bad = (await page.request("_webacp/speech/say", { stream: "v2", text: "こんにちは。", lang: "ja", voice: "nope:x" })).result;
   check(bad?.voice === "supertonic3:F1", "an unknown voice: the default", str(bad));
-  const ru = await page.request("_webacp/speech/say", { stream: "v3", text: "Привет.", lang: "ru" });
-  check(ru.error && /not installed/.test(ru.error.message), "a language not installed is refused", str(ru));
+  const unknown = await page.request("_webacp/speech/say", { stream: "v3", text: "Hallo.", lang: "nl" });
+  check(unknown.error && /no speech for|not installed/.test(unknown.error.message), "a language without speech is refused", str(unknown));
+
+  // Russian: Supertonic speaks, Parakeet hears.
+  page.heard = [];
+  await page.request("_webacp/speech/say", { stream: "ru", text: "Сегодня хорошая погода. Давайте погуляем в парке.", lang: "ru" });
+  await hear(page, (m) => m.method === "_webacp/speech/done" && m.params.stream === "ru");
+  const ruPcm = Buffer.concat(page.heard.filter((m) => m.method === "_webacp/speech/audio").map((m) => Buffer.from(m.params.data, "base64")));
+  const ruHeard = (await page.request("_webacp/speech/transcribe", { data: wav(ruPcm, 24000).toString("base64"), lang: "ru" })).result;
+  check(/погод/i.test(ruHeard?.text ?? "") && /парк/i.test(ruHeard?.text ?? ""), "Russian said and heard back", str(ruHeard));
   await hear(page, (m) => m.method === "_webacp/speech/done" && m.params.stream === "v2");
 
   // Stop in the middle.
