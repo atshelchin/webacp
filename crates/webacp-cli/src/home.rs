@@ -163,6 +163,13 @@ pub struct Config {
     /// Agent processes run at once, at most (default 4; `0` = no limit).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_agents: Option<usize>,
+    /// Minutes an agent is kept after its page went away (a reload, a closed
+    /// tab), for the page to come back (default 120; 1 to 1440).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub park_minutes: Option<u64>,
+    /// Agents kept that way at most; the oldest goes first (default 8; 1 to 64).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_parked: Option<usize>,
     /// Refuse pages that do not encrypt end to end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub require_e2e: bool,
@@ -344,6 +351,16 @@ mod tests {
             Some("https://b.example")
         );
         std::fs::remove_dir_all(home.dir()).unwrap();
+    }
+
+    #[test]
+    fn park_settings_are_read_and_left_out_when_unset() {
+        let config: Config = toml::from_str("max_agents = 4\npark_minutes = 30\nmax_parked = 3\n").unwrap();
+        assert_eq!((config.park_minutes, config.max_parked), (Some(30), Some(3)));
+        let config: Config = toml::from_str("max_agents = 4\n").unwrap();
+        assert_eq!((config.park_minutes, config.max_parked), (None, None));
+        let text = toml::to_string(&config).unwrap();
+        assert!(!text.contains("park_minutes") && !text.contains("max_parked"), "{text}");
     }
 
     #[test]

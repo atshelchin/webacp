@@ -22,8 +22,19 @@ pub const BUDGET: usize = 150_000;
 #[derive(Debug, Default, Clone)]
 pub struct Turn {
     pub agent: String,
+    /// What the person said.
     pub prompt: String,
+    /// What the page added to the prompt as context, not the person's
+    /// words (blocks with `_meta.webacp.context`).
+    pub context: String,
     pub steps: Vec<Step>,
+}
+
+impl Turn {
+    /// Whether the turn began with a prompt (the person's, or only context).
+    fn prompted(&self) -> bool {
+        !self.prompt.is_empty() || !self.context.is_empty()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -59,7 +70,8 @@ pub fn turns(record: &Path, from: usize) -> Vec<Turn> {
         if entry["from"] == "page" && msg["method"] == "session/prompt" {
             turns.push(Turn {
                 agent: agent.to_string(),
-                prompt: prompt_text(msg),
+                prompt: prompt_text(msg, false),
+                context: prompt_text(msg, true),
                 steps: Vec::new(),
             });
             continue;
@@ -181,13 +193,16 @@ fn compact(value: &Value) -> String {
     cut(&text, 2_000)
 }
 
-fn prompt_text(msg: &Value) -> String {
+/// The text of a prompt's blocks: the person's words, or (`context`) what
+/// the page marked as its own context.
+fn prompt_text(msg: &Value, context: bool) -> String {
     let mut parts = Vec::new();
     for block in msg
         .pointer("/params/prompt")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
+        .filter(|block| super::record::is_context(block) == context)
     {
         match block["type"].as_str() {
             Some("text") => parts.push(block["text"].as_str().unwrap_or_default().to_string()),
@@ -353,11 +368,11 @@ pub fn session_turns(conversations: &Path, entry: &Value, from: usize) -> Vec<Tu
     {
         // Codex's turns line up with the prompts, in order; the record may
         // start later (`from`), so match from the end.
-        let prompted = turns.iter().filter(|t| !t.prompt.is_empty()).count();
+        let prompted = turns.iter().filter(|t| t.prompted()).count();
         if native.len() >= prompted && prompted > 0 {
             let skip = native.len() - prompted;
             let mut native = native.into_iter().skip(skip);
-            for turn in turns.iter_mut().filter(|t| !t.prompt.is_empty()) {
+            for turn in turns.iter_mut().filter(|t| t.prompted()) {
                 if let Some(steps) = native.next().filter(|s| !s.is_empty()) {
                     turn.steps = steps;
                 }
@@ -394,6 +409,12 @@ pub fn render(turns: &[Turn], record_note: &str) -> String {
 
 fn render_turn(turn: &Turn) -> String {
     let mut out = String::from("<turn>\n");
+    if !turn.context.is_empty() {
+        out.push_str(&format!(
+            "<context from=\"app\">\n{}\n</context>\n",
+            cut(turn.context.trim(), OUTPUT_MAX)
+        ));
+    }
     if !turn.prompt.is_empty() {
         out.push_str(&format!("<person>\n{}\n</person>\n", turn.prompt.trim()));
     }
@@ -465,7 +486,8 @@ pub fn handoff_text(conversations: &Path, segments: &[Value]) -> Option<String> 
     Some(format!(
         "<earlier-conversation agents=\"{}\">\n\
          This conversation started earlier in this app's folder ({}). Here it is as it happened: what the person said, \
-         what was answered, and each tool run with its input and output. You take it over now: go on from where it ended, \
+         what was answered, and each tool run with its input and output (<context from=\"app\"> is what the app added to a \
+         prompt, not the person's words). You take it over now: go on from where it ended, \
          as if you had been there; do not redo what was done, and do not mention this handover unless asked.\n\n{}</earlier-conversation>",
         agents.join(", "),
         note,
@@ -575,6 +597,7 @@ mod tests {
             .map(|i| Turn {
                 agent: "claude".into(),
                 prompt: format!("question {i}"),
+                context: String::new(),
                 steps: vec![Step::Said("x".repeat(1_000))],
             })
             .collect();

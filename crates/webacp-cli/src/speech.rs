@@ -213,17 +213,18 @@ async fn speak_sherpa(
     model: &str,
     text: &str,
     voice: Option<&str>,
+    lang: Option<&str>,
 ) -> Result<(&'static str, Vec<u8>), String> {
     let python = tokio::task::spawn_blocking(voice_python)
         .await
         .map_err(|e| e.to_string())??;
-    let id = tts_model_for(model, text);
+    let id = tts_model_for(model, text, lang);
     let dir = tokio::task::spawn_blocking(move || crate::models::ensure(&id))
         .await
         .map_err(|e| e.to_string())??;
     let out = scratch_dir("speak")?.join(format!("sherpa-{}-{}.wav", std::process::id(), unique()));
     let request = json!({ "text": text, "voice": voice, "out": out.to_string_lossy() });
-    sherpa_tts_worker(&tts_model_for(model, text), python, dir)
+    sherpa_tts_worker(&tts_model_for(model, text, lang), python, dir)
         .ask(&request, Duration::from_secs(600), SPEAK_TIMEOUT)
         .await?;
     let audio = std::fs::read(&out).map_err(|e| format!("sherpa-onnx wrote no audio: {e}"))?;
@@ -234,10 +235,16 @@ async fn speak_sherpa(
 /// The American voice for plain Latin text (a person learning English should
 /// hear English, not accented English); any other text goes to the configured
 /// model, which speaks Chinese and mixed text. A model the person named is
-/// kept whatever the text.
-fn tts_model_for(configured: &str, text: &str) -> String {
+/// kept whatever the text. The page's `lang` ("en", "zh", ...), when it gave
+/// one, decides instead of the letters.
+fn tts_model_for(configured: &str, text: &str, lang: Option<&str>) -> String {
     if configured != default_tts_model(None) {
         return configured.to_string();
+    }
+    match lang {
+        Some("en") => return ENGLISH_TTS_MODEL.to_string(),
+        Some(_) => return configured.to_string(),
+        None => {}
     }
     let latin = text.chars().filter(|c| c.is_ascii_alphabetic()).count();
     let other = text
@@ -498,30 +505,48 @@ impl Engine {
         crate::agents::find_command("espeak-ng", path).map(|command| Engine::Espeak { command })
     }
 
-    /// `text` spoken: (MIME type, audio). The system voices go through a
-    /// resident synthesizer when they can; a process per text otherwise.
+    /// Whether this engine can tell when each word is said
+    /// (`_webacp/speak {words: true}`): the macOS system voices, from
+    /// macOS 15 on (see [`MAC_SYNTH`]).
+    pub fn times_words(&self) -> bool {
+        matches!(self, Engine::Say) && mac_word_markers()
+    }
+
+    /// `text` spoken: (MIME type, audio), and the words' times when asked
+    /// and the engine has them. The system voices go through a resident
+    /// synthesizer when they can; a process per text otherwise.
     pub async fn speak(
         &self,
         text: &str,
         voice: Option<&str>,
-    ) -> Result<(&'static str, Vec<u8>), String> {
+        options: &SpeakOptions,
+    ) -> Result<Spoken, String> {
+        let language = options.language(text);
+        let plain = |(mime, audio)| Spoken {
+            mime,
+            audio,
+            words: None,
+        };
         if let Engine::Sherpa { model } = self {
-            match speak_sherpa(model, text, voice).await {
-                Ok(audio) => return Ok(audio),
+            match speak_sherpa(model, text, voice, options.lang.as_deref()).await {
+                Ok(audio) => return Ok(plain(audio)),
                 Err(error) => {
                     // Never leave the person in silence: fall back to the system voice.
                     tracing::warn!("sherpa-onnx speech failed ({error}); using the system voice");
                     if cfg!(target_os = "macos") {
-                        return Engine::Say.speak_once(text, voice).await;
+                        return Engine::Say.speak_once(text, voice, language).await.map(plain);
                     }
                     if cfg!(windows) {
-                        return Engine::Sapi.speak_once(text, voice).await;
+                        return Engine::Sapi.speak_once(text, voice, language).await.map(plain);
                     }
                     if let Some(command) = crate::agents::find_command(
                         "espeak-ng",
                         &std::env::var_os("PATH").unwrap_or_default(),
                     ) {
-                        return Engine::Espeak { command }.speak_once(text, voice).await;
+                        return Engine::Espeak { command }
+                            .speak_once(text, voice, language)
+                            .await
+                            .map(plain);
                     }
                     return Err(error);
                 }
@@ -530,18 +555,20 @@ impl Engine {
         if matches!(self, Engine::Say | Engine::Sapi)
             && let Some(worker) = synthesizer()
         {
-            match speak_resident(worker, text, voice).await {
-                Ok(audio) => return Ok(audio),
+            let words = options.words && self.times_words();
+            match speak_resident(worker, text, voice, language, words).await {
+                Ok(spoken) => return Ok(spoken),
                 Err(error) => tracing::warn!("resident speech failed, using a process: {error}"),
             }
         }
-        self.speak_once(text, voice).await
+        self.speak_once(text, voice, language).await.map(plain)
     }
 
     async fn speak_once(
         &self,
         text: &str,
         voice: Option<&str>,
+        language: Option<&'static str>,
     ) -> Result<(&'static str, Vec<u8>), String> {
         let dir = scratch_dir("speak")?;
         let stamp = format!("{}-{}", std::process::id(), unique());
@@ -568,7 +595,7 @@ impl Engine {
             }
             Engine::Say => {
                 let mut c = Command::new("say");
-                if let Some(voice) = voice.map(str::to_owned).or_else(|| say_voice(text)) {
+                if let Some(voice) = voice.map(str::to_owned).or_else(|| say_voice(language)) {
                     c.arg("-v").arg(voice);
                 }
                 c.args(["--file-format=m4af", "--data-format=aac", "-o"])
@@ -599,7 +626,7 @@ impl Engine {
             }
             Engine::Espeak { command } => {
                 let mut c = Command::new(command);
-                if let Some(voice) = voice.map(str::to_owned).or_else(|| espeak_voice(text)) {
+                if let Some(voice) = voice.map(str::to_owned).or_else(|| espeak_voice(language)) {
                     c.arg("-v").arg(voice);
                 }
                 c.arg("-w").arg(&out).arg("-f").arg(&text_file);
@@ -835,6 +862,16 @@ impl Worker {
 /// The macOS synthesizer, resident: NSSpeechSynthesizer through JavaScript
 /// for Automation (always there; no compiler needed). One synthesizer per
 /// voice, kept. Writes AIFF.
+///
+/// With `"words": true` it speaks the same voice through AVSpeechSynthesizer
+/// instead, writing its buffers to the same AIFF (16-bit, the voice's rate),
+/// and answers `{"ok", "timing": {rate, frames, bytesPerFrame, marks}}`: each
+/// word marker as `[byte offset in the audio, UTF-16 start in the text,
+/// UTF-16 length]` ([`timed_words`]). The markers come through the delegate's
+/// `willSpeakMarker` (macOS 14) — the marker block of
+/// `write(_:toBufferCallback:toMarkerCallback:)` crashes JXA — and the file
+/// needs `AVAudioFile.close` (macOS 15). If any of it fails, the usual path
+/// speaks the text and there are no markers. `"warm": true` loads both.
 const MAC_SYNTH: &str = r#"ObjC.import('AppKit'); ObjC.import('Foundation');
 const input = $.NSFileHandle.fileHandleWithStandardInput, output = $.NSFileHandle.fileHandleWithStandardOutput;
 function send(o) { output.writeData($.NSString.alloc.initWithUTF8String(JSON.stringify(o) + '\n').dataUsingEncoding($.NSUTF8StringEncoding)); }
@@ -847,16 +884,58 @@ const locales = { zh: 'zh_CN', ja: 'ja_JP', ko: 'ko_KR' };
 function pick(lang, name) {
   if (name) { const v = voices.find(v => v.name === name || v.name.startsWith(name + ' (')); if (v) return v.id; }
   if (!lang || !locales[lang]) return '';
-  for (const p of preferred[lang]) { const v = voices.find(v => v.name === p && v.locale.startsWith(lang)); if (v) return v.id; }
+  for (const p of preferred[lang]) { const v = voices.find(v => (v.name === p || v.name.startsWith(p + ' (')) && v.locale.startsWith(lang)); if (v) return v.id; }
   const v = voices.find(v => v.locale === locales[lang]) || voices.find(v => v.locale.startsWith(lang));
   return v ? v.id : '';
 }
 const synths = {};
 function synth(id) { if (!synths[id]) synths[id] = id ? $.NSSpeechSynthesizer.alloc.initWithVoice(id) : $.NSSpeechSynthesizer.alloc.init; return synths[id]; }
+let av = null, listener = null, marks = null;
+function timed(r, id) {
+  if (!av) {
+    ObjC.import('AVFoundation');
+    if (!$.AVAudioFile.instancesRespondToSelector('close')) return null;
+    ObjC.registerSubclass({ name: 'WebacpWordMarks', superclass: 'NSObject', methods: { 'speechSynthesizer:willSpeakMarker:utterance:': { types: ['void', ['id', 'id', 'id']],
+      implementation: function (s, m, u) { if (marks && m.mark == 1) marks.push([Number(m.byteSampleOffset), Number(m.textRange.location), Number(m.textRange.length)]); } } } });
+    // The delegate is weak: `listener` keeps it.
+    listener = $.WebacpWordMarks.alloc.init; av = $.AVSpeechSynthesizer.alloc.init; av.delegate = listener;
+  }
+  const voice = $.AVSpeechSynthesisVoice.voiceWithIdentifier(id || ObjC.unwrap($.NSSpeechSynthesizer.defaultVoice));
+  if (voice.isNil()) return null;
+  const u = $.AVSpeechUtterance.speechUtteranceWithString(r.text); u.voice = voice;
+  let file = null, rate = 0, bytes = 0, frames = 0, done = false, failed = false;
+  marks = [];
+  av.writeUtteranceToBufferCallback(u, function (buf) {
+    try {
+      if (buf.frameLength == 0) { done = true; return; }
+      const f = buf.format;
+      if (!file) {
+        rate = f.sampleRate;
+        bytes = ({ 1: 4, 2: 8, 3: 2, 4: 4 }[f.commonFormat] || 0) * (f.isInterleaved ? f.channelCount : 1);
+        const pcm = $.NSDictionary.dictionaryWithDictionary({ AVFormatIDKey: 1819304813, AVSampleRateKey: rate, AVNumberOfChannelsKey: f.channelCount, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: true });
+        file = $.AVAudioFile.alloc.initForWritingSettingsCommonFormatInterleavedError($.NSURL.fileURLWithPath(r.out), pcm, f.commonFormat, f.isInterleaved, null);
+      }
+      if (file.isNil() || !file.writeFromBufferError(buf, null)) failed = true;
+      frames += buf.frameLength;
+    } catch (e) { failed = done = true; }
+  });
+  const began = Date.now();
+  while (!done && Date.now() - began < 30000) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.002));
+  const list = marks; marks = null;
+  if (file && !file.isNil()) file.close;
+  if (!done) av.stopSpeakingAtBoundary(0);
+  return done && !failed && frames > 0 && bytes > 0 ? { rate, frames, bytesPerFrame: bytes, marks: list } : null;
+}
 function handle(line) {
   try {
     const r = JSON.parse(line);
-    const s = synth(pick(r.lang, r.voice));
+    const id = pick(r.lang, r.voice);
+    if (r.words || r.warm) {
+      let timing = null;
+      try { timing = timed(r, id); } catch (e) { marks = null; }
+      if (timing && r.words) { send({ ok: true, timing }); return; }
+    }
+    const s = synth(id);
     if (!s.startSpeakingStringToURL(r.text, $.NSURL.fileURLWithPath(r.out))) throw new Error('the synthesizer refused');
     const began = Date.now();
     while (s.isSpeaking && Date.now() - began < 30000) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.005));
@@ -948,7 +1027,11 @@ pub fn warm_synthesizer(lang: Option<String>) {
                 "wav"
             }
         ));
-        let request = json!({ "text": ".", "lang": lang, "voice": null, "out": out });
+        let mut request = json!({ "text": ".", "lang": lang, "voice": null, "out": out });
+        if mac_word_markers() {
+            // The voice for word timings too (`words`), a separate synthesizer.
+            request["warm"] = json!(true);
+        }
         if let Err(error) = worker
             .ask(&request, LOAD_TIMEOUT, Duration::from_secs(30))
             .await
@@ -963,20 +1046,31 @@ async fn speak_resident(
     worker: &Arc<Worker>,
     text: &str,
     voice: Option<&str>,
-) -> Result<(&'static str, Vec<u8>), String> {
+    language: Option<&'static str>,
+    words: bool,
+) -> Result<Spoken, String> {
     let dir = scratch_dir("speak")?;
     let stamp = format!("{}-{}", std::process::id(), unique());
     let mac = cfg!(target_os = "macos");
     let raw = dir.join(format!("{stamp}.{}", if mac { "aiff" } else { "wav" }));
-    let request =
-        json!({ "text": text, "lang": script_language(text), "voice": voice, "out": raw });
+    let mut request = json!({ "text": text, "lang": language, "voice": voice, "out": raw });
+    if words {
+        request["words"] = json!(true);
+    }
     let result = async {
-        worker
+        let answer = worker
             .ask(&request, Duration::from_secs(5), Duration::from_secs(30))
             .await?;
+        // Timed against the AIFF; AAC keeps its length (the encoder's
+        // priming is marked in the file, not added to it).
+        let words = words.then(|| timed_words(text, &answer)).flatten();
         if !mac {
             return std::fs::read(&raw)
-                .map(|audio| ("audio/wav", audio))
+                .map(|audio| Spoken {
+                    mime: "audio/wav",
+                    audio,
+                    words,
+                })
                 .map_err(|e| e.to_string());
         }
         // AIFF is big and Chrome cannot play it: AAC (~30 ms, a sixth of the size).
@@ -994,11 +1088,243 @@ async fn speak_resident(
             Err("afconvert failed".into())
         };
         let _ = std::fs::remove_file(&m4a);
-        audio.map(|audio| ("audio/mp4", audio))
+        audio.map(|audio| Spoken {
+            mime: "audio/mp4",
+            audio,
+            words,
+        })
     }
     .await;
     let _ = std::fs::remove_file(&raw);
     result
+}
+
+// ---- Word timings (`_webacp/speak {words: true}`) -----------------------------
+
+/// Most words returned for one text.
+pub const MAX_WORDS: usize = 2000;
+/// How far past the end of the audio a word may seem to start (rounding).
+const TIME_SLACK: f64 = 0.05;
+
+/// What `_webacp/speak` asks beyond the text and the voice.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct SpeakOptions {
+    /// The language part of the page's `lang` ("zh-CN" → "zh"), lowercase.
+    pub lang: Option<String>,
+    /// The page wants to know when each word is said.
+    pub words: bool,
+}
+
+impl SpeakOptions {
+    /// `{lang?, words?}` of `_webacp/speak`'s params; anything malformed is
+    /// ignored, as an older device would.
+    pub fn from_params(params: &Value) -> SpeakOptions {
+        let lang = params
+            .get("lang")
+            .and_then(Value::as_str)
+            .and_then(|l| l.split(['-', '_']).next())
+            .filter(|l| (2..=3).contains(&l.len()) && l.chars().all(|c| c.is_ascii_alphabetic()))
+            .map(str::to_ascii_lowercase);
+        SpeakOptions {
+            lang,
+            words: params.get("words").and_then(Value::as_bool) == Some(true),
+        }
+    }
+
+    /// The language to pick a voice for: the page's `lang` when it gave one
+    /// (one of those the voices are chosen by, `zh`, `ja`, `ko`; any other
+    /// means the default voice), else a guess from the text's script.
+    fn language(&self, text: &str) -> Option<&'static str> {
+        match self.lang.as_deref() {
+            Some(lang) => ["zh", "ja", "ko"].into_iter().find(|l| *l == lang),
+            None => script_language(text),
+        }
+    }
+}
+
+/// A text spoken.
+#[derive(Debug)]
+pub struct Spoken {
+    pub mime: &'static str,
+    pub audio: Vec<u8>,
+    /// When each word is said, if asked and the engine could tell.
+    pub words: Option<Vec<Word>>,
+}
+
+/// One word of a spoken text: seconds from the start of the clip, and where
+/// it is in the text, in UTF-16 code units (JavaScript's string indexes).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Word {
+    pub text: String,
+    pub start: f64,
+    pub end: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<usize>,
+}
+
+/// `_webacp/speak`'s result: `{mimeType, data, engine, words?}`.
+pub fn speak_result(spoken: Spoken, engine: &str) -> Value {
+    use base64::Engine as _;
+    let mut result = json!({
+        "mimeType": spoken.mime,
+        "data": base64::engine::general_purpose::STANDARD.encode(spoken.audio),
+        "engine": engine,
+    });
+    if let Some(words) = spoken.words {
+        result["words"] = json!(words);
+    }
+    result
+}
+
+/// A synthesizer's word marker: where the word starts in the audio, and
+/// its range in the text (UTF-16 code units).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Mark {
+    start: f64,
+    at: usize,
+    len: usize,
+}
+
+/// The words of the macOS synthesizer's answer (`timing`, see
+/// [`MAC_SYNTH`]), if it has believable ones.
+fn timed_words(text: &str, answer: &Value) -> Option<Vec<Word>> {
+    let timing = answer.get("timing")?;
+    let rate = timing["rate"].as_f64().filter(|r| *r > 0.0)?;
+    let frames = timing["frames"].as_f64().filter(|f| *f > 0.0)?;
+    let bytes = timing["bytesPerFrame"].as_f64().filter(|b| *b > 0.0)?;
+    let marks: Vec<Mark> = timing["marks"]
+        .as_array()?
+        .iter()
+        .map(|m| {
+            Some(Mark {
+                start: m.get(0)?.as_f64()? / bytes / rate,
+                at: usize::try_from(m.get(1)?.as_u64()?).ok()?,
+                len: usize::try_from(m.get(2)?.as_u64()?).ok()?,
+            })
+        })
+        .collect::<Option<_>>()?;
+    match words_from_marks(text, &marks, frames / rate) {
+        Ok(words) => Some(words),
+        Err(why) => {
+            tracing::debug!("word timings dropped: {why}");
+            None
+        }
+    }
+}
+
+/// Punctuation and spaces at either end of a marker's range: they are not
+/// a word of their own, and not part of the word.
+fn unspoken(c: char) -> bool {
+    c.is_whitespace() || ",.;:!?\"'()[]{}<>…—–·、，。；：！？「」『』（）《》〈〉【】“”‘’«»¡¿".contains(c)
+}
+
+/// The words of `marks` in `text`, spoken in `duration` seconds — or why
+/// they cannot be trusted. Punctuation is dropped (a marker of its own, or
+/// around a word); a word read in several markers (an emoji's name) is one
+/// word, from its first. A word ends where the next begins (the last, with
+/// the audio). Refused: times out of order or past the audio, ranges outside
+/// the text or going back, many words starting together (no real times),
+/// or words covering too little of the text.
+fn words_from_marks(text: &str, marks: &[Mark], duration: f64) -> Result<Vec<Word>, &'static str> {
+    if !(duration.is_finite() && duration > 0.0) {
+        return Err("no audio");
+    }
+    // Each UTF-16 offset that starts a character → its byte index.
+    let mut starts = Vec::with_capacity(text.len() + 1);
+    let mut units = 0;
+    for (byte, c) in text.char_indices() {
+        starts.push((units, byte));
+        units += c.len_utf16();
+    }
+    starts.push((units, text.len()));
+    let byte_at = |unit: usize| {
+        starts
+            .binary_search_by_key(&unit, |s| s.0)
+            .ok()
+            .map(|i| starts[i].1)
+    };
+    // (UTF-16 start, UTF-16 end, byte start, byte end, seconds)
+    let mut found: Vec<(usize, usize, usize, usize, f64)> = Vec::new();
+    let mut outside = 0;
+    let mut last_start = 0.0;
+    for mark in marks {
+        if !mark.start.is_finite() || mark.start < 0.0 || mark.start > duration + TIME_SLACK {
+            return Err("a word outside the audio");
+        }
+        if mark.start + 0.001 < last_start {
+            return Err("times go back");
+        }
+        last_start = mark.start;
+        let (Some(from), Some(to)) = (
+            byte_at(mark.at),
+            mark.at.checked_add(mark.len).and_then(byte_at),
+        ) else {
+            outside += 1;
+            continue;
+        };
+        let piece = &text[from..to.max(from)];
+        let word = piece.trim_start_matches(unspoken);
+        let lead = piece.len() - word.len();
+        let word = word.trim_end_matches(unspoken);
+        if word.is_empty() {
+            continue;
+        }
+        let at = mark.at + piece[..lead].encode_utf16().count();
+        let end = at + word.encode_utf16().count();
+        let byte = from + lead;
+        match found.last() {
+            Some(prev) if (prev.0, prev.1) == (at, end) => continue,
+            Some(prev) if at < prev.1 => return Err("words go back in the text"),
+            _ => found.push((at, end, byte, byte + word.len(), mark.start.min(duration))),
+        }
+    }
+    if outside * 10 > marks.len() {
+        return Err("ranges outside the text");
+    }
+    if found.is_empty() {
+        return Err("no words");
+    }
+    let together = found.windows(2).filter(|w| w[1].4 - w[0].4 < 0.01).count();
+    if together * 10 > found.len() {
+        return Err("words start together");
+    }
+    let letters = text.chars().filter(|c| c.is_alphanumeric()).count();
+    let covered: usize = found
+        .iter()
+        .map(|w| text[w.2..w.3].chars().filter(|c| c.is_alphanumeric()).count())
+        .sum();
+    if covered * 10 < letters * 6 {
+        return Err("too few words");
+    }
+    let ms = |s: f64| (s * 1000.0).round() / 1000.0;
+    Ok(found
+        .iter()
+        .enumerate()
+        .take(MAX_WORDS)
+        .map(|(i, w)| Word {
+            text: text[w.2..w.3].to_string(),
+            start: ms(w.4),
+            end: ms(found.get(i + 1).map_or(duration, |next| next.4)),
+            offset: Some(w.0),
+        })
+        .collect())
+}
+
+/// macOS 15 or later, where the resident synthesizer can time words.
+fn mac_word_markers() -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    *OK.get_or_init(|| {
+        cfg!(target_os = "macos")
+            && std::process::Command::new("sw_vers")
+                .arg("-productVersion")
+                .output()
+                .ok()
+                .and_then(|o| {
+                    let version = String::from_utf8_lossy(&o.stdout);
+                    version.trim().split('.').next()?.parse::<u32>().ok()
+                })
+                .is_some_and(|major| major >= 15)
+    })
 }
 
 // ---- Speech to text ---------------------------------------------------------------
@@ -1501,14 +1827,15 @@ pub fn script_language(text: &str) -> Option<&'static str> {
     }
 }
 
-/// A macOS voice for the text's language: one of Apple's natural ones
-/// when installed, else any voice of that language that is not a novelty.
-fn say_voice(text: &str) -> Option<String> {
-    let language = script_language(text)?;
-    let (locale, preferred): (&str, &[&str]) = match language {
+/// A macOS voice for the text's language ([`SpeakOptions::language`]): one
+/// of Apple's natural ones when installed, else any voice of that language
+/// that is not a novelty.
+fn say_voice(language: Option<&str>) -> Option<String> {
+    let (locale, preferred): (&str, &[&str]) = match language? {
         "zh" => ("zh_CN", &["Tingting", "Meijia", "Sinji"]),
         "ja" => ("ja_JP", &["Kyoko", "Otoya"]),
-        _ => ("ko_KR", &["Yuna"]),
+        "ko" => ("ko_KR", &["Yuna"]),
+        _ => return None,
     };
     let voices = say_voices();
     let of_language = |v: &&(String, String)| v.1.starts_with(&locale[..2]);
@@ -1555,8 +1882,8 @@ fn parse_say_voices(listing: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn espeak_voice(text: &str) -> Option<String> {
-    script_language(text).map(|l| if l == "zh" { "cmn".into() } else { l.into() })
+fn espeak_voice(language: Option<&str>) -> Option<String> {
+    language.map(|l| if l == "zh" { "cmn".into() } else { l.into() })
 }
 
 /// Where webacp keeps short-lived files of `kind`; files older than a day
@@ -1675,13 +2002,13 @@ mod tests {
         // Manual: python3 + sherpa-onnx + the model in the data dir. The default
         // (MeloTTS) must speak English too, not only Chinese.
         let (mime, audio) =
-            speak_sherpa(&default_tts_model(None), "Hello, how are you today?", None)
+            speak_sherpa(&default_tts_model(None), "Hello, how are you today?", None, None)
                 .await
                 .expect("speech");
         assert_eq!(mime, "audio/wav");
         assert!(audio.len() > 20000, "got {} bytes of English", audio.len());
         // Plain Chinese goes to the Chinese-and-English model and speaks too.
-        let (_, chinese) = speak_sherpa(&default_tts_model(None), "你好，今天过得怎么样？", None)
+        let (_, chinese) = speak_sherpa(&default_tts_model(None), "你好，今天过得怎么样？", None, None)
             .await
             .expect("speech");
         assert!(
@@ -1777,5 +2104,251 @@ mod tests {
         wav[8..12].copy_from_slice(b"WAVE");
         wav[28..32].copy_from_slice(&32_000u32.to_le_bytes());
         assert_eq!(wav_seconds(&wav), Some(1.0));
+    }
+
+    // ---- Word timings ----
+
+    /// The text at a word's `offset`, read the way JavaScript reads it.
+    fn at_offset(text: &str, word: &Word) -> String {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let at = word.offset.expect("an offset");
+        let len = word.text.encode_utf16().count();
+        String::from_utf16(&units[at..at + len]).expect("whole characters")
+    }
+
+    fn marks(list: &[(f64, usize, usize)]) -> Vec<Mark> {
+        list.iter()
+            .map(|&(start, at, len)| Mark { start, at, len })
+            .collect()
+    }
+
+    #[test]
+    fn speak_options() {
+        let o = SpeakOptions::from_params(&json!({"text": "hi", "lang": "zh-CN", "words": true}));
+        assert_eq!(o, SpeakOptions { lang: Some("zh".into()), words: true });
+        let o = SpeakOptions::from_params(&json!({"lang": "EN_us", "words": "yes"}));
+        assert_eq!(o, SpeakOptions { lang: Some("en".into()), words: false });
+        for bad in [json!({"lang": ""}), json!({"lang": "1x"}), json!({"lang": 7}), json!({"lang": "english"}), Value::Null] {
+            assert_eq!(SpeakOptions::from_params(&bad), SpeakOptions::default(), "{bad}");
+        }
+        // `lang` overrides the guess from the script; without it, the guess.
+        let zh = SpeakOptions { lang: Some("zh".into()), words: false };
+        assert_eq!(zh.language("Hello there"), Some("zh"));
+        let en = SpeakOptions { lang: Some("en".into()), words: false };
+        assert_eq!(en.language("你好，今天天气怎么样？"), None);
+        assert_eq!(SpeakOptions::default().language("你好，今天天气怎么样？"), Some("zh"));
+        assert_eq!(SpeakOptions::default().language("Hello there"), None);
+        // sherpa: `lang` picks the model; a model the person named stays.
+        let melo = default_tts_model(None);
+        assert_eq!(tts_model_for(&melo, "你好", Some("en")), ENGLISH_TTS_MODEL);
+        assert_eq!(tts_model_for(&melo, "Hello", Some("zh")), melo);
+        assert_eq!(tts_model_for(&melo, "Hello", None), ENGLISH_TTS_MODEL);
+        assert_eq!(tts_model_for("vits-ljs-custom", "你好", Some("zh")), "vits-ljs-custom");
+    }
+
+    #[test]
+    fn english_words_from_samantha() {
+        // Samantha's markers for this text (macOS 27): byte offsets in
+        // 22050 Hz Float32 audio, 80812 frames.
+        let text = "Hello there, how are you today? I hope the weather is fine.";
+        let answer = json!({"ok": true, "timing": {"rate": 22050.0, "frames": 80812, "bytesPerFrame": 4, "marks": [
+            [0, 0, 5], [32560, 6, 6], [78320, 13, 3], [95040, 17, 3], [102080, 21, 3], [116160, 25, 6],
+            [179520, 32, 1], [190960, 34, 4], [216480, 39, 3], [224400, 43, 7], [256080, 51, 2], [268400, 54, 5]]}});
+        let words = timed_words(text, &answer).expect("words");
+        let said: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(said, ["Hello", "there", "how", "are", "you", "today", "I", "hope", "the", "weather", "is", "fine"]);
+        assert_eq!(words[1].start, 0.369);
+        assert_eq!(words[0].end, words[1].start);
+        assert_eq!(words.last().unwrap().end, 3.665); // the clip's length
+        for w in &words {
+            assert!(w.end >= w.start);
+            assert_eq!(at_offset(text, w), w.text);
+        }
+        assert!(words.windows(2).all(|w| w[1].start >= w[0].start));
+    }
+
+    #[test]
+    fn chinese_words_from_tingting() {
+        // Tingting's markers (seconds): punctuation has markers of its own.
+        let text = "你好，今天天气怎么样？我们去公园散步吧。";
+        let list = marks(&[
+            (0.0, 0, 1), (0.180, 1, 1), (0.843, 2, 1), (0.843, 3, 2), (1.332, 5, 2), (1.871, 7, 3),
+            (2.420, 10, 1), (2.619, 11, 2), (2.878, 13, 1), (3.128, 14, 2), (3.587, 16, 2),
+            (4.006, 18, 1), (4.265, 19, 1),
+        ]);
+        let words = words_from_marks(text, &list, 4.441).expect("words");
+        let said: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(said, ["你", "好", "今天", "天气", "怎么样", "我们", "去", "公园", "散步", "吧"]);
+        assert_eq!(words[2].offset, Some(3));
+        assert_eq!(words[1].end, 0.843); // up to the next word, over the comma
+        assert_eq!(words.last().unwrap().end, 4.441);
+        for w in &words {
+            assert_eq!(at_offset(text, w), w.text);
+        }
+    }
+
+    #[test]
+    fn emoji_and_punctuation_offsets() {
+        // An emoji is two UTF-16 units and read as several words (its name),
+        // each a marker on the same range; "，OK" is a marker with its comma.
+        let text = "😀你好🎉世界，OK吗？";
+        let list = marks(&[
+            (0.0, 0, 2), (0.190, 0, 2), (0.449, 0, 2), (0.978, 0, 2), (1.197, 2, 1), (1.397, 3, 1),
+            (1.656, 4, 2), (1.931, 4, 2), (2.599, 4, 2), (2.839, 6, 2), (3.622, 8, 3), (3.921, 11, 1),
+            (4.131, 12, 1),
+        ]);
+        let words = words_from_marks(text, &list, 4.298).expect("words");
+        let got: Vec<(&str, Option<usize>, f64)> =
+            words.iter().map(|w| (w.text.as_str(), w.offset, w.start)).collect();
+        assert_eq!(got, [
+            ("😀", Some(0), 0.0), ("你", Some(2), 1.197), ("好", Some(3), 1.397), ("🎉", Some(4), 1.656),
+            ("世界", Some(6), 2.839), ("OK", Some(9), 3.622), ("吗", Some(11), 3.921),
+        ]);
+        for w in &words {
+            assert_eq!(at_offset(text, w), w.text);
+        }
+        // English with an emoji, a dash and quotes around words.
+        let text = "Great 🎉 news: it's “3.5%” up — really!";
+        let list = marks(&[(0.0, 0, 5), (0.279, 6, 2), (0.589, 6, 2), (0.998, 9, 5), (1.616, 15, 4),
+            (1.796, 20, 6), (3.103, 27, 2), (3.557, 30, 1), (3.557, 32, 7)]);
+        let words = words_from_marks(text, &list, 4.113).expect("words");
+        let said: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(said, ["Great", "🎉", "news", "it's", "3.5%", "up", "really"]);
+        for w in &words {
+            assert_eq!(at_offset(text, w), w.text);
+        }
+    }
+
+    #[test]
+    fn untrustworthy_markers_are_dropped() {
+        let text = "one two three four five six seven eight nine ten";
+        let at = |i: usize| text.match_indices(' ').nth(i.wrapping_sub(1)).map_or(0, |(b, _)| b + 1);
+        let good: Vec<(f64, usize, usize)> = text
+            .split(' ')
+            .enumerate()
+            .map(|(i, w)| (i as f64 * 0.3, at(i), w.len()))
+            .collect();
+        assert_eq!(words_from_marks(text, &marks(&good), 3.2).map(|w| w.len()), Ok(10));
+        // Times going back.
+        let mut back = good.clone();
+        back[5].0 = 0.2;
+        assert_eq!(words_from_marks(text, &marks(&back), 3.2), Err("times go back"));
+        // A word after the end of the audio.
+        assert_eq!(words_from_marks(text, &marks(&good), 2.0), Err("a word outside the audio"));
+        assert_eq!(words_from_marks(text, &marks(&good), 0.0), Err("no audio"));
+        // Ranges past the text (or splitting a character).
+        let mut outside = good.clone();
+        outside[8].1 = 400;
+        outside[9].1 = 500;
+        assert_eq!(words_from_marks(text, &marks(&outside), 3.2), Err("ranges outside the text"));
+        let split = marks(&[(0.0, 0, 1), (0.2, 1, 1)]);
+        assert_eq!(words_from_marks("😀", &split, 1.0), Err("ranges outside the text"));
+        // Words going back in the text.
+        let mut order = good.clone();
+        order.swap(3, 4);
+        order[3].0 = 0.9;
+        order[4].0 = 1.2;
+        assert_eq!(words_from_marks(text, &marks(&order), 3.2), Err("words go back in the text"));
+        // Too sparse: two words of ten.
+        assert_eq!(words_from_marks(text, &marks(&good[..2]), 3.2), Err("too few words"));
+        // Many words at the same moment: Kyoko's markers (macOS 27).
+        let text = "今日はとても良い天気ですね。公園に散歩に行きましょう。";
+        let kyoko = marks(&[(0.0, 0, 3), (0.753, 3, 3), (1.262, 6, 1), (1.532, 7, 1), (1.532, 8, 2),
+            (2.120, 10, 1), (2.120, 11, 2), (2.474, 13, 1), (2.674, 14, 2), (3.342, 16, 1), (3.342, 17, 2),
+            (3.971, 19, 1), (3.971, 20, 1), (4.704, 21, 1), (4.704, 22, 3), (4.704, 25, 1), (4.704, 26, 1)]);
+        assert_eq!(words_from_marks(text, &kyoko, 4.882), Err("words start together"));
+        // Only punctuation, or nothing.
+        assert_eq!(words_from_marks("…", &marks(&[(0.0, 0, 1)]), 1.0), Err("no words"));
+        assert_eq!(words_from_marks("hi", &[], 1.0), Err("no words"));
+        // The helper's answer without timing, or broken.
+        assert_eq!(timed_words("hi", &json!({"ok": true})), None);
+        assert_eq!(timed_words("hi", &json!({"ok": true, "timing": {"rate": 0, "frames": 9, "bytesPerFrame": 4, "marks": []}})), None);
+        assert_eq!(timed_words("hi", &json!({"ok": true, "timing": {"rate": 1, "frames": 9, "bytesPerFrame": 4, "marks": [[0, -1, 2]]}})), None);
+    }
+
+    #[test]
+    fn at_most_2000_words() {
+        let text = "la ".repeat(2500);
+        let list: Vec<(f64, usize, usize)> = (0..2500).map(|i| (i as f64 * 0.2, i * 3, 2)).collect();
+        let words = words_from_marks(&text, &marks(&list), 500.0).expect("words");
+        assert_eq!(words.len(), MAX_WORDS);
+        let last = words.last().unwrap();
+        assert_eq!((last.offset, last.start, last.end), (Some(1999 * 3), 399.8, 400.0));
+    }
+
+    #[test]
+    fn speak_result_shape() {
+        let plain = speak_result(Spoken { mime: "audio/mp4", audio: b"abc".to_vec(), words: None }, "say");
+        assert_eq!(plain, json!({"mimeType": "audio/mp4", "data": "YWJj", "engine": "say"}));
+        let word = Word { text: "你好".into(), start: 0.0, end: 0.42, offset: Some(0) };
+        let unplaced = Word { text: "x".into(), start: 0.42, end: 0.5, offset: None };
+        let timed = speak_result(
+            Spoken { mime: "audio/mp4", audio: Vec::new(), words: Some(vec![word, unplaced]) },
+            "say",
+        );
+        assert_eq!(timed["words"], json!([
+            {"text": "你好", "start": 0.0, "end": 0.42, "offset": 0},
+            {"text": "x", "start": 0.42, "end": 0.5},
+        ]));
+        assert_eq!(timed["mimeType"], "audio/mp4");
+    }
+
+    /// macOS: both sentences spoken through the resident synthesizer, to
+    /// files only (nothing is played). Run with `TMPDIR` set to a throwaway
+    /// folder: the helper's script is written under `$TMPDIR/webacp`.
+    #[tokio::test]
+    #[ignore]
+    async fn mac_voice_times_words() {
+        if !cfg!(target_os = "macos") || !Engine::Say.times_words() {
+            return;
+        }
+        let with = SpeakOptions { lang: None, words: true };
+        let without = SpeakOptions::default();
+        for (text, count) in [
+            ("The quick brown fox jumps over the lazy dog.", 9),
+            ("今天天气很好，我们去公园散步吧。", 0),
+        ] {
+            // Warm (the voice's first use is slow), then time each way.
+            Engine::Say.speak(text, None, &with).await.expect("speech");
+            Engine::Say.speak(text, None, &without).await.expect("speech");
+            let began = Instant::now();
+            let plain = Engine::Say.speak(text, None, &without).await.expect("speech");
+            let plain_ms = began.elapsed().as_millis();
+            let began = Instant::now();
+            let spoken = Engine::Say.speak(text, None, &with).await.expect("speech");
+            let timed_ms = began.elapsed().as_millis();
+            assert!(plain.words.is_none());
+            assert_eq!(spoken.mime, "audio/mp4");
+            // The clip's length, as macOS reads it.
+            let m4a = scratch_dir("speak").unwrap().join(format!("test-{}.m4a", unique()));
+            std::fs::write(&m4a, &spoken.audio).unwrap();
+            let info = std::process::Command::new("afinfo").arg(&m4a).output().unwrap();
+            let _ = std::fs::remove_file(&m4a);
+            let info = String::from_utf8_lossy(&info.stdout);
+            let length: f64 = info
+                .lines()
+                .find_map(|l| l.strip_prefix("estimated duration: "))
+                .and_then(|l| l.split_whitespace().next()?.parse().ok())
+                .expect("a duration");
+            let words = spoken.words.expect("word timings");
+            println!(
+                "{text}: {plain_ms} ms without words, {timed_ms} ms with; {length:.3} s; {:?}",
+                words.iter().map(|w| (w.text.as_str(), w.start)).collect::<Vec<_>>()
+            );
+            if count > 0 {
+                assert_eq!(words.len(), count);
+            } else {
+                // Chinese: a word or a character each; most characters covered.
+                let chars: usize = words.iter().map(|w| w.text.chars().count()).sum();
+                assert!(words.len() >= 5 && chars >= 12, "{words:?}");
+            }
+            assert!(words.windows(2).all(|w| w[1].start >= w[0].start));
+            assert!(words.iter().all(|w| w.end >= w.start));
+            assert!(words.last().unwrap().end <= length + 0.05, "past {length}");
+            assert!(words[words.len() / 2].start > 0.2 * length, "bunched at the start");
+            for w in &words {
+                assert_eq!(at_offset(text, w), w.text);
+            }
+        }
     }
 }

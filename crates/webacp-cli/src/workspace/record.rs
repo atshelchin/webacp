@@ -141,7 +141,17 @@ pub fn list(dir: &Path) -> Value {
             let first = members.iter().find(|e| e["sessionId"] == root.as_str()).cloned().unwrap_or_else(|| members[0].clone());
             let latest = members.iter().max_by_key(|e| e["updated"].as_u64().unwrap_or(0)).cloned().unwrap_or_else(|| first.clone());
             let mut item = latest.clone();
-            item["title"] = if first["title"].as_str().is_some_and(|t| !t.is_empty()) { first["title"].clone() } else { latest["title"].clone() };
+            let titled = if first["title"].as_str().is_some_and(|t| !t.is_empty()) { &first } else { &latest };
+            item["title"] = titled["title"].clone();
+            // Who named it (`rename`); none: its first words.
+            match titled.get("titleBy").filter(|by| by.is_string()) {
+                Some(by) => item["titleBy"] = by.clone(),
+                None => {
+                    if let Some(map) = item.as_object_mut() {
+                        map.remove("titleBy");
+                    }
+                }
+            }
             item["started"] = first["started"].clone();
             item["segments"] = json!(members.iter().map(|e| json!({ "sessionId": e["sessionId"], "agent": e["agent"], "file": e["file"] })).collect::<Vec<_>>());
             if let Some(map) = item.as_object_mut() {
@@ -153,6 +163,87 @@ pub fn list(dir: &Path) -> Value {
         .collect();
     out.sort_by_key(|e| std::cmp::Reverse(e["updated"].as_u64().unwrap_or(0)));
     json!({ "conversations": out })
+}
+
+/// `_webacp/conversations/rename {sessionId, title, by?}` → `{sessionId,
+/// title, titleBy}`: name a conversation of this app, for every browser.
+/// The name is the whole conversation's: it goes on its first session,
+/// whose title the list shows. `by` is `"person"` (default) or `"agent"`;
+/// the agent never replaces the person's name: the answer is the name kept.
+pub fn rename(dir: &Path, params: &Value) -> Result<Value, String> {
+    let session = params
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .ok_or("`sessionId` is required")?;
+    let by = match params.get("by") {
+        None | Some(Value::Null) => "person",
+        Some(by) if by == "person" => "person",
+        Some(by) if by == "agent" => "agent",
+        Some(_) => return Err("`by` is \"person\" or \"agent\"".into()),
+    };
+    let title = clean_title(params.get("title").and_then(Value::as_str).unwrap_or(""));
+    if title.is_empty() {
+        return Err("`title` is empty".into());
+    }
+    let conversations = dir.join(".webacp/conversations");
+    if entry(&conversations, session).is_none() {
+        return Err(format!("No conversation {session:?} in this app's folder"));
+    }
+    let first = chain(&conversations, session)
+        .first()
+        .and_then(|e| e["sessionId"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| session.to_string());
+    let mut kept = (title.clone(), by);
+    update_index(&conversations, &first, |entry| {
+        if by == "agent" && entry["titleBy"] == "person" {
+            kept = (entry["title"].as_str().unwrap_or_default().to_string(), "person");
+            return;
+        }
+        entry["title"] = json!(title);
+        entry["titleBy"] = json!(by);
+    });
+    Ok(json!({ "sessionId": session, "title": kept.0, "titleBy": kept.1 }))
+}
+
+/// A title as pages clean it (the demo's `cleanTitle`): control characters
+/// become spaces, runs of white space one space, trimmed, then the first 80
+/// characters.
+pub fn clean_title(text: &str) -> String {
+    // JavaScript's `\s`, beside the control characters already made spaces.
+    let space = |c: char| {
+        matches!(c, ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}'
+            | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+    };
+    let spaced: String = text
+        .chars()
+        .map(|c| if c <= '\u{1f}' || c == '\u{7f}' { ' ' } else { c })
+        .collect();
+    let line = spaced
+        .split(space)
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    line.chars().take(80).collect()
+}
+
+/// Whether a prompt's content block is context the page added (its own
+/// instructions, say), not the person's words: `_meta.webacp.context`.
+pub fn is_context(block: &Value) -> bool {
+    block.pointer("/_meta/webacp/context") == Some(&Value::Bool(true))
+}
+
+/// Take the device's own marks (`_meta.webacp`) off a content block before
+/// it goes to the agent; other `_meta` stays.
+pub fn unmark(block: &mut Value) {
+    let Some(meta) = block.get_mut("_meta").and_then(Value::as_object_mut) else {
+        return;
+    };
+    meta.remove("webacp");
+    if meta.is_empty()
+        && let Some(block) = block.as_object_mut()
+    {
+        block.remove("_meta");
+    }
 }
 
 /// Bytes of record one `read` returns at most.
@@ -287,6 +378,37 @@ impl Recorder {
         );
     }
 
+    /// Whether `session` is recorded in an app folder.
+    pub fn recorded(&self, session: &str) -> bool {
+        self.folder.is_some() && self.sessions.contains(session)
+    }
+
+    /// Whether `session` is being loaded (its replay is not recorded).
+    pub fn loading(&self, session: &str) -> bool {
+        self.loading.contains(session)
+    }
+
+    /// Where a page that attaches now picks up `session` (`_webacp/attach`):
+    /// the lines its record holds (`None`: not recorded), and the message
+    /// (or thought) chunks not written yet, joined as the record will hold
+    /// them. Everything said before is in one or the other.
+    pub fn catch_up(&self, session: &str) -> (Option<usize>, Option<Value>) {
+        let tail = self.pending.get(session).map(|pending| {
+            json!({ "jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": session,
+                "update": { "sessionUpdate": pending.kind, "content": { "type": "text", "text": pending.text } },
+            } })
+        });
+        let Some(folder) = self.folder.as_ref().filter(|_| self.sessions.contains(session)) else {
+            return (None, tail);
+        };
+        // As `read` counts them.
+        let lines = std::fs::File::open(folder.join(session_file(session)))
+            .map(|file| std::io::BufReader::new(file).lines().count())
+            .unwrap_or(0);
+        (Some(lines), tail)
+    }
+
     /// The conversation so far, for the first prompt of a session that goes
     /// on from another (once).
     pub fn take_handoff(&mut self, message: &Value) -> Option<String> {
@@ -334,7 +456,11 @@ impl Recorder {
         let title = prompt_title(message);
         if let Some(folder) = &self.folder {
             update_index(folder, &session, |entry| {
-                if entry["title"].as_str().is_none_or(str::is_empty) && !title.is_empty() {
+                // A name given later (`rename`) stays.
+                if entry["titleBy"].is_null()
+                    && entry["title"].as_str().is_none_or(str::is_empty)
+                    && !title.is_empty()
+                {
                     entry["title"] = json!(title);
                 }
                 entry["updated"] = json!(now_ms());
@@ -497,18 +623,26 @@ impl Drop for Recorder {
     }
 }
 
-/// The start of a prompt's text, as a conversation's title.
+/// The start of a prompt's text, as a conversation's title: the first text
+/// the person wrote. Never a block the page marked as context; nor a block
+/// that is a single element (`<app-guide>…</app-guide>`, an app's
+/// instructions in front) when another text block follows. None: a later
+/// prompt gives it.
 fn prompt_title(message: &Value) -> String {
-    let text = message
+    let texts: Vec<&str> = message
         .pointer("/params/prompt")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .find_map(|block| {
-            (block["type"] == "text")
-                .then(|| block["text"].as_str())
-                .flatten()
-        })
+        .filter(|block| block["type"] == "text" && !is_context(block))
+        .filter_map(|block| block["text"].as_str())
+        .filter(|text| !text.trim().is_empty())
+        .collect();
+    let text = texts
+        .iter()
+        .enumerate()
+        .find(|(at, text)| at + 1 == texts.len() || !one_element(text))
+        .map(|(_, text)| *text)
         .unwrap_or_default();
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut title: String = line.chars().take(80).collect();
@@ -516,6 +650,18 @@ fn prompt_title(message: &Value) -> String {
         title.push('…');
     }
     title
+}
+
+/// Whether `text` is one XML-like element and nothing more:
+/// `^<([a-z][a-z0-9-]*)>[\s\S]*</\1>\s*$`.
+fn one_element(text: &str) -> bool {
+    let Some((name, body)) = text.strip_prefix('<').and_then(|rest| rest.split_once('>')) else {
+        return false;
+    };
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && body.trim_end().ends_with(&format!("</{name}>"))
 }
 
 #[cfg(test)]
@@ -700,6 +846,151 @@ mod tests {
                 )
                 .is_none()
         );
+        std::fs::remove_dir_all(&apps).unwrap();
+    }
+
+    fn prompt(session: &str, id: u64, blocks: Value) -> Value {
+        json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
+            "params": { "sessionId": session, "prompt": blocks } })
+    }
+
+    fn text(text: &str) -> Value {
+        json!({ "type": "text", "text": text })
+    }
+
+    fn context(text: &str) -> Value {
+        json!({ "type": "text", "text": text, "_meta": { "webacp": { "context": true } } })
+    }
+
+    /// A recorded session `session` of `agent` in `dir` (going on from
+    /// `continues`), its first prompt sent; the recorder, to go on.
+    fn opened(dir: &Path, agent: &str, session: &str, continues: Option<&str>) -> Recorder {
+        let mut rec = Recorder::new(agent, None);
+        rec.setup(&json!(1), dir, None, false, continues.map(str::to_owned), None);
+        rec.agent_said(&json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": session } }));
+        rec
+    }
+
+    #[test]
+    fn titles_come_from_the_persons_words() {
+        let title = |blocks: Value| prompt_title(&prompt("s", 1, blocks));
+        let guide = "<genui-guide>\nGenUI Protocol v1. You build the user's UI by…\n</genui-guide>\n";
+        assert_eq!(title(json!([context(guide), text("Plan my week")])), "Plan my week");
+        assert_eq!(title(json!([context("Plan my week")])), "", "never from a marked block");
+        assert_eq!(
+            title(json!([text(guide), text("Plan  my\nweek")])),
+            "Plan my week",
+            "an app's wrapped instructions in front"
+        );
+        assert_eq!(title(json!([text("<b>hi</b>")])), "<b>hi</b>", "the only text stays");
+        assert_eq!(title(json!([text("Hello"), text("<x>y</x>")])), "Hello");
+        assert_eq!(title(json!([text("  "), text("Hello")])), "Hello");
+        assert!(one_element("<genui-guide>a\n<b>c</b></genui-guide>  \n"));
+        assert!(!one_element("<Guide>a</Guide>") && !one_element("<a>x</b>") && !one_element(" <a>x</a>"));
+        assert!(!one_element("<a>x</a> and more") && !one_element("<a href=\"x\">y</a>") && !one_element("<a>"));
+    }
+
+    #[test]
+    fn context_is_recorded_but_is_not_the_title_nor_the_persons_words() {
+        let apps = temp("context");
+        let (dir, _) = ensure(&apps, "a.example", Some("https://a.example"), "A").unwrap();
+        let mut claude = opened(&dir, "claude", "s1", None);
+        claude.page_said(&prompt("s1", 2, json!([context("<app-guide>Draw with show_ui.</app-guide>")])));
+        claude.agent_said(&json!({ "jsonrpc": "2.0", "id": 2, "result": { "stopReason": "end_turn" } }));
+        assert_eq!(list(&dir)["conversations"][0]["title"], "", "no words of the person yet");
+        claude.page_said(&prompt("s1", 3, json!([context("<app-guide>Draw with show_ui.</app-guide>"), text("Plan my week")])));
+        claude.agent_said(&chunk("s1", "agent_message_chunk", "Here is a plan."));
+        claude.agent_said(&json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "end_turn" } }));
+        drop(claude);
+        assert_eq!(list(&dir)["conversations"][0]["title"], "Plan my week");
+        let record = read(&dir, &json!({ "sessionId": "s1" })).unwrap();
+        assert_eq!(
+            record["entries"][0]["msg"]["params"]["prompt"][0]["_meta"]["webacp"]["context"],
+            true,
+            "the record keeps the mark, for readers to skip it"
+        );
+
+        // Codex goes on: the handover tells the app's context from the person's words.
+        let mut codex = opened(&dir, "codex", "s2", Some("s1"));
+        let next = prompt("s2", 4, json!([text("Add Sunday")]));
+        codex.page_said(&next);
+        let earlier = codex.take_handoff(&next).unwrap();
+        assert!(earlier.contains("<context from=\"app\">\n<app-guide>Draw with show_ui.</app-guide>\n</context>"), "{earlier}");
+        assert!(earlier.contains("<person>\nPlan my week\n</person>"), "{earlier}");
+        assert!(!earlier.contains("<person>\n<app-guide>"), "{earlier}");
+        let turns = super::super::handoff::turns(&dir.join(".webacp/conversations/s1.jsonl"), 0);
+        assert_eq!(
+            turns.iter().map(|t| t.prompt.as_str()).collect::<Vec<_>>(),
+            ["", "Plan my week"],
+            "what the memory upkeep counts as the person's"
+        );
+        drop(codex);
+        std::fs::remove_dir_all(&apps).unwrap();
+    }
+
+    #[test]
+    fn the_devices_marks_are_taken_off_for_the_agent() {
+        let mut block = json!({ "type": "text", "text": "x", "_meta": { "webacp": { "context": true }, "other": 1 } });
+        assert!(is_context(&block));
+        unmark(&mut block);
+        assert_eq!(block, json!({ "type": "text", "text": "x", "_meta": { "other": 1 } }));
+        let mut block = context("x");
+        unmark(&mut block);
+        assert_eq!(block, text("x"));
+        assert!(!is_context(&block));
+        assert!(!is_context(&json!({ "type": "text", "text": "x", "_meta": { "webacp": { "context": "yes" } } })));
+    }
+
+    #[test]
+    fn titles_are_cleaned_like_the_pages_do() {
+        assert_eq!(clean_title("  Plan\u{0}my \t\n week\u{3000}\u{7f}ahead  "), "Plan my week ahead");
+        assert_eq!(clean_title(&"word ".repeat(40)).chars().count(), 80);
+        assert_eq!(clean_title("书单".repeat(50).as_str()).chars().count(), 80);
+        assert_eq!(clean_title("\u{1}\u{2} \n"), "");
+    }
+
+    #[test]
+    fn a_conversation_is_named_once_for_every_browser() {
+        let apps = temp("rename");
+        let (dir, _) = ensure(&apps, "a.example", Some("https://a.example"), "A").unwrap();
+        let mut claude = opened(&dir, "claude", "s1", None);
+        claude.page_said(&prompt("s1", 2, json!([text("Start a reading list")])));
+        drop(claude);
+        let mut codex = opened(&dir, "codex", "s2", Some("s1"));
+        codex.page_said(&prompt("s2", 2, json!([text("Add Hyperion")])));
+        let listed = |field: &str| list(&dir)["conversations"][0][field].clone();
+        assert_eq!((listed("title"), listed("titleBy")), (json!("Start a reading list"), Value::Null));
+        assert!(!list(&dir)["conversations"][0].as_object().unwrap().contains_key("titleBy"));
+
+        // The agent names it, by the conversation's latest session: the whole conversation is named.
+        let named = rename(&dir, &json!({ "sessionId": "s2", "title": "Books\nto read", "by": "agent" })).unwrap();
+        assert_eq!(named, json!({ "sessionId": "s2", "title": "Books to read", "titleBy": "agent" }));
+        assert_eq!((listed("title"), listed("titleBy")), (json!("Books to read"), json!("agent")));
+
+        // The person renames it (`by` defaults to the person); the agent cannot change that.
+        let named = rename(&dir, &json!({ "sessionId": "s1", "title": "My books" })).unwrap();
+        assert_eq!(named["titleBy"], "person");
+        let tried = rename(&dir, &json!({ "sessionId": "s2", "title": "Reading", "by": "agent" })).unwrap();
+        assert_eq!(tried, json!({ "sessionId": "s2", "title": "My books", "titleBy": "person" }));
+        let renamed = rename(&dir, &json!({ "sessionId": "s2", "title": "Novels", "by": "person" })).unwrap();
+        assert_eq!(renamed["title"], "Novels", "the person may rename it again");
+
+        // Later prompts and a device restart (the index is read afresh) keep it.
+        codex.page_said(&prompt("s2", 3, json!([text("And Dune")])));
+        drop(codex);
+        let mut claude = Recorder::new("claude", None);
+        claude.setup(&json!(1), &dir, Some("s1".into()), true, None, None);
+        claude.agent_said(&json!({ "jsonrpc": "2.0", "id": 1, "result": {} }));
+        claude.page_said(&prompt("s1", 2, json!([text("Something else")])));
+        drop(claude);
+        assert_eq!((listed("title"), listed("titleBy")), (json!("Novels"), json!("person")));
+
+        // Refused: unknown session, empty title, unknown `by`.
+        assert!(rename(&dir, &json!({ "sessionId": "nope", "title": "x" })).unwrap_err().contains("No conversation"));
+        assert!(rename(&dir, &json!({ "sessionId": "s1", "title": " \u{0} " })).is_err());
+        assert!(rename(&dir, &json!({ "sessionId": "s1" })).is_err());
+        assert!(rename(&dir, &json!({ "sessionId": "s1", "title": "x", "by": "user" })).is_err());
+        assert!(rename(&dir, &json!({ "title": "x" })).is_err());
         std::fs::remove_dir_all(&apps).unwrap();
     }
 }

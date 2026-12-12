@@ -101,6 +101,41 @@ impl Hub {
         Ok(hub)
     }
 
+    /// A hub that serves nothing (tests of runs that call no tools).
+    #[cfg(test)]
+    pub fn detached() -> Arc<Hub> {
+        Arc::new(Hub {
+            port: 0,
+            secret: String::new(),
+            next_slot: AtomicU64::new(1),
+            slots: Mutex::new(HashMap::new()),
+            inflight: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// The agent of `slot` calls page tool `name` (tests): its answer, and
+    /// the agent's cancel.
+    #[cfg(test)]
+    pub fn agent_calls(
+        &self,
+        slot: u64,
+        name: &str,
+        arguments: Value,
+    ) -> (oneshot::Receiver<Result<Value, String>>, oneshot::Sender<()>) {
+        let (reply, answer) = oneshot::channel();
+        let (cancel, cancelled) = oneshot::channel();
+        if let Some(entry) = self.slots.lock().unwrap().get(&slot) {
+            let _ = entry.calls.send(ToolCall { name: name.into(), arguments, reply, cancelled });
+        }
+        (answer, cancel)
+    }
+
+    /// The tools the agent of `slot` sees (tests).
+    #[cfg(test)]
+    pub fn tools_of(&self, slot: u64) -> Vec<Value> {
+        self.slots.lock().unwrap().get(&slot).map(|s| s.tools.clone()).unwrap_or_default()
+    }
+
     pub fn new_slot(&self) -> u64 {
         self.next_slot.fetch_add(1, Ordering::SeqCst)
     }

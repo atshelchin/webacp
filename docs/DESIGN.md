@@ -88,7 +88,7 @@ webacp 就是把这条 stdio 通道接到网上：
 | `session/request_permission` | agent→浏览器 | 原样转发。浏览器断开或 5 分钟没回答时，设备代答"拒绝" |
 | `_webacp/*` | 浏览器→设备 | 不转给 agent，由设备自己回答：`agents`（本机可用的 agent）、`roots`、`tools/register` 等 |
 
-进程管理：每个"浏览器频道 + agent"对应一个 agent 进程，在第一次 `initialize` 时启动。频道断开后保留 5 分钟，方便断线重连后 `session/load` 继续，超时后结束整个进程组。设备配置可以限制并发进程数。
+进程管理：每个"浏览器频道 + agent"对应一个 agent 进程，在第一次 `initialize` 时启动（0.4 起，同一个应用的其他频道可以接到这个进程上，见第 15 节）。频道断开后保留一段时间（`park_minutes`，默认 2 小时，0.4 起；之前 5 分钟），方便断线重连后 `session/load` 继续，超时后结束整个进程组。设备配置可以限制并发进程数。
 
 agent 的发现、启动、登录 shell 的 `PATH` 查找、进程组清理，这些在 kajimi-acp 里都做过，并在真实 agent 上验证过（`registry.rs`、`process.rs`、`shell_env.rs`）。kajimi-acp 的 `AgentConnection` 会把消息解析成类型化的数据，而这里要的是原样转发，所以只复制这三块，不依赖整个 crate。
 
@@ -237,7 +237,7 @@ webacp 第一次创建这个目录时只写 `AGENTS.md` 的骨架、`CLAUDE.md` 
 - 这个应用的每个会话都记（0.3.13 起，所有者 2026-12-10："所有对话都记进应用目录"；之前只记 `cwd` 在应用目录里的，开在项目目录的对话换设备、换 agent 都接不上），记到应用目录的 `.webacp/conversations/<sessionId>.jsonl`，索引里带 `cwd`，每行一条：`{"t":<Unix 毫秒>,"from":"page"|"agent","agent":"claude","msg":<ACP 消息>}`。
 - 记的内容：页面发的 `session/prompt`，agent 发的 `session/update`，以及这一轮的结果（`stopReason`）。连续的 `agent_message_chunk` / `agent_thought_chunk` 先合并成一条再写，记录才读得下去：下一个 agent 要读的就是它。
 - `session/load` 时 agent 重放的历史不重复记；`available_commands_update`（agent 的斜杠命令列表）与对话无关，不记。
-- `.webacp/conversations/index.json` 记每个对话的 `{sessionId, agent, title, started, updated}`，标题取第一条提示的前 80 个字；这只是兜底，演示页里 agent 或用户起的名字优先（11.6.3）。
+- `.webacp/conversations/index.json` 记每个对话的 `{sessionId, agent, title, started, updated}`，标题取第一条提示的前 80 个字；这只是兜底，演示页里 agent 或用户起的名字优先（11.6.3）。0.4 起：页面标作上下文的块（`_meta.webacp.context`）和开头一整段 `<名字>…</名字>` 不当标题；起的名字可以存回设备（`_webacp/conversations/rename`，索引里 `titleBy` 为 `person` / `agent`，`agent` 改不掉 `person`），换个浏览器也一样。
 - **`_webacp/conversations`**（新方法）：列出这个应用的对话；**`_webacp/conversations/read {sessionId, offset?, limit?}`** 分段读出记录。页面不用 agent 也能显示历史。
 
 另外 `usage_update`、`session_info_update`（计费和状态）也不记。
@@ -294,7 +294,7 @@ webacp import notes.example.com-2026-12-07.tar.gz
 
 - **每个标签页自己的东西**：侧栏的"当前对话"指针存在 `sessionStorage`（`webacp.current.<device>`），刷新只恢复本标签页的对话；`webacp.last.<device>` 留作全新标签页的兜底。新建对话、清空、打开历史都只动本标签页的指针。
 - **所有标签页共享的东西**：对话列表存在 `webacp.history.<device>`，经 `BroadcastChannel` 广播、`storage` 事件兜底，写进 `web/src/lib/demo/history-sync.ts`。合并规则确定：同一 session 取 `updated` 新的，同一毫秒按内容定序；删除用墓碑（连同 `webacp.forgotten.<device>`），所以别的标签页的旧列表不会把它带回来。写回前比对 JSON，幂等、不回环。配对、设备记录、IndexedDB 的 transcript 本来就是同源共享，不改。
-- **恢复不续接进程**：刷新后设 `#restored`，下一条消息走 `session/load` 或设备记录，agent 重新起。设备的 parked 池按整把配对密钥共享（`run.rs` 的 `Lot`），按 sessionId 认领会抢走别的标签页留下的 agent，所以多个标签页不做自动 resume（手动点 "Pick it up" 仍是用户自己的选择）。旧的 parked agent 5 分钟后自己结束；**不要**为了清理发 `endParked`，那会结束这把密钥下所有标签页留下的 agent（`channel.rs` 的 `initialize` 按 key 处理它）。
+- **恢复不续接进程**：刷新后设 `#restored`，下一条消息走 `session/load` 或设备记录，agent 重新起。设备的 parked 池按整把配对密钥共享（`run.rs` 的 `Lot`），按 sessionId 认领会抢走别的标签页留下的 agent，所以多个标签页不做自动 resume（手动点 "Pick it up" 仍是用户自己的选择）。旧的 parked agent 到时（`park_minutes`，默认 2 小时）自己结束；**不要**为了清理发 `endParked`，那会结束这把密钥下所有标签页留下的 agent（`channel.rs` 的 `initialize` 按 key 处理它）。
 - **上限是整台电脑的**：默认 4 个 agent 同时跑（设备配置 `max_agents`），几个标签页加起来超过就返回 `-32002`。页面 `prepare` 失败时明确提示，不再静默；要同时跑更多，改 `max_agents`。
 - **已知边界**：同一个 session 在两个标签页同时打开，会各自 `session/load`、各自往同一份设备记录追加，先避免这样用。`webacp.agent` / `webacp.cwd.<device>` 仍是共享偏好（最后写入生效），只影响新对话的默认值，不影响各自正在跑的会话。
 
@@ -537,3 +537,18 @@ sub3（sub3.dev）是钱包登录和 USDC 会员服务：签名的私钥在用�
 | 网页应用 | 在用户签过名的 30 天里，用自己那把钥匙使用 agent（这正是用户同意的） | 用别的网站的授权；把钥匙拿到别的浏览器 |
 
 **已知的界限**：电脑列表来自 relay。relay 作恶时可以把一台不属于你的电脑塞进列表，你若连上它，泄露的是你发给它的内容（拿不到你电脑上的东西）。页面会显示每台电脑的名字和登录时间，新电脑出现时提示。第一次登录那一刻是信任的起点：如果当时打开的 sub3 页面本身被篡改，挡不住（和配对一样）。
+
+## 15. 一个 agent，多个终端（0.4，所有者，2026-12-10）
+
+"同一个人手机和电脑都开着，都连同一台机器；在电脑上说一句，再在手机上说一句，要能安全、正确地接着聊，因为浏览器只是终端，数据真正在 webacp 这边。""忙时另一端发来的消息：排队，而不是打断当前这一轮。并且显示吧。"
+
+以前一个 agent 进程属于一条连接，断开后也只有同一把页面密钥能续接；第二个浏览器只能把同一个会话 `session/load` 进第二个 agent 进程，两个进程各说各的，记录也交错。协议见 PROTOCOL.md 3.13。
+
+- **run 属于应用，不属于连接。** 设备上每个 agent 进程是一个 `Live`（`run.rs`）：一个任务读 agent 的输出，挂着若干终端（频道）。等续接就是"没有终端"，不再是另一种状态：保留时间、缓存上限、`max_parked` 照旧。谁能接，和谁能读这个应用的目录、记录一样：同一个应用的、设备信任的页面（配对的和主人授权的一视同仁，14.6）。所以不新增任何信任关系：能接上的页面本来就能读到全部对话记录。
+- **接上时不漏、不重。** 设备在同一把锁里写记录、把一行转给各终端、接上新终端。接上那一刻：记录有几行（之前的都在里面）、记录器手里还没写的那段消息（合并好的一条）、还没人回答的请求，之后的一切实时送达。页面不需要判断哪些重复了，按"记录前 N 行 + 之后收到的"画即可。
+- **队列放在设备上。** 页面各自排队挡不住两端同时发：两个页面都以为 agent 空闲，两条提示就会同时进 agent（ACP 一次只处理一个 `session/prompt`，结果没有定义）。只有设备看得到所有终端，所以由它保证一次一轮：一轮结束和下一条开始在同一把锁里，新提示插不了队。一条一轮、不合并：每个发送者都收到自己那一轮的 `stopReason`，记录里也是一条条的，agent 也不必理解几个人的话拼在一起。队列在 agent 等续接时也留着：那是这个人说过的话。
+- **请求先答的算。** 一个权限请求只能有一个回答。人拿着哪个终端就在哪个终端答，先到的转给 agent，其余的丢掉（不回错误：它们晚到不是错），并告诉其他终端关掉对话框。
+- **页面工具：驱动方执行，其余镜像。** 页面工具常常改界面（`ui_render`），如果每个终端都执行，副作用会重复（写文件、发请求）；如果只在一端执行，另一端的界面就落后。所以由发出这一轮提示的终端执行、回答，其他终端拿到同样的参数和结果照着画（`_webacp/tools/called`），不用回答。等人回答的工具（问题表单）例外：人可能拿着任何一端，所以发给每个终端，先答的算，其余的收到取消。调用执行到一半那个终端走了，这次调用失败，不交给别人重做（可能做两遍）。
+- **慢终端不拖累别人。** 每个终端有自己的发送队列，agent 的输出任务从不等它；积压过 64 MB 就放下这个终端（它可以再接上）。加密在每个频道各自做，所以同一行发给两个终端是两份不同的密文。
+- **单个页面看不出区别。** 一个页面单独用 agent、不在忙时发送，线上收发的每个字节和以前一样（`channel.rs` 的 `wire` 测试对照改动前录下的收发记录）；新通知只在有第二个终端或排过队时出现。
+- **已知的界限。** 两端同时按"停止"时，晚到的那个取消可能落在下一轮上：页面可以在 `session/cancel` 里写明要取消哪一轮（`_meta.webacp.turn`），旧页面不写也照常工作。还没发出的输入（打了一半的字）不在终端之间同步。

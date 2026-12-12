@@ -175,10 +175,15 @@ async fn distill(
     if total <= from {
         return Ok(None);
     }
-    let turns = handoff::session_turns(&conversations, &entry, from);
+    let mut turns = handoff::session_turns(&conversations, &entry, from);
     if !turns.iter().any(|t| !t.prompt.is_empty()) {
         record::mark(&conversations, session, |e| e["distilled"] = json!(total));
         return Ok(None);
+    }
+    // What the app put in as context (its own instructions) is not what the
+    // conversation taught about the person.
+    for turn in &mut turns {
+        turn.context.clear();
     }
     let conversation = handoff::render(
         &turns,

@@ -28,7 +28,7 @@ pub mod handoff;
 pub mod memory;
 pub mod record;
 
-pub use record::{Recorder, list, read};
+pub use record::{Recorder, list, read, rename};
 
 /// Where the app folders go unless `apps_dir` says otherwise.
 pub fn default_apps_dir() -> Option<PathBuf> {
