@@ -616,3 +616,78 @@ agent 和文件做出来的、要跑或要渲染的东西，都不在 webacp.dev
 本地开发：`cd preview && node build.mjs --dev && npx wrangler dev --port 5282`；网站开发服务器默认把预览源指向 `http://localhost:5282`，构建时用 `VITE_PREVIEW_ORIGIN` 指定（默认 `https://preview.webacp.dev`）。上线：`cd web && npm run deploy` 同时发布网站和预览源。
 
 还没做：网页引用上级目录（`../`）的文件不给；非 UTF-8 编码的网页会乱码。
+
+## 18. 语音（所有者，2026-12-12："还是需要支持语音推理，就在 webacp cli 里内置……算是基础功能了"；"架构也要好一点，方便后续接入新的 tts stt"；"方便后续更换音色"）
+
+这一节推翻第 13 节第 3 步"语音归演示页"：语音回到 webacp，但不再是 0.3 那套 Python 助手。所有推理都在本机，不用在线服务。
+
+### 18.1 各语言用什么
+
+| 语言 | 识别（STT） | 朗读（TTS） |
+|---|---|---|
+| 英、法、德、西、葡 | Parakeet TDT 0.6B v3 | Pocket TTS（Kyutai） |
+| 俄 | Parakeet TDT 0.6B v3 | Supertonic 3 |
+| 普通话 | SenseVoice Small | MOSS-TTS-Nano |
+| 粤语 | SenseVoice Small | canto-tts-nano |
+| 日、韩 | SenseVoice Small | Supertonic 3 |
+
+所有者在 `/Volumes/data/production13/chatterbox` 做过对比评测（可懂度、速度、主观打分），这张表就是那次评测选出来的。在 Apple M 系列的 CPU 上，这几个朗读模型都比实时快：Pocket 的实时率约 0.15，Supertonic 约 0.2，MOSS 和 canto 约 0.25–0.45（实时率 = 合成用时 ÷ 音频时长）。
+
+### 18.2 进程
+
+- 语音在单独的程序 `webacp-speech` 里跑（crate `crates/webacp-speech`），和 webacp 同一个版本号，一起发布。单独成一个程序有四个原因：
+  - ONNX Runtime 约 30 MB，不加进每个人都要下载的 webacp；
+  - Linux 上 webacp 是 musl 静态编译的，ONNX Runtime 没有 musl 版；
+  - 语音程序崩溃不会断开连接；
+  - 闲置 10 分钟后自动退出，把模型占的内存还回去。
+- webacp 按需启动它，通过标准输入输出通信，每行一个 JSON 对象。
+- 只用一个推理运行库：ONNX Runtime（Rust 的 `ort`）。六个模型的前后处理全用 Rust 写，不用 Python，也不用 sherpa-onnx：sherpa 没有 MOSS，而一个程序里放两份 ONNX Runtime 会冲突。
+- 每个模型的 Rust 实现都有对照测试：在 chatterbox 里拿参考实现（sherpa-onnx、官方 Python）跑同样的输入，结果要一致，比如识别出同样的文字，或者生成同样的语音 token。
+
+### 18.3 可插拔：引擎、模型清单、音色
+
+- **引擎**：每种模型结构写一个引擎模块，实现识别或朗读接口之一。
+  - 识别：给 16 kHz 单声道的语音，返回文字和语种。
+  - 朗读：给一句话、语种和音色，**分段**交出 PCM，调用方随时可以叫停。
+  - 以后接新的模型，只写一个引擎模块。
+- **模型清单**（`crates/webacp-speech/catalog.json`，编进程序里）是数据，写的是：
+  - 每个模型用哪个引擎、支持哪些语言、有哪些音色、采样率；
+  - 每个文件的下载地址、大小、sha256，以及许可；
+  - 每种语言默认用哪个识别模型、哪个朗读模型、哪个音色。
+  - 换默认模型或默认音色只改清单。
+- **音色**写成 `模型:音色`，例如 `supertonic3:F1`、`pocket-en:alba`。选用顺序是：
+  1. 页面每次指定的；
+  2. `config.toml` 里 `[speech.voices]` 按语言设的；
+  3. 清单的默认。
+  - `_webacp/speech/info` 把每种语言能选的音色列给页面，页面可以做选择器。
+  - 克隆音色（Pocket、MOSS 支持）在接口里留了位置（"音色 = 预置名或一段参考录音"），还没做。
+
+### 18.4 流式朗读
+
+- 页面一边收 agent 的回复，一边把文字分批交给设备（`_webacp/speech/say`，带 `more: true`；最后一批 `more: false`）。设备一边收一边切句。
+- 切句按中日文和西文的句末标点切；缩写、小数点、编号不切。第一句如果较长，先在逗号处切出一段，让第一声尽快出来。
+- 朗读前先清理文字：去掉 Markdown 记号；代码块和链接不念，改成简短提示。
+- 句子排队按顺序合成：听第 N 句时，第 N+1 句已经在合成。
+  - Pocket、MOSS、canto 是逐帧生成的，一句之内也分小段先发（约 0.3–0.5 秒一段）。
+  - Supertonic 一次合成整句（对应的语言用户没有选逐帧生成的模型）。
+- 音频以 16 位 PCM 发给页面（`_webacp/speech/audio`），页面用 Web Audio 把各段无缝排着放。
+- `_webacp/speech/stop` 立刻停：排队的扔掉，正在合成的在下一小段之前停。用于用户插话。
+
+### 18.5 识别
+
+- 页面发来的录音（`_webacp/speech/transcribe`，或 `session/prompt` 里的 `audio` 内容块）由设备识别。
+- 普通话、粤语、日语、韩语用 SenseVoice，自带语种判别；欧洲语言用 Parakeet。两个都装了的时候，先按页面给的语种选，没给就看装的是哪种语言。
+- `audio` 内容块识别后换成文字交给 agent，同时通知页面 `_webacp/voice/transcript`（0.3 时的做法）。识别不了时退回 0.7 的做法：把录音存成文件，请 agent 自己处理。
+
+### 18.6 安装
+
+- 第一次安装时，按系统语言（macOS 的首选语言，Linux 的 `LANG`，Windows 的显示语言）在后台下载语音程序和那种语言的识别、朗读模型。下载不耽误安装和配对，进度在 `webacp status` 里看。
+- 英语用户下 Parakeet 和 Pocket（英），约 0.9 GB；普通话用户下 SenseVoice 和 MOSS，约 1 GB。
+- `webacp speech` 查看已装的语言和音色，`webacp speech add <语言>` 加装别的语言，`webacp speech remove <语言>` 删掉。页面也可以请设备加装（`_webacp/speech/install`）。
+- 文件放在数据目录的 `speech/` 下：语音程序一份，每个模型一个文件夹。下载可以断点续传，逐个校验 sha256，全部下完才启用。
+- 下载源先用 Hugging Face 原地址，失败再用 hf-mirror.com。以后可以在 R2 上放一份：这几个模型的许可（CC-BY-4.0、Apache-2.0、OpenRAIL-M、FunASR 模型许可）都允许转发，条件是署名、附带许可。
+
+### 18.7 还没定
+
+- canto-tts-nano 作者自己报的字错率是 11.8%；所有者的评测里，它也是几个模型里错误率最高的（17%）。按所有者的选择接入；换模型只需要改清单。
+- 法语的 Pocket 只有 24 层的版本，比其他语言的 6 层版慢。
