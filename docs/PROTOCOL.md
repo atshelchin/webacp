@@ -454,7 +454,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
 ### 3.8 语音
 
-**0.10 起，电脑上装了语音时由电脑识别、朗读**（DESIGN.md 第 18 节）。全部在这台电脑上推理，不用在线服务。哪种语言装了，看 `_webacp/info` 的 `speech.languages`（例如 `["zh", "en"]`）；为空时页面照 0.7 的做法自己处理（浏览器的 `speechSynthesis`、浏览器里的识别）。
+**0.10 起，电脑上装了语音时由电脑识别、朗读**（DESIGN.md 第 18 节）。全部在这台电脑上推理，不用在线服务。哪种语言装了，看 `_webacp/info` 的 `speech.languages`（例如 `["zh", "en"]`）；为空、但 `speech.engine` 是 `"webacp-speech"` 时，页面可以请设备装上（`_webacp/speech/install`，不给语言就装电脑自己的系统语言）；在那之前页面用浏览器自带的 `speechSynthesis` 朗读，语音消息作为录音交给 agent（见下文）。演示页不往浏览器里下载任何模型。
 
 **查询和安装。**
 
@@ -482,6 +482,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 ```
 
 - `stream`：页面自己起的名字，同名的文字接在一起。`more: true` 表示还有；最后一次给 `more: false`（`text` 可以为空），读完后设备发 `_webacp/speech/done`。
+- `voices`（可选）：页面为每种语言选的音色（`{"zh": "moss-nano:Lingyu"}`），这段文字和其中别的语言的句子都按它选；`voice` 优先于它。
 - `lang`（BCP-47，可选）：没给时用 `config.toml` 的 `[speech] lang`，再没有就用电脑的系统语言（装了的话），否则用装了的第一种。粤语用 `yue` 或 `zh-HK`。`voice`（可选）：`_webacp/speech/info` 列出的 `id`；不认识的音色用默认的。没装的语言回答错误 `-32002`。
 - 一句话里是别的文字时：这个音色会说那种语言就换着念（日语回复里的一句英文）；不会说而电脑装了那种语言时，用那种语言的音色念（英语音色遇到一句中文，用普通话的音色）。Markdown 记号不念，代码块和网址跳过。
 - `_webacp/speech/audio`：16 位小端单声道 PCM，`rate` 赫兹（现在都是 24000），每段最多 1 秒；`seq` 从 0 起连续；一句话的第一段带 `text`（这句话）。页面按 `seq` 顺序无缝排着放（演示页用 Web Audio，见 `web/src/lib/demo/voice.ts` 的 `DeviceVoice`）。

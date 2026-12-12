@@ -13,7 +13,7 @@ use ort::{inputs, session::Session, value::Tensor};
 use serde::Deserialize;
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::{Result, Rng, Synthesizer, err, session};
+use super::{Result, Rng, Synthesizer, err, sessions};
 use crate::catalog::Model;
 
 #[derive(Deserialize)]
@@ -77,13 +77,19 @@ impl Supertonic {
         let indexer: Vec<i64> =
             serde_json::from_slice(&read("unicode_indexer.json")?).map_err(err)?;
         let opt = |k: &str, d: f64| model.options.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
+        let [duration, encoder, estimator, vocoder] = sessions([
+            &dir.join("duration_predictor.onnx"),
+            &dir.join("text_encoder.onnx"),
+            &dir.join("vector_estimator.onnx"),
+            &dir.join("vocoder.onnx"),
+        ])?;
         Ok(Supertonic {
             config,
             indexer,
-            duration: session(&dir.join("duration_predictor.onnx"))?,
-            encoder: session(&dir.join("text_encoder.onnx"))?,
-            estimator: session(&dir.join("vector_estimator.onnx"))?,
-            vocoder: session(&dir.join("vocoder.onnx"))?,
+            duration,
+            encoder,
+            estimator,
+            vocoder,
             dir: dir.to_path_buf(),
             styles: HashMap::new(),
             steps: opt("steps", 8.0) as usize,

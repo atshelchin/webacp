@@ -245,6 +245,22 @@ export class Sentences {
 
 type Synth = (text: string) => Promise<{ mimeType: string; data: string }>;
 
+/** The voice the person chose for each language (`model:voice`), kept in this browser. */
+export function voicePrefs(): Record<string, string> {
+	try {
+		return JSON.parse(localStorage.getItem('webacp.voices') ?? '{}') ?? {};
+	} catch {
+		return {};
+	}
+}
+
+export function setVoicePref(lang: string, voice: string | null) {
+	const prefs = voicePrefs();
+	if (voice) prefs[lang] = voice;
+	else delete prefs[lang];
+	localStorage.setItem('webacp.voices', JSON.stringify(prefs));
+}
+
 /** Asks the computer (a connection's `request`). */
 export type DeviceRequest = (method: string, params?: object) => Promise<any>;
 
@@ -276,13 +292,14 @@ export class DeviceVoice {
 		return this.#open.size > 0 || this.#sources.size > 0;
 	}
 
-	/** Text for `stream` (more of it may follow unless `final`). */
-	async say(stream: string, text: string, final: boolean) {
+	/** Text for `stream` (more of it may follow unless `final`), in the voices the person chose; `extra`: more
+	 * parameters (`lang`, `voice`). */
+	async say(stream: string, text: string, final: boolean, extra: { lang?: string; voice?: string } = {}) {
 		const generation = this.#generation;
 		this.#open.add(stream);
 		this.onchange(true);
 		try {
-			await this.request('_webacp/speech/say', { stream, text, more: !final });
+			await this.request('_webacp/speech/say', { stream, text, more: !final, voices: voicePrefs(), ...extra });
 		} catch (error) {
 			if (generation === this.#generation) this.#finish(stream);
 			throw error;
@@ -359,11 +376,11 @@ export class Speaker {
 
 	/** Text of a reply as it arrives, for the computer to cut and speak
 	 * (`final`: the reply is complete). Only with `device`. */
-	stream(id: string, text: string, final: boolean) {
+	stream(id: string, text: string, final: boolean, extra: { lang?: string } = {}) {
 		const device = this.device;
 		if (!device) return;
 		device.onchange = (busy) => this.#set(busy);
-		device.say(id, text, final).catch((e) => this.onerror(String(e?.message ?? e)));
+		device.say(id, text, final, extra).catch((e) => this.onerror(String(e?.message ?? e)));
 	}
 
 	/** Call from a tap (iOS plays sound only after one). */

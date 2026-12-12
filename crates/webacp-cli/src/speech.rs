@@ -351,7 +351,19 @@ impl Speech {
             return Err("at most 100000 characters at a time".into());
         }
         let lang = self.resolve_lang(params.get("lang").and_then(Value::as_str))?;
-        let voice = self.resolve_voice(&lang, params.get("voice").and_then(Value::as_str));
+        // The page's voice per language (`voices`), and for this text (`voice`).
+        let chosen = |l: &str| {
+            params
+                .pointer(&format!("/voices/{l}"))
+                .and_then(Value::as_str)
+        };
+        let voice = self.resolve_voice(
+            &lang,
+            params
+                .get("voice")
+                .and_then(Value::as_str)
+                .or_else(|| chosen(&lang)),
+        );
         let more = params.get("more").and_then(Value::as_bool).unwrap_or(false);
         self.routes
             .lock()
@@ -363,7 +375,7 @@ impl Speech {
             .into_iter()
             .filter(|l| *l != lang)
             .map(|l| {
-                let v = self.resolve_voice(&l, None);
+                let v = self.resolve_voice(&l, chosen(&l));
                 (l, v)
             })
             .collect();
@@ -412,6 +424,31 @@ impl Speech {
     ) -> Result<(String, Option<String>), String> {
         let hint = lang.map(language_key);
         let installed = self.languages();
+        let heard = self.transcribe_with(wav, hint, &installed).await?;
+        // The reply is most likely in the language just heard: load its voice now, not when the reply comes.
+        if let Some(l) = heard
+            .1
+            .as_deref()
+            .filter(|l| installed.iter().any(|x| x == l))
+        {
+            let voice = self.resolve_voice(l, None);
+            if let Some((model, _)) = voice.split_once(':') {
+                let _ = self
+                    .send(&Request::Warm {
+                        models: vec![model.to_string()],
+                    })
+                    .await;
+            }
+        }
+        Ok(heard)
+    }
+
+    async fn transcribe_with(
+        self: &Arc<Self>,
+        wav: &str,
+        hint: Option<String>,
+        installed: &[String],
+    ) -> Result<(String, Option<String>), String> {
         let pick = |l: &str| {
             installed
                 .iter()
@@ -524,6 +561,8 @@ impl Speech {
             "engine": "webacp-speech",
             "installed": installed,
             "default": self.resolve_lang(None).ok(),
+            // What `_webacp/speech/install` with no language installs.
+            "computer": system_language(&self.catalog).unwrap_or_else(|| "en".into()),
             "languages": languages,
             "installing": self.installing.lock().unwrap().clone(),
             "rate": 24_000,
@@ -538,6 +577,14 @@ impl Speech {
         progress: &(dyn Fn(Value) + Send + Sync),
     ) -> Result<(), String> {
         let _one = self.install_lock.lock().await;
+        // No language named: this computer's own (English when the catalog has no speech for it).
+        let computer;
+        let langs = if langs.is_empty() {
+            computer = vec![system_language(&self.catalog).unwrap_or_else(|| "en".into())];
+            &computer[..]
+        } else {
+            langs
+        };
         let mut keys = Vec::new();
         for tag in langs {
             let key = language_key(tag);

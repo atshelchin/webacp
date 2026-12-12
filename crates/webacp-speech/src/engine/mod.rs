@@ -94,6 +94,28 @@ fn environment() -> Result<&'static Environment> {
         .map_err(Clone::clone)
 }
 
+/// Several sessions of one model, loaded at once (each load mostly waits on
+/// its own optimization; together they take as long as the slowest).
+pub(crate) fn sessions<const N: usize>(paths: [&Path; N]) -> Result<[Session; N]> {
+    let loaded: Vec<Result<Session>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = paths
+            .iter()
+            .map(|p| scope.spawn(move || session(p)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err("loading a model failed".to_string()))
+            })
+            .collect()
+    });
+    let loaded = loaded.into_iter().collect::<Result<Vec<_>>>()?;
+    loaded
+        .try_into()
+        .map_err(|_| "loading a model failed".to_string())
+}
+
 pub(crate) fn session(path: &Path) -> Result<Session> {
     let t0 = std::time::Instant::now();
     let r = session_(path);

@@ -115,8 +115,9 @@ webacp speech remove fr
 | Japanese, Korean | SenseVoice Small | Supertonic 3 |
 
 No speech program for Intel Macs (ONNX Runtime has no build for them); on Linux it needs glibc 2.38 (Ubuntu 24.04,
-Debian 13, Fedora 39 or newer). Without speech installed, the demo uses the
-browser's voice and hears voice messages in the browser, as before.
+Debian 13, Fedora 39 or newer). Nothing is downloaded into the browser: until the
+computer has speech, the demo reads replies with the browser's own voice and sends voice messages to the agent as
+recordings, and it asks the computer to get speech in its own language (the voice settings show the progress).
 
 **Third-party models.** The models belong to their authors and are distributed under their own licenses: FunASR Model
 License (SenseVoice), CC-BY-4.0 (Parakeet, Pocket TTS), BigScience OpenRAIL-M (Supertonic 3, with its use

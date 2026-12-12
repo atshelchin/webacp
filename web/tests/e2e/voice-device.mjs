@@ -38,6 +38,8 @@ fs.writeFileSync(
 enabled = false
 [speech]
 auto = false
+# The person speaks Mandarin (fixtures/zh.wav): their computer is set to it.
+lang = "zh"
 [[agents]]
 id = "fake"
 name = "Fake"
@@ -94,13 +96,32 @@ try {
 	for (let i = 0; i < 60 && !(await record.isEnabled().catch(() => false)); i++) await sleep(500);
 	await sleep(1500);
 	await record.click();
-	await sleep(9500);
+	await sleep(4000);
+	await page.locator('.recording').screenshot({ path: path.join(os.tmpdir(), 'webacp-recording-bar.png') }).catch(() => {});
+	await sleep(5500);
 	await page.getByRole('button', { name: 'Send the voice message' }).click();
 	await page.getByText('done', { exact: true }).first().waitFor({ timeout: 60000 }).catch(() => {});
 	const told = prompts().find((p) => p.text.includes('voice message'))?.text ?? prompts().at(-1)?.text ?? '';
 	check(told.includes('as speech recognition on this computer heard it') && told.includes('医院看牙医'), 'the agent gets the words heard on the computer', told.slice(-160));
 	check(await page.getByText('看牙医').first().isVisible().catch(() => false), 'the words show under the voice message');
 	check(asr.length === 0, 'the browser downloaded no speech model', asr.slice(0, 2).join(' '));
+
+	// The reply to a voice message is read aloud by itself, as it is written.
+	const voiceLog = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+	await page.getByRole('button', { name: 'Stop reading' }).waitFor({ state: 'detached', timeout: 60000 }).catch(() => {});
+	const firstReply = voiceLog().find((e) => e.replyStarted)?.replyStarted;
+	const firstEnd = voiceLog().find((e) => e.replyEnded)?.replyEnded;
+	const auto = (await page.evaluate(() => window.__starts)).find((t) => t >= firstReply);
+	check(auto !== undefined && auto < firstEnd, `the reply to a voice message is read aloud by itself, while being written (${auto - firstReply} ms in)`);
+
+	// Settings: the voices of the computer.
+	await page.getByRole('button', { name: 'Settings' }).click();
+	await page.getByText('Voice', { exact: true }).first().waitFor({ timeout: 10000 }).catch(() => {});
+	await sleep(1500);
+	await page.screenshot({ path: path.join(os.tmpdir(), 'webacp-settings.png') });
+	check(await page.getByRole('combobox', { name: /Voice for/ }).first().isVisible().catch(() => false), 'the settings offer a voice for each language the computer speaks');
+	await page.getByRole('button', { name: 'Close the settings' }).click();
+	await page.evaluate(() => (window.__played = 0));
 
 	// Read the reply aloud: the computer speaks, the page plays it as it comes.
 	await page.getByRole('button', { name: 'Read aloud' }).last().click();

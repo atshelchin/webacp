@@ -1,8 +1,8 @@
 <script lang="ts">
-	import AccountPanel from './AccountPanel.svelte';
 	import Icon from './Icon.svelte';
+	import SettingsDialog from './SettingsDialog.svelte';
 	import { permission as notifyPermission, supported as notifySupported } from './notifications.ts';
-	import type { Chat, HistoryEntry } from './chat.svelte.ts';
+	import { said, type Chat, type HistoryEntry } from './chat.svelte.ts';
 	let { chat, onpick = () => {} }: { chat: Chat; onpick?: () => void } = $props();
 	let settings = $state(false);
 	/** The conversation being renamed (by sessionId, and its draft). */
@@ -105,7 +105,7 @@
 							onblur={commitEdit} />
 					{:else}
 						<button class="open" onclick={() => (chat.openHistory(entry), onpick())} title="{entry.agentName} · {entry.record ? 'kept in the app’s folder on your computer' : entry.cwd}"
-							>{#if live}<span class="live {live}" title={live === 'waiting' ? 'Waiting for you' : live === 'busy' ? 'Working' : 'Running'}></span>{/if}{#if entry.record}<span class="kept"><Icon name="data" size={12} /></span>{/if}{entry.title}</button
+							>{#if live}<span class="live {live}" title={live === 'waiting' ? 'Waiting for you' : live === 'busy' ? 'Working' : 'Running'}></span>{/if}{#if entry.record}<span class="kept"><Icon name="data" size={12} /></span>{/if}{said(entry.title)}</button
 						>
 						<button class="rename-btn" onclick={() => startEdit(entry)} aria-label="Rename this conversation" title="Rename"><Icon name="pencil" size={13} /></button>
 					{/if}
@@ -133,43 +133,10 @@
 				<button class="link" onclick={() => (settings = !settings)}>Settings</button>
 			</div>
 		{/if}
-		{#if settings || !chat.device}
-			<form class="settings" onsubmit={(e) => (e.preventDefault(), chat.init())}>
-				<AccountPanel {chat} />
-				{#if chat.device}
-					<div class="field">
-						Voice
-						<span class="hint">Replies are read aloud and voice messages heard in this browser.</span>
-						{#if !chat.listener.supported}
-							<span class="hint warn">This browser cannot run the speech model: the agent gets voice messages as recordings</span>
-						{:else if chat.listener.state === 'idle'}
-							<span class="hint">The speech model comes with the first voice message (240 MB, once). <button type="button" class="link" onclick={() => chat.listener.load().catch(() => {})}>Get it now</button></span>
-						{:else if chat.listener.state === 'loading'}
-							<span class="hint">Getting the speech model… {Math.round(chat.listener.progress * 100)}% (240 MB, once)</span>
-						{:else if chat.listener.state === 'failed'}
-							<span class="hint warn">Could not get the speech model ({chat.listener.error}): the agent gets voice messages as recordings</span>
-						{/if}
-					</div>
-				{/if}
-				<label>Relay <input bind:value={chat.relay} spellcheck="false" /></label>
-				<label
-					>Notifications
-					{#if notifyState === 'granted'}
-						<span class="hint">On</span>
-					{:else if notifyState === 'denied'}
-						<span class="hint warn">Blocked in this browser</span>
-					{:else if notifyState === 'unsupported'}
-						<span class="hint">Not available here</span>
-					{:else}
-						<button type="button" class="link" onclick={turnOn}>Turn on</button>
-					{/if}
-				</label>
-				<div class="row">
-					<button type="submit" class="secondary small">Use relay</button>
-					{#if chat.device}<button type="button" class="link danger" onclick={() => chat.forgetDevice()}>Forget this computer</button>{/if}
-				</div>
-			</form>
+		{#if !chat.device}
+			<div class="actions"><button class="link" onclick={() => (settings = true)}>Settings</button></div>
 		{/if}
+		{#if settings}<SettingsDialog {chat} onclose={() => (settings = false)} />{/if}
 	</div>
 </aside>
 
@@ -450,22 +417,6 @@
 	}
 	.link.danger:hover {
 		color: var(--bad);
-	}
-	.settings {
-		display: grid;
-		gap: 8px;
-		padding: 4px 6px;
-	}
-	.settings label,
-	.settings .field {
-		display: grid;
-		gap: 4px;
-		font-size: 12px;
-		color: var(--muted);
-	}
-	.settings input {
-		font-size: 12.5px;
-		font-family: var(--mono);
 	}
 	.row {
 		display: flex;

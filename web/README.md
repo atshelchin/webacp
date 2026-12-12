@@ -94,11 +94,10 @@ npm run dev:preview &
 node tests/e2e/demo.mjs    <webacp> <folder> ../tests/e2e/fake-agent.mjs   # pair, chat, history, coaching (about 6 min)
 node tests/e2e/account.mjs <webacp> <folder> ../tests/e2e/fake-agent.mjs   # wallet sign-in, free week, membership
 node tests/e2e/console.mjs <webacp> <folder> ../tests/e2e                  # the console: sign in, install, keys, terminal
-node tests/e2e/voice.mjs   <webacp> <folder> ../tests/e2e/fake-agent.mjs   # a voice message heard in the page
+node tests/e2e/voice.mjs   <webacp> <folder> ../tests/e2e/fake-agent.mjs   # no speech on the computer: the browser's voice, recordings to the agent, nothing downloaded
+node tests/e2e/voice-device.mjs <webacp> <folder> ../tests/e2e/fake-agent.mjs <speech-models>   # speech on the computer: heard there, replies streamed while written
 node tests/e2e/files.mjs  <webacp> <folder>                                # the file viewer /f/: pictures, audio and video seeking, PDFs, text, web pages on the preview origin, refusals; widgets; the demo with no eval
-node tests/e2e/asr.mjs                                                     # the recognizer alone (downloads 240 MB once)
 ```
 
-`account.mjs` and `console.mjs` sign with Foundry's `cast`. The speech recognizer's build is in
-`../docs/speech-build.md`.
+`account.mjs` and `console.mjs` sign with Foundry's `cast`.
 

@@ -68,6 +68,7 @@
 		<div class="row">
 			<Icon name="key" size={14} />
 			<code title={chat.account.address}>{short(chat.account.address)}</code>
+			<span class="grow"></span>
 			<button type="button" class="link" onclick={() => chat.signOutWallet()}>Sign out</button>
 		</div>
 		{#if acct?.member}
@@ -99,7 +100,7 @@
 					<li class="hint">None yet.</li>
 				{/each}
 			</ul>
-			<button type="button" class="link danger" onclick={revokeAll} disabled={busy === 'all'}>Shut out every browser…</button>
+			<div><button type="button" class="link danger" onclick={revokeAll} disabled={busy === 'all'}>Shut out every browser…</button></div>
 		{/if}
 	{/if}
 	{#if chat.accountNote}<span class="hint warn">{chat.accountNote}</span>{/if}
@@ -111,14 +112,15 @@
 	.account {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
-		padding: 8px 0;
-		border-bottom: 1px solid var(--line);
+		gap: 8px;
 	}
 	.row {
 		display: flex;
 		align-items: center;
 		gap: 8px;
+	}
+	.grow {
+		flex: 1;
 	}
 	.label {
 		font-size: 12px;
@@ -129,16 +131,20 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		overflow: hidden;
 	}
 	li {
 		display: flex;
 		justify-content: space-between;
-		align-items: flex-start;
-		gap: 8px;
-		font-size: 13px;
+		align-items: center;
+		gap: 12px;
+		font-size: 13.5px;
+		padding: 10px 12px;
+	}
+	li + li {
+		border-top: 1px solid var(--line);
 	}
 	.tag {
 		font-size: 11px;
@@ -149,8 +155,41 @@
 		margin-left: 4px;
 	}
 	.hint {
-		font-size: 12px;
+		font-size: 12.5px;
 		color: var(--muted);
+		line-height: 1.5;
+	}
+	button.link {
+		all: unset;
+		cursor: pointer;
+		font-size: 13px;
+		color: var(--accent);
+		white-space: nowrap;
+	}
+	button.link.danger {
+		color: var(--bad);
+	}
+	button.link:hover:not(:disabled) {
+		text-decoration: underline;
+	}
+	button.link:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+	button.secondary.small {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 13px;
+		font-weight: 500;
+		padding: 6px 12px;
+		border-radius: 8px;
+	}
+	code {
+		font-size: 13px;
+	}
+	li strong {
+		font-weight: 550;
 	}
 	.warn {
 		color: var(--warn, #b45309);

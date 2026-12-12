@@ -43,7 +43,7 @@ use ort::value::{DynValue, Tensor};
 use sentencepiece_rust::SentencePieceProcessor;
 use serde::Deserialize;
 
-use super::{Result, Rng, Synthesizer, err, moss_text, session};
+use super::{Result, Rng, Synthesizer, err, moss_text, sessions};
 use crate::catalog::Model;
 
 /// A model's text side.
@@ -292,7 +292,12 @@ impl Moss {
                 });
             }
         }
-        let step = session(&dir.join("moss_tts_decode_step.onnx"))?;
+        let [step, frame, prefill, codec_session] = sessions([
+            &dir.join("moss_tts_decode_step.onnx"),
+            &dir.join("moss_tts_local_fixed_sampled_frame.onnx"),
+            &dir.join("moss_tts_prefill.onnx"),
+            &dir.join("moss_audio_tokenizer_decode_step.onnx"),
+        ])?;
         let cache = step
             .inputs()
             .iter()
@@ -303,7 +308,6 @@ impl Moss {
                     .map(|rest| (name.to_string(), format!("present_{rest}")))
             })
             .collect();
-        let frame = session(&dir.join("moss_tts_local_fixed_sampled_frame.onnx"))?;
         // repetition_seen_mask: [batch, n_vq, codebook].
         let codebook = frame
             .inputs()
@@ -319,10 +323,10 @@ impl Moss {
             .map_or(manifest.generation_defaults.max_new_frames, |n| n as usize);
         Ok(Moss {
             front,
-            prefill: session(&dir.join("moss_tts_prefill.onnx"))?,
+            prefill,
             step,
             frame,
-            codec: session(&dir.join("moss_audio_tokenizer_decode_step.onnx"))?,
+            codec: codec_session,
             cache,
             codec_state,
             config: manifest.tts_config,

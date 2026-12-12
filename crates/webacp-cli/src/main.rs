@@ -300,7 +300,11 @@ async fn run() -> anyhow::Result<()> {
             after_pairing(home, relay).await
         }
         Cmd::Speech { action } => speech_command(&home, action).await,
-        Cmd::Up { relay, roots, .. } => {
+        Cmd::Up {
+            relay,
+            roots,
+            log_file,
+        } => {
             let relay = relay_or_config(relay, &home)?;
             first_login(&home, &relay).await?;
             let config = home.config()?;
@@ -311,7 +315,8 @@ async fn run() -> anyhow::Result<()> {
             } else {
                 vec![std::env::current_dir()?]
             };
-            up(home, relay, roots).await
+            // Run as the background service (it logs to a file): speech is installed unless turned off.
+            up(home, relay, roots, log_file.is_some()).await
         }
         Cmd::Service {
             action: ServiceAction::Install { roots },
@@ -670,7 +675,8 @@ async fn after_pairing(home: Home, relay: String) -> anyhow::Result<()> {
             eprintln!(
                 "Could not start a background service ({error:#}); sharing here until you press Ctrl-C."
             );
-            up(home, relay, roots).await
+            // In place of the service: it gets speech as the service would.
+            up(home, relay, roots, true).await
         }
     }
 }
@@ -1038,7 +1044,7 @@ async fn speech_command(home: &Home, action: Option<SpeechAction>) -> anyhow::Re
     }
 }
 
-async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()> {
+async fn up(home: Home, relay: String, roots: Vec<PathBuf>, service: bool) -> anyhow::Result<()> {
     let roots = roots
         .iter()
         .map(|r| {
@@ -1135,7 +1141,9 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         jobs: manage::Jobs::default(),
         speech: speech.clone(),
     });
-    speech::spawn_auto_install(speech, config.speech.auto == Some(true));
+    // The installer turns it on; so does running as the service (an update from before speech, too), unless
+    // `[speech] auto = false`. A `webacp up` by hand (a terminal, tests) installs nothing by itself.
+    speech::spawn_auto_install(speech, config.speech.auto.unwrap_or(service));
     account_watch(cfg.clone());
     status::spawn_writer(cfg.clone());
     update::spawn(cfg.clone());

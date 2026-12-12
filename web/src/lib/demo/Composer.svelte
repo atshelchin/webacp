@@ -60,6 +60,8 @@
 	let recorder = $state<Recorder | null>(null);
 	let elapsed = $state(0);
 	let levels = $state<number[]>([]);
+	/** Bars in the recording wave: enough for the widest composer (the narrower clips the oldest). */
+	const BARS = 160;
 	let preparing = $state(false);
 	let frame = 0;
 
@@ -69,11 +71,13 @@
 			mic = new Mic();
 			await mic.open();
 			recorder = new Recorder(mic.stream!);
-			levels = [];
+			chat.warmSpeech();
+			// The wave fills the bar from the start (quiet dots), the newest level coming in on the right.
+			levels = new Array(BARS).fill(0);
 			const tick = () => {
 				if (!recorder || !mic) return;
 				elapsed = recorder.seconds;
-				levels = [...levels.slice(-47), mic.level()];
+				levels = [...levels.slice(1 - BARS), mic.level()];
 				if (elapsed >= MAX_SECONDS) return void finishRecording();
 				frame = requestAnimationFrame(tick);
 			};
@@ -785,7 +789,7 @@
 	.recording {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 8px;
 		min-height: 44px;
 		margin-left: -6px;
 	}

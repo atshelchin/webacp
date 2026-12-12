@@ -682,6 +682,8 @@ agent 和文件做出来的、要跑或要渲染的东西，都不在 webacp.dev
 
 ### 18.6 安装
 
+- 演示页从不往浏览器里下载模型：电脑没有语音时，用浏览器自带的声音朗读，语音消息作为录音交给 agent；电脑是 0.10 以上但还没装语音时（比如自动更新上来的老用户），演示页请它装上系统语言的语音（`_webacp/speech/install`，不给语言），设置里显示进度。
+- 作为后台服务运行的 webacp（`up --log-file`，安装后和自动更新后都是它），电脑上还没有语音、`[speech] auto` 也没设成 `false` 时，在后台装上系统语言的语音：0.10 之前装的老用户更新上来也一样。手动在终端里跑的 `webacp up`（还有测试）不自己下载。
 - 第一次安装时，按系统语言（macOS 的首选语言，Linux 的 `LANG`，Windows 的显示语言）在后台下载语音程序和那种语言的识别、朗读模型。下载不耽误安装和配对，进度在 `webacp status` 里看。
 - 英语用户下 Parakeet 和 Pocket（英），约 0.9 GB；普通话用户下 SenseVoice 和 MOSS，约 1 GB。
 - `webacp speech` 查看已装的语言和音色，`webacp speech add <语言>` 加装别的语言，`webacp speech remove <语言>` 删掉。页面也可以请设备加装（`_webacp/speech/install`）。

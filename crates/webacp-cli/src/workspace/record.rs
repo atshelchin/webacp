@@ -497,6 +497,34 @@ impl Drop for Recorder {
     }
 }
 
+/// What a person said in a prompt block, without what pages and webacp put
+/// around it for the agent: a note wholly in parentheses (a page's
+/// instructions, "(Voice conversation: …)") says nothing; a voice message
+/// is its words.
+pub fn said(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.starts_with('(') && t.ends_with(')') {
+        return None;
+    }
+    if t.starts_with("[The person sent a voice message") {
+        return Some("Voice message".into());
+    }
+    let t = t
+        .strip_prefix("[Voice message, transcribed on this computer]")
+        .unwrap_or(t);
+    // "(A voice message, as speech recognition … heard it; …:)\n<words>"
+    let t = match t
+        .trim_start()
+        .strip_prefix('(')
+        .and_then(|r| r.split_once(")\n"))
+    {
+        Some((_, words)) => words,
+        None => t,
+    };
+    let t = t.trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
 /// The start of a prompt's text, as a conversation's title.
 fn prompt_title(message: &Value) -> String {
     let text = message
@@ -504,11 +532,8 @@ fn prompt_title(message: &Value) -> String {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .find_map(|block| {
-            (block["type"] == "text")
-                .then(|| block["text"].as_str())
-                .flatten()
-        })
+        .filter(|block| block["type"] == "text")
+        .find_map(|block| block["text"].as_str().and_then(said))
         .unwrap_or_default();
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut title: String = line.chars().take(80).collect();
@@ -521,6 +546,37 @@ fn prompt_title(message: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_are_what_was_said() {
+        assert_eq!(
+            said("(Voice conversation: your reply will be read aloud.)"),
+            None
+        );
+        assert_eq!(
+            said("[Voice message, transcribed on this computer] 今天下午三点"),
+            Some("今天下午三点".into())
+        );
+        assert_eq!(
+            said(
+                "(A voice message, as speech recognition on this computer heard it; a word may be misheard:)\n你好"
+            ),
+            Some("你好".into())
+        );
+        assert_eq!(
+            said("[The person sent a voice message. It is saved at /tmp/x.wav]"),
+            Some("Voice message".into())
+        );
+        assert_eq!(
+            said("Plan the trip (two days)"),
+            Some("Plan the trip (two days)".into())
+        );
+        let prompt = json!({ "params": { "prompt": [
+            { "type": "text", "text": "(Voice conversation: answer briefly.)" },
+            { "type": "text", "text": "[Voice message, transcribed on this computer] Book a table" }
+        ] } });
+        assert_eq!(prompt_title(&prompt), "Book a table");
+    }
     use crate::workspace::ensure;
 
     #[test]
