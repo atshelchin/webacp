@@ -47,7 +47,9 @@
 	}
 	// Again when connected, and when an installation ends.
 	$effect(() => {
-		if (chat.status === 'online' && speech !== 'none' && !chat.speechInstall) load();
+		// Again as installs come and go: a language that finished shows as installed.
+		void Object.keys(chat.speechInstalls).length;
+		if (chat.status === 'online' && speech !== 'none') load();
 	});
 
 	function choose(lang: string, voice: string) {
@@ -59,11 +61,13 @@
 	// Installed first (the computer's own language at the top), then the rest by name.
 	const rows = $derived.by(() => {
 		if (!info) return [];
-		const own = info.computer;
-		return Object.entries(info.languages).sort(([a, x], [b, y]) => Number(y.installed) - Number(x.installed) || Number(b === own) - Number(a === own) || x.name.localeCompare(y.name));
+		return Object.entries(info.languages).sort(([a, x], [b, y]) => Number(y.installed) - Number(x.installed) || Number(mine(b)) - Number(mine(a)) || x.name.localeCompare(y.name));
 	});
-	const installing = (lang: string) => !!chat.speechInstall && (chat.speechInstall.lang === '' ? lang === info?.computer : chat.speechInstall.lang.split(',').includes(lang));
-	const percent = $derived(chat.speechInstall?.total ? Math.round((100 * chat.speechInstall.done) / chat.speechInstall.total) : 0);
+	/** This language's install, if one is going on ('*': the computer's own languages, asked without naming them). */
+	/** One of the computer's own languages (those it installs by itself). */
+	const mine = (lang: string) => (info?.computerLanguages ?? [info?.computer]).includes(lang);
+	const install = (lang: string) => chat.speechInstalls[lang] ?? (lang === info?.computer ? chat.speechInstalls['*'] : undefined);
+	const percent = (i: { done: number; total: number }) => (i.total ? Math.round((100 * i.done) / i.total) : 0);
 </script>
 
 <section class="voice" aria-label="Voice">
@@ -88,7 +92,7 @@
 				<li class:off={!l.installed}>
 					<div class="name">
 						<strong>{l.name}</strong>
-						{#if lang === info?.computer}<span class="tag">this computer's language</span>{/if}
+						{#if mine(lang)}<span class="tag">this computer's language</span>{/if}
 					</div>
 					{#if l.installed}
 						<div class="controls">
@@ -103,15 +107,16 @@
 							</select>
 							<button type="button" class="icon" onclick={() => chat.previewVoice(lang, chosen, SAMPLES[lang] ?? 'Hello.')} aria-label="Listen to the voice for {l.name}" title="Listen"><Icon name="speaker" size={15} /></button>
 						</div>
-					{:else if installing(lang)}
-						<div class="progress" role="progressbar" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100" aria-label="Getting {l.name}">
-							<div class="bar" style:width="{percent}%"></div>
-							<span>{percent}% of {mb(chat.speechInstall?.total || l.download)}</span>
+					{:else if install(lang)}
+						{@const i = install(lang)!}
+						<div class="progress" role="progressbar" aria-valuenow={percent(i)} aria-valuemin="0" aria-valuemax="100" aria-label="Getting {l.name}">
+							<div class="bar" style:width="{percent(i)}%"></div>
+							<span>{i.total ? `${percent(i)}% · ${mb(i.done)} of ${mb(i.total)}` : 'Starting…'}</span>
 						</div>
 					{:else}
 						<div class="controls">
 							<span class="size">{mb(l.download)}</span>
-							<button type="button" class="ghost" onclick={() => chat.installSpeech([lang])} disabled={!!chat.speechInstall}>Install</button>
+							<button type="button" class="ghost" onclick={() => chat.installSpeech([lang])}>Install</button>
 						</div>
 					{/if}
 				</li>

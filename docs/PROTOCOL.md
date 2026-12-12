@@ -467,7 +467,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 ```
 
 - `voices`：这种语言能选的音色，`id` 写成 `模型:音色`。`voice` 是现在用的那个：页面没指定时，先用 `config.toml` 里 `[speech.voices]` 给这种语言设的，没有就用模型清单的默认。
-- `_webacp/speech/install {"langs": ["ru"]}`：在后台下载并安装，装完才回答 `{"installed": [...]}`。下载中设备发 `_webacp/speech/progress {"lang", "done", "total"}`（字节）。模型从 webacp 自己的镜像 `models.webacp.dev` 下，每个文件都核对 sha256。
+- `_webacp/speech/install {"langs": ["ru"]}`：在后台下载并安装，装完才回答 `{"installed": [...]}`。不给语言就装电脑偏好里的前两种（`_webacp/speech/info` 的 `computerLanguages`）。几个安装可以同时进行；`_webacp/speech/info` 的 `installing` 是正在进行的安装列表（每项 `{lang, done, total}`，`lang` 可能是 `"en,zh"`），谁发起的都在里面。下载中设备发 `_webacp/speech/progress {"lang", "done", "total"}`（字节）。模型从 webacp 自己的镜像 `models.webacp.dev` 下，每个文件都核对 sha256。
 - `_webacp/speech/warm {"lang"?}`：提前把这种语言的模型载入内存（进入连续语音对话时用），回答 `{"warming": true}`。
 
 **朗读（流式，逐句）。** 页面一边收 agent 的回复，一边把新到的文字交给设备；设备边收边切句，合成好一段就发一段，所以听上一句时下一句已经在做：

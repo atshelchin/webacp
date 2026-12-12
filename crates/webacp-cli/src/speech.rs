@@ -58,13 +58,22 @@ pub struct Speech {
     routes: Mutex<HashMap<String, Push>>,
     waiting: Mutex<HashMap<u64, oneshot::Sender<Heard>>>,
     next: AtomicU64,
-    installing: Mutex<Option<Value>>,
-    install_lock: tokio::sync::Mutex<()>,
+    /// Installs going on, by a number of their own: `{lang, done, total}`.
+    installing: Mutex<BTreeMap<u64, Value>>,
+    /// One download of each model (and of the program) at a time; different
+    /// ones go on side by side, so languages install in parallel.
+    locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// The language this computer is set to, as a catalog key when the catalog
 /// has it.
 pub fn system_language(catalog: &Catalog) -> Option<String> {
+    system_languages(catalog).into_iter().next()
+}
+
+/// The languages this computer is set to, in its order of preference, as
+/// catalog keys the catalog has (macOS lists several: "en-CN", "zh-Hans-CN", …).
+pub fn system_languages(catalog: &Catalog) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
     if cfg!(target_os = "macos")
         && let Ok(out) = std::process::Command::new("defaults")
@@ -110,7 +119,24 @@ pub fn system_language(catalog: &Catalog) -> Option<String> {
                 language_key(&t)
             }
         })
-        .find(|k| catalog.languages.contains_key(k))
+        .filter(|k| catalog.languages.contains_key(k))
+        .fold(Vec::new(), |mut out, k| {
+            if !out.contains(&k) {
+                out.push(k);
+            }
+            out
+        })
+}
+
+/// What to install when no language is named: the computer's first two
+/// languages (people often keep their own language second to English), or
+/// English.
+pub fn computer_languages(catalog: &Catalog) -> Vec<String> {
+    let mut langs: Vec<String> = system_languages(catalog).into_iter().take(2).collect();
+    if langs.is_empty() {
+        langs.push("en".into());
+    }
+    langs
 }
 
 impl Speech {
@@ -123,8 +149,8 @@ impl Speech {
             routes: Mutex::new(HashMap::new()),
             waiting: Mutex::new(HashMap::new()),
             next: AtomicU64::new(1),
-            installing: Mutex::new(None),
-            install_lock: tokio::sync::Mutex::new(()),
+            installing: Mutex::new(BTreeMap::new()),
+            locks: Mutex::new(HashMap::new()),
         })
     }
 
@@ -563,8 +589,9 @@ impl Speech {
             "default": self.resolve_lang(None).ok(),
             // What `_webacp/speech/install` with no language installs.
             "computer": system_language(&self.catalog).unwrap_or_else(|| "en".into()),
+            "computerLanguages": computer_languages(&self.catalog),
             "languages": languages,
-            "installing": self.installing.lock().unwrap().clone(),
+            "installing": self.installing.lock().unwrap().values().cloned().collect::<Vec<_>>(),
             "rate": 24_000,
         })
     }
@@ -576,11 +603,10 @@ impl Speech {
         langs: &[String],
         progress: &(dyn Fn(Value) + Send + Sync),
     ) -> Result<(), String> {
-        let _one = self.install_lock.lock().await;
         // No language named: this computer's own (English when the catalog has no speech for it).
         let computer;
         let langs = if langs.is_empty() {
-            computer = vec![system_language(&self.catalog).unwrap_or_else(|| "en".into())];
+            computer = computer_languages(&self.catalog);
             &computer[..]
         } else {
             langs
@@ -606,16 +632,41 @@ impl Speech {
         let label = keys.join(",");
         let total = self.catalog.size_of(models.iter().map(String::as_str));
         let done = Arc::new(AtomicU64::new(0));
+        let me = self.next.fetch_add(1, Ordering::Relaxed);
         let report = |done: u64| {
             let v = json!({ "lang": label, "done": done, "total": total });
-            *self.installing.lock().unwrap() = Some(v.clone());
+            self.installing.lock().unwrap().insert(me, v.clone());
             progress(v);
         };
         report(0);
         let result = async {
-            self.ensure_program().await?;
-            for id in &models {
+            {
+                let lock = self.lock_for("\u{0}program");
+                let _one = lock.lock().await;
+                self.ensure_program().await?;
+            }
+            // Models another install is getting (a language that shares them) wait at the back: this one's own
+            // come first, so languages install side by side.
+            let mut queue: std::collections::VecDeque<&String> = models.iter().collect();
+            let mut skipped = 0;
+            while let Some(id) = queue.pop_front() {
                 let model = &self.catalog.models[id];
+                let lock = self.lock_for(id);
+                let _one = match lock.clone().try_lock_owned() {
+                    Ok(guard) => guard,
+                    Err(_) if skipped < queue.len() + 1 && !queue.is_empty() => {
+                        skipped += 1;
+                        queue.push_back(id);
+                        continue;
+                    }
+                    Err(_) => lock.clone().lock_owned().await,
+                };
+                skipped = 0;
+                if self.layout.is_installed(id, model) {
+                    done.fetch_add(model.files.iter().map(|f| f.size).sum(), Ordering::Relaxed);
+                    report(done.load(Ordering::Relaxed));
+                    continue;
+                }
                 let dir = self.layout.model_dir(id);
                 std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
                 for file in &model.files {
@@ -633,8 +684,17 @@ impl Speech {
             Ok::<(), String>(())
         }
         .await;
-        *self.installing.lock().unwrap() = None;
+        self.installing.lock().unwrap().remove(&me);
         result
+    }
+
+    fn lock_for(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.locks
+            .lock()
+            .unwrap()
+            .entry(key.to_string())
+            .or_default()
+            .clone()
     }
 
     /// Remove a language's models (those no other installed language uses).
@@ -901,20 +961,33 @@ async fn watch(
     }
 }
 
-/// On the first start, install the computer's language in the background.
+/// Install the computer's languages in the background (each once: the
+/// `.auto` file lists those done, so one removed by hand is not brought back).
 pub fn spawn_auto_install(speech: Arc<Speech>, auto: bool) {
-    let marker = speech.layout.root().join(".auto");
-    if !auto || marker.exists() || !speech.languages().is_empty() {
+    if !auto {
         return;
     }
-    let Some(lang) = system_language(&speech.catalog) else {
+    let marker = speech.layout.root().join(".auto");
+    let done: Vec<String> = std::fs::read_to_string(&marker)
+        .unwrap_or_default()
+        .split([',', '\n'])
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let installed = speech.languages();
+    let langs: Vec<String> = computer_languages(&speech.catalog)
+        .into_iter()
+        .filter(|l| !done.contains(l) && !installed.contains(l))
+        .collect();
+    if langs.is_empty() {
         return;
-    };
+    }
     tokio::spawn(async move {
-        tracing::info!(lang, "installing speech for this computer's language");
+        let label = langs.join(",");
+        tracing::info!(langs = %label, "installing speech for this computer's languages");
         let last = Mutex::new(0u64);
         let result = speech
-            .install(std::slice::from_ref(&lang), &|p| {
+            .install(&langs, &|p| {
                 let done = p["done"].as_u64().unwrap_or(0);
                 let mut last = last.lock().unwrap();
                 if done >= *last + 100_000_000 {
@@ -925,12 +998,14 @@ pub fn spawn_auto_install(speech: Arc<Speech>, auto: bool) {
             .await;
         match result {
             Ok(()) => {
+                let mut all = done;
+                all.extend(langs);
                 let _ = std::fs::create_dir_all(speech.layout.root());
-                let _ = std::fs::write(&marker, &lang);
-                tracing::info!(lang, "speech installed");
+                let _ = std::fs::write(&marker, all.join(","));
+                tracing::info!(langs = %label, "speech installed");
             }
             Err(e) => tracing::warn!(
-                lang,
+                langs = %label,
                 "speech install failed (tries again at the next start): {e}"
             ),
         }

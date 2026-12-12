@@ -54,6 +54,7 @@ export type SpeechInfo = {
 	installed: string[];
 	default: string | null;
 	computer: string;
+	computerLanguages?: string[];
 	languages: Record<string, { name: string; installed: boolean; download: number; voice: string; recognizer: string; voices: { id: string; name: string; gender?: string; model: string }[] }>;
 };
 
@@ -225,8 +226,9 @@ export class Chat implements Host {
 	set joining(value: boolean) { this.s.joining = value; }
 	get info(): DeviceInfo | null { return this.s.info; }
 	set info(value: DeviceInfo | null) { this.s.info = value; }
-	get speechInstall() { return this.s.speechInstall; }
-	set speechInstall(value: SpeechInstall | null) { this.s.speechInstall = value; }
+	/** The computer getting speech, by language. */
+	get speechInstalls() { return this.s.speechInstalls; }
+	set speechInstalls(value: Record<string, SpeechInstall>) { this.s.speechInstalls = value; }
 	get offerResume(): boolean { return this.s.offerResume; }
 	set offerResume(value: boolean) { this.s.offerResume = value; }
 	get history(): HistoryEntry[] { return this.s.history; }
@@ -698,7 +700,7 @@ export class Chat implements Host {
 		const speech = this.info?.speech;
 		if (speech?.engine !== 'webacp-speech') return 'none';
 		if (speech.languages?.length) return 'ready';
-		return this.speechInstall ? 'installing' : 'missing';
+		return Object.keys(this.speechInstalls).length ? 'installing' : 'missing';
 	}
 
 	/** The computer's speech, when it has some: it then reads replies aloud and hears voice messages. */
@@ -729,10 +731,14 @@ export class Chat implements Host {
 		device.say(`preview-${Date.now()}`, text, true, { lang, voice }).catch((e) => this.notice(`Could not play the voice: ${message(e)}`, 'error'));
 	}
 
-	/** Have the computer get speech (in the background; progress in `speechInstall`): `langs`, or its own language. */
+	/** Have the computer get speech for `langs`, or its own languages (in the background; several at once; progress in
+	 * `speechInstalls`). */
 	async installSpeech(langs: string[] = []) {
-		if (this.speechInstall || !this.#conn || this.computerSpeech === 'none') return;
-		this.speechInstall = { done: 0, total: 0, lang: langs.join(',') };
+		if (!this.#conn || this.computerSpeech === 'none') return;
+		const keys = langs.length ? langs.filter((l) => !this.speechInstalls[l]) : ['*'];
+		if (!keys.length || (keys[0] === '*' && Object.keys(this.speechInstalls).length)) return;
+		this.speechInstalls = { ...this.speechInstalls, ...Object.fromEntries(keys.map((l) => [l, { done: 0, total: 0, lang: l }])) };
+		this.#watchSpeech();
 		const conn = this.#conn;
 		try {
 			await conn.request('_webacp/speech/install', { langs });
@@ -741,8 +747,42 @@ export class Chat implements Host {
 		} catch (error) {
 			this.notice(`Could not get speech on ${this.info?.name ?? 'your computer'}: ${message(error)}`, 'error');
 		} finally {
-			this.speechInstall = null;
+			const rest = { ...this.speechInstalls };
+			for (const l of keys) delete rest[l];
+			this.speechInstalls = rest;
 		}
+	}
+
+	/** Progress of the computer's installs (`{lang: "en,zh", done, total}` each), by language. */
+	#installsFrom(list: SpeechInstall[]) {
+		const out: Record<string, SpeechInstall> = {};
+		for (const i of list) for (const l of i.lang.split(',').filter(Boolean)) out[l] = i;
+		return out;
+	}
+
+	#speechWatch = 0;
+	/** While the computer is getting speech (asked by this page, another, or by itself after an update): its progress
+	 * every two seconds (from `_webacp/speech/info`), and the device info again as each language is ready. */
+	#watchSpeech() {
+		const speech = this.info?.speech;
+		if (this.#speechWatch || speech?.engine !== 'webacp-speech' || (speech.languages?.length && !Object.keys(this.speechInstalls).length)) return;
+		const tick = async () => {
+			const conn = this.#conn;
+			if (!conn || this.status !== 'online') return void (this.#speechWatch = 0);
+			try {
+				const now = await conn.request<SpeechInfo & { installing: SpeechInstall[] }>('_webacp/speech/info');
+				// What the computer is installing, and what this page asked for that it has not started counting yet.
+				const busy = now.installing ?? [];
+				const asked = Object.fromEntries(Object.entries(this.speechInstalls).filter(([, i]) => i.total === 0));
+				this.speechInstalls = { ...asked, ...this.#installsFrom(busy) };
+				if (now.installed.length !== (this.info?.speech?.languages?.length ?? 0)) this.info = await conn.request<DeviceInfo>('_webacp/info');
+				if (!busy.length && !Object.keys(asked).length && now.installed.length) return void (this.#speechWatch = 0);
+			} catch {
+				// offline for a moment: try again
+			}
+			this.#speechWatch = window.setTimeout(tick, 2000);
+		};
+		this.#speechWatch = window.setTimeout(tick, 0);
 	}
 
 	/** The words of a voice message, heard on the computer; null when it has no speech (yet): then the agent gets the
@@ -1266,7 +1306,7 @@ export class Chat implements Host {
 				if (method === 'session/update') this.#onUpdate(params.update);
 				else if (method === '_webacp/permission_expired') this.#expirePermission(params.id);
 				else if (method === '_webacp/tools/cancel') this.#cancelCall(params.id);
-				else if (method === '_webacp/speech/progress') this.speechInstall = { done: params.done ?? 0, total: params.total ?? 0, lang: params.lang ?? '' };
+				else if (method === '_webacp/speech/progress') this.speechInstalls = { ...this.speechInstalls, ...this.#installsFrom([{ done: params.done ?? 0, total: params.total ?? 0, lang: params.lang ?? '' }]) };
 				else if (method.startsWith('_webacp/speech/')) this.#voice?.notify(method, params);
 				else if (method === '_webacp/agent_exited') {
 					this.phase = 'idle';
@@ -1310,6 +1350,8 @@ export class Chat implements Host {
 				else if (this.items.length) this.notice(`The agent on ${loaded.name} had ended meanwhile: your next message starts a new session.`, 'info');
 			}
 			this.#restoreLast(loaded);
+			// A computer getting speech (by itself after an update, or for another page): show how far it is.
+			this.#watchSpeech();
 			// An older device that can update itself: now, while nothing runs.
 			const id = this.device?.id ?? '';
 			if (!atLeast(loaded.version, LATEST) && atLeast(loaded.version, SELF_UPDATE) && this.phase === 'idle' && !this.#updateTried.has(id)) {
@@ -2357,7 +2399,7 @@ class Shared {
 	pairRun = 0;
 	info = $state<DeviceInfo | null>(null);
 	/** The computer getting speech (`installSpeech`): bytes so far and in all. */
-	speechInstall = $state<SpeechInstall | null>(null);
+	speechInstalls = $state<Record<string, SpeechInstall>>({});
 	/** The person's model / effort choices, per agent. */
 	choices: Record<string, Record<string, string>> = loadJson('webacp.choices', {});
 	/** Offer a run this page left behind (only right after the page loads). */
