@@ -134,10 +134,8 @@ impl Splitter {
                 out.push(piece);
             }
         }
-        if all {
-            if let Some(piece) = clean(&std::mem::take(&mut self.pending)) {
-                out.push(piece);
-            }
+        if all && let Some(piece) = clean(&std::mem::take(&mut self.pending)) {
+            out.push(piece);
         }
         if !out.is_empty() {
             self.emitted = true;
@@ -200,10 +198,12 @@ impl Splitter {
             }
         }
         // An unfinished first piece that has a comma well in: speak up to it now.
-        if first && !all && weight(p) >= FIRST_MAX {
-            if let Some(k) = last_pause.filter(|&k| weight(&p[..chars[k].0]) >= FIRST_MIN) {
-                return Some(after(k));
-            }
+        if first
+            && !all
+            && weight(p) >= FIRST_MAX
+            && let Some(k) = last_pause.filter(|&k| weight(&p[..chars[k].0]) >= FIRST_MIN)
+        {
+            return Some(after(k));
         }
         None
     }

@@ -60,6 +60,9 @@ if (-not (($userPath -split ';') -contains $WebacpDir)) {
 }
 $WebacpExe = Join-Path $WebacpDir 'webacp.exe'
 Write-Host "Installed $(& $WebacpExe --version) to $WebacpExe"
+# Speech (recognition and voices) in this computer's language, downloaded in
+# the background when webacp first runs (docs/DESIGN.md §18.6).
+try { & $WebacpExe speech auto *> $null } catch { }
 
 # An update: restart the background service on the new version.
 # A missing task makes schtasks write to stderr; with the preference above

@@ -248,19 +248,18 @@ fn say(shared: &Shared, stream: String, text: &str, lang: String, voice: String,
 
 fn stop(shared: &Shared, which: &str) {
     let mut speech = shared.speech.lock().unwrap();
-    let names: Vec<String> = if which == "*" {
+    let names: Vec<String> = if let Some(prefix) = which.strip_suffix('*') {
+        // "*": all; "<prefix>*": those whose names start with it.
         speech
             .streams
             .keys()
-            .filter(|k| k.as_str() != WARM)
+            .filter(|k| k.as_str() != WARM && k.starts_with(prefix))
             .cloned()
             .collect()
+    } else if speech.streams.contains_key(which) {
+        vec![which.to_string()]
     } else {
-        speech
-            .streams
-            .contains_key(which)
-            .then(|| vec![which.to_string()])
-            .unwrap_or_default()
+        Vec::new()
     };
     for name in &names {
         *speech.generation.entry(name.clone()).or_default() += 1;

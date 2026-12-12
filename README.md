@@ -21,6 +21,7 @@ Status: **0.1**. Pairing (by code or by QR), signed connections, revocation, end
 | `crates/webacp-cli` | the `webacp` command: device client, thin ACP proxy, local MCP endpoint for page tools |
 | `crates/webacp-relay` | the relay (Rust, workers-rs): pairing, signed connections, routing |
 | `crates/webacp-proto` | frame format, signed texts and pairing codes shared by both |
+| `crates/webacp-speech` | the speech program (recognition and streaming voices on ONNX Runtime), its model catalog and the models' licenses |
 | `web/` | SvelteKit demo, a reference implementation of the protocol |
 | `scripts/` | the installers the relay serves (`install.sh`, `install.ps1`) |
 
@@ -92,11 +93,37 @@ env = { MY_AGENT_LOG = "debug" }
 
 ### Voice
 
-Speech is the page's, not webacp's (0.7 on): the demo reads replies aloud with the browser's voice and hears voice
-messages in the browser (a local speech model, downloaded once), then sends the words. When a page sends a recording
-instead (its model not ready yet, or a browser that cannot run it), webacp saves it on this computer and tells the
-agent where it is, to transcribe it locally. Earlier versions kept speech models under `~/.local/share/webacp/models/`
-and `~/.local/share/webacp/voice-venv`; nothing uses them now, and they can be deleted.
+Speech runs on this computer, in a separate program (`webacp-speech`, ONNX Runtime on the CPU), with no online
+service (docs/DESIGN.md §18). The installer turns it on: on its first start webacp downloads the speech program and
+the models for the computer's language in the background. A page can then have replies read aloud sentence by
+sentence as the agent writes them (the next sentence is made while one plays), and voice messages are heard here.
+
+```sh
+webacp speech              # languages, installed or not, and the voice each uses
+webacp speech add fr       # install another language
+webacp speech voices       # every voice; pick one per language in config.toml: [speech.voices] ja = "supertonic3:M1"
+webacp speech remove fr
+```
+
+| Language | Recognition | Voice |
+|---|---|---|
+| English, French, German, Spanish, Portuguese | Parakeet TDT 0.6B v3 (NVIDIA) | Pocket TTS (Kyutai) |
+| Russian | Parakeet TDT 0.6B v3 | Supertonic 3 (Supertone) |
+| Mandarin | SenseVoice Small (Alibaba) | MOSS-TTS-Nano (OpenMOSS) |
+| Cantonese | SenseVoice Small | canto-tts-nano |
+| Japanese, Korean | SenseVoice Small | Supertonic 3 |
+
+Being added language by language: Japanese, Korean and Russian (voices) are in now. No speech program for Intel Macs
+(ONNX Runtime has no build for them). Without speech installed, the demo uses the browser's voice and hears voice
+messages in the browser, as before.
+
+**Third-party models.** The models belong to their authors and are distributed under their own licenses: FunASR Model
+License (SenseVoice), CC-BY-4.0 (Parakeet, Pocket TTS), BigScience OpenRAIL-M (Supertonic 3, with its use
+restrictions), Apache-2.0 (MOSS-TTS-Nano, canto-tts-nano). webacp downloads unmodified copies from its own host,
+[models.webacp.dev](https://models.webacp.dev/index.html) (source, license and checksum of every file:
+`crates/webacp-speech/catalog.json`), and installs each model with its `LICENSE` and `NOTICE.md`
+(`crates/webacp-speech/licenses/`). Earlier versions kept speech models under `~/.local/share/webacp/models/` and
+`~/.local/share/webacp/voice-venv`; nothing uses them now, and they can be deleted.
 
 ## Run locally
 

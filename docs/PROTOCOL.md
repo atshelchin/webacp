@@ -454,12 +454,58 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
 ### 3.8 语音
 
-**0.7 起，语音完全是页面自己的事**（DESIGN.md 第 13 节第 3 步）：设备不再朗读、不再转写，也不再下载语音模型。
+**0.10 起，电脑上装了语音时由电脑识别、朗读**（DESIGN.md 第 18 节）。全部在这台电脑上推理，不用在线服务。哪种语言装了，看 `_webacp/info` 的 `speech.languages`（例如 `["zh", "en"]`）；为空时页面照 0.7 的做法自己处理（浏览器的 `speechSynthesis`、浏览器里的识别）。
 
-- **朗读**：页面用浏览器自己的 `speechSynthesis`。`_webacp/speak` 一律回答 `-32002`（"这台电脑不再朗读"），旧页面据此改用浏览器的声音。
-- **语音消息**：页面在浏览器里识别（演示页用 sherpa-onnx 的 SenseVoice，见 `web/src/lib/demo/listen.svelte.ts` 和 `docs/speech-build.md`），把文字作为普通文本发给 agent。
-- **页面没能识别时**（模型还在下载、浏览器跑不了），把录音作为 `audio` 内容块放进 `session/prompt`（3.4），建议 **16 kHz 单声道 16 位 WAV**（演示页的 `toWav`）。agent 不接受音频时（目前常见的 agent 都不接受），设备把它存成临时文件（保留一天），内容块换成一段说明：文件在哪里，请 agent 用这台电脑上的工具转写（没有就装一个轻量的），不要上传到在线服务；agent 执行转写命令前照常会发权限请求。
-- `_webacp/speech/warm` 仍然回答（`{"warming": false}`），旧页面不会报错；`_webacp/voice/transcript` 不再发送；`_webacp/info` 的 `speech.engine` 总是 `null`。
+**查询和安装。**
+
+```json
+→ {"jsonrpc":"2.0","id":1,"method":"_webacp/speech/info"}
+← {"jsonrpc":"2.0","id":1,"result":{"engine":"webacp-speech","installed":["ja"],"default":"ja","rate":24000,"installing":null,
+     "languages":{"ja":{"name":"日本語","installed":true,"download":0,"voice":"supertonic3:F1","recognizer":"SenseVoice Small (int8)",
+                        "voices":[{"id":"supertonic3:F1","name":"Female 1","gender":"female","model":"Supertonic 3"}, …]},
+                  "ru":{"name":"Русский","installed":false,"download":1072000000, …}}}}
+```
+
+- `voices`：这种语言能选的音色，`id` 写成 `模型:音色`。`voice` 是现在用的那个：页面没指定时，先用 `config.toml` 里 `[speech.voices]` 给这种语言设的，没有就用模型清单的默认。
+- `_webacp/speech/install {"langs": ["ru"]}`：在后台下载并安装，装完才回答 `{"installed": [...]}`。下载中设备发 `_webacp/speech/progress {"lang", "done", "total"}`（字节）。模型从 webacp 自己的镜像 `models.webacp.dev` 下，每个文件都核对 sha256。
+- `_webacp/speech/warm {"lang"?}`：提前把这种语言的模型载入内存（进入连续语音对话时用），回答 `{"warming": true}`。
+
+**朗读（流式，逐句）。** 页面一边收 agent 的回复，一边把新到的文字交给设备；设备边收边切句，合成好一段就发一段，所以听上一句时下一句已经在做：
+
+```json
+→ {"jsonrpc":"2.0","id":2,"method":"_webacp/speech/say","params":{"stream":"reply-7","text":"はい、わかりました。まず設定","more":true}}
+← {"jsonrpc":"2.0","id":2,"result":{"stream":"reply-7","lang":"ja","voice":"supertonic3:F1","rate":24000}}
+→ {"jsonrpc":"2.0","id":3,"method":"_webacp/speech/say","params":{"stream":"reply-7","text":"ファイルを開いてください。","more":false}}
+← {"jsonrpc":"2.0","method":"_webacp/speech/audio","params":{"stream":"reply-7","seq":0,"rate":24000,"mimeType":"audio/pcm;encoding=s16le","data":"<base64>","text":"はい、わかりました。"}}
+← {"jsonrpc":"2.0","method":"_webacp/speech/audio","params":{"stream":"reply-7","seq":1, …}}
+← {"jsonrpc":"2.0","method":"_webacp/speech/done","params":{"stream":"reply-7","stopped":false}}
+```
+
+- `stream`：页面自己起的名字，同名的文字接在一起。`more: true` 表示还有；最后一次给 `more: false`（`text` 可以为空），读完后设备发 `_webacp/speech/done`。
+- `lang`（BCP-47，可选）：没给时用 `config.toml` 的 `[speech] lang`，再没有就用电脑的系统语言（装了的话），否则用装了的第一种。粤语用 `yue` 或 `zh-HK`。`voice`（可选）：`_webacp/speech/info` 列出的 `id`；不认识的音色用默认的。没装的语言回答错误 `-32002`。
+- 一句话里是别的文字时（日语回复里的一句英文），设备在这个音色会说的语言里换着念。Markdown 记号不念，代码块和网址跳过。
+- `_webacp/speech/audio`：16 位小端单声道 PCM，`rate` 赫兹（现在都是 24000），每段最多 1 秒；`seq` 从 0 起连续；一句话的第一段带 `text`（这句话）。页面按 `seq` 顺序无缝排着放（演示页用 Web Audio，见 `web/src/lib/demo/voice.ts` 的 `DeviceVoice`）。
+- `_webacp/speech/stop {"stream"?}`：立刻停（不给 `stream` 就停这个页面的全部）：排队的扔掉，正在合成的在下一段之前停，随后发 `_webacp/speech/done {stopped: true}`。用户插话时用。
+- 出错时发 `_webacp/speech/error {"stream", "message"}`。页面离开时，设备停掉它所有的朗读。
+
+**识别。**
+
+```json
+→ {"jsonrpc":"2.0","id":4,"method":"_webacp/speech/transcribe","params":{"data":"<base64 WAV>","lang":"zh"}}
+← {"jsonrpc":"2.0","id":4,"result":{"text":"今天下午3点，我要去医院看牙医。","lang":"zh"}}
+```
+
+录音用 WAV（建议 16 kHz 单声道 16 位，演示页的 `toWav`）。`lang` 是提示，可以不给（普通话、粤语、日语、韩语自动判别；欧洲语言用欧洲语言的识别模型）。
+
+**语音消息。** 页面也可以把录音作为 `audio` 内容块放进 `session/prompt`（3.4）。agent 不接受音频时（常见的 agent 都不接受），电脑装了识别、录音是 WAV 的话，设备在这台电脑上识别，把内容块换成文字（`[Voice message, transcribed on this computer] …`）交给 agent，并通知页面：
+
+```json
+← {"jsonrpc":"2.0","method":"_webacp/voice/transcript","params":{"text":"今天下午3点……","language":"zh"}}
+```
+
+做不到时（没装、不是 WAV、识别失败），照 0.7 的做法：设备把录音存成临时文件（保留一天），内容块换成一段说明，请 agent 用这台电脑上的工具转写，不要上传到在线服务。
+
+**旧方法。** `_webacp/speak`（0.3 的整段朗读）仍回答 `-32002`，旧页面据此改用浏览器的声音。
 
 ### 3.9 目录（0.1.2 起）
 
@@ -605,7 +651,11 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/conversations` / `conversations/read` | 浏览器 → 设备 | 请求 | 这个应用的对话记录（3.11，0.2 起） |
 | `_webacp/file/read` | 浏览器 → 设备 | 请求 | 读共享目录里的一个文件，整个或一段（3.12；分段 0.9 起） |
 | `_webacp/workspace/write` | 浏览器 → 设备 | 请求 | 应用写自己目录里的一个文本文件（3.11，0.8 起；`_webacp/goals`、`proposals` 等已删除） |
-| `_webacp/speech/warm` / `_webacp/speak` | 浏览器 → 设备 | 请求 | 0.7 起设备不再有语音：前者回答 `{warming: false}`，后者回答 `-32002`（3.8） |
+| `_webacp/speech/info` / `install` / `warm` | 浏览器 → 设备 | 请求 | 电脑上的语音：装了什么、装一种语言、提前载入（0.10 起，3.8） |
+| `_webacp/speech/say` / `stop` | 浏览器 → 设备 | 请求 | 流式朗读：分批给文字，设备逐句合成；立刻停（3.8） |
+| `_webacp/speech/audio` / `done` / `error` / `progress` | 设备 → 浏览器 | 通知 | 朗读出的音频段、读完、出错、安装进度（3.8） |
+| `_webacp/speech/transcribe` | 浏览器 → 设备 | 请求 | 在这台电脑上识别一段录音（3.8） |
+| `_webacp/speak` | 浏览器 → 设备 | 请求 | 0.3 的整段朗读，0.7 起回答 `-32002`（3.8） |
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
 | `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |

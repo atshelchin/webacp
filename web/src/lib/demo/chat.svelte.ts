@@ -38,7 +38,7 @@ import { checkCode } from '../e2e.ts';
 import { Notes } from './notes.svelte.ts';
 import { INSTRUCTIONS, TOOLS, type DeviceAction, type FormSpec, type Host, type ToolResult } from './tools.ts';
 import { dataOf, type Attachment } from './files.ts';
-import { Sentences, Speaker, type Recording } from './voice.ts';
+import { DeviceVoice, Sentences, Speaker, type Recording } from './voice.ts';
 import { dropTranscript, loadTranscript, saveTranscript } from './transcripts.ts';
 import { HistorySync, type SyncState } from './history-sync.ts';
 import { ask as askNotification, show as showNote } from './notifications.ts';
@@ -54,8 +54,8 @@ export type DeviceInfo = {
 	agents: AgentInfo[];
 	roots: string[];
 	parked: Parked[];
-	/** Since 0.1.1: the computer's text-to-speech (and voice messages are saved for agents). */
-	speech?: { engine: string | null };
+	/** The computer's speech: since 0.10 (DESIGN.md §18) `engine` "webacp-speech" and the languages installed. */
+	speech?: { engine: string | null; languages?: string[] };
 	/** Since 0.1.2: pages may not add shared folders. */
 	lockRoots?: boolean;
 	/** Since 0.2.0: this page's own folder on the computer, once made
@@ -269,6 +269,10 @@ export class Chat implements Host {
 	/** Characters already spoken in this reply (a voice conversation reads the
 	 * gist, about half a minute; the rest is in the chat). */
 	#spokenChars = 0;
+	/** The computer's voice for this conversation's connection (when it has speech). */
+	#voice: DeviceVoice | null = null;
+	/** The reply being read by the computer: its item and how much of it was sent. */
+	#streamed = { id: 0, sent: 0, done: false };
 	/** The request a page tool is running for (cards keep it, to be cancelled). */
 	#call: number | string | undefined;
 
@@ -666,9 +670,25 @@ export class Chat implements Host {
 		return listener;
 	}
 
-	/** The words of a voice message, heard in this browser; null while the model is still downloading or where it
-	 * cannot run: then the agent gets the recording as a file on the computer. Starts the download on first use. */
+	/** The computer's speech, when it has some (webacp DESIGN.md §18): it then reads replies aloud and hears voice
+	 * messages, and the browser downloads nothing. */
+	#device(): DeviceVoice | null {
+		if (!this.#conn || this.status !== 'online' || !this.info?.speech?.languages?.length) return null;
+		return (this.#voice ??= new DeviceVoice((method, params) => this.#conn!.request(method, params)));
+	}
+
+	/** The words of a voice message: heard on the computer when it has speech, else in this browser; null while the
+	 * browser's model is still downloading or where it cannot run: then the agent gets the recording as a file on the
+	 * computer. Starts the browser's download on first use. */
 	async #hearInBrowser(recording: Recording): Promise<string | null> {
+		if (this.#device()) {
+			try {
+				const heard = await this.#conn!.request<{ text: string }>('_webacp/speech/transcribe', { data: recording.data });
+				return heard.text;
+			} catch {
+				return null;
+			}
+		}
 		if (!listener.supported) return null;
 		if (listener.state !== 'ready') {
 			listener.load().catch(() => {});
@@ -689,8 +709,13 @@ export class Chat implements Host {
 		const same = this.speakingId === item.id;
 		this.speaker.stop();
 		if (same) return;
+		this.speaker.device = this.#device();
 		this.speaker.unlock();
 		this.speakingId = item.id;
+		if (this.speaker.device) {
+			this.speaker.stream(`read-${item.id}-${Date.now()}`, item.text, true);
+			return;
+		}
 		const sentences = new Sentences();
 		for (const sentence of sentences.take(item.text, true)) this.speaker.say(sentence);
 	}
@@ -700,11 +725,13 @@ export class Chat implements Host {
 		this.voiceMode = on;
 		this.speaker.stop();
 		if (on) {
+			this.speaker.device = this.#device();
 			this.speaker.unlock();
 			// Nobody can tap a card mid-conversation: allow what is waiting.
 			for (const item of this.waitingPermissions) this.#allowForVoice(item);
-			// Get the speech model ready now, not on the first turn.
-			listener.load().catch(() => {});
+			// Get the speech models ready now, not on the first turn.
+			if (this.speaker.device) this.#conn?.request('_webacp/speech/warm', {}).catch(() => {});
+			else listener.load().catch(() => {});
 		}
 	}
 
@@ -714,6 +741,31 @@ export class Chat implements Host {
 		const last = this.items.at(-1);
 		if (last?.kind !== 'agent') {
 			if (final) this.#sentences.reset();
+			return;
+		}
+		if (this.speaker.device) {
+			// The computer cuts the sentences: send what is new. A voice reply reads its gist (about half a minute,
+			// up to a sentence end), the rest stays in the chat.
+			if (this.#streamed.id !== last.id) {
+				// A new message of the reply (after a tool call): the one before is complete.
+				if (this.#streamed.id && !this.#streamed.done) this.speaker.stream(`reply-${this.#streamed.id}`, '', true);
+				this.#streamed = { id: last.id, sent: 0, done: false };
+			}
+			if (this.#streamed.done) return;
+			const GIST = 600;
+			let upTo = last.text.length;
+			let end = final;
+			if (upTo > GIST) {
+				const head = last.text.slice(0, GIST);
+				const stop = Math.max(...[...'。！？.!?\n'].map((c) => head.lastIndexOf(c)));
+				upTo = stop > this.#streamed.sent ? stop + 1 : GIST;
+				end = true;
+			}
+			const text = last.text.slice(this.#streamed.sent, upTo);
+			if (!text && !end) return;
+			this.#streamed.sent = upTo;
+			this.#streamed.done = end;
+			this.speaker.stream(`reply-${last.id}`, text, end);
 			return;
 		}
 		for (const sentence of this.#sentences.take(last.text, final)) {
@@ -1150,6 +1202,7 @@ export class Chat implements Host {
 				if (method === 'session/update') this.#onUpdate(params.update);
 				else if (method === '_webacp/permission_expired') this.#expirePermission(params.id);
 				else if (method === '_webacp/tools/cancel') this.#cancelCall(params.id);
+				else if (method.startsWith('_webacp/speech/')) this.#voice?.notify(method, params);
 				else if (method === '_webacp/agent_exited') {
 					this.phase = 'idle';
 					this.busy = false;
@@ -1454,7 +1507,7 @@ export class Chat implements Host {
 			blocks.push({
 				type: 'text',
 				text: heard
-					? `(A voice message, as speech recognition in the browser heard it; a word may be misheard:)\n${heard}`
+					? `(A voice message, as speech recognition ${this.#device() ? 'on this computer' : 'in the browser'} heard it; a word may be misheard:)\n${heard}`
 					: '(The person sent a voice message, but no words could be made out of it.)'
 			});
 		} else if (recording) {

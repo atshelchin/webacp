@@ -245,6 +245,100 @@ export class Sentences {
 
 type Synth = (text: string) => Promise<{ mimeType: string; data: string }>;
 
+/** Asks the computer (a connection's `request`). */
+export type DeviceRequest = (method: string, params?: object) => Promise<any>;
+
+/**
+ * Speech made on the computer (webacp DESIGN.md §18): text goes to it as it
+ * arrives (`_webacp/speech/say`), it cuts sentences and speaks them, and the
+ * pieces of audio (`_webacp/speech/audio`, 16-bit PCM) are played back to
+ * back with Web Audio as they come, so the next sentence is ready while this
+ * one plays.
+ */
+export class DeviceVoice {
+	#context: AudioContext | null = null;
+	#at = 0;
+	#sources = new Set<AudioBufferSourceNode>();
+	/** Streams the computer has not finished. */
+	#open = new Set<string>();
+	#generation = 0;
+	onchange: (busy: boolean) => void = () => {};
+
+	constructor(public request: DeviceRequest) {}
+
+	/** Call from a tap (browsers start audio only after one). */
+	unlock() {
+		this.#context ??= new AudioContext();
+		this.#context.resume().catch(() => {});
+	}
+
+	get busy() {
+		return this.#open.size > 0 || this.#sources.size > 0;
+	}
+
+	/** Text for `stream` (more of it may follow unless `final`). */
+	async say(stream: string, text: string, final: boolean) {
+		const generation = this.#generation;
+		this.#open.add(stream);
+		this.onchange(true);
+		try {
+			await this.request('_webacp/speech/say', { stream, text, more: !final });
+		} catch (error) {
+			if (generation === this.#generation) this.#finish(stream);
+			throw error;
+		}
+	}
+
+	stop() {
+		this.#generation++;
+		this.#open.clear();
+		for (const s of this.#sources) {
+			s.onended = null;
+			try {
+				s.stop();
+			} catch {}
+		}
+		this.#sources.clear();
+		this.#at = 0;
+		this.request('_webacp/speech/stop', {}).catch(() => {});
+		this.onchange(false);
+	}
+
+	/** `_webacp/speech/*` notifications from the computer. */
+	notify(method: string, params: any) {
+		if (method === '_webacp/speech/audio') this.#play(params.stream, params.data, params.rate);
+		else if (method === '_webacp/speech/done' || method === '_webacp/speech/error') this.#finish(params.stream);
+	}
+
+	#play(stream: string, data: string, rate: number) {
+		if (!this.#open.has(stream)) return; // stopped
+		this.unlock();
+		const context = this.#context!;
+		const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+		const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+		const buffer = context.createBuffer(1, pcm.length, rate);
+		const channel = buffer.getChannelData(0);
+		for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 32768;
+		const source = context.createBufferSource();
+		source.buffer = buffer;
+		source.connect(context.destination);
+		// Back to back; a little ahead of now when the line ran dry.
+		const start = Math.max(this.#at, context.currentTime + 0.05);
+		source.start(start);
+		this.#at = start + buffer.duration;
+		this.#sources.add(source);
+		source.onended = () => {
+			this.#sources.delete(source);
+			if (!this.busy) this.onchange(false);
+		};
+	}
+
+	#finish(stream: string) {
+		this.#open.delete(stream);
+		if (!this.busy) this.onchange(false);
+	}
+}
+
 /**
  * Plays sentences in order. With `synth` (the device), each is made ahead
  * while the one before plays; without, the browser's own voice reads them.
@@ -258,10 +352,23 @@ export class Speaker {
 	onchange: (speaking: boolean) => void = () => {};
 	onerror: (error: string) => void = () => {};
 
+	/** When the computer has speech: it reads instead of the browser. */
+	device: DeviceVoice | null = null;
+
 	constructor(public synth: Synth | null) {}
+
+	/** Text of a reply as it arrives, for the computer to cut and speak
+	 * (`final`: the reply is complete). Only with `device`. */
+	stream(id: string, text: string, final: boolean) {
+		const device = this.device;
+		if (!device) return;
+		device.onchange = (busy) => this.#set(busy);
+		device.say(id, text, final).catch((e) => this.onerror(String(e?.message ?? e)));
+	}
 
 	/** Call from a tap (iOS plays sound only after one). */
 	unlock() {
+		this.device?.unlock();
 		this.#audio ??= new Audio();
 		this.#audio.src = SILENCE;
 		this.#audio.play().catch(() => {});
@@ -277,10 +384,11 @@ export class Speaker {
 
 	/** Whether anything is still to be said. */
 	get busy() {
-		return this.#playing || this.#queue.length > 0;
+		return this.#playing || this.#queue.length > 0 || !!this.device?.busy;
 	}
 
 	stop() {
+		this.device?.stop();
 		this.#generation++;
 		this.#queue = [];
 		this.#audio?.pause();

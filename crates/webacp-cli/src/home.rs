@@ -188,6 +188,13 @@ pub struct Config {
     /// Which sub3 accounts sign in with (`[account]`; default sub3.dev).
     #[serde(default, skip_serializing_if = "crate::home::account_default")]
     pub account: crate::account::AccountConfig,
+    /// Speech on this computer (`[speech]`, DESIGN.md §18).
+    #[serde(default, skip_serializing_if = "crate::home::speech_default")]
+    pub speech: crate::speech::SpeechConfig,
+}
+
+fn speech_default(speech: &crate::speech::SpeechConfig) -> bool {
+    *speech == crate::speech::SpeechConfig::default()
 }
 
 fn account_default(account: &crate::account::AccountConfig) -> bool {

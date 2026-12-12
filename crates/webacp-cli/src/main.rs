@@ -14,6 +14,7 @@ mod relay;
 mod run;
 mod service;
 mod shell_env;
+mod speech;
 mod status;
 mod terminal;
 mod ui;
@@ -139,9 +140,29 @@ enum Cmd {
         #[arg(long)]
         replace: bool,
     },
+    /// Speech on this computer: the languages installed, and adding or
+    /// removing one (it is all local; models come from models.webacp.dev)
+    Speech {
+        #[command(subcommand)]
+        action: Option<SpeechAction>,
+    },
     /// MCP stdio bridge to the local endpoint (started by agents, not people)
     #[command(hide = true)]
     McpStdio { url: String },
+}
+
+#[derive(Subcommand)]
+enum SpeechAction {
+    /// Install speech for a language (en, zh, yue, ja, ko, fr, de, es, pt, ru)
+    Add { lang: String },
+    /// Remove a language's speech models
+    Remove { lang: String },
+    /// List every language and its voices
+    Voices,
+    /// Turn on installing this computer's language in the background
+    /// (the installer runs this; `[speech] auto = false` stays off)
+    #[command(hide = true)]
+    Auto,
 }
 
 #[derive(Subcommand)]
@@ -193,6 +214,8 @@ pub struct Config {
     pub revoked: tokio::sync::broadcast::Sender<()>,
     /// Installs and logins a management page started (§16).
     pub jobs: manage::Jobs,
+    /// Speech on this computer (§18).
+    pub speech: Arc<speech::Speech>,
 }
 
 impl Config {
@@ -276,6 +299,7 @@ async fn run() -> anyhow::Result<()> {
             }
             after_pairing(home, relay).await
         }
+        Cmd::Speech { action } => speech_command(&home, action).await,
         Cmd::Up { relay, roots, .. } => {
             let relay = relay_or_config(relay, &home)?;
             first_login(&home, &relay).await?;
@@ -929,6 +953,86 @@ pub fn hostname() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "computer".into())
 }
 
+/// `webacp speech [add|remove|voices]`.
+async fn speech_command(home: &Home, action: Option<SpeechAction>) -> anyhow::Result<()> {
+    let config = home.config()?;
+    let speech = speech::Speech::new(&home.data_dir(), config.speech.clone());
+    let p = ui::Paint::err();
+    let mb = |bytes: u64| format!("{:.0} MB", bytes as f64 / 1e6);
+    match action {
+        None | Some(SpeechAction::Voices) => {
+            let info = speech.info();
+            let detailed = matches!(action, Some(SpeechAction::Voices));
+            for (key, l) in info["languages"].as_object().into_iter().flatten() {
+                let state = if l["installed"].as_bool() == Some(true) {
+                    p.green("● installed")
+                } else {
+                    p.dim(&format!(
+                        "○ {} to download",
+                        mb(l["download"].as_u64().unwrap_or(0))
+                    ))
+                };
+                eprintln!(
+                    "{:<5} {:<12} {}  voice {}",
+                    key,
+                    l["name"].as_str().unwrap_or(""),
+                    state,
+                    l["voice"].as_str().unwrap_or("")
+                );
+                if detailed {
+                    for v in l["voices"].as_array().into_iter().flatten() {
+                        eprintln!(
+                            "        {:<22} {} ({})",
+                            v["id"].as_str().unwrap_or(""),
+                            v["name"].as_str().unwrap_or(""),
+                            v["model"].as_str().unwrap_or("")
+                        );
+                    }
+                }
+            }
+            eprintln!();
+            eprintln!("{}", p.dim("Models: models.webacp.dev (each with its license). Choose a voice: [speech.voices] in config.toml, e.g. ja = \"supertonic3:M1\"."));
+            Ok(())
+        }
+        Some(SpeechAction::Add { lang }) => {
+            let last = std::sync::Mutex::new(0u64);
+            speech
+                .install(std::slice::from_ref(&lang), &|v| {
+                    let (done, total) = (
+                        v["done"].as_u64().unwrap_or(0),
+                        v["total"].as_u64().unwrap_or(0),
+                    );
+                    let mut last = last.lock().unwrap();
+                    if done == total || done >= *last + 20_000_000 {
+                        *last = done;
+                        eprint!("\r  {} / {}   ", mb(done), mb(total));
+                    }
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
+            eprintln!("\r{} speech for {lang} is installed", p.green("✓"));
+            Ok(())
+        }
+        Some(SpeechAction::Auto) => {
+            let mut config = config;
+            if config.speech.auto.is_none() {
+                config.speech.auto = Some(true);
+                home.save_config(&config)?;
+            }
+            Ok(())
+        }
+        Some(SpeechAction::Remove { lang }) => {
+            let removed = speech.remove(&lang).map_err(|e| anyhow::anyhow!(e))?;
+            if removed.is_empty() {
+                eprintln!("nothing to remove for {lang}");
+            } else {
+                eprintln!("removed {}", removed.join(", "));
+            }
+            Ok(())
+        }
+    }
+}
+
 async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()> {
     let roots = roots
         .iter()
@@ -986,6 +1090,20 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         n => format!("{n} paired"),
     };
     eprintln!("{}", p.row("Apps", &apps, W));
+    let speech = speech::Speech::new(&home.data_dir(), config.speech.clone());
+    let langs = speech.languages();
+    eprintln!(
+        "{}",
+        p.row(
+            "Speech",
+            &if langs.is_empty() {
+                p.dim("none installed (`webacp speech add <language>`)")
+            } else {
+                langs.join(", ")
+            },
+            W
+        )
+    );
     eprintln!();
     let cfg = Arc::new(Config {
         relay,
@@ -1010,7 +1128,9 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>) -> anyhow::Result<()
         sub3: account::Sub3::from_config(&config.account),
         revoked: tokio::sync::broadcast::channel(16).0,
         jobs: manage::Jobs::default(),
+        speech: speech.clone(),
     });
+    speech::spawn_auto_install(speech, config.speech.auto == Some(true));
     account_watch(cfg.clone());
     status::spawn_writer(cfg.clone());
     update::spawn(cfg.clone());

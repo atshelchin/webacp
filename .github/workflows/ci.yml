@@ -18,6 +18,9 @@ jobs:
           components: clippy
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      # The speech program (not a default member: it links ONNX Runtime).
+      - run: cargo clippy -p webacp-speech --all-targets --locked -- -D warnings
+      - run: cargo test -p webacp-speech --locked
 
   relay:
     runs-on: ubuntu-24.04

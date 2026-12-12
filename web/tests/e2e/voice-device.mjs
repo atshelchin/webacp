@@ -1,0 +1,118 @@
+// Speech on the computer (webacp DESIGN.md §18): the computer has speech installed, so the demo downloads nothing.
+// A voice message from Chrome's fake microphone (fixtures/zh.wav) is heard on the computer; "Read aloud" has the
+// computer speak the reply, played as it streams in. Real relay, real `webacp` and speech program, the fake agent.
+//
+//   node tests/e2e/voice-device.mjs <webacp> <root> <fake-agent.mjs> <speech-models-dir>
+//   (DEMO_URL, RELAY as in demo.mjs; WEBACP_SPEECH_BIN: the speech program, default target/release/webacp-speech)
+//   <speech-models-dir>: a `speech/models` folder with a language installed (`webacp speech add ja`).
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const [bin, root, fake, models] = process.argv.slice(2);
+const DEMO = process.env.DEMO_URL ?? 'http://localhost:5280/demo';
+const RELAY = process.env.RELAY ?? 'ws://127.0.0.1:8797';
+const here = path.dirname(fileURLToPath(import.meta.url));
+let failures = 0;
+const check = (ok, what, extra = '') => {
+	console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${!ok && extra !== '' ? `  (${extra})` : ''}`);
+	if (!ok) failures++;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const str = JSON.stringify;
+
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'webacp-voice-device-'));
+fs.mkdirSync(path.join(home, 'data', 'speech'), { recursive: true });
+fs.symlinkSync(path.resolve(models), path.join(home, 'data', 'speech', 'models'));
+const logFile = path.join(home, 'agent.jsonl');
+fs.writeFileSync(
+	path.join(home, 'config.toml'),
+	`apps_dir = ${str(path.join(home, 'apps'))}
+[memory]
+enabled = false
+[speech]
+auto = false
+[[agents]]
+id = "fake"
+name = "Fake"
+command = "node"
+args = [${str(fake)}]
+env = { FAKE_AGENT_LOG = ${str(logFile)} }
+`
+);
+const speechBin = process.env.WEBACP_SPEECH_BIN ?? path.resolve(here, '../../../target/release/webacp-speech');
+const env = { ...process.env, WEBACP_HOME: home, WEBACP_SPEECH_BIN: speechBin, RUST_LOG: 'webacp=info' };
+const prompts = () =>
+	fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => 'text' in e) : [];
+
+// A fresh profile: nothing of the browser's own speech model.
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'webacp-voice-device-profile-'));
+const context = await chromium.launchPersistentContext(profile, {
+	channel: 'chrome',
+	headless: true,
+	args: [
+		'--use-fake-ui-for-media-stream',
+		'--use-fake-device-for-media-stream',
+		`--use-file-for-fake-audio-capture=${path.join(here, 'fixtures', 'zh.wav')}`,
+		'--autoplay-policy=no-user-gesture-required',
+		'--disable-features=LocalNetworkAccessChecks'
+	]
+});
+let up;
+try {
+	const page = await context.newPage();
+	const asr = [];
+	page.on('request', (r) => /asr|sense-?voice|\.onnx/i.test(r.url()) && asr.push(r.url()));
+	await page.goto(DEMO);
+	await page.evaluate(({ relay }) => (localStorage.setItem('webacp.relay', relay), localStorage.setItem('webacp.agent', 'fake')), { relay: RELAY });
+	// Count the audio the page is given to play.
+	await page.addInitScript(() => {
+		window.__played = 0;
+		const start = AudioBufferSourceNode.prototype.start;
+		AudioBufferSourceNode.prototype.start = function (...args) {
+			window.__played += this.buffer?.duration ?? 0;
+			return start.apply(this, args);
+		};
+	});
+	await page.reload();
+
+	await page.getByRole('button', { name: 'Connect your computer' }).click();
+	const code = (await page.locator('.waiting strong').textContent({ timeout: 15000 }))?.trim() ?? '';
+	const paired = spawnSync(bin, ['pair', code, '--relay', RELAY, '--yes'], { env, encoding: 'utf8', input: '' });
+	check(paired.status === 0, 'the computer pairs', paired.stderr.slice(-300));
+	up = spawn(bin, ['up', '--root', root], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+
+	const record = page.getByRole('button', { name: 'Record a voice message' });
+	for (let i = 0; i < 60 && !(await record.isEnabled().catch(() => false)); i++) await sleep(500);
+	await sleep(1500);
+	await record.click();
+	await sleep(9500);
+	await page.getByRole('button', { name: 'Send the voice message' }).click();
+	await page.getByText('done', { exact: true }).first().waitFor({ timeout: 60000 }).catch(() => {});
+	const told = prompts().find((p) => p.text.includes('voice message'))?.text ?? prompts().at(-1)?.text ?? '';
+	check(told.includes('as speech recognition on this computer heard it') && told.includes('医院看牙医'), 'the agent gets the words heard on the computer', told.slice(-160));
+	check(await page.getByText('看牙医').first().isVisible().catch(() => false), 'the words show under the voice message');
+	check(asr.length === 0, 'the browser downloaded no speech model', asr.slice(0, 2).join(' '));
+
+	// Read the reply aloud: the computer speaks, the page plays it as it comes.
+	await page.getByRole('button', { name: 'Read aloud' }).last().click();
+	const stopping = await page.getByRole('button', { name: 'Stop reading' }).first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+	check(stopping, 'reading starts');
+	await page.getByRole('button', { name: 'Stop reading' }).waitFor({ state: 'detached', timeout: 60000 }).catch(() => {});
+	const played = await page.evaluate(() => window.__played);
+	check(played > 1, `the computer's speech is played (${played.toFixed(1)} s)`);
+} catch (error) {
+	check(false, 'the run went through', String(error).split('\n')[0]);
+} finally {
+	up?.kill('SIGINT');
+	await context.close();
+	await sleep(500);
+	fs.rmSync(profile, { recursive: true, force: true });
+	if (failures) console.log(`kept for a look: ${home}`);
+	else fs.rmSync(home, { recursive: true, force: true });
+}
+console.log(failures ? `${failures} FAILED` : 'all passed');
+process.exit(failures ? 1 : 0);

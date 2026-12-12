@@ -2661,6 +2661,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "webacp-proto",
+ "webacp-speech",
  "x25519-dalek",
 ]
 

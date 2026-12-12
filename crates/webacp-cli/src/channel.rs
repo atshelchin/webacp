@@ -115,6 +115,7 @@ pub fn spawn(
                 run.shutdown().await;
             }
         }
+        cfg.speech.forget(&channel.to_string()).await;
         cfg.status.close(channel);
         tracing::info!(channel, "page gone");
     });
@@ -635,6 +636,11 @@ impl Channel {
             self.update(id);
             return;
         }
+        if method == "_webacp/speech/transcribe" || method == "_webacp/speech/install" {
+            let params = message.get("params").cloned().unwrap_or(Value::Null);
+            self.speech_job(&method, id, params);
+            return;
+        }
         if method.starts_with("_webacp/") {
             let params = message.get("params").cloned().unwrap_or(Value::Null);
             let outcome = self.local(&method, &params).await;
@@ -655,7 +661,7 @@ impl Channel {
             && self.run.is_some()
             && let Some(params) = message.get_mut("params").and_then(Value::as_object_mut)
         {
-            self.voice_messages(params);
+            self.voice_messages(params).await;
         }
 
         let checked = if method == "initialize" {
@@ -952,8 +958,8 @@ impl Channel {
                 "running": self.run.as_ref().map(AgentRun::summary),
                 "parked": self.info.key.as_deref().map(|key| self.cfg.lot.list(key)).unwrap_or_default(),
                 "limits": { "agents": self.cfg.max_agents, "runningAgents": self.cfg.running.count() },
-                // No speech of its own since 0.7: pages read aloud and hear voice messages.
-                "speech": { "engine": null },
+                // Speech on this computer (§18): what is installed.
+                "speech": { "engine": "webacp-speech", "languages": self.cfg.speech.languages() },
                 "workspace": self.workspace(),
                 "memory": self.cfg.memory.as_ref().map(|m| json!({
                     "updating": m.updating().is_some_and(|dir| Some(dir) == self.workspace()),
@@ -1037,10 +1043,27 @@ impl Channel {
                 Ok(json!({ "registered": count }))
             }
             "_webacp/resume" => self.resume(params).await,
-            // A voice conversation is starting: load the speech model and the
-            // synthesizer now, not on the first message.
-            // Nothing to warm since 0.7 (older pages still ask).
-            "_webacp/speech/warm" => Ok(json!({ "warming": false })),
+            // A voice conversation is starting: load the language's models now,
+            // not on the first message (§18).
+            "_webacp/speech/warm" => {
+                let lang = params.get("lang").and_then(Value::as_str);
+                Ok(json!({ "warming": self.cfg.speech.warm(lang).await }))
+            }
+            "_webacp/speech/info" => Ok(self.cfg.speech.info()),
+            "_webacp/speech/say" => {
+                let channel = self.channel().to_string();
+                self.cfg
+                    .speech
+                    .say(&channel, &self.push_tx, params)
+                    .await
+                    .map_err(|e| (AGENT_UNAVAILABLE, e))
+            }
+            "_webacp/speech/stop" => {
+                let channel = self.channel().to_string();
+                let stream = params.get("stream").and_then(Value::as_str);
+                self.cfg.speech.stop(&channel, stream).await;
+                Ok(json!({}))
+            }
             "_webacp/folders" => crate::folders::list(&self.cfg, params),
             "_webacp/folders/create" => crate::folders::create(&self.cfg, params),
             "_webacp/roots/add" => crate::folders::add_root(&self.cfg, params),
@@ -1231,6 +1254,58 @@ impl Channel {
     /// `_webacp/update` → `{updated, version}`: the latest release, now
     /// (then `up` restarts into it and the page reconnects). Refused while
     /// agents of other pages run.
+    /// Speech requests that take a while, answered from the background:
+    /// `_webacp/speech/transcribe {data, lang?}` → `{text, lang}`;
+    /// `_webacp/speech/install {langs}` → `{installed}`, with
+    /// `_webacp/speech/progress` on the way.
+    fn speech_job(&mut self, method: &str, id: Option<Value>, params: Value) {
+        let speech = self.cfg.speech.clone();
+        let late = self.late_tx.clone();
+        let push = self.push_tx.clone();
+        let transcribe = method == "_webacp/speech/transcribe";
+        tokio::spawn(async move {
+            let outcome = if transcribe {
+                let data = params.get("data").and_then(Value::as_str).unwrap_or("");
+                let lang = params.get("lang").and_then(Value::as_str);
+                speech
+                    .transcribe(data, lang)
+                    .await
+                    .map(|(text, lang)| json!({ "text": text, "lang": lang }))
+                    .map_err(|e| (AGENT_UNAVAILABLE, e))
+            } else {
+                let langs: Vec<String> = params
+                    .get("langs")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let last = std::sync::Mutex::new(0u64);
+                let result = speech
+                    .install(&langs, &|v| {
+                        let done = v["done"].as_u64().unwrap_or(0);
+                        let mut last = last.lock().unwrap();
+                        if done == 0
+                            || done >= *last + 2_000_000
+                            || Some(done) == v["total"].as_u64()
+                        {
+                            *last = done;
+                            let _ = push.send(("_webacp/speech/progress".into(), v));
+                        }
+                    })
+                    .await;
+                result
+                    .map(|()| json!({ "installed": speech.languages() }))
+                    .map_err(|e| (AGENT_UNAVAILABLE, e))
+            };
+            if let Some(id) = id {
+                let _ = late.send((id, outcome));
+            }
+        });
+    }
+
     fn update(&mut self, id: Option<Value>) {
         let Some(id) = id else { return };
         let others = self
@@ -1257,7 +1332,11 @@ impl Channel {
     /// Voice messages for an agent that does not take audio: each `audio`
     /// block is saved as a file and becomes a note asking the agent to
     /// transcribe it on this computer (`crate::voice`).
-    fn voice_messages(&self, params: &mut Map<String, Value>) {
+    /// Voice messages for an agent that does not take audio: heard on this
+    /// computer when it has speech recognition (§18.5) and the recording
+    /// is WAV, the page told the words (`_webacp/voice/transcript`);
+    /// otherwise saved as a file for the agent to deal with (0.7).
+    async fn voice_messages(&mut self, params: &mut Map<String, Value>) {
         let takes_audio = self
             .run
             .as_ref()
@@ -1275,12 +1354,40 @@ impl Channel {
             if block.get("type").and_then(Value::as_str) != Some("audio") {
                 continue;
             }
-            let data = block.get("data").and_then(Value::as_str).unwrap_or("");
+            let data = block
+                .get("data")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             let mime = block
                 .get("mimeType")
                 .and_then(Value::as_str)
-                .unwrap_or("audio/wav");
-            let text = match crate::voice::save_voice(data, mime) {
+                .unwrap_or("audio/wav")
+                .to_string();
+            let wav = matches!(
+                mime.split(';').next().unwrap_or("").trim(),
+                "audio/wav" | "audio/x-wav" | "audio/wave"
+            );
+            if wav && !self.cfg.speech.languages().is_empty() {
+                match self.cfg.speech.transcribe(&data, None).await {
+                    Ok((text, lang)) => {
+                        self.notify_page(
+                            "_webacp/voice/transcript",
+                            json!({ "text": text, "language": lang }),
+                        );
+                        let text = if text.trim().is_empty() {
+                            "[The person sent a voice message; no speech was heard in it.]"
+                                .to_string()
+                        } else {
+                            format!("[Voice message, transcribed on this computer] {text}")
+                        };
+                        *block = json!({ "type": "text", "text": text });
+                        continue;
+                    }
+                    Err(error) => tracing::warn!("voice message not transcribed: {error}"),
+                }
+            }
+            let text = match crate::voice::save_voice(&data, &mime) {
                 Ok((_, note)) => note,
                 Err(error) => {
                     format!("[The person sent a voice message, but it could not be saved: {error}]")

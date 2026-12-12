@@ -33,6 +33,7 @@ tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 webacp-proto.workspace = true
+webacp-speech = { path = "../webacp-speech", default-features = false }
 portable-pty = "0.9"
 
 [target.'cfg(unix)'.dependencies]

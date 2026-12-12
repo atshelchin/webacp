@@ -38,7 +38,7 @@ pub const TARGET: Option<&str> = if cfg!(all(target_os = "macos", target_arch = 
     None
 };
 
-fn repo() -> String {
+pub fn repo() -> String {
     std::env::var("WEBACP_REPO").unwrap_or_else(|_| REPO.to_string())
 }
 

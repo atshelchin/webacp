@@ -19,7 +19,8 @@ pub enum Request {
         #[serde(default)]
         more: bool,
     },
-    /// Stop a stream now (`*`: all): what is queued is dropped, what is
+    /// Stop a stream now (`*`: all; `<prefix>*`: those starting with it):
+    /// what is queued is dropped, what is
     /// being synthesized stops before its next chunk.
     Stop { stream: String },
     /// Recognize a recording (a WAV file, base64).

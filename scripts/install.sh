@@ -71,6 +71,9 @@ cp "$tmp/webacp" "$BIN_DIR/webacp.new"
 chmod 755 "$BIN_DIR/webacp.new"
 mv -f "$BIN_DIR/webacp.new" "$BIN_DIR/webacp"
 say "Installed $("$BIN_DIR/webacp" --version) to $BIN_DIR/webacp"
+# Speech (recognition and voices) in this computer's language, downloaded in
+# the background when webacp first runs (docs/DESIGN.md §18.6).
+"$BIN_DIR/webacp" speech auto >/dev/null 2>&1 || true
 
 # An update: restart the background service on the new version (only one
 # that runs this very binary).

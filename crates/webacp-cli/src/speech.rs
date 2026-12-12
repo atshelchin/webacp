@@ -1,0 +1,848 @@
+//! Speech on this computer (`docs/DESIGN.md` §18): webacp's side of it.
+//!
+//! - Starts the speech program (`webacp-speech`) when a page first needs
+//!   it and talks to it over its standard input and output
+//!   (`webacp_speech::proto`); starts it again after it exits (it leaves
+//!   by itself after ten idle minutes).
+//! - Routes what it says back to the page that asked: speech streams are
+//!   named `<channel>\x1f<page's stream>`.
+//! - Installs languages: the program (from this release) and the models
+//!   each language needs (from models.webacp.dev, the source as fallback),
+//!   resumable, every file checked against the catalog's sha256.
+//! - On the first start, installs the computer's own language in the
+//!   background (`[speech] auto = false` turns that off).
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::sync::{mpsc, oneshot};
+use webacp_speech::catalog::{Catalog, File as ModelFile, Task, language_key};
+use webacp_speech::layout::Layout;
+use webacp_speech::proto::{Event, Request};
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpeechConfig {
+    /// `true` (set by the installer): install the computer's language in
+    /// the background on the first start. `false`: never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<bool>,
+    /// The language to speak when a page does not say (default: the
+    /// computer's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// A voice per language, `model:voice` (`webacp speech voices`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub voices: BTreeMap<String, String>,
+}
+
+const SEP: char = '\u{1f}';
+
+/// Words from a recording and the language heard, or why not.
+type Heard = Result<(String, Option<String>), String>;
+
+/// A notification for a page: method and params.
+pub type Push = mpsc::UnboundedSender<(String, Value)>;
+
+pub struct Speech {
+    pub catalog: Catalog,
+    layout: Layout,
+    settings: SpeechConfig,
+    worker: tokio::sync::Mutex<Option<mpsc::UnboundedSender<String>>>,
+    routes: Mutex<HashMap<String, Push>>,
+    waiting: Mutex<HashMap<u64, oneshot::Sender<Heard>>>,
+    next: AtomicU64,
+    installing: Mutex<Option<Value>>,
+    install_lock: tokio::sync::Mutex<()>,
+}
+
+/// The language this computer is set to, as a catalog key when the catalog
+/// has it.
+pub fn system_language(catalog: &Catalog) -> Option<String> {
+    let mut tags: Vec<String> = Vec::new();
+    if cfg!(target_os = "macos")
+        && let Ok(out) = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleLanguages"])
+            .output()
+    {
+        // ( "zh-Hans-CN", "en-US" )
+        let text = String::from_utf8_lossy(&out.stdout);
+        tags.extend(
+            text.split(['"', ',', '(', ')', '\n'])
+                .map(str::trim)
+                .filter(|t| t.len() >= 2)
+                .map(String::from),
+        );
+    }
+    if cfg!(windows)
+        && let Ok(out) = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "[System.Globalization.CultureInfo]::CurrentUICulture.Name",
+            ])
+            .output()
+    {
+        tags.push(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    }
+    for var in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
+        if let Ok(v) = std::env::var(var) {
+            tags.extend(
+                v.split(':')
+                    .map(|t| t.split('.').next().unwrap_or("").to_string()),
+            );
+        }
+    }
+    tags.into_iter()
+        .filter(|t| !t.is_empty() && t != "C" && t != "POSIX")
+        .map(|t| {
+            // Traditional Chinese for Hong Kong and Macau is Cantonese; "zh-Hant-TW" stays Mandarin.
+            let lower = t.to_ascii_lowercase().replace('_', "-");
+            if lower.starts_with("zh") && (lower.contains("-hk") || lower.contains("-mo")) {
+                "yue".to_string()
+            } else {
+                language_key(&t)
+            }
+        })
+        .find(|k| catalog.languages.contains_key(k))
+}
+
+impl Speech {
+    pub fn new(data_dir: &Path, settings: SpeechConfig) -> Arc<Speech> {
+        Arc::new(Speech {
+            catalog: Catalog::builtin(),
+            layout: Layout::new(data_dir),
+            settings,
+            worker: tokio::sync::Mutex::new(None),
+            routes: Mutex::new(HashMap::new()),
+            waiting: Mutex::new(HashMap::new()),
+            next: AtomicU64::new(1),
+            installing: Mutex::new(None),
+            install_lock: tokio::sync::Mutex::new(()),
+        })
+    }
+
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    /// Languages ready to use here.
+    pub fn languages(&self) -> Vec<String> {
+        self.layout.languages(&self.catalog)
+    }
+
+    /// The language to use for a page's `lang` (a BCP-47 tag), or the
+    /// default one.
+    fn resolve_lang(&self, tag: Option<&str>) -> Result<String, String> {
+        let installed = self.languages();
+        if let Some(tag) = tag.filter(|t| !t.trim().is_empty()) {
+            let key = language_key(tag);
+            if !self.catalog.languages.contains_key(&key) {
+                return Err(format!("webacp has no speech for {tag:?}"));
+            }
+            if !installed.contains(&key) {
+                return Err(format!(
+                    "speech for {tag:?} is not installed on this computer (`webacp speech add {key}`)"
+                ));
+            }
+            return Ok(key);
+        }
+        let preferred = self
+            .settings
+            .lang
+            .as_deref()
+            .map(language_key)
+            .or_else(|| system_language(&self.catalog));
+        preferred
+            .filter(|k| installed.contains(k))
+            .or_else(|| installed.first().cloned())
+            .ok_or_else(|| {
+                "no speech is installed on this computer (`webacp speech add <language>`)"
+                    .to_string()
+            })
+    }
+
+    /// The voice for `lang`: the page's choice when it is a voice of an
+    /// installed model that speaks it, else the configured one, else the
+    /// catalog's default.
+    fn resolve_voice(&self, lang: &str, wanted: Option<&str>) -> String {
+        let usable = |spec: &str| {
+            self.catalog.voice(spec).is_some_and(|(id, m, v)| {
+                m.task == Task::Tts
+                    && m.langs.iter().any(|l| l == lang)
+                    && (v.langs.is_empty() || v.langs.iter().any(|l| l == lang))
+                    && self.layout.is_installed(id, m)
+            })
+        };
+        if let Some(w) = wanted.filter(|w| usable(w)) {
+            return w.to_string();
+        }
+        if let Some(v) = self.settings.voices.get(lang).filter(|v| usable(v)) {
+            return v.clone();
+        }
+        self.catalog.languages[lang].voice.clone()
+    }
+
+    /// The program to run: `WEBACP_SPEECH_BIN`, one next to this webacp
+    /// (a build tree), or the installed one.
+    fn program(&self) -> Option<PathBuf> {
+        if let Some(p) = std::env::var_os("WEBACP_SPEECH_BIN") {
+            return Some(PathBuf::from(p));
+        }
+        let name = if cfg!(windows) {
+            "webacp-speech.exe"
+        } else {
+            "webacp-speech"
+        };
+        if let Some(beside) = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.join(name)))
+            && beside.is_file()
+        {
+            return Some(beside);
+        }
+        let installed = self.layout.program();
+        installed.is_file().then_some(installed)
+    }
+
+    async fn send(self: &Arc<Self>, request: &Request) -> Result<(), String> {
+        let line = serde_json::to_string(request).map_err(|e| e.to_string())?;
+        let mut worker = self.worker.lock().await;
+        if let Some(tx) = worker.as_ref()
+            && tx.send(line.clone()).is_ok()
+        {
+            return Ok(());
+        }
+        let tx = self.spawn()?;
+        tx.send(line)
+            .map_err(|_| "the speech program stopped".to_string())?;
+        *worker = Some(tx);
+        Ok(())
+    }
+
+    fn spawn(self: &Arc<Self>) -> Result<mpsc::UnboundedSender<String>, String> {
+        let program = self
+            .program()
+            .ok_or("the speech program is not installed (`webacp speech add <language>`)")?;
+        let mut child = tokio::process::Command::new(&program)
+            .arg("--models")
+            .arg(self.layout.models_dir())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::inherit())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| format!("cannot start {}: {e}", program.display()))?;
+        tracing::info!(program = %program.display(), "speech program started");
+        let mut stdin = child.stdin.take().expect("piped");
+        let stdout = child.stdout.take().expect("piped");
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        tokio::spawn(async move {
+            while let Some(line) = rx.recv().await {
+                if stdin.write_all(line.as_bytes()).await.is_err()
+                    || stdin.write_all(b"\n").await.is_err()
+                {
+                    break;
+                }
+                let _ = stdin.flush().await;
+            }
+        });
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                match serde_json::from_str::<Event>(&line) {
+                    Ok(event) => me.dispatch(event),
+                    Err(e) => tracing::warn!("speech program said something unreadable: {e}"),
+                }
+            }
+            let _ = child.wait().await;
+            tracing::info!("speech program exited");
+            // Whatever was waiting for it will not get an answer now.
+            for (_, waiter) in me.waiting.lock().unwrap().drain() {
+                let _ = waiter.send(Err("the speech program stopped".into()));
+            }
+            *me.worker.lock().await = None;
+        });
+        Ok(tx)
+    }
+
+    fn route(&self, stream: &str) -> Option<(Push, String)> {
+        let (channel, page_stream) = stream.split_once(SEP)?;
+        let push = self.routes.lock().unwrap().get(channel).cloned()?;
+        Some((push, page_stream.to_string()))
+    }
+
+    fn dispatch(&self, event: Event) {
+        match event {
+            Event::Ready { version } => tracing::debug!(version, "speech program ready"),
+            Event::Audio {
+                stream,
+                seq,
+                rate,
+                pcm,
+                text,
+            } => {
+                if let Some((push, page)) = self.route(&stream) {
+                    let mut params = json!({ "stream": page, "seq": seq, "rate": rate, "data": pcm, "mimeType": "audio/pcm;encoding=s16le" });
+                    if let Some(text) = text {
+                        params["text"] = json!(text);
+                    }
+                    let _ = push.send(("_webacp/speech/audio".into(), params));
+                }
+            }
+            Event::Done { stream, stopped } => {
+                if let Some((push, page)) = self.route(&stream) {
+                    let _ = push.send((
+                        "_webacp/speech/done".into(),
+                        json!({ "stream": page, "stopped": stopped }),
+                    ));
+                }
+            }
+            Event::Transcript { id, text, lang } => {
+                if let Some(w) = self.waiting.lock().unwrap().remove(&id) {
+                    let _ = w.send(Ok((text, lang)));
+                }
+            }
+            Event::Error {
+                stream,
+                id,
+                message,
+            } => {
+                if let Some(id) = id
+                    && let Some(w) = self.waiting.lock().unwrap().remove(&id)
+                {
+                    let _ = w.send(Err(message.clone()));
+                }
+                match stream.as_deref().and_then(|s| self.route(s)) {
+                    Some((push, page)) => {
+                        let _ = push.send((
+                            "_webacp/speech/error".into(),
+                            json!({ "stream": page, "message": message }),
+                        ));
+                    }
+                    None if id.is_none() => tracing::warn!("speech program: {message}"),
+                    None => {}
+                }
+            }
+        }
+    }
+
+    /// `_webacp/speech/say`: speak text a page sends (more may follow).
+    pub async fn say(
+        self: &Arc<Self>,
+        channel: &str,
+        push: &Push,
+        params: &Value,
+    ) -> Result<Value, String> {
+        let stream = params
+            .get("stream")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 200)
+            .unwrap_or("default");
+        let text = params.get("text").and_then(Value::as_str).unwrap_or("");
+        if text.len() > 100_000 {
+            return Err("at most 100000 characters at a time".into());
+        }
+        let lang = self.resolve_lang(params.get("lang").and_then(Value::as_str))?;
+        let voice = self.resolve_voice(&lang, params.get("voice").and_then(Value::as_str));
+        let more = params.get("more").and_then(Value::as_bool).unwrap_or(false);
+        self.routes
+            .lock()
+            .unwrap()
+            .insert(channel.to_string(), push.clone());
+        self.send(&Request::Say {
+            stream: format!("{channel}{SEP}{stream}"),
+            text: text.into(),
+            lang: lang.clone(),
+            voice: voice.clone(),
+            more,
+        })
+        .await?;
+        Ok(json!({ "stream": stream, "lang": lang, "voice": voice, "rate": 24_000 }))
+    }
+
+    /// `_webacp/speech/stop`: one stream of the page's, or all of them.
+    pub async fn stop(self: &Arc<Self>, channel: &str, stream: Option<&str>) {
+        if self.worker.lock().await.is_none() {
+            return;
+        }
+        let name = match stream {
+            Some(s) => format!("{channel}{SEP}{s}"),
+            None => format!("{channel}{SEP}*"),
+        };
+        let _ = self.send(&Request::Stop { stream: name }).await;
+    }
+
+    /// A page left: stop what it was saying.
+    pub async fn forget(self: &Arc<Self>, channel: &str) {
+        if self.routes.lock().unwrap().remove(channel).is_some() {
+            self.stop(channel, None).await;
+        }
+    }
+
+    /// Words from a recording (a WAV file, base64).
+    pub async fn transcribe(
+        self: &Arc<Self>,
+        wav: &str,
+        lang: Option<&str>,
+    ) -> Result<(String, Option<String>), String> {
+        let hint = lang.map(language_key);
+        let installed = self.languages();
+        let pick = |l: &str| {
+            installed
+                .iter()
+                .any(|x| x == l)
+                .then(|| self.catalog.languages[l].stt.clone())
+        };
+        let model = hint
+            .as_deref()
+            .and_then(pick)
+            .or_else(|| self.resolve_lang(None).ok().and_then(|l| pick(&l)))
+            .ok_or("no speech recognition is installed on this computer")?;
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.waiting.lock().unwrap().insert(id, tx);
+        self.send(&Request::Transcribe {
+            id,
+            wav: wav.to_string(),
+            model,
+            lang: hint,
+        })
+        .await?;
+        match tokio::time::timeout(Duration::from_secs(120), rx).await {
+            Ok(Ok(result)) => result,
+            _ => {
+                self.waiting.lock().unwrap().remove(&id);
+                Err("speech recognition took too long".into())
+            }
+        }
+    }
+
+    /// Load a language's models ahead of use.
+    pub async fn warm(self: &Arc<Self>, lang: Option<&str>) -> bool {
+        let Ok(lang) = self.resolve_lang(lang) else {
+            return false;
+        };
+        let voice = self.resolve_voice(&lang, None);
+        let tts = voice
+            .split_once(':')
+            .map(|(m, _)| m.to_string())
+            .unwrap_or_default();
+        let stt = self.catalog.languages[&lang].stt.clone();
+        self.send(&Request::Warm {
+            models: vec![stt, tts],
+        })
+        .await
+        .is_ok()
+    }
+
+    /// `_webacp/speech/info`.
+    pub fn info(&self) -> Value {
+        let installed = self.languages();
+        let languages: serde_json::Map<String, Value> = self
+            .catalog
+            .languages
+            .iter()
+            .map(|(key, l)| {
+                let models = self.catalog.models_for(key);
+                let missing: Vec<&str> =
+                    models.iter().copied().filter(|m| !self.layout.is_installed(m, &self.catalog.models[*m])).collect();
+                let voices: Vec<Value> = self
+                    .catalog
+                    .models
+                    .iter()
+                    .filter(|(id, m)| m.task == Task::Tts && m.langs.contains(key) && self.layout.is_installed(id, m) || **id == l.tts)
+                    .flat_map(|(id, m)| {
+                        m.voices
+                            .iter()
+                            .filter(|v| v.langs.is_empty() || v.langs.contains(key))
+                            .map(move |v| json!({ "id": format!("{id}:{}", v.id), "name": v.name, "gender": v.gender, "model": m.name }))
+                    })
+                    .collect();
+                let value = json!({
+                    "name": l.name,
+                    "installed": installed.contains(key),
+                    "download": self.catalog.size_of(missing.iter().copied()),
+                    "voice": if installed.contains(key) { json!(self.resolve_voice(key, None)) } else { json!(l.voice) },
+                    "voices": voices,
+                    "recognizer": self.catalog.models[&l.stt].name,
+                });
+                (key.clone(), value)
+            })
+            .collect();
+        json!({
+            "engine": "webacp-speech",
+            "installed": installed,
+            "default": self.resolve_lang(None).ok(),
+            "languages": languages,
+            "installing": self.installing.lock().unwrap().clone(),
+            "rate": 24_000,
+        })
+    }
+
+    /// Install languages: the program if missing, then each model they need.
+    /// `progress` hears `{lang, done, total}` (bytes) as it goes.
+    pub async fn install(
+        self: &Arc<Self>,
+        langs: &[String],
+        progress: &(dyn Fn(Value) + Send + Sync),
+    ) -> Result<(), String> {
+        let _one = self.install_lock.lock().await;
+        let mut keys = Vec::new();
+        for tag in langs {
+            let key = language_key(tag);
+            if !self.catalog.languages.contains_key(&key) {
+                return Err(format!("webacp has no speech for {tag:?}"));
+            }
+            keys.push(key);
+        }
+        let mut models: Vec<String> = Vec::new();
+        for key in &keys {
+            for m in self.catalog.models_for(key) {
+                if !models.iter().any(|x| x == m)
+                    && !self.layout.is_installed(m, &self.catalog.models[m])
+                {
+                    models.push(m.to_string());
+                }
+            }
+        }
+        let label = keys.join(",");
+        let total = self.catalog.size_of(models.iter().map(String::as_str));
+        let done = Arc::new(AtomicU64::new(0));
+        let report = |done: u64| {
+            let v = json!({ "lang": label, "done": done, "total": total });
+            *self.installing.lock().unwrap() = Some(v.clone());
+            progress(v);
+        };
+        report(0);
+        let result = async {
+            self.ensure_program().await?;
+            for id in &models {
+                let model = &self.catalog.models[id];
+                let dir = self.layout.model_dir(id);
+                std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                for file in &model.files {
+                    let base = done.load(Ordering::Relaxed);
+                    let dest = dir.join(&file.path);
+                    fetch(&self.catalog.mirror, file, &dest, &|n| report(base + n)).await?;
+                    done.fetch_add(file.size, Ordering::Relaxed);
+                    report(done.load(Ordering::Relaxed));
+                }
+                self.layout
+                    .mark_installed(id, model)
+                    .map_err(|e| e.to_string())?;
+                tracing::info!(model = %id, "speech model installed");
+            }
+            Ok::<(), String>(())
+        }
+        .await;
+        *self.installing.lock().unwrap() = None;
+        result
+    }
+
+    /// Remove a language's models (those no other installed language uses).
+    pub fn remove(&self, tag: &str) -> Result<Vec<String>, String> {
+        let key = language_key(tag);
+        if !self.catalog.languages.contains_key(&key) {
+            return Err(format!("webacp has no speech for {tag:?}"));
+        }
+        let keep: Vec<&str> = self
+            .languages()
+            .iter()
+            .filter(|l| **l != key)
+            .flat_map(|l| self.catalog.models_for(l))
+            .collect();
+        let mut removed = Vec::new();
+        for m in self.catalog.models_for(&key) {
+            if !keep.contains(&m) {
+                let dir = self.layout.model_dir(m);
+                if dir.exists() {
+                    std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                    removed.push(m.to_string());
+                }
+            }
+        }
+        Ok(removed)
+    }
+
+    /// The speech program of this webacp's version, from its release.
+    async fn ensure_program(&self) -> Result<(), String> {
+        if self.program().is_some_and(|p| p != self.layout.program()) {
+            return Ok(()); // WEBACP_SPEECH_BIN or a build tree
+        }
+        let stamp = self.layout.root().join("bin").join("VERSION");
+        let version = env!("CARGO_PKG_VERSION");
+        if self.layout.program().is_file()
+            && std::fs::read_to_string(&stamp).is_ok_and(|v| v.trim() == version)
+        {
+            return Ok(());
+        }
+        let target =
+            program_target().ok_or("there is no prebuilt speech program for this computer")?;
+        let archive = if cfg!(windows) {
+            format!("webacp-speech-{target}.zip")
+        } else {
+            format!("webacp-speech-{target}.tar.gz")
+        };
+        let base = format!(
+            "https://github.com/{}/releases/download/v{version}",
+            crate::update::repo()
+        );
+        let bin = self.layout.root().join("bin");
+        std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+        let file = bin.join(&archive);
+        curl(&format!("{base}/{archive}.sha256"), &bin.join("sum"), false).await?;
+        let sum = std::fs::read_to_string(bin.join("sum")).unwrap_or_default();
+        let expected = sum.split_whitespace().next().unwrap_or("").to_lowercase();
+        curl(&format!("{base}/{archive}"), &file, false).await?;
+        if sha256_file(&file).await? != expected {
+            let _ = std::fs::remove_file(&file);
+            return Err("the speech program download does not match its checksum".into());
+        }
+        let status = tokio::process::Command::new("tar")
+            .arg("-xf")
+            .arg(&file)
+            .arg("-C")
+            .arg(&bin)
+            .status()
+            .await
+            .map_err(|e| format!("tar: {e}"))?;
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_file(bin.join("sum"));
+        if !status.success() {
+            return Err(format!("cannot unpack {archive}"));
+        }
+        std::fs::write(&stamp, version).map_err(|e| e.to_string())?;
+        // A running program of the old version goes; the next request starts the new one.
+        Ok(())
+    }
+}
+
+/// The release target of the speech program for this computer: glibc on
+/// Linux (ONNX Runtime has no musl build); none for Intel Macs (nor an
+/// Intel-Mac build).
+pub fn program_target() -> Option<&'static str> {
+    Some(match crate::update::TARGET? {
+        "x86_64-unknown-linux-musl" => "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-musl" => "aarch64-unknown-linux-gnu",
+        "x86_64-apple-darwin" => return None,
+        other => other,
+    })
+}
+
+async fn sha256_file(path: &Path) -> Result<String, String> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read as _;
+        let mut f = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut hash = Sha256::new();
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buf[..n]);
+        }
+        Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Download with the system's curl (it uses proxies the way the installer
+/// does). With `resume`, a partial file is continued, and a broken
+/// connection is picked up where it stopped, again and again while it gets
+/// somewhere (curl's own retry starts the file over from where that run began).
+async fn curl(url: &str, dest: &Path, resume: bool) -> Result<(), String> {
+    let program = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let size = || std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+    let mut stuck = 0;
+    loop {
+        let before = size();
+        let mut command = tokio::process::Command::new(program);
+        // HTTP/1.1: long HTTP/2 transfers through some proxies break with PROTOCOL_ERROR.
+        command.args([
+            "-fsSL",
+            "--http1.1",
+            "--connect-timeout",
+            "20",
+            "--speed-limit",
+            "1024",
+            "--speed-time",
+            "60",
+        ]);
+        if resume {
+            command.args(["-C", "-"]);
+        }
+        let status = command
+            .arg("-o")
+            .arg(dest)
+            .arg(url)
+            .kill_on_drop(true)
+            .status()
+            .await
+            .map_err(|e| format!("curl: {e}"))?;
+        if status.success() {
+            return Ok(());
+        }
+        // 33: the server cannot resume (the file is already whole, or it changed).
+        if !resume || status.code() == Some(33) {
+            return Err(format!("cannot download {url}"));
+        }
+        stuck = if size() > before { 0 } else { stuck + 1 };
+        if stuck >= 4 {
+            return Err(format!("cannot download {url}"));
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+/// One model file into place: from webacp's copy (in parts when it is
+/// stored in parts), else from its source; checked; then renamed in.
+async fn fetch(
+    mirror: &str,
+    file: &ModelFile,
+    dest: &Path,
+    progress: &(dyn Fn(u64) + Send + Sync),
+) -> Result<(), String> {
+    if dest.is_file()
+        && std::fs::metadata(dest).map(|m| m.len()).ok() == Some(file.size)
+        && sha256_file(dest).await? == file.sha256
+    {
+        return Ok(());
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let partial = dest.with_extension(format!(
+        "{}.part",
+        dest.extension().and_then(|e| e.to_str()).unwrap_or("")
+    ));
+    let from_mirror = async {
+        let pieces = file.pieces(mirror);
+        let mut before = 0u64;
+        for (i, (url, size, sha)) in pieces.iter().enumerate() {
+            let piece = if pieces.len() == 1 {
+                partial.clone()
+            } else {
+                partial.with_extension(format!("part{i}"))
+            };
+            let have = std::fs::metadata(&piece).map(|m| m.len()).unwrap_or(0);
+            if have != *size || sha256_file(&piece).await? != *sha {
+                if have > *size {
+                    let _ = std::fs::remove_file(&piece);
+                }
+                // Continue what is there; when that does not check out (a partial file
+                // spoiled by a broken connection), once more from the start.
+                let mut good = false;
+                for _ in 0..2 {
+                    watch(curl(url, &piece, true), &piece, before, progress).await?;
+                    if sha256_file(&piece).await? == *sha {
+                        good = true;
+                        break;
+                    }
+                    let _ = std::fs::remove_file(&piece);
+                }
+                if !good {
+                    return Err(format!("{url} does not match its checksum"));
+                }
+            }
+            before += size;
+        }
+        if pieces.len() > 1 {
+            // Join the parts.
+            let mut out = tokio::fs::File::create(&partial)
+                .await
+                .map_err(|e| e.to_string())?;
+            for i in 0..pieces.len() {
+                let piece = partial.with_extension(format!("part{i}"));
+                let mut input = tokio::fs::File::open(&piece)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                tokio::io::copy(&mut input, &mut out)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            out.flush().await.map_err(|e| e.to_string())?;
+            for i in 0..pieces.len() {
+                let _ = std::fs::remove_file(partial.with_extension(format!("part{i}")));
+            }
+        }
+        Ok::<(), String>(())
+    }
+    .await;
+    if let Err(e) = from_mirror {
+        let Some(source) = &file.source else {
+            return Err(e);
+        };
+        tracing::warn!("{e}; trying the model's source");
+        let _ = std::fs::remove_file(&partial);
+        watch(curl(source, &partial, true), &partial, 0, progress).await?;
+    }
+    if sha256_file(&partial).await? != file.sha256 {
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!("{} does not match its checksum", file.path));
+    }
+    std::fs::rename(&partial, dest).map_err(|e| e.to_string())
+}
+
+/// Run a download, reporting how much of it is on disk every half second.
+async fn watch(
+    download: impl std::future::Future<Output = Result<(), String>>,
+    path: &Path,
+    before: u64,
+    progress: &(dyn Fn(u64) + Send + Sync),
+) -> Result<(), String> {
+    tokio::pin!(download);
+    let mut tick = tokio::time::interval(Duration::from_millis(500));
+    loop {
+        tokio::select! {
+            result = &mut download => return result,
+            _ = tick.tick() => progress(before + std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)),
+        }
+    }
+}
+
+/// On the first start, install the computer's language in the background.
+pub fn spawn_auto_install(speech: Arc<Speech>, auto: bool) {
+    let marker = speech.layout.root().join(".auto");
+    if !auto || marker.exists() || !speech.languages().is_empty() {
+        return;
+    }
+    let Some(lang) = system_language(&speech.catalog) else {
+        return;
+    };
+    tokio::spawn(async move {
+        tracing::info!(lang, "installing speech for this computer's language");
+        let last = Mutex::new(0u64);
+        let result = speech
+            .install(std::slice::from_ref(&lang), &|p| {
+                let done = p["done"].as_u64().unwrap_or(0);
+                let mut last = last.lock().unwrap();
+                if done >= *last + 100_000_000 {
+                    *last = done;
+                    tracing::info!(lang = %p["lang"], done, total = %p["total"], "speech download");
+                }
+            })
+            .await;
+        match result {
+            Ok(()) => {
+                let _ = std::fs::create_dir_all(speech.layout.root());
+                let _ = std::fs::write(&marker, &lang);
+                tracing::info!(lang, "speech installed");
+            }
+            Err(e) => tracing::warn!(
+                lang,
+                "speech install failed (tries again at the next start): {e}"
+            ),
+        }
+    });
+}

@@ -2,6 +2,11 @@
 # GitHub release. The installers download
 #   webacp-<target>.tar.gz (.zip on Windows) and its .sha256
 # from https://github.com/<repo>/releases/latest/download/.
+# Also the speech program (docs/DESIGN.md §18), which webacp downloads from
+# the release of its own version: webacp-speech-<target>.tar.gz (.zip on
+# Windows) and its .sha256. ONNX Runtime has no musl or Intel-Mac build, so
+# Linux gets glibc builds (on the oldest runner, for older systems) and
+# Intel Macs none.
 name: release
 
 on:
@@ -52,8 +57,44 @@ jobs:
           name: ${{ matrix.target }}
           path: webacp-*
 
+  speech:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-pc-windows-msvc, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked -p webacp-speech --target ${{ matrix.target }}
+      - name: package
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          name="webacp-speech-${{ matrix.target }}.tar.gz"
+          tar -czf "$name" -C "target/${{ matrix.target }}/release" webacp-speech
+          shasum -a 256 "$name" > "$name.sha256"
+      - name: package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "webacp-speech-${{ matrix.target }}.zip"
+          Compress-Archive "target/${{ matrix.target }}/release/webacp-speech.exe" $name
+          $hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
+          Set-Content -NoNewline -Encoding ascii "$name.sha256" "$hash  $name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speech-${{ matrix.target }}
+          path: webacp-speech-*
+
   release:
-    needs: build
+    needs: [build, speech]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
