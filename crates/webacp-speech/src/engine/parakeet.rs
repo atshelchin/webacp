@@ -13,6 +13,9 @@ use super::sensevoice::read_tokens;
 use super::{Recognizer, Result, Transcript, err, session};
 use crate::features::{Fbank, FbankOptions, normalize_per_feature};
 
+/// The prediction network's LSTM state: hidden and cell.
+type State = (Vec<f32>, Vec<f32>);
+
 /// At most this many tokens on one frame before moving on.
 const MAX_TOKENS_PER_FRAME: usize = 5;
 
