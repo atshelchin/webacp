@@ -107,19 +107,20 @@ webacp speech remove fr
 
 | Language | Recognition | Voice |
 |---|---|---|
-| English, French, German, Spanish, Portuguese | Parakeet TDT 0.6B v3 (NVIDIA) | Pocket TTS (Kyutai) |
+| English, German, Spanish, Portuguese | Parakeet TDT 0.6B v3 (NVIDIA) | Pocket TTS (Kyutai) |
+| French | Parakeet TDT 0.6B v3 | Supertonic 3 for now (Pocket TTS's available French export is unreliable) |
 | Russian | Parakeet TDT 0.6B v3 | Supertonic 3 (Supertone) |
 | Mandarin | SenseVoice Small (Alibaba) | MOSS-TTS-Nano (OpenMOSS) |
 | Cantonese | SenseVoice Small | canto-tts-nano |
 | Japanese, Korean | SenseVoice Small | Supertonic 3 |
 
-Being added language by language: Japanese, Korean and Russian (voices) are in now. No speech program for Intel Macs
-(ONNX Runtime has no build for them). Without speech installed, the demo uses the browser's voice and hears voice
-messages in the browser, as before.
+No speech program for Intel Macs (ONNX Runtime has no build for them). Without speech installed, the demo uses the
+browser's voice and hears voice messages in the browser, as before.
 
 **Third-party models.** The models belong to their authors and are distributed under their own licenses: FunASR Model
 License (SenseVoice), CC-BY-4.0 (Parakeet, Pocket TTS), BigScience OpenRAIL-M (Supertonic 3, with its use
-restrictions), Apache-2.0 (MOSS-TTS-Nano, canto-tts-nano). webacp downloads unmodified copies from its own host,
+restrictions), Apache-2.0 (MOSS-TTS-Nano, canto-tts-nano; canto-tts-nano's Jyutping dictionaries also CC-BY-4.0 and Unicode License
+v3). webacp downloads unmodified copies from its own host,
 [models.webacp.dev](https://models.webacp.dev/index.html) (source, license and checksum of every file:
 `crates/webacp-speech/catalog.json`), and installs each model with its `LICENSE` and `NOTICE.md`
 (`crates/webacp-speech/licenses/`). Earlier versions kept speech models under `~/.local/share/webacp/models/` and

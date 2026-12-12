@@ -2,18 +2,20 @@
 """Print catalog `files` entries for files of a Hugging Face model repo,
 pinned to its current commit, with size and sha256.
 
-    scripts/hf-files.py <repo> <path-in-repo>[=<path-in-model-folder>] ...
+    scripts/hf-files.py <repo>[@<commit>] <path-in-repo>[=<path-in-model-folder>] ...
 
 LFS files take their sha256 from the API; other files are downloaded and
 hashed. Used to fill catalog.json (docs/DESIGN.md §18.3).
 """
 import hashlib, json, sys, urllib.request
 
-repo, wanted = sys.argv[1], sys.argv[2:]
+repo, _, pin = sys.argv[1].partition("@")
+wanted = sys.argv[2:]
 def get(url):
     with urllib.request.urlopen(url, timeout=120) as r:
         return r.read()
-info = json.loads(get(f"https://huggingface.co/api/models/{repo}?blobs=true"))
+api = f"https://huggingface.co/api/models/{repo}" + (f"/revision/{pin}" if pin else "")
+info = json.loads(get(f"{api}?blobs=true"))
 rev = info["sha"]
 tree = {s["rfilename"]: s for s in info["siblings"]}
 out = []

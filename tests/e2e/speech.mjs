@@ -3,7 +3,7 @@
 // words. Needs the local relay (crates/webacp-relay: npm run dev), a built speech program and installed models.
 //
 // node tests/e2e/speech.mjs <webacp> <root> <speech-models-dir>
-//   <speech-models-dir>: a `speech/models` folder with Japanese, Russian, Mandarin and Cantonese installed (`webacp speech add ja ru zh yue`).
+//   <speech-models-dir>: a `speech/models` folder with Japanese, Russian, Mandarin, Cantonese, English and German installed (`webacp speech add ja ru zh yue en de`).
 //   WEBACP_SPEECH_BIN: the speech program (default: target/release/webacp-speech).
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -159,7 +159,7 @@ try {
   await hear(page, (m) => m.method === "_webacp/speech/done" && m.params.stream === "v2");
 
   // Mandarin (MOSS) and Cantonese (canto): spoken frame by frame, so the first sound comes early; heard back.
-  for (const [lang, text, words] of [["zh", "今天天气很好，我们一起去公园散步吧。", ["天气", "公园"]], ["yue", "我哋下次再嚟啦。", ["下次"]]]) {
+  for (const [lang, text, words] of [["zh", "今天天气很好，我们一起去公园散步吧。", ["天气", "公园"]], ["yue", "我哋下次再嚟啦。", ["下次"]], ["en", "The meeting starts at half past three.", ["meeting", "three"]], ["de", "Morgen wird es regnen.", ["Morgen", "regnen"]]]) {
     page.heard = [];
     const asked = performance.now();
     await page.request("_webacp/speech/say", { stream: lang, text, lang });
@@ -169,6 +169,9 @@ try {
     const back = (await page.request("_webacp/speech/transcribe", { data: wav(pcm, 24000).toString("base64"), lang })).result;
     const latency = (first?.at ?? Infinity) - asked;
     check(words.every((w) => back?.text?.includes(w)), `${lang}: said and heard back (first sound after ${latency.toFixed(0)} ms)`, str(back));
+    // Not told the language: the right recognizer still hears it.
+    const guessed = (await page.request("_webacp/speech/transcribe", { data: wav(pcm, 24000).toString("base64") })).result;
+    check(words.every((w) => guessed?.text?.includes(w)), `${lang}: heard without being told the language`, str(guessed));
   }
 
   // Stop in the middle.
@@ -195,7 +198,7 @@ try {
   page.ws?.close();
   up.kill();
   await sleep(300);
-  fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 }
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
 process.exit(failures ? 1 : 0);

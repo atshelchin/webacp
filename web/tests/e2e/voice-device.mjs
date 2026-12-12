@@ -112,7 +112,7 @@ try {
 	await sleep(500);
 	fs.rmSync(profile, { recursive: true, force: true });
 	if (failures) console.log(`kept for a look: ${home}`);
-	else fs.rmSync(home, { recursive: true, force: true });
+	else fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 }
 console.log(failures ? `${failures} FAILED` : 'all passed');
 process.exit(failures ? 1 : 0);

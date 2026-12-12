@@ -388,6 +388,12 @@ impl Speech {
     }
 
     /// Words from a recording (a WAV file, base64).
+    /// Words from a recording (a WAV file, base64). With a language, its
+    /// recognizer hears it. Without one, when recognizers for East Asian and
+    /// European languages are both installed: SenseVoice first (it tells
+    /// Mandarin, Cantonese, Japanese and Korean apart, at about a fiftieth of
+    /// real time); anything else goes to the other recognizer (Parakeet,
+    /// better at English and the European languages).
     pub async fn transcribe(
         self: &Arc<Self>,
         wav: &str,
@@ -401,11 +407,37 @@ impl Speech {
                 .any(|x| x == l)
                 .then(|| self.catalog.languages[l].stt.clone())
         };
-        let model = hint
-            .as_deref()
-            .and_then(pick)
-            .or_else(|| self.resolve_lang(None).ok().and_then(|l| pick(&l)))
-            .ok_or("no speech recognition is installed on this computer")?;
+        if let Some(model) = hint.as_deref().and_then(pick) {
+            return self.recognize(wav, model, hint).await;
+        }
+        let mut models: Vec<String> = installed.iter().filter_map(|l| pick(l)).collect();
+        models.sort();
+        models.dedup();
+        // The default language's recognizer first, unless SenseVoice is there to sort the East Asian ones out.
+        let default = self.resolve_lang(None).ok().and_then(|l| pick(&l));
+        let first = if models.iter().any(|m| m == "sensevoice") {
+            "sensevoice".to_string()
+        } else {
+            default
+                .clone()
+                .or_else(|| models.first().cloned())
+                .ok_or("no speech recognition is installed on this computer")?
+        };
+        let heard = self.recognize(wav, first.clone(), None).await?;
+        let east = matches!(heard.1.as_deref(), Some("zh" | "yue" | "ja" | "ko"));
+        let other = models.iter().find(|m| **m != first).cloned();
+        match other {
+            Some(other) if !east => self.recognize(wav, other, None).await,
+            _ => Ok(heard),
+        }
+    }
+
+    async fn recognize(
+        self: &Arc<Self>,
+        wav: &str,
+        model: String,
+        lang: Option<String>,
+    ) -> Result<(String, Option<String>), String> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.waiting.lock().unwrap().insert(id, tx);
@@ -413,7 +445,7 @@ impl Speech {
             id,
             wav: wav.to_string(),
             model,
-            lang: hint,
+            lang,
         })
         .await?;
         match tokio::time::timeout(Duration::from_secs(120), rx).await {

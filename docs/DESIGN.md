@@ -625,7 +625,8 @@ agent 和文件做出来的、要跑或要渲染的东西，都不在 webacp.dev
 
 | 语言 | 识别（STT） | 朗读（TTS） |
 |---|---|---|
-| 英、法、德、西、葡 | Parakeet TDT 0.6B v3 | Pocket TTS（Kyutai） |
+| 英、德、西、葡 | Parakeet TDT 0.6B v3 | Pocket TTS（Kyutai） |
+| 法 | Parakeet TDT 0.6B v3 | Pocket TTS（所有者选的）；暂时用 Supertonic 3，见 18.7 |
 | 俄 | Parakeet TDT 0.6B v3 | Supertonic 3 |
 | 普通话 | SenseVoice Small | MOSS-TTS-Nano |
 | 粤语 | SenseVoice Small | canto-tts-nano |
@@ -693,4 +694,5 @@ agent 和文件做出来的、要跑或要渲染的东西，都不在 webacp.dev
 - `models.webacp.dev` 的文件现在不经 Cloudflare 的边缘缓存（`cf-cache-status: DYNAMIC`），每次都回源 R2；要在 Cloudflare 后台给这个域名加一条缓存规则。
 
 - canto-tts-nano 作者自己报的字错率是 11.8%；所有者的评测里，它也是几个模型里错误率最高的（17%）。按所有者的选择接入；换模型只需要改清单。
-- 法语的 Pocket 只有 24 层的版本，比其他语言的 6 层版慢。
+- 法语的 Pocket：能下到的 ONNX 只有 KevinAHM 导出的 24 层版（2026-04），比 Kyutai 现在的法语权重旧。实测四句话各合成三遍，96 次里 69 次能听懂，其余一直静音或含糊到帧数上限（Python 参考实现同样如此，不是移植的问题）。所以法语暂时用 Supertonic 3（所有者的评测里法语错误率为 0）。用 Kyutai 现在的法语权重重新导出 ONNX 后，在清单里把 `fr` 改回 `pocket-fr` 即可。
+- 普通话也可以考虑 M5-TTS（ASLP-lab，Apache-2.0）：所有者的实验室里字错率 3.7%（MOSS 5.8%），但实时率 0.79（MOSS 0.29）。粤语它不如 canto-tts-nano（15.4% 对 6.9%）。
