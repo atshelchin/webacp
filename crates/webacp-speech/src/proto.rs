@@ -18,6 +18,10 @@ pub enum Request {
         voice: String,
         #[serde(default)]
         more: bool,
+        /// The voices of the other languages installed (language → `model:voice`):
+        /// a sentence in a language `voice` does not speak is said with its one.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        others: std::collections::BTreeMap<String, String>,
     },
     /// Stop a stream now (`*`: all; `<prefix>*`: those starting with it):
     /// what is queued is dropped, what is

@@ -483,7 +483,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
 - `stream`：页面自己起的名字，同名的文字接在一起。`more: true` 表示还有；最后一次给 `more: false`（`text` 可以为空），读完后设备发 `_webacp/speech/done`。
 - `lang`（BCP-47，可选）：没给时用 `config.toml` 的 `[speech] lang`，再没有就用电脑的系统语言（装了的话），否则用装了的第一种。粤语用 `yue` 或 `zh-HK`。`voice`（可选）：`_webacp/speech/info` 列出的 `id`；不认识的音色用默认的。没装的语言回答错误 `-32002`。
-- 一句话里是别的文字时（日语回复里的一句英文），设备在这个音色会说的语言里换着念。Markdown 记号不念，代码块和网址跳过。
+- 一句话里是别的文字时：这个音色会说那种语言就换着念（日语回复里的一句英文）；不会说而电脑装了那种语言时，用那种语言的音色念（英语音色遇到一句中文，用普通话的音色）。Markdown 记号不念，代码块和网址跳过。
 - `_webacp/speech/audio`：16 位小端单声道 PCM，`rate` 赫兹（现在都是 24000），每段最多 1 秒；`seq` 从 0 起连续；一句话的第一段带 `text`（这句话）。页面按 `seq` 顺序无缝排着放（演示页用 Web Audio，见 `web/src/lib/demo/voice.ts` 的 `DeviceVoice`）。
 - `_webacp/speech/stop {"stream"?}`：立刻停（不给 `stream` 就停这个页面的全部）：排队的扔掉，正在合成的在下一段之前停，随后发 `_webacp/speech/done {stopped: true}`。用户插话时用。
 - 出错时发 `_webacp/speech/error {"stream", "message"}`。页面离开时，设备停掉它所有的朗读。

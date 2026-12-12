@@ -174,6 +174,14 @@ try {
     check(words.every((w) => guessed?.text?.includes(w)), `${lang}: heard without being told the language`, str(guessed));
   }
 
+  // A Chinese sentence for an English voice: said by the Mandarin voice.
+  page.heard = [];
+  const mixed = (await page.request("_webacp/speech/say", { stream: "mix", text: "Here is the plan. 今天下午三点去医院看牙医。", lang: "en" })).result;
+  await hear(page, (m) => m.method === "_webacp/speech/done" && m.params.stream === "mix");
+  const mixPcm = Buffer.concat(page.heard.filter((m) => m.method === "_webacp/speech/audio").map((m) => Buffer.from(m.params.data, "base64")));
+  const mixHeard = (await page.request("_webacp/speech/transcribe", { data: wav(mixPcm, 24000).toString("base64"), lang: "zh" })).result;
+  check(mixed?.voice?.startsWith("pocket-en") && /牙医|医院/.test(mixHeard?.text ?? ""), "a sentence in another language gets that language's voice", str(mixHeard));
+
   // Stop in the middle.
   page.heard = [];
   await page.request("_webacp/speech/say", { stream: "long", text: "これはとても長い文章です。一文目を読み終わる前に止めます。二文目も三文目も、読まれないはずです。四文目もあります。", lang: "ja" });

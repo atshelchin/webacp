@@ -37,6 +37,20 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
         log({ file, allowed: outcome?.optionId === "yes" });
       }
     }
+    // FAKE_AGENT_REPLY: answer with this, written a few characters at a time (FAKE_AGENT_CHUNK_MS apart), as a
+    // real agent streams; the times of its first and last piece go to the log.
+    const reply = !upkeep && process.env.FAKE_AGENT_REPLY;
+    if (reply) {
+      const every = Number(process.env.FAKE_AGENT_CHUNK_MS ?? 60);
+      const chars = [...reply];
+      log({ replyStarted: Date.now() });
+      for (let i = 0; i < chars.length; i += 4) {
+        send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chars.slice(i, i + 4).join("") } } } });
+        await new Promise((r) => setTimeout(r, every));
+      }
+      log({ replyEnded: Date.now() });
+      return send({ id: m.id, result: { stopReason: "end_turn" } });
+    }
     send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: echo(text) } } } });
     return send({ id: m.id, result: { stopReason: "end_turn" } });
   }

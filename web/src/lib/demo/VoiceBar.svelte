@@ -78,8 +78,9 @@
 	function loop() {
 		const now = mic?.level() ?? 0;
 		level = level * 0.6 + now * 0.4;
-		// Talking over the agent's voice stops it; the person keeps the floor.
-		if (chat.speaking && now > 0.12) chat.speaker.stop();
+		// Talking over the agent's voice stops it; the person keeps the floor. Not while muted: noise in the room
+		// must not cut the voice off when the person has said they are not talking.
+		if (chat.speaking && now > 0.12 && phase !== 'muted') chat.speaker.stop();
 		if (recorder) {
 			if (turns.feed(now)) send();
 			heard = turns.heard;

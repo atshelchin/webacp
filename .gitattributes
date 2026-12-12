@@ -1,0 +1,2 @@
+# Model licenses are checked by sha256 (catalog.json): never convert their line endings.
+crates/webacp-speech/licenses/** -text

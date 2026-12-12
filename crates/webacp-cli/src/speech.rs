@@ -357,12 +357,23 @@ impl Speech {
             .lock()
             .unwrap()
             .insert(channel.to_string(), push.clone());
+        // Sentences in another installed language are said with that language's voice.
+        let others = self
+            .languages()
+            .into_iter()
+            .filter(|l| *l != lang)
+            .map(|l| {
+                let v = self.resolve_voice(&l, None);
+                (l, v)
+            })
+            .collect();
         self.send(&Request::Say {
             stream: format!("{channel}{SEP}{stream}"),
             text: text.into(),
             lang: lang.clone(),
             voice: voice.clone(),
             more,
+            others,
         })
         .await?;
         Ok(json!({ "stream": stream, "lang": lang, "voice": voice, "rate": 24_000 }))

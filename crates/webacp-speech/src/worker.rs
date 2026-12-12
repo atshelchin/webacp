@@ -164,7 +164,8 @@ pub fn run(models: PathBuf) -> Result<(), String> {
                 lang,
                 voice,
                 more,
-            } => say(&shared, stream, &text, lang, voice, more),
+                others,
+            } => say(&shared, stream, &text, lang, voice, more, &others),
             Request::Stop { stream } => stop(&shared, &stream),
             Request::Warm { models } => {
                 let (stt, tts): (Vec<String>, Vec<String>) = models.into_iter().partition(|m| {
@@ -203,7 +204,15 @@ pub fn run(models: PathBuf) -> Result<(), String> {
 /// A stream name nobody else uses: loading models ahead of use.
 const WARM: &str = "\u{0}warm";
 
-fn say(shared: &Shared, stream: String, text: &str, lang: String, voice: String, more: bool) {
+fn say(
+    shared: &Shared,
+    stream: String,
+    text: &str,
+    lang: String,
+    voice: String,
+    more: bool,
+    others: &std::collections::BTreeMap<String, String>,
+) {
     let model = voice
         .split_once(':')
         .and_then(|(m, _)| shared.catalog.models.get(m));
@@ -227,6 +236,23 @@ fn say(shared: &Shared, stream: String, text: &str, lang: String, voice: String,
         s.finished = true;
     }
     for piece in pieces {
+        // A sentence the voice cannot say (a Chinese one for an English voice): another language's voice says it.
+        let other = text::script_lang(&piece, &lang)
+            .filter(|l| !model.langs.iter().any(|m| m == l))
+            .and_then(|l| {
+                let alt = if l == "zh" { "yue" } else { l };
+                others
+                    .get_key_value(l)
+                    .or_else(|| others.get_key_value(alt))
+            });
+        if let Some((l, v)) = other {
+            s.queue.push_back(Sentence {
+                text: piece,
+                lang: l.clone(),
+                voice: v.clone(),
+            });
+            continue;
+        }
         let sentence_lang = text::sentence_lang(&piece, &lang, &model.langs);
         s.queue.push_back(Sentence {
             text: piece,
