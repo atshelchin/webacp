@@ -14,7 +14,17 @@ required-features = ["runtime"]
 default = ["runtime"]
 # The engines and the speech program. Without it the crate is the model
 # catalog, the install layout and the messages, which webacp itself uses.
-runtime = ["dep:ort", "dep:ndarray", "dep:realfft", "dep:base64", "dep:regex", "dep:unicode-normalization"]
+runtime = [
+    "dep:ort",
+    "dep:ndarray",
+    "dep:realfft",
+    "dep:base64",
+    "dep:regex",
+    "dep:unicode-normalization",
+    "dep:sentencepiece-rust",
+    "dep:fancy-regex",
+    "dep:canto-hk-g2p",
+]
 
 [dependencies]
 serde.workspace = true
@@ -25,6 +35,12 @@ realfft = { version = "3", optional = true }
 base64 = { version = "0.22", optional = true }
 regex = { version = "1", optional = true }
 unicode-normalization = { version = "0.1", optional = true }
+# MOSS's tokenizer.model, in pure Rust (matches Python sentencepiece's ids).
+sentencepiece-rust = { version = "0.1.1", optional = true }
+# MOSS's text cleanup uses look-around.
+fancy-regex = { version = "0.19", optional = true }
+# canto-tts-nano's Jyutping G2P; its dictionaries are model files.
+canto-hk-g2p = { git = "https://github.com/typangaa/canto-hk-g2p", rev = "22e69def2cebb367301830b8bcc9964964cc2058", default-features = false, optional = true }
 
 [dev-dependencies]
 sha2 = "0.10"

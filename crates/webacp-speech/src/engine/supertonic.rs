@@ -13,7 +13,7 @@ use ort::{inputs, session::Session, value::Tensor};
 use serde::Deserialize;
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::{Result, Synthesizer, err, session};
+use super::{Result, Rng, Synthesizer, err, session};
 use crate::catalog::Model;
 
 #[derive(Deserialize)]
@@ -88,7 +88,7 @@ impl Supertonic {
             styles: HashMap::new(),
             steps: opt("steps", 8.0) as usize,
             speed: opt("speed", 1.05) as f32,
-            rng: Rng(0x9E37_79B9_7F4A_7C15),
+            rng: Rng::new(0x9E37_79B9_7F4A_7C15),
         })
     }
 
@@ -264,25 +264,6 @@ fn preprocess(text: &str, lang: &str) -> String {
         format!("{t}.")
     };
     format!("<{lang}>{t}</{lang}>")
-}
-
-/// splitmix64, with Box–Muller for normal samples.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> f64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
-    }
-
-    fn normal(&mut self) -> f32 {
-        let u = self.next().max(1e-10);
-        let v = self.next();
-        ((-2.0 * u.ln()).sqrt() * (2.0 * std::f64::consts::PI * v).cos()) as f32
-    }
 }
 
 #[cfg(test)]
