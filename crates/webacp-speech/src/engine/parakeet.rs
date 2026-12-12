@@ -65,11 +65,7 @@ impl Parakeet {
     }
 
     /// The prediction network after `token`: its output and new state.
-    fn predict(
-        &mut self,
-        token: usize,
-        state: (Vec<f32>, Vec<f32>),
-    ) -> Result<(Vec<f32>, (Vec<f32>, Vec<f32>))> {
+    fn predict(&mut self, token: usize, state: State) -> Result<(Vec<f32>, State)> {
         let shape = [self.layers, 1, self.hidden];
         let o = self
             .decoder
