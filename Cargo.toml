@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/webacp-proto", "crates/webacp-cli", "crates/webacp-relay"]
+members = ["crates/webacp-proto", "crates/webacp-cli", "crates/webacp-relay", "crates/webacp-speech"]
 # The relay only builds for wasm32 (worker-build runs it); a plain
 # `cargo build` / `cargo test` at the root covers the CLI and the protocol.
 default-members = ["crates/webacp-proto", "crates/webacp-cli"]

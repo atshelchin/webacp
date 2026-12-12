@@ -1,0 +1,30 @@
+[package]
+name = "webacp-speech"
+description = "webacp's speech program: on-device speech recognition and streaming synthesis (ONNX Runtime)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "webacp-speech"
+path = "src/main.rs"
+required-features = ["runtime"]
+
+[features]
+default = ["runtime"]
+# The engines and the speech program. Without it the crate is the model
+# catalog, the install layout and the messages, which webacp itself uses.
+runtime = ["dep:ort", "dep:ndarray", "dep:realfft", "dep:base64", "dep:regex", "dep:unicode-normalization"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "tls-rustls", "api-24"], optional = true }
+ndarray = { version = "0.17", optional = true }
+realfft = { version = "3", optional = true }
+base64 = { version = "0.22", optional = true }
+regex = { version = "1", optional = true }
+unicode-normalization = { version = "0.1", optional = true }
+
+[dev-dependencies]
+sha2 = "0.10"

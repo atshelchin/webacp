@@ -1,0 +1,353 @@
+{
+  "version": 1,
+  "mirror": "https://models.webacp.dev",
+  "models": {
+    "sensevoice": {
+      "task": "stt",
+      "engine": "sensevoice",
+      "name": "SenseVoice Small (int8)",
+      "langs": [
+        "zh",
+        "yue",
+        "ja",
+        "ko",
+        "en"
+      ],
+      "license": "FunASR Model License (https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE)",
+      "files": [
+        {
+          "path": "model.int8.onnx",
+          "size": 239233841,
+          "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+          "source": "https://huggingface.co/chris-cao/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/resolve/20dc3ebe15651c2e26d7e07b04fcd84a39c3b920/model.int8.onnx"
+        },
+        {
+          "path": "tokens.txt",
+          "size": 315894,
+          "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+          "source": "https://huggingface.co/chris-cao/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/resolve/20dc3ebe15651c2e26d7e07b04fcd84a39c3b920/tokens.txt"
+        },
+        {
+          "path": "LICENSE",
+          "size": 5306,
+          "sha256": "7dba975a2069691db4992b0592d70828b330d2f8a30a71450f4e152a554e84f8"
+        },
+        {
+          "path": "NOTICE.md",
+          "size": 720,
+          "sha256": "bf89f4f85d39b87ea0a5bd68963e54556bb2e244a697f37c2a5a17b8e87f6117"
+        }
+      ],
+      "options": {
+        "note": "Byte-identical to k2-fsa's sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17 release (same sha256)."
+      }
+    },
+    "parakeet-v3": {
+      "task": "stt",
+      "engine": "parakeet",
+      "name": "Parakeet TDT 0.6B v3 (int8)",
+      "langs": [
+        "en",
+        "fr",
+        "de",
+        "es",
+        "pt",
+        "ru",
+        "it",
+        "nl",
+        "pl",
+        "uk",
+        "cs",
+        "sk",
+        "sl",
+        "hr",
+        "bg",
+        "ro",
+        "hu",
+        "fi",
+        "sv",
+        "da",
+        "et",
+        "lv",
+        "lt",
+        "el",
+        "mt"
+      ],
+      "license": "CC-BY-4.0 (NVIDIA)",
+      "files": [
+        {
+          "path": "encoder.int8.onnx",
+          "size": 652282294,
+          "sha256": "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479",
+          "source": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/encoder.int8.onnx",
+          "parts": [
+            {
+              "size": 268435456,
+              "sha256": "66cf4d003d229a389399b1f0697827127503923496d20204b7c6e9dc1dfd76b1"
+            },
+            {
+              "size": 268435456,
+              "sha256": "60b494a213a1ba14200fa3c410f0691d506fdf0ef69674cf2abc6edf52a9407e"
+            },
+            {
+              "size": 115411382,
+              "sha256": "9394c735a1f790017757c04ab371a328010d8f77487048b6501d752a2a57d164"
+            }
+          ]
+        },
+        {
+          "path": "decoder.int8.onnx",
+          "size": 11845274,
+          "sha256": "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+          "source": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/decoder.int8.onnx"
+        },
+        {
+          "path": "joiner.int8.onnx",
+          "size": 6355277,
+          "sha256": "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+          "source": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/joiner.int8.onnx"
+        },
+        {
+          "path": "tokens.txt",
+          "size": 93939,
+          "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+          "source": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/tokens.txt"
+        },
+        {
+          "path": "LICENSE",
+          "size": 18657,
+          "sha256": "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411"
+        },
+        {
+          "path": "NOTICE.md",
+          "size": 579,
+          "sha256": "d6d51e9afffde418ca277c6a334554ed9acfe9abf8f0de4e392e87487ad98c51"
+        }
+      ]
+    },
+    "supertonic3": {
+      "task": "tts",
+      "engine": "supertonic",
+      "name": "Supertonic 3",
+      "langs": [
+        "en",
+        "ko",
+        "ja",
+        "ar",
+        "bg",
+        "cs",
+        "da",
+        "de",
+        "el",
+        "es",
+        "et",
+        "fi",
+        "fr",
+        "hi",
+        "hr",
+        "hu",
+        "id",
+        "it",
+        "lt",
+        "lv",
+        "nl",
+        "pl",
+        "pt",
+        "ro",
+        "ru",
+        "sk",
+        "sl",
+        "sv",
+        "tr",
+        "uk",
+        "vi"
+      ],
+      "license": "OpenRAIL-M (Supertone; code MIT)",
+      "rate": 44100,
+      "voices": [
+        {
+          "id": "F1",
+          "name": "Female 1",
+          "gender": "female"
+        },
+        {
+          "id": "F2",
+          "name": "Female 2",
+          "gender": "female"
+        },
+        {
+          "id": "F3",
+          "name": "Female 3",
+          "gender": "female"
+        },
+        {
+          "id": "F4",
+          "name": "Female 4",
+          "gender": "female"
+        },
+        {
+          "id": "F5",
+          "name": "Female 5",
+          "gender": "female"
+        },
+        {
+          "id": "M1",
+          "name": "Male 1",
+          "gender": "male"
+        },
+        {
+          "id": "M2",
+          "name": "Male 2",
+          "gender": "male"
+        },
+        {
+          "id": "M3",
+          "name": "Male 3",
+          "gender": "male"
+        },
+        {
+          "id": "M4",
+          "name": "Male 4",
+          "gender": "male"
+        },
+        {
+          "id": "M5",
+          "name": "Male 5",
+          "gender": "male"
+        }
+      ],
+      "files": [
+        {
+          "path": "duration_predictor.onnx",
+          "size": 3700147,
+          "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/onnx/duration_predictor.onnx"
+        },
+        {
+          "path": "text_encoder.onnx",
+          "size": 36416150,
+          "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/onnx/text_encoder.onnx"
+        },
+        {
+          "path": "vector_estimator.onnx",
+          "size": 256534781,
+          "sha256": "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/onnx/vector_estimator.onnx"
+        },
+        {
+          "path": "vocoder.onnx",
+          "size": 101424195,
+          "sha256": "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/onnx/vocoder.onnx"
+        },
+        {
+          "path": "tts.json",
+          "size": 8253,
+          "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/onnx/tts.json"
+        },
+        {
+          "path": "unicode_indexer.json",
+          "size": 277676,
+          "sha256": "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/onnx/unicode_indexer.json"
+        },
+        {
+          "path": "voices/F1.json",
+          "size": 292046,
+          "sha256": "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/F1.json"
+        },
+        {
+          "path": "voices/F2.json",
+          "size": 292423,
+          "sha256": "7c722c6a72707b1a77f035d67f0d1351ba187738e06f7683e8c72b1df3477fc6",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/F2.json"
+        },
+        {
+          "path": "voices/F3.json",
+          "size": 290794,
+          "sha256": "12f6ef2573baa2defa1128069cb59f203e3ab67c92af77b42df8a0e3a2f7c6ab",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/F3.json"
+        },
+        {
+          "path": "voices/F4.json",
+          "size": 291808,
+          "sha256": "c2fa764c1225a76dfc3e2c73e8aa4f70d9ee48793860eb34c295fff01c2e032b",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/F4.json"
+        },
+        {
+          "path": "voices/F5.json",
+          "size": 291479,
+          "sha256": "45966e73316415626cf41a7d1c6f3b4c70dbc1ba2bee5c1978ef0ce33244fc8d",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/F5.json"
+        },
+        {
+          "path": "voices/M1.json",
+          "size": 291748,
+          "sha256": "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/M1.json"
+        },
+        {
+          "path": "voices/M2.json",
+          "size": 292055,
+          "sha256": "b76cbf62bac707c710cf0ae5aba5e31eea1a6339a9734bfae33ab98499534a50",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/M2.json"
+        },
+        {
+          "path": "voices/M3.json",
+          "size": 290198,
+          "sha256": "ea1ac35ccb91b0d7ecad533a2fbd0eec10c91513d8951e3b25fbba99954e159b",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/M3.json"
+        },
+        {
+          "path": "voices/M4.json",
+          "size": 291522,
+          "sha256": "ca8eefad4fcd989c9379032ff3e50738adc547eeb5e221b82593a6d7b3bac303",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/M4.json"
+        },
+        {
+          "path": "voices/M5.json",
+          "size": 291469,
+          "sha256": "dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2",
+          "source": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/M5.json"
+        },
+        {
+          "path": "LICENSE",
+          "size": 15007,
+          "sha256": "0d944a9110fed9a9602d60e0423a272903e7bd21ab060490774efc77c2275e9f"
+        },
+        {
+          "path": "NOTICE.md",
+          "size": 520,
+          "sha256": "33795ebfe9c39b7b125ce1206f58f94f8e7db09a29eeb08779d8d3445d3df9fd"
+        }
+      ],
+      "options": {
+        "steps": 8,
+        "speed": 1.05
+      }
+    }
+  },
+  "languages": {
+    "ru": {
+      "name": "Русский",
+      "stt": "parakeet-v3",
+      "tts": "supertonic3",
+      "voice": "supertonic3:F1"
+    },
+    "ja": {
+      "name": "日本語",
+      "stt": "sensevoice",
+      "tts": "supertonic3",
+      "voice": "supertonic3:F1"
+    },
+    "ko": {
+      "name": "한국어",
+      "stt": "sensevoice",
+      "tts": "supertonic3",
+      "voice": "supertonic3:F1"
+    }
+  }
+}
