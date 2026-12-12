@@ -972,10 +972,15 @@ async fn speech_command(home: &Home, action: Option<SpeechAction>) -> anyhow::Re
                         mb(l["download"].as_u64().unwrap_or(0))
                     ))
                 };
+                // Pad by how wide the name shows: CJK characters take two columns.
+                let name = l["name"].as_str().unwrap_or("");
+                let wide = |c: char| matches!(c as u32, 0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFF00..=0xFF60);
+                let shown: usize = name.chars().map(|c| if wide(c) { 2 } else { 1 }).sum();
                 eprintln!(
-                    "{:<5} {:<12} {}  voice {}",
+                    "{:<5} {}{} {}  voice {}",
                     key,
-                    l["name"].as_str().unwrap_or(""),
+                    name,
+                    " ".repeat(13usize.saturating_sub(shown)),
                     state,
                     l["voice"].as_str().unwrap_or("")
                 );
