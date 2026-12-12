@@ -691,6 +691,7 @@ agent 和文件做出来的、要跑或要渲染的东西，都不在 webacp.dev
 ### 18.7 还没定
 
 - Intel Mac 没有语音：ONNX Runtime 没有给它的预编译版本（ort 2.0 rc.15）。
+- Linux 上的语音程序要 glibc 2.38 和 GCC 13 的 libstdc++（Ubuntu 24.04、Debian 13、Fedora 39 及更新）：ONNX Runtime 的预编译库就是这样编的。更老的系统上语音程序起不来，webacp 其他功能照常。
 - `models.webacp.dev` 的文件现在不经 Cloudflare 的边缘缓存（`cf-cache-status: DYNAMIC`），每次都回源 R2；要在 Cloudflare 后台给这个域名加一条缓存规则。
 
 - canto-tts-nano 作者自己报的字错率是 11.8%；所有者的评测里，它也是几个模型里错误率最高的（17%）。按所有者的选择接入；换模型只需要改清单。

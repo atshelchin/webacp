@@ -5,8 +5,9 @@
 # Also the speech program (docs/DESIGN.md §18), which webacp downloads from
 # the release of its own version: webacp-speech-<target>.tar.gz (.zip on
 # Windows) and its .sha256. ONNX Runtime has no musl or Intel-Mac build, so
-# Linux gets glibc builds (on the oldest runner, for older systems) and
-# Intel Macs none.
+# Linux gets glibc builds and Intel Macs none. Its prebuilt library needs
+# glibc 2.38 and GCC 13's libstdc++ (Ubuntu 24.04, Debian 13, Fedora 39 or
+# newer), so it is built on Ubuntu 24.04.
 name: release
 
 on:
@@ -62,8 +63,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
-          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
           - { target: aarch64-apple-darwin, os: macos-15 }
           - { target: x86_64-pc-windows-msvc, os: windows-2025 }
     runs-on: ${{ matrix.os }}

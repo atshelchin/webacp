@@ -114,7 +114,8 @@ webacp speech remove fr
 | Cantonese | SenseVoice Small | canto-tts-nano |
 | Japanese, Korean | SenseVoice Small | Supertonic 3 |
 
-No speech program for Intel Macs (ONNX Runtime has no build for them). Without speech installed, the demo uses the
+No speech program for Intel Macs (ONNX Runtime has no build for them); on Linux it needs glibc 2.38 (Ubuntu 24.04,
+Debian 13, Fedora 39 or newer). Without speech installed, the demo uses the
 browser's voice and hears voice messages in the browser, as before.
 
 **Third-party models.** The models belong to their authors and are distributed under their own licenses: FunASR Model
