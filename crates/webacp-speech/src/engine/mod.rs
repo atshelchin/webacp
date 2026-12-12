@@ -14,6 +14,7 @@ use ort::session::{
 
 use crate::catalog::Model;
 
+mod parakeet;
 mod sensevoice;
 mod supertonic;
 
@@ -57,6 +58,7 @@ pub fn open_tts(dir: &Path, model: &Model) -> Result<Box<dyn Synthesizer>> {
 pub fn open_stt(dir: &Path, model: &Model) -> Result<Box<dyn Recognizer>> {
     match model.engine.as_str() {
         "sensevoice" => Ok(Box::new(sensevoice::SenseVoice::open(dir)?)),
+        "parakeet" => Ok(Box::new(parakeet::Parakeet::open(dir)?)),
         other => Err(format!(
             "this speech program has no engine {other:?} (update webacp)"
         )),

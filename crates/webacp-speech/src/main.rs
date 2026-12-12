@@ -4,6 +4,7 @@
 //!   webacp-speech --models <dir>                       the speech program
 //!   webacp-speech transcribe <models> <model> <wav> [lang]
 //!   webacp-speech say <models> <model:voice> <lang> <text> <out.wav>
+//!   webacp-speech resample <in.wav> <out.wav> <rate>
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -16,6 +17,7 @@ fn main() {
         Some("transcribe") if args.len() >= 4 => transcribe(&args[1], &args[2], &args[3], args.get(4).map(String::as_str)),
         Some("say") if args.len() == 6 => say(&args[1], &args[2], &args[3], &args[4], &args[5]),
         Some("--models") if args.len() == 2 => worker::run(PathBuf::from(&args[1])),
+        Some("resample") if args.len() == 4 => resample(&args[1], &args[2], &args[3]),
         _ => Err("usage: webacp-speech --models <dir> | transcribe <models> <model> <wav> [lang] | say <models> <model:voice> <lang> <text> <out.wav>".into()),
     };
     if let Err(e) = result {
@@ -43,6 +45,13 @@ fn transcribe(models: &str, model: &str, wav: &str, lang: Option<&str>) -> Resul
         took.as_secs_f32() / (samples.len() as f32 / 16_000.0)
     );
     Ok(())
+}
+
+fn resample(input: &str, output: &str, rate: &str) -> Result<(), String> {
+    let pcm = audio::read_wav(&std::fs::read(input).map_err(|e| e.to_string())?)?;
+    let rate: u32 = rate.parse().map_err(|_| "rate: a number")?;
+    let out = audio::resample(&pcm.samples, pcm.rate, rate);
+    std::fs::write(output, audio::wav_bytes(&out, rate)).map_err(|e| e.to_string())
 }
 
 fn say(models: &str, voice: &str, lang: &str, text: &str, out: &str) -> Result<(), String> {

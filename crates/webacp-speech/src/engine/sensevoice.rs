@@ -10,7 +10,7 @@ use std::path::Path;
 use ort::{inputs, session::Session, value::Tensor};
 
 use super::{Recognizer, Result, Transcript, err, session};
-use crate::features::Fbank;
+use crate::features::{Fbank, FbankOptions};
 
 pub struct SenseVoice {
     session: Session,
@@ -54,7 +54,7 @@ impl SenseVoice {
         Ok(SenseVoice {
             session,
             tokens,
-            fbank: Fbank::new(16_000, 80),
+            fbank: Fbank::new(16_000, FbankOptions::sensevoice()),
             window,
             shift,
             neg_mean,
