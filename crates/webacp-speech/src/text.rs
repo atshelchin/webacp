@@ -17,11 +17,10 @@ fn is_wide(c: char) -> bool {
         0x1100..=0x11FF | 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFF60 | 0x20000..=0x3FFFF)
 }
 
-/// The first piece is cut early (at a comma) once it is this long, so the
-/// first sound comes quickly; never shorter than `FIRST_MIN`.
+/// The first piece is cut early, at a comma at least this far in, so the
+/// first sound comes quickly.
 const FIRST_MIN: usize = 24;
-const FIRST_MAX: usize = 60;
-/// Pieces shorter than this are joined to the next when it is there.
+/// Pieces shorter than this are joined to the next.
 const SHORT: usize = 15;
 /// No piece longer than this: cut at the last comma or space.
 const MAX: usize = 300;
@@ -117,22 +116,36 @@ impl Splitter {
         let mut out: Vec<String> = Vec::new();
         loop {
             let first = !self.emitted && out.is_empty();
-            let Some(end) = self.boundary(all, first) else {
+            let Some(mut end) = self.boundary(&self.pending, all, first) else {
                 break;
             };
-            let piece: String = self.pending.drain(..end).collect();
-            if let Some(mut piece) = clean(&piece).map(|p| ended(&p)) {
-                // Join short pieces to the next ones when those are already complete.
-                while weight(&piece) < SHORT
-                    && let Some(next) = self.boundary(all, false)
-                {
-                    let rest: String = self.pending.drain(..next).collect();
-                    if let Some(r) = clean(&rest) {
-                        piece = join(&piece, &ended(&r));
+            let Some(mut piece) = clean(&self.pending[..end]).map(|p| ended(&p)) else {
+                self.pending.drain(..end);
+                continue;
+            };
+            // A short piece joins the next ones: it waits for them to be
+            // complete (or for the end), so the pieces are the same however
+            // the text arrives (a reply read again sounds as it did).
+            let mut wait = false;
+            while weight(&piece) < SHORT {
+                match self.boundary(&self.pending[end..], all, false) {
+                    Some(next) => {
+                        if let Some(r) = clean(&self.pending[end..end + next]) {
+                            piece = join(&piece, &ended(&r));
+                        }
+                        end += next;
+                    }
+                    None => {
+                        wait = !all;
+                        break;
                     }
                 }
-                out.push(piece);
             }
+            if wait {
+                break;
+            }
+            self.pending.drain(..end);
+            out.push(piece);
         }
         if all && let Some(piece) = clean(&std::mem::take(&mut self.pending)) {
             out.push(piece);
@@ -143,10 +156,10 @@ impl Splitter {
         out
     }
 
-    /// Where the next piece ends (a byte index into `pending`), if it is
-    /// complete.
-    fn boundary(&self, all: bool, first: bool) -> Option<usize> {
-        let p = &self.pending;
+    /// Where the next piece of `p` ends (a byte index), if it is complete.
+    /// Only the text decides, not how much of it has arrived: a piece ends
+    /// where it would in the whole text.
+    fn boundary(&self, p: &str, all: bool, first: bool) -> Option<usize> {
         let chars: Vec<(usize, char)> = p.char_indices().collect();
         let mut seen = 0;
         let mut last_pause = None;
@@ -167,8 +180,9 @@ impl Splitter {
             seen += if is_wide(c) { 3 } else { 1 };
             let next = chars.get(k + 1).map(|&(_, c)| c);
             if ENDS.contains(&c) {
-                // Wait for what follows "!" or "?" in Latin text only to take closing quotes.
-                return Some(after(k));
+                // With the closing quotes after it: wait for what follows.
+                let at = after(k);
+                return (all || at < p.len()).then_some(at);
             }
             if c == '.' {
                 match next {
@@ -178,15 +192,19 @@ impl Splitter {
                         if !self.period_ends(&chars, k) {
                             continue;
                         }
-                        return Some(after(k));
+                        let at = after(k);
+                        return (all || at < p.len()).then_some(at);
                     }
                     _ => {}
                 }
             }
             if PAUSES.contains(&c) {
                 last_pause = Some(k);
-                if first && seen >= FIRST_MIN && (seen >= FIRST_MAX || weight(p) >= FIRST_MAX) {
-                    return Some(after(k));
+                // The first piece: at the first comma well in, so the first
+                // sound comes quickly.
+                if first && seen >= FIRST_MIN {
+                    let at = after(k);
+                    return (all || at < p.len()).then_some(at);
                 }
             }
             if c == ' ' {
@@ -194,16 +212,9 @@ impl Splitter {
             }
             if seen >= MAX {
                 let at = last_pause.or(last_space).unwrap_or(k);
-                return Some(after(at));
+                let end = after(at);
+                return (all || end < p.len()).then_some(end);
             }
-        }
-        // An unfinished first piece that has a comma well in: speak up to it now.
-        if first
-            && !all
-            && weight(p) >= FIRST_MAX
-            && let Some(k) = last_pause.filter(|&k| weight(&p[..chars[k].0]) >= FIRST_MIN)
-        {
-            return Some(after(k));
         }
         None
     }
@@ -398,8 +409,10 @@ mod tests {
         // A period at the end of what has arrived may be a decimal point.
         let mut s = Splitter::new();
         assert!(s.push("The value of pi is about 3.").is_empty());
+        // And a sentence ends once what follows it (a closing quote?) is there.
+        assert!(s.push("14 and that is enough for us. ").is_empty());
         assert_eq!(
-            s.push("14 and that is enough for us. "),
+            s.push("Next"),
             vec!["The value of pi is about 3.14 and that is enough for us."]
         );
     }
@@ -411,6 +424,28 @@ mod tests {
         assert_eq!(out, vec!["根据气象部门的预计，"]);
         // Later sentences are not cut at commas.
         assert!(s.push("，请市民注意添衣保暖，出门带伞").is_empty());
+    }
+
+    #[test]
+    fn the_pieces_do_not_depend_on_how_the_text_arrives() {
+        let texts = [
+            "好的，我记下了。下午三点去医院看牙医，回来以后把读书清单整理一下，再给妈妈打个电话。还有别的要我帮忙安排的吗？",
+            "好的。嗯。我来看看这个文件里写了什么：「README」里说，先运行 `webacp update`。然后呢？",
+            "Sure. I'll check it, then \"run it\" again! Dr. Smith said 3.14 is fine.\n\n1. First item\n2. Second item\n\n```sh\nls\n```\nDone.",
+            "根据气象部门的预计，未来三天本市将迎来一次明显的降温过程，请市民注意添衣保暖，出门带伞。好。",
+            "OK",
+        ];
+        for text in texts {
+            let whole = all(&[text]);
+            let chars: Vec<String> = text.chars().map(String::from).collect();
+            let by_char = all(&chars.iter().map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(by_char, whole, "char by char: {text}");
+            for step in [2, 3, 5, 7, 11] {
+                let chunks: Vec<String> = chars.chunks(step).map(|c| c.concat()).collect();
+                let pieces = all(&chunks.iter().map(String::as_str).collect::<Vec<_>>());
+                assert_eq!(pieces, whole, "in pieces of {step}: {text}");
+            }
+        }
     }
 
     #[test]
@@ -436,9 +471,9 @@ mod tests {
 
     #[test]
     fn code_fences_split_across_pieces() {
-        // "好的。" goes as soon as it is complete: the next piece is not there yet.
+        // "好的。" is short: it waits for the next sentence, past the code.
         let out = all(&["好的。\n`", "``py\nprint(1)\n`", "``\n下面是结果。"]);
-        assert_eq!(out, vec!["好的。", "下面是结果。"]);
+        assert_eq!(out, vec!["好的。下面是结果。"]);
     }
 
     #[test]

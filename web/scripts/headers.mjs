@@ -21,7 +21,7 @@ const strict = (hashes, { analytics, scripts = [] }) =>
 		`script-src 'self' ${hashes.map((h) => `'sha256-${h}'`).join(' ')} 'wasm-unsafe-eval'${analytics ? ` ${ANALYTICS}` : ''}${scripts.map((s) => ` ${s}`).join('')}`,
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data: blob: https:",
-		"media-src 'self' blob:",
+		"media-src 'self' blob: data:",
 		"font-src 'self' data:",
 		// The relay may be any (a self-hosted one, or one on this computer, which browsers let an https page reach
 		// over plain http), and sub3 for sign-in.

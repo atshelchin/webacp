@@ -43,7 +43,56 @@ use ort::value::{DynValue, Tensor};
 use sentencepiece_rust::SentencePieceProcessor;
 use serde::Deserialize;
 
-use super::{Result, Rng, Synthesizer, err, moss_text, sessions};
+use super::{Result, Rng, SEED, Synthesizer, err, moss_text, sessions};
+
+/// Sampling now and then misses the end of a piece and the model goes on,
+/// in bursts of babble between silences. A piece that has had half again
+/// the time its text takes at a slow pace (`due`) ends at its next silence
+/// of a second, and has at most twice that time. (Some voices pause for
+/// over a second within a sentence: before then, a silence ends nothing.)
+struct Ending {
+    window: usize,
+    needed: usize,
+    due: usize,
+    at: usize,
+    run: usize,
+}
+
+impl Ending {
+    /// Below this (RMS of a 20 ms window) is silence.
+    const LEVEL: f32 = 0.01;
+
+    /// For a piece that should take `frames` frames at most.
+    fn new(rate: u32, frames: usize) -> Ending {
+        Ending {
+            window: (rate / 50) as usize,
+            needed: rate as usize,
+            due: frames * 3 / 2 * rate as usize * 2 / 25,
+            at: 0,
+            run: 0,
+        }
+    }
+
+    /// Where in `samples` (the next audio) the piece has ended, if it has.
+    fn end(&mut self, samples: &[f32]) -> Option<usize> {
+        for (i, w) in samples.chunks(self.window).enumerate() {
+            self.at += w.len();
+            let rms = (w.iter().map(|x| x * x).sum::<f32>() / w.len() as f32).sqrt();
+            self.run = if rms < Self::LEVEL {
+                self.run + w.len()
+            } else {
+                0
+            };
+            if self.at >= self.due && self.run >= self.needed {
+                return Some(i * self.window + w.len());
+            }
+        }
+        None
+    }
+}
+
+/// A little time to start and end a piece, in frames.
+const FRAMES_BASE: f32 = 12.0;
 use crate::catalog::Model;
 
 /// A model's text side.
@@ -51,6 +100,10 @@ pub trait Frontend: Send {
     /// One sentence → the pieces to generate, as token ids, each with the
     /// silence (seconds) to put after it.
     fn chunks(&self, text: &str) -> Result<Vec<(Vec<i32>, f32)>>;
+
+    /// About the most frames (12.5 a second) a token of text takes when
+    /// spoken at a slow pace: how long a piece should last, at most.
+    fn frames_per_token(&self) -> f32;
 }
 
 /// MOSS-TTS-Nano-100M's text side: the runtime's cleanup, pieces of at most
@@ -78,6 +131,10 @@ impl Mandarin {
 }
 
 impl Frontend for Mandarin {
+    fn frames_per_token(&self) -> f32 {
+        3.5
+    }
+
     fn chunks(&self, text: &str) -> Result<Vec<(Vec<i32>, f32)>> {
         let text = moss_text::normalize(text);
         let pieces = moss_text::split(&text, self.max, &|s| self.count(s));
@@ -338,7 +395,7 @@ impl Moss {
             dir: dir.to_path_buf(),
             offered: model.voices.iter().map(|v| v.id.clone()).collect(),
             voices: HashMap::new(),
-            rng: Rng::new(0x9E37_79B9_7F4A_7C15),
+            rng: Rng::new(SEED),
         })
     }
 
@@ -393,7 +450,12 @@ impl Moss {
 
     /// Generates one piece of text; `out` as in [`Synthesizer::speak`].
     /// False: the listener said stop.
-    fn generate(&mut self, rows: Vec<i32>, out: &mut dyn FnMut(&[f32]) -> bool) -> Result<bool> {
+    fn generate(
+        &mut self,
+        rows: Vec<i32>,
+        due: usize,
+        out: &mut dyn FnMut(&[f32]) -> bool,
+    ) -> Result<bool> {
         let n_vq = self.config.n_vq;
         let width = n_vq + 1;
         let len = rows.len() / width;
@@ -431,10 +493,12 @@ impl Moss {
             .map(State::initial)
             .collect::<Result<Vec<_>>>()?;
         let mut pending: Vec<i32> = Vec::new();
+        let mut ending = Ending::new(self.rate, due);
         let mut sent = 0usize;
         let mut first: Option<Instant> = None;
 
-        for _ in 0..self.max_frames {
+        let limit = self.max_frames.min(2 * due);
+        for _ in 0..limit {
             let u = |rng: &mut Rng| rng.uniform().clamp(0.0, 0.999_999_94) as f32;
             let assistant = u(&mut self.rng);
             let audio: Vec<f32> = (0..n_vq).map(|_| u(&mut self.rng)).collect();
@@ -504,12 +568,19 @@ impl Moss {
                 let samples = self.decode(&mut codec, &pending)?;
                 took[3] += t.elapsed();
                 pending.clear();
+                // Speech that fell silent for long has ended: what the model
+                // says after that is babble (sampling missed the end).
+                let end = ending.end(&samples);
+                let samples = &samples[..end.unwrap_or(samples.len())];
                 if !samples.is_empty() {
                     first.get_or_insert_with(Instant::now);
                     sent += samples.len();
-                    if !out(&samples) {
+                    if !out(samples) {
                         return Ok(false);
                     }
+                }
+                if end.is_some() {
+                    break;
                 }
             }
 
@@ -542,7 +613,7 @@ impl Moss {
         }
         if std::env::var_os("WEBACP_SPEECH_DEBUG").is_some() {
             eprintln!(
-                "moss: {len} prompt rows, {} frames; prefill {:.3}s, frames {:.3}s, steps {:.3}s, codec {:.3}s",
+                "moss: {len} prompt rows, {} frames (at most {limit}); prefill {:.3}s, frames {:.3}s, steps {:.3}s, codec {:.3}s",
                 past_len as usize - len,
                 took[0].as_secs_f32(),
                 took[1].as_secs_f32(),
@@ -657,6 +728,8 @@ impl Synthesizer for Moss {
         out: &mut dyn FnMut(&[f32]) -> bool,
     ) -> Result<()> {
         let prompt = self.voice(voice)?.to_vec();
+        // The same sentence, the same take.
+        self.rng = Rng::new(SEED);
         for (ids, pause) in self.front.chunks(text)? {
             let mut rows = prompt.clone();
             for &id in &ids {
@@ -666,7 +739,8 @@ impl Synthesizer for Moss {
                 self.text_row(&mut rows, id);
             }
             self.text_row(&mut rows, self.config.audio_start_token_id);
-            if !self.generate(rows, out)? {
+            let due = (FRAMES_BASE + self.front.frames_per_token() * ids.len() as f32) as usize;
+            if !self.generate(rows, due, out)? {
                 return Ok(());
             }
             if pause > 0.0 && !out(&vec![0.0; (pause * self.rate as f32).round() as usize]) {

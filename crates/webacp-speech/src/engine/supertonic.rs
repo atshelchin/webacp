@@ -13,7 +13,7 @@ use ort::{inputs, session::Session, value::Tensor};
 use serde::Deserialize;
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::{Result, Rng, Synthesizer, err, sessions};
+use super::{Result, Rng, SEED, Synthesizer, err, sessions};
 use crate::catalog::Model;
 
 #[derive(Deserialize)]
@@ -94,7 +94,7 @@ impl Supertonic {
             styles: HashMap::new(),
             steps: opt("steps", 8.0) as usize,
             speed: opt("speed", 1.05) as f32,
-            rng: Rng::new(0x9E37_79B9_7F4A_7C15),
+            rng: Rng::new(SEED),
         })
     }
 
@@ -150,6 +150,8 @@ impl Synthesizer for Supertonic {
         out: &mut dyn FnMut(&[f32]) -> bool,
     ) -> Result<()> {
         let ids = self.ids(text, lang);
+        // The same sentence, the same take.
+        self.rng = Rng::new(SEED);
         let n = ids.len();
         let (steps, speed, rate) = (self.steps, self.speed, self.config.ae.sample_rate);
         let base = self.config.ae.base_chunk_size;
