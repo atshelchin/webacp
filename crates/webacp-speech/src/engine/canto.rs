@@ -97,6 +97,10 @@ impl Canto {
 }
 
 impl Frontend for Canto {
+    fn frames_per_token(&self) -> f32 {
+        1.5
+    }
+
     fn chunks(&self, text: &str) -> Result<Vec<(Vec<i32>, f32)>> {
         let prepared = prepare(&self.phonemes(text));
         if prepared.is_empty() {

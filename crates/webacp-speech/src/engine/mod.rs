@@ -150,6 +150,11 @@ pub(crate) fn err(e: impl std::fmt::Display) -> String {
 /// normal samples.
 pub(crate) struct Rng(u64);
 
+/// Where an engine's random numbers start for each sentence: a voice says
+/// the same sentence the same way every time (a reply read again sounds as
+/// it did, not as another take).
+pub(crate) const SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+
 impl Rng {
     pub(crate) fn new(seed: u64) -> Rng {
         Rng(seed)

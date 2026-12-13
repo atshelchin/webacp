@@ -77,10 +77,16 @@ try {
 	await page.addInitScript(() => {
 		window.__played = 0;
 		window.__starts = [];
+		// What is played, sample by sample (a checksum): a reply read again must sound as it did.
+		window.__pcm = { n: 0, sum: 0 };
 		const start = AudioBufferSourceNode.prototype.start;
 		AudioBufferSourceNode.prototype.start = function (...args) {
 			window.__played += this.buffer?.duration ?? 0;
 			window.__starts.push(Date.now());
+			// Played, not rendered (a recording made into a WAV file).
+			const data = this.context instanceof OfflineAudioContext ? [] : (this.buffer?.getChannelData(0) ?? []);
+			for (let i = 0; i < data.length; i++) window.__pcm.sum += Math.round(Math.abs(data[i]) * 32768) * ((window.__pcm.n + i) % 7 + 1);
+			window.__pcm.n += data.length;
 			return start.apply(this, args);
 		};
 	});
@@ -114,6 +120,8 @@ try {
 	const auto = (await page.evaluate(() => window.__starts)).find((t) => t >= firstReply);
 	check(auto !== undefined && auto < firstEnd, `the reply to a voice message is read aloud by itself, while being written (${auto - firstReply} ms in)`);
 
+	const autoPcm = await page.evaluate(() => window.__pcm);
+
 	// Settings: the voices of the computer.
 	await page.getByRole('button', { name: 'Settings' }).click();
 	await page.getByText('Voice', { exact: true }).first().waitFor({ timeout: 10000 }).catch(() => {});
@@ -121,7 +129,7 @@ try {
 	await page.screenshot({ path: path.join(os.tmpdir(), 'webacp-settings.png') });
 	check(await page.getByRole('combobox', { name: /Voice for/ }).first().isVisible().catch(() => false), 'the settings offer a voice for each language the computer speaks');
 	await page.getByRole('button', { name: 'Close the settings' }).click();
-	await page.evaluate(() => (window.__played = 0));
+	await page.evaluate(() => ((window.__played = 0), (window.__pcm = { n: 0, sum: 0 })));
 
 	// Read the reply aloud: the computer speaks, the page plays it as it comes.
 	await page.getByRole('button', { name: 'Read aloud' }).last().click();
@@ -130,6 +138,13 @@ try {
 	await page.getByRole('button', { name: 'Stop reading' }).waitFor({ state: 'detached', timeout: 60000 }).catch(() => {});
 	const played = await page.evaluate(() => window.__played);
 	check(played > 1, `the computer's speech is played (${played.toFixed(1)} s)`);
+	const againPcm = await page.evaluate(() => window.__pcm);
+	check(
+		// The same samples, but for rounding (a sample a step apart now and then).
+		againPcm.n === autoPcm.n && Math.abs(againPcm.sum - autoPcm.sum) < autoPcm.sum * 1e-5,
+		'the reply read again sounds as it did when read by itself (the same voice, the same take)',
+		`${autoPcm.n} samples (${autoPcm.sum}), then ${againPcm.n} (${againPcm.sum})`
+	);
 
 	// A voice conversation: say something, and the reply is spoken while the agent is still writing it.
 	const before = prompts().length;

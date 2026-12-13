@@ -103,7 +103,8 @@ const CHIP_CATEGORIES = ['model', 'thought_level'];
 
 export type Item =
 	| { kind: 'user'; id: number; text: string; attachments?: { name: string; kind: Attachment['kind']; src?: string; pasted?: string }[]; audio?: { url: string; seconds: number; data?: string; mime?: string }; segments?: { start: number; end: number; speaker: number; text: string; main: boolean }[] }
-	| { kind: 'agent'; id: number; text: string }
+	/** `lang`: the language it was read aloud in by itself (a voice reply), for reading it again the same way. */
+	| { kind: 'agent'; id: number; text: string; lang?: string }
 	| { kind: 'thought'; id: number; text: string; started: number; ended?: number }
 	| { kind: 'tool'; id: number; callId: string; title: string; status: string; toolKind?: string; content: any[]; rawInput?: unknown }
 	| { kind: 'permission'; id: number; rpcId: number | string; callId?: string; title: string; options: PermissionOption[]; answer?: string }
@@ -814,7 +815,8 @@ export class Chat implements Host {
 		this.speaker.unlock();
 		this.speakingId = item.id;
 		if (this.speaker.device) {
-			this.speaker.stream(`read-${item.id}-${Date.now()}`, item.text, true);
+			// In the language it was read in by itself, so it sounds the same.
+			this.speaker.stream(`read-${item.id}-${Date.now()}`, item.text, true, item.lang ? { lang: item.lang } : {});
 			return;
 		}
 		const sentences = new Sentences();
@@ -869,6 +871,7 @@ export class Chat implements Host {
 			if (!text && !end) return;
 			this.#streamed.sent = upTo;
 			this.#streamed.done = end;
+			if (this.#heardLang) last.lang = this.#heardLang;
 			this.speaker.stream(`reply-${last.id}`, text, end, this.#heardLang ? { lang: this.#heardLang } : {});
 			return;
 		}

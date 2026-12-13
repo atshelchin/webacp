@@ -25,7 +25,7 @@ use ort::value::{DynValue, Tensor};
 use sentencepiece_rust::SentencePieceProcessor;
 use serde::Deserialize;
 
-use super::{Result, Rng, Synthesizer, err, session};
+use super::{Result, Rng, SEED, Synthesizer, err, session};
 use crate::catalog::Model;
 
 /// Speech before the decoder's first chunk, in frames.
@@ -180,7 +180,7 @@ impl Pocket {
             voices: HashMap::new(),
             temperature: opt("temperature", 0.7) as f32,
             lsd_steps: (opt("lsd_steps", 1.0) as usize).max(1),
-            rng: Rng::new(0x9E37_79B9_7F4A_7C15),
+            rng: Rng::new(SEED),
         })
     }
 
@@ -472,6 +472,8 @@ impl Synthesizer for Pocket {
         if text.trim().is_empty() {
             return Ok(());
         }
+        // The same sentence, the same take.
+        self.rng = Rng::new(SEED);
         let state = self.voice_state(voice)?;
         for chunk in self.chunks(text)? {
             if chunk.trim().is_empty() {
