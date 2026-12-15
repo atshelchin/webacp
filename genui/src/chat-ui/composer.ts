@@ -67,6 +67,10 @@ export function createComposer(ctx: Ctx): ComposerView {
 	const recordingRow = h('div', 'c-recording');
 	recordingRow.setAttribute('aria-live', 'polite');
 	const voiceRow = h('div', 'c-voicebar');
+	voiceRow.tabIndex = -1;
+	voiceRow.setAttribute('role', 'group');
+	voiceRow.setAttribute('aria-label', s.voiceConversation);
+	voiceRow.setAttribute('aria-description', s.voicePermission);
 	const bar = h('div', 'c-bar');
 	const drop = h('div', 'c-drop', icon('upload', { size: 18 }), h('span', '', s.dropFiles));
 	drop.hidden = true;
@@ -120,6 +124,7 @@ export function createComposer(ctx: Ctx): ComposerView {
 	}, 'c-round c-mic');
 	const talk = iconButton('audio-lines', s.voiceConversation, () => {
 		void conv().voice.converse(true);
+		voiceRow.focus({ preventScroll: true });
 		// Its replies are read with the highlight: read-along's code comes now (usually already here).
 		void readAlongReady(ctx).catch(() => {});
 	}, 'c-send c-talk');
@@ -364,6 +369,17 @@ export function createComposer(ctx: Ctx): ComposerView {
 			}
 		}, 'c-round c-rec-discard');
 		cancel.setAttribute('aria-keyshortcuts', 'Escape');
+		// Only while the call's own controls have focus. GenUI fields keep their keys.
+		sc.on(voiceRow, 'keydown', (e: KeyboardEvent) => {
+			if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+			if (e.key === 'Escape') {
+				void cv.voice.converse(false);
+				talk.focus({ preventScroll: true });
+			} else if (e.key.toLowerCase() === 'm') cv.voice.toggleMute();
+			else return;
+			e.preventDefault();
+			e.stopPropagation();
+		});
 		sc.on(recordingRow, 'keydown', (e: KeyboardEvent) => {
 			if (e.key !== 'Escape' || e.isComposing) return;
 			e.preventDefault();

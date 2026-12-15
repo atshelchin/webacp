@@ -129,6 +129,9 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 		cv.cancel();
 	}, 'c-round c-vb-stop', 14);
 	const end = iconButton('phone', s.voiceEnd, () => void cv.voice.converse(false), 'c-round c-voice-end');
+	mute.setAttribute('aria-keyshortcuts', 'M');
+	end.setAttribute('aria-keyshortcuts', 'Escape');
+	end.title += ' (Esc)';
 	voiceRow.replaceChildren(mic, h('div', 'c-vb-state', copy, meter.el, wait, paused), h('div', 'c-vb-acts', mute, stop, end));
 	const work: Record<string, string> = { execute: s.voiceWorkExecute, read: s.voiceWorkRead, edit: s.voiceWorkEdit, search: s.voiceWorkSearch, fetch: s.voiceWorkFetch, think: s.voiceWorkThink };
 	function action(button: HTMLButtonElement, name: IconName, label: string) {
@@ -204,6 +207,7 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 				mute.disabled = phase === 'starting' || phase === 'error';
 				mute.setAttribute('aria-pressed', String(muted));
 				action(mute, muted ? 'mic-off' : 'mic', muted ? s.voiceUnmute : s.voiceMute);
+				mute.title += ' (M)';
 				voiceRow.toggleAttribute('data-error', phase === 'error');
 				setHidden(paused, !muted && phase !== 'error');
 			}

@@ -218,6 +218,37 @@ await runChatPage({
 		await page.waitFor('T.idle()', 'idle', 15_000);
 	});
 
+	await check('call controls: M mutes and unmutes, Escape releases the mic and returns focus without sending', async () => {
+		const before = await T<number>('T.prompts()');
+		try {
+			await T('document.querySelector(".c-talk").focus()');
+			await page.key('Enter');
+			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening');
+			assert(await T('document.activeElement.closest(".c-voicebar") !== null'), 'call owns keyboard focus');
+			const key = (type: 'keyDown' | 'keyUp', autoRepeat = false) =>
+				page.send('Input.dispatchKeyEvent', { type, key: 'm', code: 'KeyM', windowsVirtualKeyCode: 77, autoRepeat });
+			await T('document.body.appendChild(Object.assign(document.createElement("input"), { id: "typing" })).focus()');
+			await key('keyDown');
+			await key('keyUp');
+			await page.key('Escape');
+			assert(await T('T.c().voice.conversation.peek()?.phase === "listening"'), 'call must leave typing alone');
+			await T('document.getElementById("typing").remove(), document.querySelector(".c-voicebar").focus()');
+			await key('keyDown');
+			await page.waitFor('T.c().voice.conversation.peek()?.phase === "muted"', 'keyboard mute');
+			await key('keyDown', true);
+			assert(await T('T.c().voice.conversation.peek()?.phase === "muted"'), 'holding M must not reopen the microphone');
+			await key('keyUp');
+			await key('keyDown');
+			await key('keyUp');
+			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'keyboard unmute');
+			await page.key('Escape');
+			await page.waitFor('T.liveTracks() === 0 && document.activeElement.matches(".c-talk")', 'focus restored');
+			assert(await T('T.prompts()') === before, 'no accidental send');
+		} finally {
+			await T('document.getElementById("typing")?.remove(), T.c().voice.stop()');
+		}
+	});
+
 	await check('cancel while waiting for microphone access, then release a late grant without sending', async () => {
 		const before = await T<number>('T.prompts()');
 		await T(`(() => {
