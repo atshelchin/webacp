@@ -329,8 +329,12 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 	// ---- the on-screen keyboard: size the app to what is visible ------------------------
 	const vv = window.visualViewport;
 	if (vv) {
+		// Let CSS follow window resizes immediately. A fixed height from the
+		// preceding frame can move the call buttons between hit test and tap.
+		const dynamic = CSS.supports('height', '100dvh');
 		const fit = () => {
-			document.documentElement.style.setProperty('--app-height', `${vv.height}px`);
+			const height = dynamic && Math.abs(vv.height - window.innerHeight) < 1 ? '' : `${vv.height}px`;
+			document.documentElement.style.setProperty('--app-height', height);
 			if (vv.offsetTop) window.scrollTo(0, 0);
 		};
 		scope.on(vv, 'resize', fit);

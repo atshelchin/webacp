@@ -232,7 +232,8 @@ await runChatPage({
 		})()`);
 		await press(page, '.c-mic');
 		await page.waitFor('window.grantLater && T.visible(".c-rec-opening") === 1', 'cancel while waiting');
-		await press(page, '.c-rec-discard');
+		assert(await T('document.activeElement.matches(".c-rec-discard")'), 'Escape target after a pointer click');
+		await page.key('Escape');
 		await T('window.grantLater()');
 		await page.waitFor('T.visible(".c-mic") === 1 && T.liveTracks() === 0', 'late grant released');
 		assert(await T('T.prompts()') === before, 'cancelling must not send a message');
@@ -323,6 +324,7 @@ await runChatPage({
 			if (compact) {
 				await page.viewport(320, 640, dark);
 				await page.waitFor('innerWidth === 320 && document.body.scrollWidth <= 320 && T.visible(".c-vb-mic")', 'compact call controls');
+				assert(await T('document.querySelector(".c-app").clientHeight === 640'), 'stale layout on resize');
 				assert(await T('document.querySelector(".c-voice-end").getBoundingClientRect().right <= 320'), 'hang-up clipped');
 				if (shots) await page.screenshot(join(shots, 'phone320-muted.png'));
 			}

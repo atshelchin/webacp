@@ -107,10 +107,11 @@ export function createComposer(ctx: Ctx): ComposerView {
 	queue.append(h('span', '', s.queuePrompt));
 	const stop = iconButton('square', s.stop, () => conv().cancel(), 'c-round c-stop', 14);
 	const opening = signal<{ cv: Conversation } | null>(null);
-	const mic = iconButton('mic', s.record, async (e) => {
+	const mic = iconButton('mic', s.record, async () => {
 		const request = { cv: conv() };
 		opening.set(request);
-		if (!e.detail) recordingRow.querySelector('button')?.focus({ preventScroll: true });
+		// The trigger is now hidden. Keep Escape available even after a pointer click.
+		recordingRow.querySelector('button')?.focus({ preventScroll: true });
 		try {
 			await request.cv.voice.record();
 		} finally {
