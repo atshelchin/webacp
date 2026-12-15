@@ -14,6 +14,7 @@
 // The port stays in this closure; the bridge never hands it out, and the calls below
 // go through functions captured here, so agent code that patches prototypes later
 // cannot reach it. The page validates every message anyway: nothing here is trusted.
+import baseCss from './widget-base.css' with { type: 'text' };
 import kitCss from './widget-kit.css' with { type: 'text' };
 import { narrowingPolicy } from './policy.ts';
 import { createScenes } from './scenes.ts';
@@ -683,7 +684,7 @@ function boot(init: any, port: MessagePort): void {
 		(baseCsp ? `<meta http-equiv="Content-Security-Policy" content="${attr(baseCsp)}">` : '') +
 		`<meta http-equiv="Content-Security-Policy" content="${attr(narrow)}">` +
 		`<meta http-equiv="x-dns-prefetch-control" content="off">` +
-		`<meta name="viewport" content="width=device-width, initial-scale=1"><style id="genui-kit">${kitCss}</style><style id="genui-theme">${themeCss(theme)}</style></head>`;
+		`<meta name="viewport" content="width=device-width, initial-scale=1"><style id="genui-kit">${kitCss}${baseCss}</style><style id="genui-theme">${themeCss(theme)}</style></head>`;
 	const html = neutralise(typeof init.html === 'string' ? init.html : '');
 	// A fragment goes into <body> (so its scripts see document.body, as in the reference
 	// demo); a whole document keeps its own <html>/<head>/<body> (their attributes merge).

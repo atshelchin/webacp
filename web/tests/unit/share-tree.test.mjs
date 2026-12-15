@@ -37,6 +37,7 @@ async function demoComponents() {
 				};`, { filename: 'demo.svelte.js' }).js.code
 		},
 		bundle: true, write: false, conditions: ['browser'],
+		loader: { '.css': 'text' },
 		define: { 'import.meta.env': '{"VITE_PREVIEW_ORIGIN":"https://preview.test"}' },
 		plugins: [{
 			name: 'demo-components',
@@ -247,7 +248,8 @@ test('a voice transcript appears once, only the final reply piece has actions, a
 					rawInput: { toJSON() { window.formatted = true; return { path: 'report.md' }; } },
 					content: [{ type: 'diff', path: 'report.md', oldText: 'before', newText: 'after' }] },
 				{ kind: 'agent', id: 4, text: 'Checked' },
-				{ kind: 'user', id: 5, text: 'Next', segments: [{ main: true, text: 'Next' }] },
+				{ kind: 'user', id: 5, text: 'Next', segments: [{ main: true, text: 'Next' }],
+					attachments: [{ name: 'Build log', pasted: 'ok\n'.repeat(2000) }] },
 				{ kind: 'agent', id: 6, text: 'Still streaming' }
 			]
 		});
@@ -259,6 +261,7 @@ test('a voice transcript appears once, only the final reply piece has actions, a
 	assert.doesNotMatch(spoken, /Background words/);
 	assert.equal(await users.first().getByLabel('Other voices').count(), 1);
 	assert.equal(await users.last().getByLabel('Other voices').count(), 0);
+	assert.equal(await users.last().locator('.pasted small').innerText(), 'Pasted text · 2001 lines');
 	assert.equal(await page.evaluate(() => !!window.formatted), false, 'collapsed tools do not serialize their input');
 	await page.getByRole('button', { name: 'Read file' }).click();
 	assert.match(await page.locator('.tool .details').innerText(), /"path": "report.md"[^]*- before\s+\+ after/);
@@ -342,7 +345,8 @@ test('a widget keeps input across code view and redraws an offscreen canvas when
 		contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: three
 	}));
 	await page.evaluate(() => window.widget(`
-		<input aria-label="Draft"><div id="plot"></div>
+		<input aria-label="Draft"><div class="segmented" style="--bg:#fff;--accent:#03c"><button class="primary" aria-pressed="true">Selected</button></div>
+		<div id="plot"></div>
 		<style>html:not(.expanded) #plot { transform:translateY(2000px) }</style>
 		<script>
 			// 11a85e3: hold back the visible report to reproduce a late observer after expanding.
@@ -367,6 +371,12 @@ test('a widget keeps input across code view and redraws an offscreen canvas when
 		</script>`));
 	const frame = page.frameLocator('iframe');
 	const input = frame.getByRole('textbox', { name: 'Draft' });
+	const selected = frame.getByRole('button', { name: 'Selected' });
+	await selected.hover();
+	assert.deepEqual(await selected.evaluate((button) => {
+		const style = getComputedStyle(button);
+		return [style.height, style.borderRadius, style.backgroundColor];
+	}), ['32px', '8px', 'rgb(255, 255, 255)']);
 	const action = (name) => page.getByRole('button', { name, exact: true }).click();
 	// aa7dc47: hiding the frame must not destroy it.
 	await input.fill('unsaved');

@@ -37,5 +37,8 @@
 | `aa7dc47` 查看源码丢失小组件输入，`11a85e3` 离屏画布展开后未恢复绘制 | Chrome `unit/share-tree.test.mjs` 的 `a widget keeps input` | 真实沙箱和预览脚本。切换源码、展开后均保留输入。延迟可见通知，检查离屏停帧、展开事件中立即绘制的像素和后续两帧。用二维画布替代外部 Three.js 渲染器，不测 WebGL 画质 |
 | `31271ea` 语音解锁需要播放 data URL，策略一度禁止该来源 | Chrome `e2e/first-load.mjs` 的 `the demo policy permits the voice unlock clip` | 给构建产物施加同次构建的 Demo 响应头，播放 Speaker 使用的静音 WAV。浏览器由测试提供用户激活，未覆盖手机自动播放策略 |
 | `d202bfd` 文件窗口迟迟不回答，二维码第 23 版识别失败，登录弹窗不回应 | `unit/sw-core.test.mjs` 的 `a window that never answers`、GenUI `qr-scan.test.ts` 的 `it is the corrected table`、共享客户端 `sub3.test.ts` 的 `a popup left open times out` | 前者验证多窗口，后两者验证共享代码。尚未从 Web 生产包直接扫描第 23 版二维码 |
+| Web 与 GenUI 小组件共用布局后，悬停的主按钮可能覆盖分段控件选中色 | Chrome `unit/share-tree.test.mjs` 的 `a widget keeps input` | Web 选中项悬停时仍取背景色，高 32 像素、圆角 8 像素。各端保留各自的主题、场景属性和全屏规则。构建后样式随宿主脚本进入沙箱。 |
+| `3a19d83` 后，旧联调脚本直接提交登录结果，CLI 一直等待回调 | 联调 `e2e/account.mjs`、`e2e/console.mjs` 的 `the computer signs in with the wallet` | Chrome 打开 CLI 返回的专属回调页，由该页提交结果。用一次性钱包和本地 sub3。两个脚本串行运行，各自启动中继，避免短期内复用上一个模拟公钥。 |
+| 已装语音时，脚本等不到默认回复而空等 60 秒，且可能把回复里的文字当转录 | 联调 `e2e/voice-device.mjs` 的 `the words show under the voice message` 和 `e2e/voice.mjs` 的 `the agent gets the recording` | 两者使用同一段模拟麦克风音频。已安装时等待完整流式回复的操作栏，只在用户气泡中核对转录。未安装时检查录音路径和安装失败提示。分别监测浏览器模型请求。 |
 
 在 `web/` 下运行 `npm test`。已构建站点可运行 `node tests/e2e/first-load.mjs`，无需中继。联调参数见各脚本文件头。单测通过不能替代浏览器或联调结果。

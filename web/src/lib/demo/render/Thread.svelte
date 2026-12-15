@@ -16,6 +16,7 @@
 	import ChartCard from './ChartCard.svelte';
 	import RichText from './RichText.svelte';
 	import ImageViewer from '../files/ImageViewer.svelte';
+	import { lineCount } from '../files/files.ts';
 	import FileCard from '../files/FileCard.svelte';
 	import FileViewer from '../files/FileViewer.svelte';
 
@@ -105,7 +106,7 @@
 								{#if a.src}<img src={a.src} alt={a.name} />
 								{:else if a.pasted}
 									<details class="pasted">
-										<summary><Icon name="pasted" size={14} /><span>{a.name}</span><small>Pasted text · {a.pasted.split('\n').length} lines</small></summary>
+										<summary><Icon name="pasted" size={14} /><span>{a.name}</span><small>Pasted text · {lineCount(a.pasted)} lines</small></summary>
 										<pre>{a.pasted}</pre>
 									</details>
 								{:else}<span class="file"><Icon name="file" size={14} />{a.name}</span>{/if}
