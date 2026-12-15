@@ -1,0 +1,20 @@
+diff --git a/crates/webacp-relay/src/lib.rs b/crates/webacp-relay/src/lib.rs
+index 8d1d549..78cf474 100644
+--- a/crates/webacp-relay/src/lib.rs
++++ b/crates/webacp-relay/src/lib.rs
+@@ -476,7 +476,14 @@ impl Device {
+                 .headers()
+                 .get(ISSUED_HEADER)?
+                 .and_then(|s| s.parse().ok());
+-            let checked_key = account.as_ref().map(|_| key.as_str());
++            // A program pairing's key (no Origin) is checked too: the
++            // device registers the keys its owner makes for programs as
++            // program pairings, and a page that revoked one while the
++            // computer was away (`/v1/account/revoke`) is held off here
++            // until the computer hears of it. A browser pairing is not: its
++            // key may also be signed in, and revoking that sign-in must not
++            // end the pairing.
++            let checked_key = (account.is_some() || origin.is_none()).then_some(key.as_str());
+             let admission = account::admit(&self.env, owner, checked_key, issued).await?;
+             if !admission.ok {
+                 return refuse_socket(admission.code, &admission.reason);
