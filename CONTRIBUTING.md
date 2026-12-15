@@ -57,10 +57,14 @@ cargo clippy -p webacp-relay --target wasm32-unknown-unknown --locked -- -D warn
 (cd crates/webacp-relay && worker-build --release)
 (cd web && npm ci && npm run check && npm test && npm run build)
 (cd genui && bun install --frozen-lockfile && bun run typecheck && bun test)
+(cd genui && bun run test:browser chat-ui && bun tests/voice-run.ts)           # system Chrome, simulated microphone
 node preview/build.mjs                                                          # preview.webacp.dev (bundled with web's esbuild: after web's install)
 genui/node_modules/.bin/tsc -p clients/ts && bun test clients/ts                # the shared browser client (after genui's install)
-shellcheck -s sh scripts/install.sh
+shellcheck -s sh scripts/install.sh tests/install/unix.sh tests/bench-history.sh
+sh tests/install/unix.sh
 ```
+
+See the [regression index](docs/REGRESSIONS.md) for the behaviors these tests protect, counterexamples to stronger assumptions, and known coverage gaps. Run `sh tests/bench-history.sh` with the baseline commit available locally to compare the same history workloads and verify replay output. Run `sh tests/bench-history.sh --open` with the GenUI dependencies and Chrome installed to measure opening a transcript through layout. Use `python3 tests/count-source.py` for the repository and production line counts. Run `sh tests/install/unix.sh` or `./tests/install/windows.ps1` (Windows PowerShell 5.1) for the offline installer checks.
 
 The tests under `tests/e2e/` that use real agents spend agent quota and stay outside CI. The minimal browser smoke test uses a fake agent and runs in the relay job. See [tests/e2e/README.md](tests/e2e/README.md). If you change pairing, connections, encryption or sessions, run the matching test and say in the pull request that you ran it.
 
@@ -95,7 +99,7 @@ The body says why and how it was checked (which test, which agent, which platfor
 
 ## Local browser regression
 
-Install system Chrome. From the repository root, build the demo and run its first-load test with a simulated relay, clipboard and camera.
+Install system Chrome. For GenUI outside macOS, set `CHROME` to the Chrome executable (for example `export CHROME=google-chrome` on Linux). From the repository root, build the demo and run its first-load test with a simulated relay, clipboard and camera.
 
 ```sh
 (cd web && npm ci && npm run build && node tests/e2e/first-load.mjs)
@@ -114,6 +118,14 @@ The smoke test uses a temporary device home and a fake agent. It checks a long e
 project=$(mktemp -d)
 DEMO_URL=http://127.0.0.1:5280/demo RELAY=ws://127.0.0.1:8787 \
   node web/tests/e2e/demo.mjs "$PWD/target/debug/webacp" "$project" "$PWD/tests/e2e/fake-agent.mjs"
+rmdir "$project"
+```
+
+For the file viewer, keep the local relay and site running. Start the preview origin in another terminal with `cd preview && node build.mjs --dev && ../web/node_modules/.bin/wrangler dev --local --port 5282 --ip 127.0.0.1`. From the repository root, run the following commands. The demo warms up the test agent in a temporary device home.
+
+```sh
+project=$(mktemp -d)
+SITE=http://127.0.0.1:5280 node web/tests/e2e/files.mjs "$PWD/target/debug/webacp" "$project"
 rmdir "$project"
 ```
 

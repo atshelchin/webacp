@@ -13,6 +13,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install with no previous scheduled task
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./tests/install/windows.ps1
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -85,6 +89,13 @@ jobs:
       - run: bun run typecheck
       - run: bun test
       - run: bun run build examples/memory
+      - name: Check the chat and voice controls in Chrome
+        timeout-minutes: 5
+        env:
+          CHROME: google-chrome
+        run: |
+          bun run test:browser chat-ui
+          bun tests/voice-run.ts
 
   # The browser client web/ and genui/ share. Its compiler and Bun's types are
   # genui's (clients/ts/tsconfig.json); both apps check it again on their own.
@@ -104,7 +115,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck -s sh scripts/install.sh
+      - run: shellcheck -s sh scripts/install.sh tests/install/unix.sh tests/bench-history.sh
+      - run: sh tests/install/unix.sh
 
   scripts:
     runs-on: ubuntu-24.04
