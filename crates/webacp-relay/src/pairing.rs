@@ -19,14 +19,23 @@
 //! `POST /v1/pair` with that `invite`; the device, polling
 //! `GET /v1/invite/status`, gets the pairing code and approves it as above.
 //! An invitation is good for one pairing, for ten minutes.
+//!
+//! One address makes at most [`MAX_PER_ADDRESS`] codes and invitations in
+//! ten minutes (an object `limit:<address>` counts them).
 
 use serde::{Deserialize, Serialize};
 use webacp_proto::auth::{self, code};
 use worker::*;
 
-use crate::{Grant, device_stub, internal, json_error, now_ms, query, random_bytes};
+use crate::{
+    Grant, client_bucket, device_stub, internal, json_body, json_error, now_ms, query, random_bytes,
+};
 
 const LIFETIME_MS: u64 = 10 * 60 * 1000;
+/// Pairing codes and invitations one address may make in ten minutes (each
+/// is kept until it ends): far more than people pairing ever need, few
+/// enough that nobody fills the relay's storage with them.
+const MAX_PER_ADDRESS: usize = 60;
 /// How long an answered pairing stays readable for the page's last poll.
 const ANSWERED_MS: u64 = 2 * 60 * 1000;
 const MAX_NAME: usize = 80;
@@ -99,13 +108,32 @@ fn stub(env: &Env, code: &str) -> Result<Stub> {
         .get_stub()
 }
 
+/// Count one pairing code or invitation against the request's address
+/// (its own object, `limit:<address>`); the answer to give instead when
+/// that address has made [`MAX_PER_ADDRESS`] in the last ten minutes.
+async fn count_for_address(req: &Request, env: &Env) -> Result<Option<Response>> {
+    let address = client_bucket(req.headers().get("CF-Connecting-IP")?.as_deref());
+    let counted = stub(env, &format!("limit:{address}"))?
+        .fetch_with_request(internal("/limit", &())?)
+        .await?;
+    if counted.status_code() == 200 {
+        return Ok(None);
+    }
+    Ok(Some(json_error(
+        "Too many pairing codes from this address: wait a few minutes",
+        429,
+    )?))
+}
+
 pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
     match (req.method(), url.path()) {
         (Method::Post, "/v1/pair") => {
             let origin = req.headers().get("Origin")?;
-            let Ok(body) = req.json::<CreateRequest>().await else {
-                return json_error("Expected {\"key\": …, \"name\": …}", 400);
-            };
+            let body: CreateRequest =
+                match json_body(&mut req, "Expected {\"key\": …, \"name\": …}").await? {
+                    Ok(body) => body,
+                    Err(refused) => return Ok(refused),
+                };
             if !auth::valid_key(&body.key) {
                 return json_error("`key` must be a 32-byte Ed25519 public key, base64url", 400);
             }
@@ -134,6 +162,9 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
                         404,
                     );
                 }
+            }
+            if let Some(refused) = count_for_address(&req, env).await? {
+                return Ok(refused);
             }
             // A fresh code; on the rare collision with a live one, another.
             for _ in 0..5 {
@@ -194,8 +225,9 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
                 .await
         }
         (Method::Post, "/v1/pair/approve") => {
-            let Ok(body) = req.json::<ApproveRequest>().await else {
-                return json_error("Malformed request", 400);
+            let body: ApproveRequest = match json_body(&mut req, "Malformed request").await? {
+                Ok(body) => body,
+                Err(refused) => return Ok(refused),
             };
             let Some(code) = code::normalize(&body.code) else {
                 return json_error("Malformed pairing code", 400);
@@ -229,12 +261,11 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
                 .await
         }
         (Method::Post, "/v1/pair/reject") => {
-            let Some(code) = req
-                .json::<RejectRequest>()
-                .await
-                .ok()
-                .and_then(|b| code::normalize(&b.code))
-            else {
+            let body: RejectRequest = match json_body(&mut req, "Malformed request").await? {
+                Ok(body) => body,
+                Err(refused) => return Ok(refused),
+            };
+            let Some(code) = code::normalize(&body.code) else {
                 return json_error("Malformed request", 400);
             };
             stub(env, &code)?
@@ -242,8 +273,9 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
                 .await
         }
         (Method::Post, "/v1/invite") => {
-            let Ok(body) = req.json::<InviteRequest>().await else {
-                return json_error("Malformed request", 400);
+            let body: InviteRequest = match json_body(&mut req, "Malformed request").await? {
+                Ok(body) => body,
+                Err(refused) => return Ok(refused),
             };
             if !auth::fresh(body.ts, now_ms()) {
                 return json_error(
@@ -258,6 +290,10 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
                 &body.sig,
             ) {
                 return json_error("Bad device signature", 401);
+            }
+            // Anyone can make a device key: an invitation counts like a code.
+            if let Some(refused) = count_for_address(&req, env).await? {
+                return Ok(refused);
             }
             let id = auth::b64(&random_bytes::<16>());
             let expires = now_ms() + LIFETIME_MS;
@@ -382,6 +418,21 @@ impl DurableObject for Pairing {
                 self.state.storage().put("record", &record).await?;
                 self.state.storage().set_alarm(ANSWERED_MS as i64).await?;
                 Response::from_json(&grant)
+            }
+            "/limit" => {
+                // What one address made in the last ten minutes; deleted
+                // by the alarm ten minutes after its last one.
+                let now = now_ms();
+                let mut made: Vec<u64> =
+                    self.state.storage().get("made").await?.unwrap_or_default();
+                made.retain(|t| now.saturating_sub(*t) < LIFETIME_MS);
+                if made.len() >= MAX_PER_ADDRESS {
+                    return json_error("too many", 429);
+                }
+                made.push(now);
+                self.state.storage().put("made", &made).await?;
+                self.state.storage().set_alarm(LIFETIME_MS as i64).await?;
+                Response::ok("")
             }
             "/invite/create" => {
                 let invite: Invite = req.json().await?;

@@ -2846,6 +2846,7 @@ dependencies = [
 name = "webacp-relay"
 version = "0.10.4"
 dependencies = [
+ "futures-util",
  "serde",
  "serde_json",
  "webacp-proto",

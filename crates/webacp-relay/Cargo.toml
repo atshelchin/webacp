@@ -11,6 +11,8 @@ crate-type = ["cdylib"]
 [dependencies]
 # Must match the worker-build version that wrangler runs (0.9.x).
 worker = "0.9"
+# Reading a request body chunk by chunk, to stop at a size limit.
+futures-util = { version = "0.3", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 webacp-proto.workspace = true

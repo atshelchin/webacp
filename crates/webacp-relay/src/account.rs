@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use webacp_proto::auth;
 use worker::*;
 
-use crate::{device_stub, internal, json_error, now_ms};
+use crate::{device_stub, internal, json_body, json_error, now_ms};
 
 /// The free week, from the first sign-in.
 pub const TRIAL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
@@ -27,6 +27,11 @@ pub const TRIAL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const ACCESS_TTL_MS: u64 = 5 * 60 * 1000;
 /// How long the sub3 signing keys are reused before asking again.
 const JWKS_TTL_MS: u64 = 10 * 60 * 1000;
+/// The least time between two downloads of the sub3 signing keys. A token
+/// signed by a key the relay does not know makes it ask sub3 again (a key
+/// may have rotated in), but at most this often: tokens signed by no key at
+/// all cannot make it download them on every request.
+const JWKS_MIN_REFRESH_MS: u64 = 60 * 1000;
 /// A device registers its owner with a token at most this old.
 const OWNER_TOKEN_AGE_S: u64 = 10 * 60;
 /// Revoked keys are kept this long (a key's permission lasts 30 days).
@@ -72,15 +77,27 @@ thread_local! {
     static JWKS: RefCell<Option<KeySet>> = const { RefCell::new(None) };
 }
 
+/// Whether keys downloaded at `fetched` (Unix ms) still do at `now`: within
+/// their time to live; and when a token asks for newer ones (`refresh`),
+/// while they are younger than [`JWKS_MIN_REFRESH_MS`].
+fn keys_still_do(fetched: u64, now: u64, refresh: bool) -> bool {
+    let age = now.saturating_sub(fetched);
+    age < if refresh {
+        JWKS_MIN_REFRESH_MS
+    } else {
+        JWKS_TTL_MS
+    }
+}
+
 async fn keys(env: &Env, refresh: bool) -> Result<Vec<(String, String)>> {
     let now = now_ms();
     let cached = JWKS.with(|c| {
         c.borrow()
             .as_ref()
-            .filter(|(at, _)| now - at < JWKS_TTL_MS)
+            .filter(|(at, _)| keys_still_do(*at, now, refresh))
             .map(|(_, k)| k.clone())
     });
-    if let Some(keys) = cached.filter(|_| !refresh) {
+    if let Some(keys) = cached {
         return Ok(keys);
     }
     let url = format!("{}/.well-known/jwks.json", sub3_base(env));
@@ -191,8 +208,9 @@ struct OwnerRequest {
 /// device got by signing in on this computer (issued to a loopback address,
 /// so a token a website obtained cannot be used to claim a device).
 pub async fn owner(mut req: Request, env: &Env) -> Result<Response> {
-    let Ok(body) = req.json::<OwnerRequest>().await else {
-        return json_error("Malformed request", 400);
+    let body: OwnerRequest = match json_body(&mut req, "Malformed request").await? {
+        Ok(body) => body,
+        Err(refused) => return Ok(refused),
     };
     if !auth::fresh(body.ts, now_ms()) {
         return json_error("The timestamp is too far from the relay's clock", 401);
@@ -288,11 +306,15 @@ pub async fn revoke(mut req: Request, env: &Env) -> Result<Response> {
         Ok(t) => t,
         Err(response) => return Ok(response),
     };
-    let body: Value = req.json().await.unwrap_or(Value::Null);
+    let asked = "Say which key to revoke, or before when";
+    let body: Value = match json_body(&mut req, asked).await? {
+        Ok(body) => body,
+        Err(refused) => return Ok(refused),
+    };
     let key = body["key"].as_str().filter(|k| auth::valid_key(k));
     let before = body["before"].as_u64();
     if key.is_none() && before.is_none() {
-        return json_error("Say which key to revoke, or before when", 400);
+        return json_error(asked, 400);
     }
     account_stub(env, &token.owner)?
         .fetch_with_request(internal(
@@ -560,5 +582,29 @@ impl Account {
         };
         let _ = storage.put("access", &access).await;
         Some(access)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_from_an_unknown_key_refreshes_the_keys_at_most_once_a_minute() {
+        let fetched = 1_000_000;
+        // Within their time to live, the keys do.
+        assert!(keys_still_do(fetched, fetched + JWKS_TTL_MS - 1, false));
+        assert!(!keys_still_do(fetched, fetched + JWKS_TTL_MS, false));
+        // A token they cannot check asks for newer ones: not if they are
+        // younger than a minute.
+        assert!(keys_still_do(fetched, fetched + 1, true));
+        assert!(keys_still_do(
+            fetched,
+            fetched + JWKS_MIN_REFRESH_MS - 1,
+            true
+        ));
+        assert!(!keys_still_do(fetched, fetched + JWKS_MIN_REFRESH_MS, true));
+        // A clock that went back does not wrap around.
+        assert!(keys_still_do(fetched, fetched - 5, true));
     }
 }

@@ -62,6 +62,17 @@ node --experimental-strip-types tests/e2e/account.mjs target/debug/webacp /tmp/w
 node --experimental-strip-types tests/e2e/program-key.mjs target/debug/webacp /tmp/webacp-e2e $PWD/clients/ts/index.ts
 ```
 
+Each stand-in sub3 makes a new signing key under the same `kid`, and the relay asks sub3 for its keys at most once a
+minute: between `account.mjs` and `program-key.mjs` (or two runs of either) on one relay, wait a minute.
+
+```sh
+# the relay's own limits (PROTOCOL.md §7): request bodies past 16 KiB, a malformed key on presence, bad sub3 tokens
+# not downloading sub3's keys each time, 60 pairing codes per address in 10 minutes. No device. Needs a relay that
+# trusts its stand-in sub3 (WEBACP_E2E_SUB3_PORT, default 8799); run it last: that address cannot make codes for
+# 10 minutes after.
+node tests/e2e/relay-limits.mjs
+```
+
 ```sh
 # managing the computer from a page (DESIGN.md §16): install, sign in with a
 # link, a code and a pasted code, API keys, refusals (a fake agent and login)

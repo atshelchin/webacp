@@ -78,6 +78,70 @@ pub(crate) fn json_error(message: &str, status: u16) -> Result<Response> {
     Ok(Response::from_json(&serde_json::json!({ "error": message }))?.with_status(status))
 }
 
+/// The most a JSON request body may be (`docs/PROTOCOL.md` §7). Every
+/// request the relay takes is well under a kilobyte (a sub3 token is the
+/// longest part); nothing larger is read.
+pub(crate) const MAX_BODY: usize = 16 * 1024;
+
+/// The request's JSON body as `T`. `Ok(Err(answer))`: the answer to give
+/// instead, 413 past [`MAX_BODY`], 400 with `malformed` if it is not `T`.
+pub(crate) async fn json_body<T: serde::de::DeserializeOwned>(
+    req: &mut Request,
+    malformed: &str,
+) -> Result<std::result::Result<T, Response>> {
+    let declared = req.headers().get("Content-Length")?;
+    let bytes = if declared
+        .and_then(|l| l.trim().parse::<u64>().ok())
+        .is_some_and(|l| l > MAX_BODY as u64)
+    {
+        None
+    } else {
+        match req.stream() {
+            Ok(stream) => collect_capped(stream, MAX_BODY).await?,
+            Err(_) => Some(Vec::new()), // no body at all
+        }
+    };
+    let Some(bytes) = bytes else {
+        return Ok(Err(json_error("The request is too large", 413)?));
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(body) => Ok(Ok(body)),
+        Err(_) => Ok(Err(json_error(malformed, 400)?)),
+    }
+}
+
+/// A body's chunks, or `None` as soon as they come to more than `max`
+/// bytes (the rest is never read).
+pub(crate) async fn collect_capped(
+    mut chunks: impl futures_util::Stream<Item = Result<Vec<u8>>> + Unpin,
+    max: usize,
+) -> Result<Option<Vec<u8>>> {
+    use futures_util::StreamExt as _;
+    let mut out = Vec::new();
+    while let Some(chunk) = chunks.next().await {
+        out.extend(chunk?);
+        if out.len() > max {
+            return Ok(None);
+        }
+    }
+    Ok(Some(out))
+}
+
+/// Whom a limit counts against: the client's address as Cloudflare saw it
+/// (`CF-Connecting-IP`), an IPv6 address by its /64 (what one subscriber
+/// usually has). Without one (a local relay), everyone is one client.
+pub(crate) fn client_bucket(ip: Option<&str>) -> String {
+    use std::net::IpAddr;
+    match ip.and_then(|ip| ip.trim().parse::<IpAddr>().ok()) {
+        Some(IpAddr::V4(v4)) => v4.to_string(),
+        Some(IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        None => "unknown".into(),
+    }
+}
+
 /// `count` bytes from the runtime's CSPRNG (`crypto.getRandomValues`).
 pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
     let array = js_sys::Uint8Array::new_with_length(N as u32);
@@ -187,9 +251,12 @@ async fn presence(env: &Env, url: &Url) -> Result<Response> {
     ) else {
         return json_error("device, key, ts and sig are required", 400);
     };
+    // As for a connection: a key that is not one is never looked up.
+    if !proto::valid_device_id(&device) || !auth::valid_key(&key) {
+        return json_error("Malformed device id or key", 400);
+    }
     let ts: u64 = ts.parse().unwrap_or(0);
-    if !proto::valid_device_id(&device)
-        || !auth::fresh(ts, now_ms())
+    if !auth::fresh(ts, now_ms())
         || !auth::verify(&key, &auth::browser_connect_text(&device, ts), &sig)
     {
         return json_error("Bad or stale signature", 401);
@@ -226,8 +293,9 @@ struct RevokeRequest {
 
 /// `POST /v1/revoke`: the device ends a pairing.
 async fn revoke(mut req: Request, env: &Env) -> Result<Response> {
-    let Ok(body) = req.json::<RevokeRequest>().await else {
-        return json_error("Malformed request", 400);
+    let body: RevokeRequest = match json_body(&mut req, "Malformed request").await? {
+        Ok(body) => body,
+        Err(refused) => return Ok(refused),
     };
     if !auth::fresh(body.ts, now_ms()) {
         return json_error("The timestamp is too far from the relay's clock", 401);
@@ -597,4 +665,46 @@ pub(crate) fn truncate(text: &str, max: usize) -> &str {
         end -= 1;
     }
     &text[..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// A future that is ready at once, run to its end.
+    fn now<T>(future: impl std::future::Future<Output = T>) -> T {
+        let mut future = std::pin::pin!(future);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match future.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(value) => value,
+            std::task::Poll::Pending => panic!("not ready"),
+        }
+    }
+
+    #[test]
+    fn bodies_are_read_up_to_the_limit() {
+        let kib = |n: usize| futures_util::stream::iter((0..n).map(|_| Ok(vec![b'x'; 1024])));
+        let whole = now(collect_capped(kib(16), MAX_BODY)).unwrap();
+        assert_eq!(whole.map(|b| b.len()), Some(MAX_BODY));
+        assert!(now(collect_capped(kib(17), MAX_BODY)).unwrap().is_none());
+        // Past the limit, the rest is never read.
+        let read = Cell::new(0);
+        let endless = futures_util::stream::iter((0..100_000).map(|_| {
+            read.set(read.get() + 1);
+            Ok(vec![0u8; 1024])
+        }));
+        assert!(now(collect_capped(endless, MAX_BODY)).unwrap().is_none());
+        assert_eq!(read.get(), 17);
+    }
+
+    #[test]
+    fn limits_count_per_address_and_ipv6_per_64() {
+        assert_eq!(client_bucket(Some("203.0.113.9")), "203.0.113.9");
+        let a = client_bucket(Some("2001:db8:1:2:aaaa::1"));
+        assert_eq!(a, client_bucket(Some("2001:db8:1:2:bbbb:cccc:dddd:2")));
+        assert_ne!(a, client_bucket(Some("2001:db8:1:3::1")));
+        assert_eq!(client_bucket(None), "unknown");
+        assert_eq!(client_bucket(Some("not an address")), "unknown");
+    }
 }

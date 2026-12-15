@@ -215,7 +215,7 @@ GET https://<relay>/v1/presence?device=<device ID>&key=<public key>&ts=<Unix ms>
 → {"online":true}
 ```
 
-Signed exactly as for connecting (2.3). A public key that is not paired gets 403.
+Signed exactly as for connecting (2.3). A public key that is not paired gets 403; a malformed device ID or key gets 400 (unreleased).
 
 ### 2.8 Connecting with an account (since 0.4)
 
@@ -1170,6 +1170,8 @@ The device enforces these rules to protect the person's machine. Integrators do 
 | Item | Value |
 |---|---|
 | One message | ≤ 32 MiB (Cloudflare's limit). When the browser sends a message over it, the relay closes the connection (1009) |
+| JSON body of a relay HTTP request | ≤ 16 KiB (`/v1/pair`, `/v1/pair/approve`, `/v1/pair/reject`, `/v1/invite`, `/v1/revoke`, `/v1/owner`, `/v1/account/revoke`; unreleased). A larger one gets 413 and is not read to its end |
+| Pairing codes and invitations | At most 60 in 10 minutes from one address (an IPv4 address, or an IPv6 /64); beyond that, 429 (unreleased) |
 | Agents per connection | 1 |
 | Pages per agent | 8 (unreleased, 3.13). Several pages count as one running agent |
 | Queued prompts | 16 per agent, 16 MB in all; beyond that, `session/prompt` gets `-32001` (unreleased) |
