@@ -4,13 +4,13 @@
 // between live tabs, the `storage` event is the fallback. Every change goes
 // through a common merge, subject to the list and tombstone limits.
 import { historyEntries, isUserTitle, resolveHistoryEntry } from '../../../clients/ts/history.ts';
-import type { BroadcastLike, HistoryEntry, HistoryGroup, PrefStore } from './types.ts';
-import type { ChatStrings } from './strings.ts';
-import { isObject, readJson, str, writeJson } from './util.ts';
+import { HistoryChannel, type HistoryState, type IncomingHistory } from '../../../clients/ts/history-sync.ts';
+import type { BroadcastLike, HistoryEntry, PrefStore } from './types.ts';
+import { isObject, readJson, readText, str, writeText } from './util.ts';
 
-export type SyncState = { entries: HistoryEntry[]; forgotten: string[] };
+export type SyncState = HistoryState<HistoryEntry>;
 
-export { laterTitle, resolveHistoryEntry as resolveEntry } from '../../../clients/ts/history.ts';
+export { cleanTitle, groupHistory, laterTitle, resolveHistoryEntry as resolveEntry } from '../../../clients/ts/history.ts';
 
 /** A stored or broadcast entry, checked (other tabs are ours, but old pages wrote other shapes). */
 export function cleanEntry(v: unknown): HistoryEntry | null {
@@ -38,8 +38,6 @@ export function mergeHistory(entries: unknown[], forgotten: unknown[]): SyncStat
 	return { entries: kept, forgotten: [...gone].sort().slice(-500) };
 }
 
-type Message = { kind: 'state'; key: string; from: string; entries: unknown[]; forgotten: unknown[] } | { kind: 'request'; key: string; from: string };
-
 export interface HistorySyncOptions {
 	prefs: PrefStore;
 	/** Key prefix, e.g. `genui:app:chat.` → `…history.<device>` and `…forgotten.<device>`. */
@@ -48,98 +46,64 @@ export interface HistorySyncOptions {
 	onStorage(listener: (key: string | null) => void): () => void;
 }
 
-export class HistorySync {
-	#cache = new Map<string, SyncState>();
-	#listeners = new Map<string, Set<(state: SyncState) => void>>();
-	#self = Math.random().toString(36).slice(2);
-	#o: HistorySyncOptions;
-	#unlisten: () => void;
+export class HistorySync extends HistoryChannel<HistoryEntry> {
+	readonly #prefs: PrefStore;
 
 	constructor(o: HistorySyncOptions) {
-		this.#o = o;
-		if (o.channel) o.channel.onmessage = (event) => this.#onMessage(event.data);
-		// The storage event never fires in the tab that wrote: only other tabs' changes.
-		this.#unlisten = o.onStorage((key) => {
-			for (const kind of ['history.', 'forgotten.']) {
-				const prefix = this.#o.prefix + kind;
-				if (!key?.startsWith(prefix)) continue;
-				this.#absorb(key.slice(prefix.length), this.#read(key.slice(prefix.length)));
-			}
-		});
-	}
-
-	historyKey = (device: string) => `${this.#o.prefix}history.${device}`;
-	forgottenKey = (device: string) => `${this.#o.prefix}forgotten.${device}`;
-
-	/** Listen to one device's list: called at once with the stored list, then on every change. */
-	watch(device: string, cb: (state: SyncState) => void): () => void {
-		let set = this.#listeners.get(device);
-		if (!set) this.#listeners.set(device, (set = new Set()));
-		set.add(cb);
-		const state = this.#read(device);
-		this.#cache.set(device, state);
-		cb(state);
-		this.#post({ kind: 'request', key: device, from: this.#self });
-		return () => {
-			set!.delete(cb);
-			if (!set!.size) this.#listeners.delete(device);
-		};
+		super(o.prefix, o.channel);
+		this.#prefs = o.prefs;
+		this.listen((listener) => o.onStorage(listener));
 	}
 
 	/** A local change: merged with the stored state, written back if it changed, and broadcast. */
 	publish(device: string, entries: HistoryEntry[], forgotten: string[] = []): SyncState {
-		const local = this.#read(device);
-		const cached = this.#cache.get(device);
+		const local = this.initial(device);
+		const cached = this.cache.get(device);
 		const merged = mergeHistory([...local.entries, ...(cached?.entries ?? []), ...entries], [...local.forgotten, ...(cached?.forgotten ?? []), ...forgotten]);
 		this.#write(device, merged);
-		this.#cache.set(device, merged);
-		this.#post({ kind: 'state', key: device, from: this.#self, entries: merged.entries, forgotten: merged.forgotten });
+		this.cache.set(device, merged);
+		this.send(device, merged);
 		this.#notify(device, merged);
 		return merged;
 	}
 
 	/** The current state (cached, else stored). */
 	state(device: string): SyncState {
-		return this.#cache.get(device) ?? this.#read(device);
+		return this.cache.get(device) ?? this.initial(device);
 	}
 
-	close() {
-		this.#unlisten();
-		if (this.#o.channel) this.#o.channel.onmessage = null;
-		this.#o.channel?.close();
-	}
-
-	#read(device: string): SyncState {
-		const entries = readJson<unknown[]>(this.#o.prefs, this.historyKey(device), [], Array.isArray);
-		const forgotten = readJson<unknown[]>(this.#o.prefs, this.forgottenKey(device), [], Array.isArray);
+	protected initial(device: string): SyncState {
+		const entries = readJson<unknown[]>(this.#prefs, this.historyKey(device), [], Array.isArray);
+		const forgotten = readJson<unknown[]>(this.#prefs, this.forgottenKey(device), [], Array.isArray);
 		return mergeHistory(entries, forgotten);
 	}
 
 	#write(device: string, state: SyncState) {
-		const entries = JSON.stringify(state.entries);
-		const forgotten = JSON.stringify(state.forgotten);
-		if (this.#o.prefs.getItem(this.historyKey(device)) !== entries) writeJson(this.#o.prefs, this.historyKey(device), state.entries);
-		if (this.#o.prefs.getItem(this.forgottenKey(device)) !== forgotten) writeJson(this.#o.prefs, this.forgottenKey(device), state.forgotten);
+		const save = (key: string, json: string) => {
+			if (readText(this.#prefs, key) !== json) writeText(this.#prefs, key, json);
+		};
+		save(this.historyKey(device), JSON.stringify(state.entries));
+		save(this.forgottenKey(device), JSON.stringify(state.forgotten));
 	}
 
-	#absorb(device: string, incoming: { entries: unknown[]; forgotten: unknown[] }) {
-		const cached = this.#cache.get(device) ?? this.#read(device);
+	protected receive(device: string, incoming: IncomingHistory = this.initial(device)) {
+		const cached = this.state(device);
 		const merged = mergeHistory([...cached.entries, ...incoming.entries], [...cached.forgotten, ...incoming.forgotten]);
 		this.#write(device, merged);
-		this.#cache.set(device, merged);
+		this.cache.set(device, merged);
 		this.#notify(device, merged);
 	}
 
-	#post(message: Message) {
+	protected override send(key: string, state?: SyncState) {
 		try {
-			this.#o.channel?.postMessage(JSON.parse(JSON.stringify(message)));
+			super.send(key, state);
 		} catch {
 			// a closed channel
 		}
 	}
 
 	#notify(device: string, state: SyncState) {
-		for (const cb of [...(this.#listeners.get(device) ?? [])]) {
+		for (const cb of [...(this.listeners.get(device) ?? [])]) {
 			try {
 				cb(state);
 			} catch {
@@ -147,42 +111,7 @@ export class HistorySync {
 			}
 		}
 	}
-
-	#onMessage(data: unknown) {
-		if (!isObject(data) || data.from === this.#self || typeof data.key !== 'string') return;
-		const message = data as Message;
-		if (message.kind === 'request') {
-			// A new tab asks for the current list: answer from the cache.
-			const cached = this.#cache.get(message.key);
-			if (cached) this.#post({ kind: 'state', key: message.key, from: this.#self, entries: cached.entries, forgotten: cached.forgotten });
-			return;
-		}
-		if (message.kind !== 'state' || !Array.isArray(message.entries) || !Array.isArray(message.forgotten)) return;
-		// Not re-broadcast: an echo loop would keep every tab posting forever.
-		this.#absorb(message.key, message);
-	}
-}
-
-/** Today / Previous 7 days / Older, by `updated`, in local time. */
-export function groupHistory(entries: HistoryEntry[], now: number, s: Pick<ChatStrings, 'today' | 'week' | 'older'>): HistoryGroup[] {
-	const startOfDay = new Date(now).setHours(0, 0, 0, 0);
-	const week = startOfDay - 6 * 86_400_000;
-	const groups: HistoryGroup[] = [
-		{ key: 'today', label: s.today, entries: [] },
-		{ key: 'week', label: s.week, entries: [] },
-		{ key: 'older', label: s.older, entries: [] },
-	];
-	for (const h of entries) groups[h.updated >= startOfDay ? 0 : h.updated >= week ? 1 : 2].entries.push(h);
-	return groups.filter((g) => g.entries.length);
 }
 
 /** One line of at most 60 characters from a message (the first-prompt title). */
 export const titleFrom = (text: string, max = 60) => text.replace(/\s+/g, ' ').trim().slice(0, max);
-
-/** A title the agent or the person gave: one line, no control characters, ≤ 80 chars. */
-export const cleanTitle = (value: unknown) =>
-	String(value ?? '')
-		.replace(/[\u0000-\u001f\u007f]/g, ' ')
-		.replace(/\s+/g, ' ')
-		.trim()
-		.slice(0, 80);

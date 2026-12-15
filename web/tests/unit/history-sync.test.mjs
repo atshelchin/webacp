@@ -143,6 +143,18 @@ test('concurrent writes merge the pending local cache, storage and a new edit', 
 	assert.deepEqual(result.entries.map((e) => e.sessionId), ['a', 'b', 'c']);
 });
 
+test('watch merges the cached device again while local edits are returned without a second notification', (t) => {
+	const { sync, store } = fixture(t);
+	const seen = [];
+	const watch = () => sync.watch('device', ({ entries }) => seen.push(entries.map((e) => e.sessionId)));
+	const stop = watch();
+	sync.publish('device', [row('a')], []);
+	stop();
+	store.set('webacp.history.device', JSON.stringify([row('b')]));
+	watch();
+	assert.deepEqual(seen, [[], ['a', 'b']]);
+});
+
 test('at 500 tombstones a storage event cannot move an evicted id to the front of the queue', (t) => {
 	const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
 	const bus = new EventTarget();

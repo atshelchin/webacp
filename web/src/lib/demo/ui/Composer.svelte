@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
-	import { PASTE_CARD_CHARS, PASTE_CARD_LINES, formatSize, lineCount, pastedText, readAttachment, type Attachment } from '../files/files.ts';
+	import { isLongPaste, formatSize, lineCount, pastedText, readAttachment, type Attachment } from '../files/files.ts';
 	import { MAX_SECONDS, Mic, Recorder, formatSeconds } from '../voice/voice.ts';
 	import FolderPicker from '../files/FolderPicker.svelte';
 	import ImageViewer from '../files/ImageViewer.svelte';
@@ -146,7 +146,7 @@
 		}
 		// A long text: a card, like a file, so the box stays readable.
 		const text = event.clipboardData?.getData('text/plain') ?? '';
-		if (text.length > PASTE_CARD_CHARS || lineCount(text) > PASTE_CARD_LINES) {
+		if (isLongPaste(text)) {
 			event.preventDefault();
 			attachments.push(pastedText(text));
 		}

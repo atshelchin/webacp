@@ -5,6 +5,7 @@
 // - the browser's device capabilities: location, clipboard, camera, files…
 // Each is a JSON schema plus a function that runs here, in the page.
 
+import { cleanTitle } from '../../../../../clients/ts/history.ts';
 import type { Notes } from './notes.svelte.ts';
 import * as notifications from '../chat/notifications.ts';
 
@@ -70,7 +71,7 @@ export const json = (value: unknown): ToolResult => ({
 const object = (properties: Record<string, unknown> = {}, required: string[] = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}) });
 
 /** A conversation title the agent gave: one line, no control characters, ≤ 80 chars. */
-export const cleanTitle = (value: unknown) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+export { cleanTitle };
 
 export const INSTRUCTIONS = `You are reaching the person through the webacp demo web page, a chat like ChatGPT. Besides your usual abilities on their computer, you can use the page:
 - show_graph / show_chart: a function graph or a data chart the page draws in its own style (see the rich blocks below; the tools do the same).

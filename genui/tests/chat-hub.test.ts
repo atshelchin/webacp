@@ -337,6 +337,7 @@ describe('pickers', () => {
 		expect(c.agentId.peek()).toBe('claude');
 		expect(hub.installGuide('goose')).toMatchObject({ site: 'https://block.github.io/goose/' });
 		expect(hub.installGuide('weird').note).toContain('Install this agent');
+		expect(hub.installGuide('cursor')).toEqual(hub.installGuide('weird'));
 	});
 
 	test('folders: list, create, browse, share and unshare; lockRoots refuses; recent folders', async () => {

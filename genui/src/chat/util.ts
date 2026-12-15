@@ -4,19 +4,10 @@ import type { PrefStore } from './types.ts';
 export const isObject = (value: unknown): value is Record<string, any> => !!value && typeof value === 'object' && !Array.isArray(value);
 export const str = (value: unknown, max = 10_000): string => (typeof value === 'string' ? (value.length > max ? value.slice(0, max) : value) : '');
 export const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
-export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 export const num = (value: unknown, fallback = 0) => (typeof value === 'number' && Number.isFinite(value) ? value : fallback);
 
-/** `version` ≥ `min` (dotted numbers, missing parts are 0). */
-export function atLeast(version: string | undefined, min: string): boolean {
-	const parts = (v: string) => v.split('.').map((n) => parseInt(n, 10) || 0);
-	const [a, b] = [parts(version ?? '0'), parts(min)];
-	for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
-	return true;
-}
-
-/** The file the device records a session in (`.webacp/conversations/`, §3.11). */
-export const recordFile = (sessionId: string) => `${sessionId.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '')}.jsonl`;
+export { atLeast, message } from '../../../clients/ts/util.ts';
+export { recordFile } from '../../../clients/ts/history.ts';
 
 /** JSON in a PrefStore; the fallback for anything missing, unreadable or of another type. */
 export function readJson<T>(store: PrefStore, key: string, fallback: T, check?: (v: unknown) => boolean): T {

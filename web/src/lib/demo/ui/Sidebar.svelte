@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { groupHistory } from '../../../../../clients/ts/history.ts';
 	import Icon from './Icon.svelte';
 	import ProposalReview from './ProposalReview.svelte';
 	import { permission as notifyPermission, supported as notifySupported } from '../chat/notifications.ts';
@@ -42,17 +43,11 @@
 		node.select();
 	};
 
-	const groups = $derived.by(() => {
-		const startOfDay = new Date().setHours(0, 0, 0, 0);
-		const week = startOfDay - 6 * 86_400_000;
-		const out: { label: string; entries: HistoryEntry[] }[] = [
-			{ label: 'Today', entries: [] },
-			{ label: 'Previous 7 days', entries: [] },
-			{ label: 'Older', entries: [] }
-		];
-		for (const h of chat.history) out[h.updated >= startOfDay ? 0 : h.updated >= week ? 1 : 2].entries.push(h);
-		return out.filter((g) => g.entries.length);
-	});
+	const groups = $derived(groupHistory(chat.history, Date.now(), {
+		today: 'Today',
+		week: 'Previous 7 days',
+		older: 'Older'
+	}));
 </script>
 
 <aside class="sidebar">

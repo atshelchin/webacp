@@ -262,20 +262,8 @@ export type WaitingItem = PermissionItem | FormItem | DeviceItem;
 
 // ---- Composer --------------------------------------------------------------------
 
-/** A file in the composer (or a queued message). */
-export interface Attachment {
-	id: number;
-	name: string;
-	mime: string;
-	size: number;
-	kind: 'image' | 'text' | 'other';
-	/** Images: a data URL (re-encoded as JPEG 0.86 when > 3.5 MB, > 2000 px or not png/jpeg/gif/webp). */
-	dataUrl?: string;
-	/** Text files: the text (cut at 200 000 characters, with a note). */
-	text?: string;
-	/** Long pasted text (≥ 1500 chars or > 20 lines): sent as part of the message. */
-	pasted?: boolean;
-}
+import type { Attachment } from '../../../clients/ts/attachments.ts';
+export type { Attachment };
 
 /** A voice recording: 16 kHz mono 16-bit WAV. */
 export interface Recording {
@@ -414,24 +402,13 @@ export interface BrowseList {
 	folders: { name: string; path: string; shared: boolean; kind?: string }[];
 }
 
-/** How to get an agent the computer lacks (display copy). */
-export interface InstallGuide {
-	site?: string;
-	command?: string;
-	note?: string;
-}
+import type { InstallGuide } from '../../../clients/ts/agents.ts';
+export type { InstallGuide };
 
 // ---- History ----------------------------------------------------------------------
 
-import type { HistoryEntry } from '../../../clients/ts/history.ts';
-export type { HistoryEntry };
-
-export interface HistoryGroup {
-	/** today | week (previous 7 days) | older */
-	key: 'today' | 'week' | 'older';
-	label: string;
-	entries: HistoryEntry[];
-}
+import type { HistoryEntry, HistoryGroup } from '../../../clients/ts/history.ts';
+export type { HistoryEntry, HistoryGroup };
 
 export interface SearchHit {
 	entry: HistoryEntry;

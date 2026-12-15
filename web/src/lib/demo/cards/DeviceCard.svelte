@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { cutText, jpeg } from '../../../../../clients/ts/attachments.ts';
 	import Icon from '../ui/Icon.svelte';
 	import type { DeviceAction, ToolResult } from '../tools/tools.ts';
 	let {
@@ -47,12 +48,7 @@
 	}
 
 	function shrink(source: CanvasImageSource, width: number, height: number): string {
-		const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
-		const canvas = document.createElement('canvas');
-		canvas.width = Math.round(width * scale);
-		canvas.height = Math.round(height * scale);
-		canvas.getContext('2d')!.drawImage(source, 0, 0, canvas.width, canvas.height);
-		return canvas.toDataURL('image/jpeg', 0.85);
+		return jpeg(source, width, height, MAX_SIDE, 0.85);
 	}
 
 	const imageContent = (dataUrl: string) => ({ type: 'image', mimeType: 'image/jpeg', data: dataUrl.split(',')[1] });
@@ -72,8 +68,7 @@
 				const bitmap = await createImageBitmap(file);
 				content.push({ type: 'text', text: `Image ${file.name} (${file.type}, ${file.size} bytes):` }, imageContent(shrink(bitmap, bitmap.width, bitmap.height)));
 			} else if (/^text\/|json|xml|csv|javascript|typescript|yaml|markdown/.test(file.type) || /\.(txt|md|csv|json|ts|js|py|rs|go|html|css|yml|yaml|xml|toml|log)$/i.test(file.name)) {
-				const body = await file.text();
-				const cut = body.length > MAX_TEXT ? `${body.slice(0, MAX_TEXT)}\n[cut to ${MAX_TEXT} of ${body.length} characters]` : body;
+				const cut = cutText(await file.text(), MAX_TEXT);
 				content.push({ type: 'text', text: `File ${file.name}:\n\n${cut}` });
 			} else {
 				content.push({ type: 'text', text: `File ${file.name}: ${file.type || 'unknown type'}, ${file.size} bytes (not readable as text or image).` });

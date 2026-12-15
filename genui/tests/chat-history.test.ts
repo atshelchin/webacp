@@ -88,6 +88,37 @@ describe('merge', () => {
 		expect(groupHistory([e('a', now)], now, chatStrings('zh'))[0]!.label).toBe('今天');
 	});
 
+	test('watch reloads storage and local edits notify every listener even when one throws', () => {
+		const prefs = memoryPrefs();
+		const sync = new HistorySync({ prefs, prefix: 'p.', channel: null, onStorage: () => () => {} });
+		const seen: string[][] = [];
+		const watch = () => sync.watch('dev', ({ entries }) => seen.push(entries.map((x) => x.sessionId)));
+		const stop = sync.watch('dev', ({ entries }) => { if (entries.length) throw Error('listener'); });
+		const off = watch();
+		sync.publish('dev', [e('a', 1)]);
+		stop();
+		off();
+		prefs.setItem('p.history.dev', JSON.stringify([e('b', 2)]));
+		watch();
+		expect(seen).toEqual([[], ['a'], ['b']]);
+		sync.close();
+	});
+
+	test('GenUI keeps the lexically last 500 forgotten ids regardless of insertion order', () => {
+		const ids = Array.from({ length: 501 }, (_, i) => String(i).padStart(3, '0'));
+		expect(mergeHistory([], ids.slice().reverse()).forgotten).toEqual(ids.slice(1));
+	});
+
+	test('history still merges in memory when the browser denies access to preferences', () => {
+		const denied = () => { throw Error('storage denied'); };
+		const prefs = { getItem: denied, setItem: denied, removeItem: denied };
+		const sync = new HistorySync({ prefs, prefix: 'p.', channel: null, onStorage: () => () => {} });
+		sync.publish('dev', [e('a', 1)]);
+		sync.publish('dev', [e('b', 2)]);
+		expect(sync.state('dev').entries).toEqual([e('b', 2), e('a', 1)]);
+		sync.close();
+	});
+
 	test('two tabs over a BroadcastChannel converge; a rename locks the title against a concurrent agent title', async () => {
 		const prefs = memoryPrefs();
 		const channel = bus();

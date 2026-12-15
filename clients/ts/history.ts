@@ -89,3 +89,34 @@ export function historyEntries<E extends SyncEntry>(entries: Iterable<E | null>,
 	}
 	return kept;
 }
+
+export interface HistoryGroup {
+	/** today | week (previous 7 days) | older */
+	key: 'today' | 'week' | 'older';
+	label: string;
+	entries: HistoryEntry[];
+}
+
+/** Today / Previous 7 days / Older, by `updated`, in local time. */
+export function groupHistory(entries: HistoryEntry[], now: number, s: Record<HistoryGroup['key'], string>): HistoryGroup[] {
+	const startOfDay = new Date(now).setHours(0, 0, 0, 0);
+	const week = startOfDay - 6 * 86_400_000;
+	const groups: HistoryGroup[] = [
+		{ key: 'today', label: s.today, entries: [] },
+		{ key: 'week', label: s.week, entries: [] },
+		{ key: 'older', label: s.older, entries: [] },
+	];
+	for (const h of entries) groups[h.updated >= startOfDay ? 0 : h.updated >= week ? 1 : 2].entries.push(h);
+	return groups.filter((g) => g.entries.length);
+}
+
+/** A title the agent or the person gave: one line, no control characters, ≤ 80 chars. */
+export const cleanTitle = (value: unknown) =>
+	String(value ?? '')
+		.replace(/[\u0000-\u001f\u007f]/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim()
+		.slice(0, 80);
+
+/** The file the device records a session in (`.webacp/conversations/`, §3.11). */
+export const recordFile = (sessionId: string) => `${sessionId.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '')}.jsonl`;

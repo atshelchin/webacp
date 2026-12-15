@@ -2,6 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Turns } from '../../src/lib/demo/chat/turns.ts';
 import { PageTools } from '../../src/lib/demo/chat/page-tools.svelte.ts';
+import { isLongPaste, lineCount, pastedText, readAttachment, shrinkImage } from '../../src/lib/demo/files/files.ts';
+
+test('paste and files share draft ids, count trailing lines and keep the text attachment limit', async () => {
+	const pasted = pastedText('  你好  \n\n');
+	const file = await readAttachment(new File(['a'.repeat(200_001)], 'script.ts'));
+	assert.equal(pasted.name, '你好');
+	assert.equal(pasted.size, 12);
+	assert.equal(lineCount(pasted.text), 3);
+	assert.equal(isLongPaste('a'.repeat(1481) + '\n'.repeat(19)), false);
+	assert.equal(isLongPaste('a'.repeat(1501)), true);
+	assert.equal(isLongPaste('\n'.repeat(20)), true);
+	assert.equal(file.id, pasted.id + 1);
+	assert.ok(file.text.endsWith('\n[cut to 200000 of 200001 characters]'));
+});
+
+test('web JPEG sizing uses the displayed width and height, or the video resolution', async (t) => {
+	const canvas = { getContext: () => ({ drawImage() {} }), toDataURL: (...args) => [canvas.width, canvas.height, ...args] };
+	globalThis.document = { createElement: () => canvas };
+	t.after(() => { delete globalThis.document; });
+	const image = { width: 100, height: 50, naturalWidth: 400, naturalHeight: 200 };
+	assert.deepEqual(await shrinkImage(image), [100, 50, 'image/jpeg', 0.86]);
+	assert.deepEqual(await shrinkImage({ ...image, videoWidth: 4000, videoHeight: 1000 }), [2000, 500, 'image/jpeg', 0.86]);
+});
 
 test('replay reads a linear number of transcript rows even when completions are delayed', () => {
 	let reads = 0;

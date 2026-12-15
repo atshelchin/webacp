@@ -5,11 +5,17 @@ import { FakeDevice, FakeSocket, until } from '../../../clients/ts/fake-device.t
 import { newPairing } from '../../../clients/ts/pairing.ts';
 import { RpcError } from '../../../clients/ts/rpc.ts';
 import { saveTranscript } from '../../src/lib/demo/chat/transcripts.ts';
+import { installGuide } from '../../src/lib/demo/devices/agent-install.ts';
 import { pairingStore } from './pairing-store.mjs';
 
 register('./svelte-hooks.mjs', import.meta.url);
 const { Hub } = await import('../../src/lib/demo/chat/hub.svelte.ts');
 const { said } = await import('../../src/lib/demo/chat/util.ts');
+
+test('the demo still offers Cursor and custom agents can have Object prototype names', () => {
+	assert.equal(installGuide('cursor').site, 'https://cursor.com/cli');
+	assert.match(installGuide('constructor', 'custom').note, /`custom`/);
+});
 
 // Compile the actual Hub, Shared and Chat runes. Keep the browser and transport local.
 function fixture(t, indexedDB = pairingStore(new Map()), replaceUrl) {

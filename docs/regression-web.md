@@ -30,6 +30,8 @@
 | `9997acd` 后台更新失败打断对话 | 单测 `unit/chat-lifecycle.test.mjs` 的 `a failed background update is quiet` | 同一更新错误自动触发时只记日志，主动请求时显示含设备名与原因的错误。走真实加密握手与模拟套接字，未升级设备。 |
 | `27b9a3f` 浏览器端 Forma 求值失败时抛错，调用方收不到构建报告 | 单测 `unit/forma.test.mjs` 的 `a failed Forma evaluation` | 求值抛错和引擎返回失败都生成失败报告，跳过导出并释放会话。修正后复用引擎、重建会话。模拟引擎，未对比 WASM 与 CLI 产物。 |
 | 混合历史中某个标题为 null，侧栏格式化时抛错。旧标签页也能重新广播坏记录 | 单测 `unit/chat-lifecycle.test.mjs` 中的 `mixed history keeps valid legacy`、`an older tab cannot broadcast` 及 `unit/history-sync.test.mjs` 的 `generic history` | 磁盘和广播入口逐行过滤，保留可读的旧会话和用户标题。泛型同步仍接受没有聊天字段的条目 |
+| Web 自定义代理名为 `constructor` 时安装提示为空 | `unit/chat-lifecycle.test.mjs` 的 `the demo still offers Cursor`、GenUI `chat-hub.test.ts` 的 `installing guides` | 自定义代理展示命令。Web 保留 Cursor 专用指引，GenUI 仍展示通用提示。仅检查提示内容。 |
+| 共用历史同步后仍需保留各端的订阅语义，GenUI 禁用存储时写入曾抛错 | `unit/history-sync.test.mjs` 的 `watch merges`、GenUI `chat-history.test.ts` 的 `watch reloads`、`history still merges in memory` | Web 重订阅合并缓存，本地更新不重复通知。GenUI 重订阅读取存储，本地通知隔离监听器异常。模拟读写均拒绝，验证当前页面连续两次更新。 |
 | `c53c5aa` 说话人分离后重复转录，`3a4c1bd` 每段都出现复制和朗读，`f8e7edf` 桌面误显手机加号 | Chrome `unit/share-tree.test.mjs` 的 `a voice transcript appears once` | 用真实 Thread、Composer 和语音气泡，核对 640 与 641 像素、消息跨工具和跨轮时的朗读目标。不合成声音 |
 | `18c9a3a` 安装一种语言时设置面板不显示其他语言 | Chrome `unit/share-tree.test.mjs` 的 `one language installing` | 英语下载到 25% 时打开 VoicePanel，切换法语音色并启动德语安装，验证试听请求及两条独立进度。模拟设备，无模型下载 |
 | `aa7dc47` 查看源码丢失小组件输入，`11a85e3` 离屏画布展开后未恢复绘制 | Chrome `unit/share-tree.test.mjs` 的 `a widget keeps input` | 真实沙箱和预览脚本。切换源码、展开后均保留输入。延迟可见通知，检查离屏停帧、展开事件中立即绘制的像素和后续两帧。用二维画布替代外部 Three.js 渲染器，不测 WebGL 画质 |
