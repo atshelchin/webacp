@@ -15,11 +15,14 @@ fn features(tasks: bool) -> Vec<&'static str> {
     }
     // Web Push from the device (§3.15).
     features.push("push");
+    // Conditional updates of an existing document (§3.11).
+    features.push("workspace-write-if-unchanged");
     features
 }
 
 impl Channel {
-    pub(super) async fn local(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
+    pub(super) async fn local(&mut self, method: &str, request: Value) -> Result<Value, Refusal> {
+        let params = &request;
         if method == "_webacp/account" || method.starts_with("_webacp/account/") {
             return self.account_method(method, params).await;
         }
@@ -66,32 +69,31 @@ impl Channel {
                 }
             }
             "_webacp/workspace" => self.open_workspace(),
-            // The app's own rules and files for its folder (`workspace::app`).
-            // The app writes a text file of its own folder (`workspace::app::write`, 0.8).
-            "_webacp/workspace/write" => {
+            // Keep directory scans, writes and time spent waiting on a
+            // concurrent writer off the async worker threads. Move the
+            // payload rather than cloning the setup or document contents.
+            "_webacp/workspace/write" | "_webacp/workspace/setup" | "_webacp/workspace/files" => {
+                let setup = method == "_webacp/workspace/setup";
+                let write = method == "_webacp/workspace/write";
+                let folder = setup.then(|| self.open_workspace()).transpose()?;
                 let dir = self.workspace().ok_or((
                     INVALID_PARAMS,
                     "This app has no folder yet (`_webacp/workspace`)".to_string(),
                 ))?;
-                crate::workspace::app::write(&dir, params).map_err(|e| (INVALID_PARAMS, e))
-            }
-            "_webacp/workspace/setup" => {
-                let mut folder = self.open_workspace()?;
-                let dir = self.workspace().ok_or((
-                    INVALID_PARAMS,
-                    "This app has no folder yet (`_webacp/workspace`)".to_string(),
-                ))?;
-                folder["files"] = json!(
-                    crate::workspace::app::apply(&dir, params).map_err(|e| (INVALID_PARAMS, e))?
-                );
-                Ok(folder)
-            }
-            "_webacp/workspace/files" => {
-                let dir = self.workspace().ok_or((
-                    INVALID_PARAMS,
-                    "This app has no folder yet (`_webacp/workspace`)".to_string(),
-                ))?;
-                crate::workspace::app::files(&dir, params).map_err(|e| (INVALID_PARAMS, e))
+                tokio::task::spawn_blocking(move || {
+                    use crate::workspace::app;
+                    if let Some(mut folder) = folder {
+                        folder["files"] = json!(app::apply(&dir, &request)?);
+                        Ok(folder)
+                    } else if write {
+                        app::write(&dir, &request)
+                    } else {
+                        app::files(&dir, &request)
+                    }
+                })
+                .await
+                .map_err(|_| (INVALID_PARAMS, "workspace worker stopped".into()))?
+                .map_err(|e| (INVALID_PARAMS, e))
             }
             "_webacp/conversations" => {
                 // `watch`: hear when the list changes (`_webacp/conversations/changed`).
@@ -376,7 +378,13 @@ mod tests {
 
     #[test]
     fn the_device_says_what_else_it_does() {
-        assert_eq!(features(true), ["terminals", "tasks", "push"]);
-        assert_eq!(features(false), ["terminals", "push"]);
+        assert_eq!(
+            features(true),
+            ["terminals", "tasks", "push", "workspace-write-if-unchanged"]
+        );
+        assert_eq!(
+            features(false),
+            ["terminals", "push", "workspace-write-if-unchanged"]
+        );
     }
 }

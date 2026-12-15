@@ -108,7 +108,7 @@ cargo build --locked -p webacp-cli
 node web/tests/e2e/minimal.mjs target/debug/webacp
 ```
 
-The smoke test uses a temporary device home and a fake agent. It checks a long encrypted prompt, Forget and revocation by a separate CLI process while the relay notification fails. The full demo test also checks permission shortcuts, two computers, transcript restoration and background upkeep. Start the site in a separate terminal with `cd web && npm run dev -- --host 127.0.0.1` and run the following from the repository root.
+The smoke test uses a temporary device home and a fake agent. It checks a long encrypted prompt, Forget and revocation by a separate CLI process while the relay notification fails. The full demo test also checks permission shortcuts, edits during proposal review, two computers, transcript restoration and background upkeep. Start the site in a separate terminal with `cd web && npm run dev -- --host 127.0.0.1` and run the following from the repository root.
 
 ```sh
 project=$(mktemp -d)

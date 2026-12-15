@@ -71,18 +71,47 @@ try {
 	await page.waitForFunction(() => window.cameraStops > 0);
 	assert.equal(await page.evaluate(() => window.cameraStops), 1);
 	await button('Toggle the sidebar').click();
-	await button('Settings').click();
-	await page.getByRole('dialog', { name: 'Settings' }).waitFor();
-	const relay = page.getByLabel('Relay', { exact: true });
+	const settingsButton = button('Settings');
+	const settings = page.getByRole('dialog', { name: 'Settings' });
+	const closeSettings = button('Close the settings');
+	const relay = settings.getByLabel('Relay', { exact: true });
+	const assertFocused = async (control) => {
+		assert.ok(await control.evaluate((el) => el === document.activeElement && document.hasFocus()), `Expected focus on ${control}`);
+	};
+	const assertDismissed = async () => {
+		await settings.waitFor({ state: 'hidden' });
+		await assertFocused(settingsButton);
+	};
+	await settingsButton.press('Enter');
+	await settings.waitFor();
+	await assertFocused(closeSettings);
+	assert.ok(await settings.evaluate((el) => {
+		const rect = el.getBoundingClientRect();
+		return rect.left > 0 && rect.right < innerWidth && rect.top > 0 && rect.bottom < innerHeight;
+	}), 'Settings should fit the mobile viewport');
+	const notify = settings.getByRole('button', { name: 'Turn on' });
+	await page.keyboard.press('Shift+Tab');
+	await assertFocused((await notify.isVisible()) ? notify : relay);
+	await page.keyboard.press('Tab');
+	await assertFocused(closeSettings);
+	await page.keyboard.press('Tab');
+	await assertFocused(relay);
 	await relay.fill('invalid');
 	await button('Use').click();
-	await page.getByRole('dialog').getByRole('alert').waitFor();
+	await settings.getByRole('alert').waitFor();
 	await page.keyboard.press('Escape');
-	await page.getByRole('dialog').waitFor({ state: 'hidden' });
-	await button('Settings').click();
+	await assertDismissed();
+	await settingsButton.click();
+	await closeSettings.click();
+	await assertDismissed();
+	await settingsButton.click();
+	await settings.waitFor();
+	await page.mouse.click(4, 4); // Outside the panel, over the sidebar.
+	await assertDismissed();
+	await settingsButton.click();
 	await relay.fill('ws://127.0.0.1:5281');
 	await button('Use').click();
-	await page.getByRole('dialog').waitFor({ state: 'hidden' });
+	await settings.waitFor({ state: 'hidden' });
 	assert.equal(await page.evaluate(() => localStorage.getItem('webacp.relay')), 'ws://127.0.0.1:5281');
 	assert.equal(await page.evaluate(() => window.historyChannels.size), 1);
 	await page.getByRole('link', { name: 'webacp', exact: true }).click();
@@ -94,7 +123,7 @@ try {
 	assert.equal(await page.evaluate(() => performance.timeOrigin), start);
 	assert.equal(await page.evaluate(() => window.historyChannels.size), 1);
 	assert.deepEqual(errors, []);
-	console.log('PASS  pairing, manual copy, camera release, relay changes and repeated demo navigation');
+	console.log('PASS  pairing, manual copy, camera release, settings focus, relay changes and repeated demo navigation');
 } finally {
 	await browser.close();
 }

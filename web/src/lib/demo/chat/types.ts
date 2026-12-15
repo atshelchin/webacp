@@ -24,6 +24,8 @@ export type DeviceInfo = {
 	device: string;
 	name: string;
 	version: string;
+	/** Optional capabilities advertised by the connected device. */
+	features?: string[];
 	agents: AgentInfo[];
 	roots: string[];
 	parked: Parked[];

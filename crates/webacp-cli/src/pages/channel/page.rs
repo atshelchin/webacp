@@ -327,10 +327,14 @@ impl Channel {
             let outcome = if method.starts_with("_webacp/voice/") {
                 self.voice(&method, &params).await
             } else {
-                self.local(&method, &params).await
+                self.local(&method, params).await
             };
             // Disk I/O may have taken long enough for the grant to change.
-            if method == "_webacp/file/read" && !self.revalidate() {
+            if matches!(
+                method.as_str(),
+                "_webacp/file/read" | "_webacp/workspace/files"
+            ) && !self.revalidate()
+            {
                 return;
             }
             if let Some(id) = &id {

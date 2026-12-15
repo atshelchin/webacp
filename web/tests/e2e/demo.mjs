@@ -135,9 +135,31 @@ try {
 	const made = ['goals/README.md', 'goals/PROBLEMS.md', 'proposals/README.md', 'business/GUIDE.md', 'business/rules.md', '.webacp/setup.json'];
 	check(!!folder && made.every((f) => fs.existsSync(path.join(folder, f))), 'its guides are in the app folder', made.filter((f) => !folder || !fs.existsSync(path.join(folder, f))).join(', '));
 
+	const proposal = path.join(folder, 'proposals', 'review.md');
+	const original = '# Weekly plan\r\nStatus: open\r\nChanges: Three sessions\r\n## History\r\nStatus: unchanged\r\n';
+	fs.writeFileSync(proposal, original);
 	await page.reload();
 	await page.getByText(words).first().waitFor({ timeout: 20000 }).catch(() => {});
 	check(await page.getByText(words).first().isVisible().catch(() => false), 'after a reload the conversation is still there');
+
+	// Change only the body after the person has opened the proposal. The
+	// rejected decision must not apply to the refreshed contents.
+	const review = page.locator('summary').filter({ hasText: 'Weekly plan' });
+	await review.press('Enter');
+	await page.getByText(/Changes: Three sessions/).first().waitFor();
+	const edited = original.replace('Three', 'Seven');
+	fs.writeFileSync(proposal, edited);
+	await page.getByRole('button', { name: 'Approve', exact: true }).click();
+	await page.getByText(/This proposal changed/).first().waitFor();
+	await page.locator('details.proposal:not([open])').waitFor();
+	check(fs.readFileSync(proposal, 'utf8') === edited, 'a stale decision leaves the new text intact and closes the old review');
+	await review.press('Enter');
+	await page.getByText(/Changes: Seven sessions/).first().waitFor();
+	await page.getByRole('button', { name: 'Decline', exact: true }).click();
+	await review.waitFor({ state: 'detached' });
+	const saved = fs.readFileSync(proposal, 'utf8');
+	check(saved.includes('Status: declined (') && saved.endsWith(edited.slice(edited.indexOf('Changes:'))),
+		'answering the current version preserves the proposal body and line endings');
 
 	// Pair an offline second computer. The old draft and restored history
 	// belong only to the first computer, even after another device switch.

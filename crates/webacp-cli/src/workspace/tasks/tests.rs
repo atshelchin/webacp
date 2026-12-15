@@ -2370,10 +2370,13 @@ async fn a_page_uses_tasks_and_push_over_its_channel() {
     );
 
     let info = page.ask("_webacp/info", json!({})).await;
-    assert_eq!(
-        info["result"]["features"],
-        json!(["terminals", "tasks", "push"])
-    );
+    let features = info["result"]["features"].as_array().unwrap();
+    for name in ["terminals", "tasks", "push"] {
+        assert!(
+            features.iter().any(|f| f == name),
+            "{name} missing in {features:?}"
+        );
+    }
     assert_eq!(
         other.ask("_webacp/tasks", Value::Null).await["result"]["tasks"],
         json!([])

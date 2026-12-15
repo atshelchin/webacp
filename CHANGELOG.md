@@ -7,6 +7,7 @@ What changed in each release of webacp (the `webacp` command, the relay and the 
 These device changes came in with GenUI (`genui/`) on 2026-12-15. They are merged but not yet released, and are marked unreleased in the protocol.
 
 ### Added
+- Devices advertise `workspace-write-if-unchanged` for conditional `_webacp/workspace/write` requests. The demo uses `ifSha256` to bind each proposal decision to the text the person reviewed. A conflict refreshes the document for a new decision.
 - Scheduled tasks: an app registers tasks (`_webacp/tasks`, `tasks/put`, `tasks/remove`, `tasks/run`, `tasks/seen`). When a task is due, the computer starts an agent in the app's folder, even with no page open. Unattended runs may change only files in the app's folder, and every run is recorded as a conversation (PROTOCOL §3.14).
 - Push from the computer: the result of a task reaches a page that was closed (PROTOCOL §3.15).
 - Program keys: someone signed in to an app can make a key in the page so that a program of theirs (with no browser) connects to their computer as that app and account (PROTOCOL §2.10).
@@ -24,6 +25,7 @@ These device changes came in with GenUI (`genui/`) on 2026-12-15. They are merge
 - webacp.dev is lighter and faster. A long reply no longer slows the page as it streams in: the page draws it at most once a frame and redraws only its last block or two (a 20 KB reply took 7.8 s of the main thread, now 0.7 s). KaTeX loads the first time a message may have math, and the terminal on /console loads when it opens: the first load of /demo is 220 KB of JavaScript (gzip), down from 369 KB, and of /console 56 KB, down from 122 KB. Encrypted frames, file parts and audio are decoded with the browser's own base64 where it has one.
 
 ### Fixed
+- The demo shows proposal text before a decision, preserves status lines in the document body and keeps closed proposals as summaries. A temporary listing failure keeps the previous sidebar visible. The settings dialog keeps keyboard focus until it closes.
 - The demo loads the conversation renderer, scanner, settings and tools on demand. Pairing shows the remaining time and offers a manual copy fallback. Leaving the page releases its polling, subscriptions and media streams, even when the browser grants permission late.
 - Switching computers or relays keeps drafts, queued attachments and restored transcripts on their original side of the switch. Overlapping sidebar refreshes share the same reads. The demo checks the proposal text again before saving a decision.
 - Oversized encrypted replies now report the request ID without breaking the next frame. Clients reject oversized UTF-8 messages before sealing and settle pending requests on write failure.

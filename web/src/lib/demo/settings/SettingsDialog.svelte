@@ -2,7 +2,7 @@
 	// Settings, in a window of their own: the computer, its voices, the wallet sign-in, the connection and
 	// notifications, each a section with a title. Actions that cannot be undone are red text, and ask first.
 	import { commandRelay } from '../../../../../clients/ts/install.ts';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import AccountPanel from './AccountPanel.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import VoicePanel from '../voice/VoicePanel.svelte';
@@ -10,11 +10,15 @@
 	import type { Chat } from '../chat/chat.svelte.ts';
 
 	let { chat, onclose }: { chat: Chat; onclose: () => void } = $props();
+	let dialog: HTMLDialogElement;
+	let pressedBackdrop = false;
 	let notifyState = $state(notifyPermission());
 	// Edited here, applied with "Use": taken once, when the window opens.
 	let relay = $state(untrack(() => chat.relay));
 	let relayError = $state('');
 	const computer = $derived(chat.info?.name ?? chat.device?.name ?? 'This computer');
+
+	onMount(() => dialog.showModal());
 
 	async function turnOn() {
 		await chat.enableNotifications();
@@ -24,7 +28,7 @@
 		event.preventDefault();
 		try {
 			const next = commandRelay(relay.trim());
-			onclose();
+			dialog.close();
 			void chat.hub.useRelay(next);
 		} catch (error) {
 			relayError = (error as Error).message;
@@ -32,21 +36,35 @@
 	}
 	function forget() {
 		if (!confirm(`Forget ${computer}? This browser stops using it until you pair again.`)) return;
-		onclose();
+		dialog.close();
 		chat.forgetDevice();
 	}
 	function keydown(event: KeyboardEvent) {
-		if (event.key === 'Escape') onclose();
+		if (event.key === 'Escape') event.stopPropagation();
+		if (event.key !== 'Tab' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+		// Native dialogs can still tab to the browser toolbar. The last control
+		// changes with notification permission and whether the relay was edited.
+		const controls = dialog.querySelectorAll<HTMLElement>('button:enabled, input:enabled, select:enabled, a[href]');
+		const first = controls[0];
+		const last = controls[controls.length - 1];
+		if (event.target === dialog || event.target === (event.shiftKey ? first : last)) {
+			event.preventDefault();
+			(event.shiftKey ? last : first).focus();
+		}
 	}
 </script>
 
-<svelte:window onkeydown={keydown} />
-
-<div class="scrim" role="presentation" onclick={onclose}></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+<dialog
+	bind:this={dialog}
+	aria-labelledby="settings-title"
+	{onclose}
+	onkeydown={keydown}
+	onpointerdown={(event) => (pressedBackdrop = event.target === dialog)}
+	onclick={(event) => { if (pressedBackdrop && event.target === dialog) dialog.close(); }}
+>
 	<header>
 		<h2 id="settings-title">Settings</h2>
-		<button type="button" class="close" onclick={onclose} aria-label="Close the settings"><Icon name="x" size={18} /></button>
+		<button type="button" class="close" onclick={() => dialog.close()} aria-label="Close the settings"><Icon name="x" size={18} /></button>
 	</header>
 	<div class="body">
 		{#if chat.device}
@@ -62,7 +80,7 @@
 					</div>
 				</div>
 				<div class="actions">
-					<button type="button" class="ghost" onclick={() => (onclose(), chat.beginPairing(true))}>Add a computer</button>
+					<button type="button" class="ghost" onclick={() => (dialog.close(), chat.beginPairing(true))}>Add a computer</button>
 					<button type="button" class="text danger" onclick={forget}>Forget this computer</button>
 				</div>
 			</section>
@@ -107,31 +125,29 @@
 			</div>
 		</section>
 	</div>
-</div>
+</dialog>
 
 <style>
-	.scrim {
-		position: fixed;
-		inset: 0;
+	dialog::backdrop {
 		background: rgb(0 0 0 / 0.32);
-		z-index: 60;
 	}
-	.dialog {
-		position: fixed;
-		z-index: 61;
-		top: 50%;
-		left: 50%;
-		transform: translate(-50%, -50%);
-		width: min(620px, calc(100vw - 24px));
-		max-height: min(86vh, 900px);
+	dialog[open] {
 		display: flex;
 		flex-direction: column;
+		padding: 0;
+		width: min(620px, calc(100vw - 24px));
+		max-width: none;
+		max-height: min(86vh, 900px);
 		background: var(--bg);
 		color: var(--text);
 		border: 1px solid var(--line);
 		border-radius: 14px;
 		box-shadow: var(--shadow-lg);
 		overflow: hidden;
+	}
+	dialog :global(button:focus-visible) {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 	header {
 		display: flex;

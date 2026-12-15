@@ -1,9 +1,19 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
+	import ProposalReview from './ProposalReview.svelte';
 	import { permission as notifyPermission, supported as notifySupported } from '../chat/notifications.ts';
 	import { said, type Chat, type HistoryEntry } from '../chat/chat.svelte.ts';
 	let { chat, onpick = () => {} }: { chat: Chat; onpick?: () => void } = $props();
 	let settings = $state(false);
+	let refreshing = $state(false);
+	async function refresh() {
+		refreshing = true;
+		try {
+			await chat.loadLoop();
+		} finally {
+			refreshing = false;
+		}
+	}
 	/** The conversation being renamed (by sessionId, and its draft). */
 	let editing = $state<{ id: string; draft: string } | null>(null);
 	/** A one-time nudge to allow notifications, and the current permission. */
@@ -64,8 +74,14 @@
 		</div>
 	{/if}
 
-	{#if chat.inAppFolder && (chat.goals.length || chat.proposals.some((p) => p.status === 'open'))}
+	{#if chat.inAppFolder && (chat.s.loopWarning || chat.goals.length || chat.proposals.some((p) => p.status === 'open'))}
 		<section class="loop" aria-label="This app's goals">
+			{#if chat.s.loopWarning}
+				<div class="warning" role="status">
+					{chat.s.loopWarning}
+					<button class="link" disabled={refreshing || chat.status !== 'online'} onclick={refresh}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
+				</div>
+			{/if}
 			{#each chat.goals as goal (goal.file)}
 				<div class="goal">
 					<div class="goal-head">
@@ -73,20 +89,15 @@
 						{#if goal.steps.total}<span class="count" title="Steps verified">{goal.steps.verified}/{goal.steps.total}</span>{/if}
 					</div>
 					{#if goal.kind}<div class="line kind" title={goal.feedback ?? ''}>{goal.kind}</div>{/if}
-					{#each goal.waiting as step (step)}<div class="line waiting">Your turn: {step}</div>{/each}
-					{#each goal.toVerify as step (step)}<div class="line verify">To check: {step}</div>{/each}
+					{#each goal.waiting as step}<div class="line waiting">Your turn: {step}</div>{/each}
+					{#each goal.toVerify as step}<div class="line verify">To check: {step}</div>{/each}
 					{#if goal.recheck?.due}<div class="line due">Recheck: {goal.recheck.text.replace(/^\d{4}-\d{2}-\d{2}\s*/, '')}</div>{/if}
 				</div>
 			{/each}
 			{#each chat.proposals.filter((p) => p.status === 'open') as proposal (proposal.file)}
-				<div class="proposal">
-					<div class="p-title" title={proposal.text}>Proposal: {proposal.title}</div>
-					{#if proposal.why}<div class="line">{proposal.why}</div>{/if}
-					<div class="p-actions">
-						<button class="link" onclick={() => chat.answerProposal(proposal, 'approved')}>Approve</button>
-						<button class="link muted" onclick={() => chat.answerProposal(proposal, 'declined')}>Decline</button>
-					</div>
-				</div>
+				{#key proposal.text}
+					<ProposalReview {chat} {proposal} />
+				{/key}
 			{/each}
 		</section>
 	{/if}
@@ -232,8 +243,11 @@
 		align-items: baseline;
 		gap: 8px;
 	}
-	.goal-title,
-	.p-title {
+	.warning {
+		overflow-wrap: anywhere;
+		color: var(--warn);
+	}
+	.goal-title {
 		flex: 1;
 		min-width: 0;
 		font-weight: 550;
@@ -258,19 +272,6 @@
 	}
 	.line.waiting {
 		color: var(--accent);
-	}
-	.p-actions {
-		display: flex;
-		gap: 12px;
-		margin-top: 4px;
-	}
-	.p-actions .link {
-		color: var(--accent);
-		font-weight: 550;
-	}
-	.p-actions .link.muted {
-		color: var(--muted);
-		font-weight: 400;
 	}
 	.live {
 		display: inline-block;
@@ -307,7 +308,8 @@
 		visibility: hidden;
 		display: flex;
 	}
-	.entry:hover .forget {
+	.entry:hover .forget,
+	.entry:focus-within .forget {
 		visibility: visible;
 	}
 	.rename {
@@ -335,6 +337,7 @@
 		visibility: visible;
 	}
 	@media (hover: none) {
+		.forget,
 		.rename-btn {
 			visibility: visible;
 		}
@@ -418,6 +421,10 @@
 		cursor: pointer;
 		font-size: 13px;
 		color: var(--muted);
+	}
+	.link:focus-visible, .open:focus-visible, .forget:focus-visible, .rename-btn:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
 	}
 	.link:hover {
 		color: var(--text);

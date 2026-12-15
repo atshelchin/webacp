@@ -60,6 +60,7 @@ export class Shared {
 	/** The app's goals and the proposals waiting for the person (its own folder). */
 	goals = $state<Goal[]>([]);
 	proposals = $state<Proposal[]>([]);
+	loopWarning = $state('');
 	notes = new Notes();
 	enabled = $state<Record<string, boolean>>(loadEnabled());
 	toolLog = $state<{ name: string; detail: string; at: string }[]>([]);

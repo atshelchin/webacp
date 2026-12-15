@@ -11,13 +11,13 @@
 //! An app that has set up brings its own way of working: the device's
 //! built-in goal loop (`docs/DESIGN.md` §12) is left out for it.
 
-use std::io::Write as _;
+use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 
 const FILE: &str = ".webacp/setup.json";
 const MAX_RULES: usize = 16_000;
@@ -80,7 +80,7 @@ pub fn setup(dir: &Path) -> Option<Setup> {
 pub fn apply(dir: &Path, params: &Value) -> Result<Vec<String>, String> {
     let request: Request = match params {
         Value::Null => Request::default(),
-        params => serde_json::from_value(params.clone()).map_err(|e| e.to_string())?,
+        params => Request::deserialize(params).map_err(|e| e.to_string())?,
     };
     let Request {
         rules,
@@ -220,7 +220,7 @@ fn top_folder(name: &str) -> bool {
 /// already.
 fn create(dir: &Path, relative: &Path, content: &str) -> std::io::Result<bool> {
     use std::io::ErrorKind::AlreadyExists;
-    parents(dir, relative)?;
+    parents(dir, relative, true)?;
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -232,32 +232,39 @@ fn create(dir: &Path, relative: &Path, content: &str) -> std::io::Result<bool> {
     }
 }
 
-/// The folders of `relative` under `dir`, made where missing; never through
-/// a link.
-fn parents(dir: &Path, relative: &Path) -> std::io::Result<()> {
+/// Check each parent without following links. A conditional write must not
+/// recreate a folder that disappeared since the page read its file.
+fn parents(dir: &Path, relative: &Path, create: bool) -> io::Result<()> {
     use std::io::ErrorKind::{AlreadyExists, NotFound};
     let mut at = dir.to_path_buf();
+    if !at.symlink_metadata()?.is_dir() {
+        return Err(io::Error::other("the workspace is not a folder"));
+    }
     for part in relative.parent().into_iter().flat_map(Path::components) {
         at.push(part);
-        match std::fs::symlink_metadata(&at) {
-            Ok(meta) if meta.is_dir() => {}
-            Ok(_) => return Err(std::io::Error::other("a part of the path is not a folder")),
-            Err(e) if e.kind() == NotFound => match std::fs::create_dir(&at) {
-                Err(e) if e.kind() != AlreadyExists => return Err(e),
-                _ => {}
+        let meta = match at.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if create && e.kind() == NotFound => match std::fs::create_dir(&at) {
+                Ok(()) => continue,
+                Err(e) if e.kind() == AlreadyExists => at.symlink_metadata()?,
+                Err(e) => return Err(e),
             },
             Err(e) => return Err(e),
+        };
+        if !meta.is_dir() {
+            return Err(io::Error::other("a part of the path is not a folder"));
         }
     }
     Ok(())
 }
 
-/// `_webacp/workspace/write {path, content}` → `{path, bytes}`: the app
+/// `_webacp/workspace/write {path, content, ifSha256?}` → `{path, bytes}`: the app
 /// writes a text file of its own folder, new or over one that is there (its
 /// pages keep their own documents: an answer on a proposal, a note). Not in
 /// data/, files/ or migrations/ (the agents' and webacp's), nothing hidden,
 /// never through a link, at most `MAX_FILE_BYTES`; the file is replaced
-/// whole or not at all.
+/// whole or not at all. With `ifSha256`, also reports `written` and only
+/// replaces a file that still has the expected bytes.
 pub fn write(dir: &Path, params: &Value) -> Result<Value, String> {
     let path = params
         .get("path")
@@ -270,6 +277,18 @@ pub fn write(dir: &Path, params: &Value) -> Result<Value, String> {
     if content.len() > MAX_FILE_BYTES {
         return Err(format!("{path:?}: at most {} KB", MAX_FILE_BYTES / 1000));
     }
+    let expected = match params.get("ifSha256") {
+        None => None,
+        Some(Value::String(hash))
+            if hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            Some(hash.as_str())
+        }
+        Some(_) => return Err("`ifSha256` must be 64 lowercase hexadecimal digits".into()),
+    };
     let relative = plain(path)?;
     let first = relative
         .components()
@@ -279,38 +298,139 @@ pub fn write(dir: &Path, params: &Value) -> Result<Value, String> {
     if relative.components().count() > 1 && !top_folder(&first) {
         return Err(format!("{path:?}: not in data/, files/ or migrations/"));
     }
-    parents(dir, &relative).map_err(|e| format!("cannot write {path:?}: {e}"))?;
+    let failed = |e| format!("cannot write {path:?}: {e}");
+    let changed = || Ok(json!({ "path": path, "written": false, "reason": "changed" }));
+    // Keep the same lock from check through rename, even for unconditional
+    // writes. The channel runs this on a blocking worker.
+    let _writing = lock_writes(dir);
+    #[cfg(unix)]
+    let _folder = lock_folder(dir).map_err(failed)?;
     let target = dir.join(&relative);
-    if let Ok(meta) = std::fs::symlink_metadata(&target)
-        && !meta.is_file()
-    {
-        return Err(format!("{path:?} is not a file"));
+    let checked =
+        parents(dir, &relative, expected.is_none()).and_then(|()| check_file(&target, expected));
+    match checked {
+        Ok(true) => {}
+        Ok(false) => return changed(),
+        Err(e) if expected.is_some() && e.kind() == io::ErrorKind::NotFound => return changed(),
+        Err(e) => return Err(failed(e)),
     }
-    let name = target
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
-    let temp = target.with_file_name(format!(".{name}.webacp-{}", std::process::id()));
-    std::fs::write(&temp, content)
-        .and_then(|()| std::fs::rename(&temp, &target))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&temp);
-            format!("cannot write {path:?}: {e}")
-        })?;
-    Ok(serde_json::json!({ "path": path, "bytes": content.len() }))
+    replace(&target, content.as_bytes()).map_err(failed)?;
+    let mut reply = json!({ "path": path, "bytes": content.len() });
+    if expected.is_some() {
+        reply["written"] = Value::Bool(true);
+    }
+    Ok(reply)
+}
+
+/// Always serialize writes for the same resolved app folder, including
+/// when a directory lock is unavailable. Bound the table independently
+/// of how many workspaces the device visits.
+fn lock_writes(dir: &Path) -> std::sync::MutexGuard<'static, ()> {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    use std::sync::Mutex;
+    static WRITES: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+    let mut hash = DefaultHasher::new();
+    dir.hash(&mut hash);
+    WRITES[hash.finish() as usize % WRITES.len()]
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+}
+
+/// Lock the stable directory across processes where supported. No lock
+/// file in the app's tree, and no unbounded wait for an unrelated holder.
+#[cfg(unix)]
+fn lock_folder(dir: &Path) -> io::Result<Option<std::fs::File>> {
+    use std::fs::TryLockError;
+    use std::io::ErrorKind::{InvalidInput, IsADirectory, NotFound, PermissionDenied, Unsupported};
+    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::time::{Duration, Instant};
+    // A directory can be writable without being readable. Some file
+    // systems require a writable descriptor for an exclusive lock.
+    let unsupported = |e: &io::Error| {
+        matches!(
+            e.kind(),
+            Unsupported | InvalidInput | IsADirectory | PermissionDenied
+        ) || e.raw_os_error() == Some(libc::EBADF)
+    };
+    let folder = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(dir)
+    {
+        Ok(folder) => folder,
+        // parents() handles a missing workspace like any missing parent.
+        Err(e) if unsupported(&e) || e.kind() == NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let start = Instant::now();
+    loop {
+        match folder.try_lock() {
+            Ok(()) => return Ok(Some(folder)),
+            Err(TryLockError::WouldBlock) if start.elapsed() < Duration::from_secs(1) => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(TryLockError::WouldBlock) => return Err(io::Error::other("workspace is busy")),
+            Err(TryLockError::Error(e)) if unsupported(&e) => return Ok(None),
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+    }
+}
+
+/// An existing target must be a regular file. Hash the raw bytes, with
+/// a hard read limit even if another program grows the file after stat.
+fn check_file(target: &Path, expected: Option<&str>) -> io::Result<bool> {
+    let meta = match target.symlink_metadata() {
+        Ok(meta) if meta.is_file() => meta,
+        Ok(_) => return Err(io::Error::other("not a file")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(expected.is_none()),
+        Err(e) => return Err(e),
+    };
+    let Some(expected) = expected else {
+        return Ok(true);
+    };
+    if meta.len() > MAX_FILE_BYTES as u64 {
+        return Ok(false);
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(target)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a file"));
+    }
+    let mut hash = Sha256::new();
+    let bytes = io::copy(&mut file.take(MAX_FILE_BYTES as u64 + 1), &mut hash)?;
+    Ok(bytes <= MAX_FILE_BYTES as u64 && format!("{:x}", hash.finalize()) == expected)
+}
+
+/// Only clean up a file we created. A pre-existing file or symlink at
+/// the temporary name must never be opened for writing or unlinked.
+fn replace(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let nonce = getrandom::u64().map_err(|e| io::Error::other(e.to_string()))?;
+    let temp = target.with_file_name(format!(".webacp-{nonce:016x}.tmp"));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let written = file.write_all(bytes);
+    drop(file);
+    let result = written.and_then(|()| std::fs::rename(&temp, target));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
 }
 
 /// Keep the setup, whole or not at all (two tabs may set up at once).
-fn save(dir: &Path, setup: &Setup) -> std::io::Result<()> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let part = dir.join(format!(
-        "{FILE}.{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::write(&part, serde_json::to_string_pretty(setup)?)?;
-    std::fs::rename(&part, dir.join(FILE))
+fn save(dir: &Path, setup: &Setup) -> io::Result<()> {
+    parents(dir, Path::new(FILE), false)?;
+    let target = dir.join(FILE);
+    check_file(&target, None)?;
+    replace(&target, &serde_json::to_vec_pretty(setup)?)
 }
 
 #[cfg(test)]
@@ -332,7 +452,10 @@ mod tests {
             std::fs::read_to_string(dir.join("proposals/relax-r2.md")).unwrap(),
             "# Relax\nStatus: approved\n"
         );
-        assert!(w("notes.md", "a note").is_ok());
+        assert_eq!(
+            w("notes.md", "a note").unwrap(),
+            json!({"path": "notes.md", "bytes": 6})
+        );
         for bad in [
             "data/app.db",
             "Data/x",
@@ -363,6 +486,157 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".webacp")).unwrap();
         dir.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn a_conditional_write_compares_the_original_bytes_and_never_recreates_a_file() {
+        let dir = folder("compare");
+        let target = dir.join("notes/draft");
+        let request = json!({
+            "path": "notes/draft", "content": "新",
+            "ifSha256": "e9489f37fb3051e9efa1dc916004d7274e7b63975e3209708947267f2393a9be"
+        });
+        let changed = json!({"path": "notes/draft", "written": false, "reason": "changed"});
+        assert_eq!(write(&dir, &request).unwrap(), changed);
+        assert!(!dir.join("notes").exists());
+        std::fs::create_dir(dir.join("notes")).unwrap();
+        std::fs::write(&target, [0, 255, 13, 10]).unwrap();
+        assert_eq!(
+            write(&dir, &request).unwrap(),
+            json!({"path": "notes/draft", "written": true, "bytes": 3})
+        );
+        assert_eq!(write(&dir, &request).unwrap(), changed);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "新");
+        std::fs::remove_file(&target).unwrap();
+        assert_eq!(write(&dir, &request).unwrap(), changed);
+        assert!(!target.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn conditional_writes_validate_the_digest_and_cap_the_old_file() {
+        let dir = folder("limits");
+        let target = dir.join("note");
+        let request = |expected: Value| {
+            write(
+                &dir,
+                &json!({"path":"note", "content":"saved", "ifSha256":expected}),
+            )
+        };
+        for bad in [
+            Value::Null,
+            json!(false),
+            json!(1),
+            json!("a".repeat(63)),
+            json!("a".repeat(65)),
+            json!("A".repeat(64)),
+            json!("g".repeat(64)),
+            json!(" ".repeat(64)),
+        ] {
+            assert!(request(bad).unwrap_err().contains("ifSha256"));
+        }
+        assert!(!target.exists());
+        for size in [MAX_FILE_BYTES + 1, MAX_FILE_BYTES] {
+            let bytes = vec![0; size];
+            std::fs::write(&target, &bytes).unwrap();
+            let reply = request(json!(format!("{:x}", Sha256::digest(&bytes)))).unwrap();
+            if size > MAX_FILE_BYTES {
+                assert_eq!(
+                    reply,
+                    json!({"path":"note", "written":false, "reason":"changed"})
+                );
+                assert_eq!(std::fs::read(&target).unwrap(), bytes);
+            } else {
+                assert_eq!(reply["written"], true);
+                assert_eq!(std::fs::read_to_string(&target).unwrap(), "saved");
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_one_page_can_replace_the_same_revision() {
+        let dir = folder("race");
+        let target = dir.join("note");
+        std::fs::write(&target, "before").unwrap();
+        let hash = format!("{:x}", Sha256::digest(b"before"));
+        let barrier = std::sync::Barrier::new(2);
+        let attempt = |content: &str| {
+            let params = json!({"path":"note", "content":content, "ifSha256":hash});
+            barrier.wait();
+            write(&dir, &params).unwrap()
+        };
+        let (a, b) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| attempt("first"));
+            let second = attempt("second");
+            (first.join().unwrap(), second)
+        });
+        let (winner, loser) = if a["written"] == true {
+            ("first", b)
+        } else {
+            assert_eq!(b["written"], true);
+            ("second", a)
+        };
+        assert_eq!(
+            loser,
+            json!({"path":"note", "written":false, "reason":"changed"})
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), winner);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_replacement_leaves_no_temporary_file() {
+        let dir = folder("cleanup");
+        let target = dir.join("folder");
+        std::fs::create_dir(&target).unwrap();
+        assert!(replace(&target, b"test").is_err());
+        assert!(target.is_dir());
+        assert_eq!(dir.read_dir().unwrap().count(), 2);
+        assert!(
+            write(
+                &dir,
+                &json!({"path":"folder", "content":"x", "ifSha256":"a".repeat(64)})
+            )
+            .is_err()
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn neither_setup_nor_page_writes_follow_links() {
+        use std::os::unix::fs::symlink;
+        let dir = folder("write-links");
+        let outside = folder("outside-writes");
+        let other = outside.join("file");
+        std::fs::write(&other, "unchanged").unwrap();
+        let old_temp = dir.join(format!(".note.webacp-{}", std::process::id()));
+        symlink(&other, &old_temp).unwrap();
+        write(&dir, &json!({"path":"note","content":"new"})).unwrap();
+        assert!(old_temp.is_symlink());
+        symlink(&other, dir.join("link")).unwrap();
+        symlink(&outside, dir.join("out")).unwrap();
+        for path in [
+            "link",
+            "out/file",
+            "../file",
+            ".webacp/setup.json",
+            "data/file",
+        ] {
+            assert!(write(&dir, &json!({
+                "path":path, "content":"new", "ifSha256":format!("{:x}", Sha256::digest(b"unchanged"))
+            })).is_err(), "{path}");
+        }
+        symlink(&other, dir.join(FILE)).unwrap();
+        assert!(apply(&dir, &Value::Null).is_err());
+        std::fs::remove_dir_all(dir.join(".webacp")).unwrap();
+        symlink(&outside, dir.join(".webacp")).unwrap();
+        assert!(apply(&dir, &Value::Null).is_err());
+        assert!(!outside.join("setup.json").exists());
+        assert_eq!(std::fs::read_to_string(other).unwrap(), "unchanged");
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(outside).unwrap();
     }
 
     #[test]

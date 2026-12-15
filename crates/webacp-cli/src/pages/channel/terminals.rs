@@ -1218,6 +1218,10 @@ async fn the_info_says_what_the_device_can_do() {
         .collect();
     assert!(features.contains(&"terminals"), "{features:?}");
     assert!(
+        features.contains(&"workspace-write-if-unchanged"),
+        "{features:?}"
+    );
+    assert!(
         !features.contains(&"speak-words"),
         "0.3's `_webacp/speak` did not come back with 0.10's speech: {features:?}"
     );
@@ -1619,6 +1623,49 @@ async fn an_attached_page_reads_files_as_the_page_that_started_the_agent() {
         INVALID_PARAMS,
         "another app's folder is not shared with it"
     );
+}
+
+/// Two pages answering the same version of a proposal must see one
+/// successful write and one conflict, even when both answers are sent at once.
+#[tokio::test]
+async fn only_one_page_can_replace_the_same_workspace_revision() {
+    use sha2::{Digest, Sha256};
+
+    let device = Device::new("workspace-conflict");
+    let mut a = device.connect(1, "k1").await;
+    let mut b = device.connect(2, "k2").await;
+    let id = a.request("_webacp/workspace", json!({}));
+    let (opened, _) = a.answer(id).await;
+    let folder = std::path::Path::new(opened["result"]["path"].as_str().unwrap());
+    let path = "proposals/plan.md";
+    let original = "# 计划\r\nStatus: open\r\n";
+    let id = a.request(
+        "_webacp/workspace/write",
+        json!({ "path": path, "content": original }),
+    );
+    let (created, _) = a.answer(id).await;
+    assert_eq!(created["result"]["bytes"], original.len());
+    assert!(created["result"].get("written").is_none());
+
+    let digest = format!("{:x}", Sha256::digest(original.as_bytes()));
+    let update = |answer: &str| json!({ "path": path, "content": answer, "ifSha256": digest });
+    let a_id = a.request("_webacp/workspace/write", update("approved"));
+    let b_id = b.request("_webacp/workspace/write", update("declined"));
+    let ((a_reply, _), (b_reply, _)) = tokio::join!(a.answer(a_id), b.answer(b_id));
+    let (winner, text, conflict) = if a_reply["result"]["written"] == true {
+        (&a_reply, "approved", &b_reply)
+    } else {
+        (&b_reply, "declined", &a_reply)
+    };
+    assert_eq!(
+        winner["result"],
+        json!({ "path": path, "written": true, "bytes": text.len() })
+    );
+    assert_eq!(
+        conflict["result"],
+        json!({ "path": path, "written": false, "reason": "changed" })
+    );
+    assert_eq!(std::fs::read_to_string(folder.join(path)).unwrap(), text);
 }
 
 /// 0.8: any page of the app writes its files and sets up its folder;

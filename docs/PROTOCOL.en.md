@@ -436,7 +436,7 @@ browser                                        device / agent
 - `parked`: agents this page left earlier that are still waiting for it to come back (3.7).
 - `limits`: how many agents the device runs at once at most, and how many now (not counting those waiting to be resumed). `parkSeconds`, `maxParked` (unreleased): how many seconds an agent is kept after its page left, and how many each device keeps at most (3.7); devices without these fields keep them 300 seconds, 8 at most.
 - `name`: the device's name.
-- `features` (unreleased): an array of strings, what the device can do beyond its version number, one name per thing, in no order. `"terminals"`: several pages can use the same agent (3.13); `"tasks"`: scheduled tasks (3.14), missing when the device owner turned them off; `"push"`: the device sends Web Push itself (3.15). Older devices have no such field; treat it as an empty array. `limits.terminals`, `limits.queued`: how many pages one agent takes at most, how many prompts it queues at most.
+- `features` (unreleased): an array of strings, what the device can do beyond its version number, one name per thing, in no order. `"terminals"`: several pages can use the same agent (3.13); `"tasks"`: scheduled tasks (3.14), missing when the device owner turned them off; `"push"`: the device sends Web Push itself (3.15). Devices advertising `"workspace-write-if-unchanged"` support conditional text updates (3.11). Treat a missing feature list as an empty array. `limits.terminals`, `limits.queued`: how many pages one agent takes at most, how many prompts it queues at most.
 - `lockRoots`, `autoUpdate` (since 0.1.2): whether pages may add and remove shared folders (3.9), whether the device updates itself (3.10).
 - `speech` (since 0.1.1): since 0.7 always `{"engine": null}`: the device no longer reads aloud; the page does speech itself (3.8).
 - `programKeys` (unreleased): when `true`, keys for programs can be made (2.10); program-key connections also have `program: {origin, name, expires}`.
@@ -820,6 +820,12 @@ An app that keeps data needs no backend, and there is no database API: the agent
 ```
 
   The path rules are those of `setup` (relative to the folder, no `..`, hidden names or symbolic links, and no writing through a symbolic link); it cannot write into `data/`, `files/` or `migrations/` (those are the agents' and the device's); at most 200 KB; the whole file is replaced at once, never half-written.
+
+- **Updating a document after review** (unreleased). Check `_webacp/info.features` for `"workspace-write-if-unchanged"` before sending `ifSha256`. Older devices may ignore the field and overwrite the file unconditionally. Hash the exact bytes that were reviewed with SHA-256 and encode the digest as 64 lowercase hexadecimal characters. For a UTF-8 file, preserve all whitespace and line endings.
+
+  Send the digest alongside `path` and the replacement `content` in `_webacp/workspace/write`. Success returns `{"path":"notes.md","bytes":18,"written":true}`. A different digest, a missing file or an existing file over 200,000 bytes returns `{"path":"notes.md","written":false,"reason":"changed"}` without creating the file or its parent directories. Re-read the document and ask for a fresh decision. A malformed digest, invalid path or non-regular target is an invalid request (`-32602`). Omitting `ifSha256` keeps the original write semantics and response.
+
+  The device serializes workspace writes from its pages through the check and replacement. On Unix filesystems that support directory locking, cooperating device processes also share a lock. An external editor that ignores the lock can still change the file between checking and replacing it.
 
 - **Seeing what is in the folder** (since 0.3.13):
 

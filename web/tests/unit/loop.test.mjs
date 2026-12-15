@@ -210,3 +210,154 @@ test('switching computers invalidates the old proposal button even with the same
 	assert.deepEqual(chat.proposals, []);
 	assert.match(chat.notes[0], /current proposal/);
 });
+
+test('a decision updates only the header, preserving body status lines and CRLF', () => {
+	const body = '## History\r\nStatus: open\r\n- A note\r\n';
+	const text = '# Plan\r\nWhy: timing\r\n' + body;
+	const decision = answered(text, 'approved', 'one\rtwo\r\nthree', '2026-12-15');
+	assert.equal(decision, '# Plan\r\nStatus: approved (2026-12-15, by the person)\r\nNote: one two three\r\nWhy: timing\r\n' + body);
+	assert.equal(isOpen(decision), false);
+	assert.throws(() => answered(decision, 'declined', '', '2026-12-15'), /not open/);
+	const spaced = answered('# Plan\nStatus : open\n', 'declined', '', '2026-12-15');
+	assert.equal(spaced, '# Plan\nStatus: declined (2026-12-15, by the person)\n');
+	for (const [header, open] of [['Status:', true], ['Status: OPEN today', true], ['Status: opened', false], ['Status: open\nStatus: declined', false]]) {
+		assert.equal(proposalOf('test.md', header).status === 'open', open);
+		assert.equal(isOpen(header), open);
+	}
+});
+
+test('verified steps exclude unverified and not verified', () => {
+	const goal = goalOf('plan.md', '# A\n## Plan\n| Step | State |\n| a | not verified |\n| b | unverified |\n| c | verified today |', '2026-12-15');
+	assert.equal(goal.steps.verified, 1);
+});
+
+test('a conditional write checks the reviewed UTF-8 bytes and only retries on a new decision', async () => {
+	const { createHash } = await import('node:crypto');
+	const hash = (s) => createHash('sha256').update(s).digest('hex');
+	let text = '# 计划 📝\r\nStatus: open\r\nWhy: one\r\n';
+	const calls = [];
+	const chat = loopChat(async (method, params) => {
+		calls.push({ method, ...params });
+		if (method.endsWith('/files')) return proposalList(params.path);
+		if (method.endsWith('/write')) {
+			if (params.ifSha256 !== hash(text)) return { written: false, reason: 'changed' };
+			text = params.content;
+			return { written: true };
+		}
+		return { text };
+	});
+	chat.info.features = ['workspace-write-if-unchanged'];
+	const app = new AppFolder(chat);
+	await app.loadLoop();
+	const first = chat.proposals[0];
+	text = text.replace('one', 'two');
+	calls.length = 0;
+	await app.answerProposal(first, 'approved');
+	assert.equal(calls[0].method, '_webacp/workspace/write', 'no extra listing or round trip before writing');
+	assert.equal(calls[0].ifSha256, hash(first.text));
+	assert.equal(calls.filter((c) => c.method.endsWith('/write')).length, 1);
+	assert.equal(chat.proposals[0].text, text);
+	assert.equal(chat.notes.length, 1);
+	assert.match(chat.notes[0], /changed/);
+	assert.equal(isOpen(text), true);
+	await app.answerProposal(chat.proposals[0], 'declined');
+	assert.equal(chat.proposals[0].status, 'declined');
+	assert.match(text, /Status: declined/);
+	assert.equal(calls.filter((c) => c.method.endsWith('/write')).length, 2);
+});
+
+test('a missing write acknowledgement never causes a blind retry or a success notification', async () => {
+	let writes = 0;
+	const chat = loopChat(async (method, { path }) => {
+		if (method.endsWith('/files')) return proposalList(path);
+		if (method.endsWith('/write')) { writes++; return { bytes: 5 }; }
+		return { text: '# Old' };
+	});
+	chat.info.features = ['workspace-write-if-unchanged'];
+	const app = new AppFolder(chat);
+	await app.loadLoop();
+	await app.answerProposal(chat.proposals[0], 'approved');
+	assert.equal(writes, 1);
+	assert.equal(chat.notes.length, 1);
+	assert.match(chat.notes[0], /did not confirm/);
+});
+
+test('a stale proposal cannot be used on another device with an identical file', async () => {
+	let writes = 0;
+	const chat = loopChat(async (method, { path }) => {
+		if (method.endsWith('/files')) return proposalList(path);
+		if (method.endsWith('/write')) writes++;
+		return { text: '# Old' };
+	});
+	const app = new AppFolder(chat);
+	chat.device = { id: 'first' };
+	await app.loadLoop();
+	const old = chat.proposals[0];
+	chat.device = { id: 'second' };
+	await app.loadLoop();
+	await app.answerProposal(old, 'approved');
+	assert.equal(writes, 0);
+	assert.match(chat.notes[0], /current proposal/);
+});
+
+test('returning to a socket does not start a second batch while its first one is pending', async () => {
+	const started = Promise.withResolvers(), resume = Promise.withResolvers();
+	let active = 0, peak = 0;
+	const a = loopChat(async (method, { path }) => {
+		if (method.endsWith('/files')) return { entries: Array.from({ length: 8 }, (_, i) => ({ name: i + '.md', path: path + '/' + i + '.md' })) };
+		peak = Math.max(peak, ++active);
+		if (active === 8) started.resolve();
+		await resume.promise;
+		active--;
+		return { text: '# A' };
+	});
+	const b = loopChat(async (method, { path }) => method.endsWith('/files') ? proposalList(path) : { text: '# B' }, a.s);
+	const app = new AppFolder(a);
+	const first = app.loadLoop();
+	await started.promise;
+	await new AppFolder(b).loadLoop();
+	assert.equal(a.proposals[0].title, 'B');
+	const last = app.loadLoop();
+	await new Promise((done) => setImmediate(done));
+	resume.resolve();
+	await Promise.all([first, last]);
+	assert.equal(peak, 8);
+	assert.equal(a.proposals[0].title, 'A');
+});
+
+test('a temporary listing error does not clear proposals or repeatedly notify', async () => {
+	let failing = false;
+	const chat = loopChat(async (method, { path }) => {
+		if (failing && path === 'proposals') throw new Error('offline');
+		return method.endsWith('/files') ? proposalList(path) : { text: '# Saved' };
+	});
+	const app = new AppFolder(chat);
+	await app.loadLoop();
+	failing = true;
+	await app.loadLoop();
+	await app.loadLoop();
+	assert.equal(chat.proposals[0].title, 'Saved');
+	assert.match(chat.s.loopWarning, /missing|out of date/);
+	assert.deepEqual(chat.notes, []);
+	failing = false;
+	await app.loadLoop();
+	assert.equal(chat.s.loopWarning, '');
+});
+
+test('large closed proposal archives retain summaries without downloading every body again', async () => {
+	const text = '# Past\nStatus: declined\n## History\n' + 'x'.repeat(100_000);
+	let reads = 0;
+	const chat = loopChat(async (method, { path }) => {
+		if (method.endsWith('/files')) return { entries: path !== 'proposals' ? [] :
+			Array.from({ length: 100 }, (_, i) => ({ name: i + '.md', path: path + '/' + i + '.md', size: text.length, modified: 1 })) };
+		reads++;
+		return { text };
+	});
+	const app = new AppFolder(chat);
+	for (let i = 0; i < 3; i++) {
+		await app.loadLoop();
+		assert.equal(reads, 100);
+		assert.equal(chat.proposals.length, 100);
+		assert.ok(chat.proposals.every((p) => !p.text && p.status === 'declined'));
+	}
+});

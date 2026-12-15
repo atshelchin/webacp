@@ -7,8 +7,17 @@ import type { Chat } from './chat.svelte.ts';
 import { atLeast, message } from './util.ts';
 
 type Entry = { name: string; path: string; folder: boolean; size?: number; modified?: number };
-type FolderFile = { name: string; text: string };
-type Cached = { size: number; modified: number; text: string; expires: number };
+type Cached<T> = { path: string; size: number; modified: number; expires: number; units: number; item: T };
+type Cache<T> = Map<string, Cached<T>>;
+type Connection = NonNullable<Chat['conn']>;
+
+async function sha256(text: string) {
+	const bytes = new TextEncoder().encode(text);
+	const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+	return Array.from(digest, (n) => n.toString(16).padStart(2, '0')).join('');
+}
+
+const CHANGED = 'This proposal changed. Review the latest version before answering.';
 
 // Conversations have separate sockets but update the same sidebar. A slower
 // refresh in a background conversation must not replace a newer result.
@@ -17,10 +26,10 @@ class Loop {
 	workspace = '';
 	run = 0;
 	connection: Chat['conn'] = null;
-	loading?: Promise<void>;
-	cache = new Map<string, Cached>();
+	loading = new WeakMap<Connection, Promise<void>>();
+	goals: Cache<Goal> = new Map();
+	proposals: Cache<Proposal> = new Map();
 	answering = new Set<string>();
-	truncated = false;
 }
 const loops = new WeakMap<Chat['s'], Loop>();
 
@@ -37,8 +46,9 @@ function context(chat: Chat) {
 		loops.set(chat.s, loop);
 		chat.goals = [];
 		chat.proposals = [];
+		chat.s.loopWarning = '';
 	}
-	const current = () => loops.get(chat.s) === loop && conn === chat.conn && device === chat.device?.id &&
+	const current = () => !chat.s.disposed && loops.get(chat.s) === loop && conn === chat.conn && device === chat.device?.id &&
 		workspace === chat.info?.workspace && chat.status === 'online';
 	return { conn, loop, current };
 }
@@ -62,36 +72,51 @@ export class AppFolder {
 		if (chat.conn === conn) chat.conversations.loadRecorded();
 	}
 
-	/** Four readers per folder. Keep at most a million UTF-16 code units per folder between turns. */
-	async #readFolder(folder: string, skip: string[], current: () => boolean, cache: Map<string, Cached>, next: Map<string, Cached>) {
+	/** Parse each document as it arrives, with at most four readers per folder.
+	 * Cache the parsed entries for up to a minute and one million text units. */
+	async #readFolder<T extends Goal | Proposal>(
+		folder: string, skip: string[], current: () => boolean, cache: Cache<T>, parse: (name: string, text: string) => T
+	) {
 		const conn = this.chat.conn!;
-		const listed = await conn.request<{ entries: Entry[]; truncated?: boolean }>('_webacp/workspace/files', { path: folder })
-			.catch(() => ({ entries: [], truncated: false }));
+		const listed = await conn.request<{ entries: Entry[]; truncated?: boolean }>('_webacp/workspace/files', { path: folder }).catch(() => null);
+		if (!listed) return null;
 		const files = listed.entries.filter((e) => !e.folder && e.name.endsWith('.md') && !skip.includes(e.name.toUpperCase()));
-		const read: FolderFile[] = [];
+		const items: T[] = [];
+		const next: Cache<T> = new Map();
 		let budget = 1_000_000;
+		let partial = !!listed.truncated;
 		const reader = async () => {
 			while (current()) {
 				const file = files.pop();
 				if (!file) return;
 				const { name, path, modified, size } = file;
-				const cached = cache.get(path);
-				// Only a real read renews the deadline. This bounds staleness
-				// for edits that preserve both size and modification time.
-				const hit = cached && cached.modified === modified && cached.size === size && cached.expires > Date.now();
-				const body = hit ? cached : await conn.request<Partial<Cached>>('_webacp/file/read', { path }).catch(() => null);
-				if (typeof body?.text !== 'string') continue;
-				const { text } = body;
-				read.push({ name, text });
-				if (typeof modified === 'number' && typeof size === 'number' && text.length <= budget &&
+				const cached = cache.get(name);
+				if (cached && cached.path === path && cached.modified === modified && cached.size === size && cached.expires > Date.now()) {
+					items.push(cached.item);
+					if (cached.units <= budget) {
+						next.set(name, cached);
+						budget -= cached.units;
+					}
+					continue;
+				}
+				const body = await conn.request<{ text?: string; size?: number; modified?: number }>('_webacp/file/read', { path }).catch(() => null);
+				if (!current()) return;
+				if (typeof body?.text !== 'string') {
+					partial = true;
+					continue;
+				}
+				const item = parse(name, body.text);
+				items.push(item);
+				const units = 'text' in item ? item.text.length : body.text.length;
+				if (typeof modified === 'number' && typeof size === 'number' && units <= budget &&
 					(body.modified ?? modified) === modified && (body.size ?? size) === size) {
-					next.set(path, hit ? cached : { modified, size, text, expires: Date.now() + 60_000 });
-					budget -= text.length;
+					next.set(name, { path, modified, size, item, units, expires: Date.now() + 60_000 });
+					budget -= units;
 				}
 			}
 		};
 		await Promise.all(Array.from({ length: 4 }, reader));
-		return { read: read.sort((a, b) => a.name.localeCompare(b.name)), truncated: listed.truncated };
+		return { items: items.sort((a, b) => a.file.localeCompare(b.file)), next, partial };
 	}
 
 	/** The goals and proposals in the app's folder: the demo reads them itself (the goal loop is the demo's; devices
@@ -104,17 +129,24 @@ export class AppFolder {
 		const run = ++loop.run;
 		const current = () => run === loop.run && ctx.current();
 		if (conn !== loop.connection) {
-			loop.cache.clear();
+			loop.goals.clear();
+			loop.proposals.clear();
 			loop.connection = conn;
-		} else if (loop.loading) {
-			// Drain outstanding reads on this socket. Of several queued
-			// refreshes only the latest needs to run.
-			await loop.loading;
+		}
+		// A → B → A may leave reads running on both sockets. Drain only
+		// our own batch and coalesce queued refreshes into the latest one.
+		const pending = loop.loading.get(conn);
+		if (pending) {
+			await pending;
 			if (!current()) return;
 		}
-		loop.loading = this.#refresh(loop, current);
-		await loop.loading;
-		if (loop.run === run) loop.loading = undefined;
+		const batch = this.#refresh(loop, current);
+		loop.loading.set(conn, batch);
+		try {
+			await batch;
+		} finally {
+			if (loop.loading.get(conn) === batch) loop.loading.delete(conn);
+		}
 	}
 
 	async #refresh(loop: Loop, current: () => boolean) {
@@ -131,20 +163,36 @@ export class AppFolder {
 				chat.proposals = proposals.proposals;
 				return;
 			}
-			const next = new Map<string, Cached>();
 			const [goals, proposals] = await Promise.all([
-				this.#readFolder('goals', ['README.MD', 'PROBLEMS.MD'], current, loop.cache, next),
-				this.#readFolder('proposals', ['README.MD'], current, loop.cache, next)
+				this.#readFolder('goals', ['README.MD', 'PROBLEMS.MD'], current, loop.goals, (file, text) => goalOf(file, text, today)),
+				this.#readFolder('proposals', ['README.MD'], current, loop.proposals, (file, text) => {
+					const proposal = proposalOf(file, text);
+					// Only pending decisions use the full text. A large archive
+					// of answered proposals should not evict all the open ones.
+					if (proposal.status === 'open') return proposal;
+					return { file, title: file, status: proposal.status, text: '' };
+				})
 			]);
 			if (!current()) return;
-			loop.cache = next;
-			const truncated = !!(goals.truncated || proposals.truncated);
-			if (truncated && !loop.truncated) chat.notice('This computer returned a partial folder listing. Some goals or proposals may be missing.', 'info');
-			loop.truncated = truncated;
-			chat.goals = goals.read.map((f) => goalOf(f.name, f.text, today));
-			chat.proposals = sortProposals(proposals.read.map((f) => proposalOf(f.name, f.text)));
+			if (goals) loop.goals = goals.next;
+			if (proposals) loop.proposals = proposals.next;
+			const partial = !goals || !proposals || goals.partial || proposals.partial;
+			// A sidebar refresh should never add messages to a conversation or
+			// turn an empty chat into a saved one.
+			const ambiguous = proposals?.items.find((p) => p.status === 'ambiguous');
+			chat.s.loopWarning = partial ? 'Some goals or proposals may be missing or out of date.'
+				: ambiguous ? 'Check the conflicting Status lines in ' + ambiguous.file + '.' : '';
+			// A failed listing is not an empty directory. Preserve the last
+			// known list and account for rechecks if the date changed overnight.
+			if (goals) chat.goals = goals.items.map((goal) => {
+				const check = goal.recheck;
+				if (!check) return goal;
+				const due = check.date.length === 10 && check.date <= today;
+				return due === check.due ? goal : { ...goal, recheck: { ...check, due } };
+			});
+			if (proposals) chat.proposals = sortProposals(proposals.items);
 		} catch {
-			// An older device: no goal loop.
+			if (current() && atLeast(chat.info?.version, '0.8.0')) chat.s.loopWarning = 'Could not refresh goals and proposals.';
 		}
 	}
 
@@ -157,36 +205,48 @@ export class AppFolder {
 		const { conn, loop, current } = ctx;
 		if (loop.answering.has(proposal.file)) return;
 		// The button can belong to the previous sidebar while a device changes.
-		if (!chat.proposals.some((p) => p.file === proposal.file && p.text === proposal.text)) {
+		if (!chat.proposals.includes(proposal) || proposal.status !== 'open') {
 			return chat.notice('Review the current proposal before answering.', 'error');
 		}
 		loop.answering.add(proposal.file);
-		let path: string | undefined;
 		try {
 			if (!atLeast(chat.info?.version, '0.8.0')) {
 				await conn.request('_webacp/proposals/answer', { file: proposal.file, answer, ...(note ? { note } : {}) });
 			} else {
-				const { entries } = await conn.request<{ entries: Entry[] }>('_webacp/workspace/files', { path: 'proposals' });
-				if (!current()) return;
-				const file = entries.find((f) => !f.folder && f.name === proposal.file);
-				if (!file) throw new Error(`The proposal ${proposal.file} is no longer there`);
-				path = file.path;
-				const fresh = await conn.request<{ text: string }>('_webacp/file/read', { path });
-				if (!current()) return;
-				if (!isOpen(fresh.text)) throw new Error('This proposal has been answered already');
-				if (fresh.text !== proposal.text) throw new Error('This proposal changed. Review it before answering.');
+				const path = 'proposals/' + proposal.file;
 				const date = new Date().toLocaleDateString('sv');
-				await conn.request('_webacp/workspace/write', { path: `proposals/${proposal.file}`, content: answered(fresh.text, answer, note, date) });
+				const content = answered(proposal.text, answer, note, date);
+				if (chat.info?.features?.includes('workspace-write-if-unchanged')) {
+					// Bind the decision to precisely what was displayed. A conflict
+					// never falls back to an unconditional write.
+					const ifSha256 = await sha256(proposal.text);
+					if (!current()) return;
+					const result = await conn.request<{ written: boolean; reason?: string }>('_webacp/workspace/write', { path, content, ifSha256 });
+					if (result?.written !== true) throw new Error(result?.reason === 'changed' ? CHANGED : 'The computer did not confirm this decision. Check the proposal before retrying.');
+				} else {
+					// Older devices ignore unknown parameters. Re-read as close as
+					// possible to the write, as on the original 0.8 protocol.
+					const { entries } = await conn.request<{ entries: Entry[] }>('_webacp/workspace/files', { path: 'proposals' });
+					if (!current()) return;
+					const file = entries.find((f) => !f.folder && f.name === proposal.file);
+					if (!file) throw new Error('This proposal is no longer there.');
+					const fresh = await conn.request<{ text: string }>('_webacp/file/read', { path: file.path });
+					if (!current()) return;
+					if (!isOpen(fresh.text)) throw new Error('This proposal has been answered already.');
+					if (fresh.text !== proposal.text) throw new Error(CHANGED);
+					await conn.request('_webacp/workspace/write', { path, content });
+				}
 			}
-			if (!current()) return;
-			chat.toast(answer === 'approved' ? `Approved: the agent applies it in your next conversation here.` : 'Declined.');
+			if (current()) chat.toast(answer === 'approved' ? 'Approved. The agent applies it in your next conversation here.' : 'Declined.');
 		} catch (error) {
-			if (!current()) return;
-			chat.notice(message(error), 'error');
+			if (current()) chat.notice(message(error), 'error');
 		} finally {
-			loop.answering.delete(proposal.file);
-			if (path) loop.cache.delete(path);
+			loop.proposals.delete(proposal.file);
+			try {
+				if (current()) await this.loadLoop();
+			} finally {
+				loop.answering.delete(proposal.file);
+			}
 		}
-		await this.loadLoop();
 	}
 }
