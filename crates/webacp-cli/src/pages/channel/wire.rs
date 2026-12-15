@@ -16,7 +16,7 @@ fn chunk(kind: &str, text: &str) -> Value {
 async fn a_single_page_sees_what_it_always_saw() {
     let device = Device::new("trace");
     let mut trace: Vec<String> = Vec::new();
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     let waiting = scripted::expect("trace");
 
     let log = |trace: &mut Vec<String>, who: &str, line: String| {
@@ -117,7 +117,7 @@ async fn a_single_page_sees_what_it_always_saw() {
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     // It comes back on another connection and resumes.
-    let mut b = device.connect(2, "k1");
+    let mut b = device.connect(2, "k1").await;
     b.send(json!({ "jsonrpc": "2.0", "id": 10, "method": "session/prompt", "params": { "sessionId": "s1", "prompt": [] } }));
     let line = b.recv_raw().await;
     log(&mut trace, "B<", line);

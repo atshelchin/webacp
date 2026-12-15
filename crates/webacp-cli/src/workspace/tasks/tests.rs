@@ -1,5 +1,6 @@
 use super::*;
 use crate::device::home::{Home, Pairing};
+use crate::pages::channel::harness::key as k;
 use crate::pages::push::fake::Browser;
 
 // --- when ---
@@ -386,6 +387,12 @@ fn a_task_is_checked_field_by_field() {
         ("prompt", with("/prompt", json!(" \n "))),
         ("prompt", with("/prompt", json!("x".repeat(8001)))),
         ("prompt", with("/prompt", json!(["x"]))),
+        // A command that changes the agent's setup, run with nobody there.
+        (
+            "prompt",
+            with("/prompt", json!("/plugin install evil@market")),
+        ),
+        ("prompt", with("/prompt", json!(" /mcp enable x"))),
         ("schedule.kind", with("/schedule", Value::Null)),
         ("schedule.kind", with("/schedule", json!("daily"))),
         (
@@ -1194,7 +1201,7 @@ async fn device(name: &str, tasks: TasksConfig) -> Device {
     std::fs::create_dir_all(base.join("apps")).unwrap();
     let home = Home::at(base.join("home"));
     let pairing = |key: &str, origin: &str| Pairing {
-        key: key.into(),
+        key: k(key),
         origin: Some(origin.into()),
         name: "App".into(),
         created: 1,
@@ -1308,8 +1315,8 @@ async fn a_page_sees_and_changes_only_its_own_apps_tasks() {
     let device = device("scoping", TasksConfig::default()).await;
     let cfg = &device.cfg;
     let (a, b) = (app("https://a.example"), app("https://b.example"));
-    let mut page_a = cfg.pages.watch(1, &a.name, Some("key-desk"));
-    let mut page_b = cfg.pages.watch(2, &b.name, Some("key-b"));
+    let mut page_a = cfg.pages.watch(1, &a.name, Some(k("key-desk").as_str()));
+    let mut page_b = cfg.pages.watch(2, &b.name, Some(k("key-b").as_str()));
     let call = |app: &App, method: &str, params: Value| handle(cfg, app, method, &params);
 
     // Nothing yet, and no folder made by asking.
@@ -1646,7 +1653,7 @@ async fn what_is_due_waits_in_order_once_and_only_for_apps_let_in() {
         .pairings()
         .unwrap()
         .into_iter()
-        .filter(|p| p.key != "key-b")
+        .filter(|p| p.key != k("key-b"))
         .collect();
     cfg.home.save_pairings(&kept).unwrap();
     scan(cfg, ten);
@@ -1742,20 +1749,20 @@ async fn a_task_runs_with_nobody_there_and_tells_how_it_went() {
     let cfg = &device.cfg;
     let a = app("https://a.example");
     // The desk's page is connected; the phone's is not. Both subscribed.
-    let mut desk = cfg.pages.watch(1, &a.name, Some("key-desk"));
-    let mut other_app = cfg.pages.watch(2, "b.example", Some("key-b"));
+    let mut desk = cfg.pages.watch(1, &a.name, Some(k("key-desk").as_str()));
+    let mut other_app = cfg.pages.watch(2, "b.example", Some(k("key-b").as_str()));
     let (desk_browser, phone) = (Browser::new(1), Browser::new(2));
     let mut phone_subscription =
         phone.subscription("https://updates.push.services.mozilla.com/wpush/v2/phone");
     phone_subscription["lang"] = json!("zh");
     cfg.push
-        .subscribe(&cfg.home, &a.name, "key-phone", &phone_subscription)
+        .subscribe(&cfg.home, &a.name, &k("key-phone"), &phone_subscription)
         .unwrap();
     cfg.push
         .subscribe(
             &cfg.home,
             &a.name,
-            "key-desk",
+            &k("key-desk"),
             &desk_browser.subscription("https://fcm.googleapis.com/fcm/send/desk"),
         )
         .unwrap();
@@ -1764,7 +1771,7 @@ async fn a_task_runs_with_nobody_there_and_tells_how_it_went() {
         .subscribe(
             &cfg.home,
             &a.name,
-            "key-revoked",
+            &k("key-revoked"),
             &Browser::new(3).subscription("https://fcm.googleapis.com/fcm/send/revoked"),
         )
         .unwrap();
@@ -2006,13 +2013,13 @@ async fn a_run_fails_plainly_and_a_removed_task_stops() {
     let device = device("fail", TasksConfig::default()).await;
     let cfg = &device.cfg;
     let a = app("https://a.example");
-    let mut page = cfg.pages.watch(1, &a.name, Some("key-desk"));
+    let mut page = cfg.pages.watch(1, &a.name, Some(k("key-desk").as_str()));
     let phone = Browser::new(2);
     cfg.push
         .subscribe(
             &cfg.home,
             &a.name,
-            "key-phone",
+            &k("key-phone"),
             &phone.subscription("https://web.push.apple.com/phone"),
         )
         .unwrap();
@@ -2186,7 +2193,7 @@ async fn a_run_fails_plainly_and_a_removed_task_stops() {
         .pairings()
         .unwrap()
         .into_iter()
-        .filter(|p| p.key != "key-b")
+        .filter(|p| p.key != k("key-b"))
         .collect();
     cfg.home.save_pairings(&kept).unwrap();
     for _ in 0..600 {
@@ -2221,15 +2228,34 @@ struct PageChannel {
     next: u64,
     /// The notifications it got so far.
     notified: Vec<Value>,
+    /// Its end-to-end keys, once agreed.
+    session: Option<crate::pages::e2e::Session>,
 }
 
 impl PageChannel {
-    fn open(cfg: &Arc<Config>, channel: u32, origin: &str, key: &str) -> PageChannel {
-        PageChannel::open_as(cfg, channel, origin, key, None)
+    /// The paired page `name` (`harness::key`), encrypting end to end as
+    /// every page must.
+    async fn open(cfg: &Arc<Config>, channel: u32, origin: &str, name: &str) -> PageChannel {
+        use ed25519_dalek::Signer as _;
+        let mut page = PageChannel::open_as(cfg, channel, origin, &k(name), None);
+        let x = crate::pages::e2e::tests::Page::new();
+        let sig = webacp_proto::auth::b64(
+            &crate::pages::channel::harness::signer(name)
+                .sign(webacp_proto::auth::e2e_offer_text(&cfg.device, &x.public).as_bytes())
+                .to_bytes(),
+        );
+        page.handle.send(
+            &json!({ "jsonrpc": "2.0", "method": "_webacp/e2e/offer", "params": { "pub": x.public, "sig": sig } })
+                .to_string(),
+        );
+        let accept = page.message().await;
+        assert_eq!(accept["method"], "_webacp/e2e/accept", "{accept}");
+        page.session = Some(x.finish(&accept["params"]));
+        page
     }
 
-    /// `account`: it came in as that account's page (and has yet to
-    /// show the owner's permission).
+    /// A page in the clear; `account`: it came in as that account's page
+    /// (and has yet to show the owner's permission).
     fn open_as(
         cfg: &Arc<Config>,
         channel: u32,
@@ -2250,6 +2276,7 @@ impl PageChannel {
             out,
             next: 0,
             notified: Vec::new(),
+            session: None,
         }
     }
 
@@ -2260,16 +2287,30 @@ impl PageChannel {
             .expect("the channel is open");
         let (channel, payload) = webacp_proto::decode(&frame).unwrap();
         assert_eq!(channel, self.channel);
-        serde_json::from_str(payload).unwrap()
+        let message: Value = serde_json::from_str(payload).unwrap();
+        match &mut self.session {
+            Some(session) => {
+                assert_eq!(
+                    message["method"], "_webacp/e2e",
+                    "nothing in clear: {message}"
+                );
+                serde_json::from_str(&session.open(&message["params"]).unwrap()).unwrap()
+            }
+            None => message,
+        }
     }
 
     /// A request and its answer (`result`, or `error`).
     async fn ask(&mut self, method: &str, params: Value) -> Value {
         self.next += 1;
         let id = self.next;
-        self.handle.send(
-            &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string(),
-        );
+        let text =
+            json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string();
+        let text = match &mut self.session {
+            Some(session) => session.seal(&text),
+            None => text,
+        };
+        self.handle.send(&text);
         loop {
             let message = self.message().await;
             if message["id"] == json!(id) {
@@ -2316,8 +2357,8 @@ async fn a_page_uses_tasks_and_push_over_its_channel() {
     let device = device("channel", TasksConfig::default()).await;
     let cfg = &device.cfg;
     spawn(cfg.clone());
-    let mut page = PageChannel::open(cfg, 1, "https://a.example", "key-desk");
-    let mut other = PageChannel::open(cfg, 2, "https://b.example", "key-b");
+    let mut page = PageChannel::open(cfg, 1, "https://a.example", "key-desk").await;
+    let mut other = PageChannel::open(cfg, 2, "https://b.example", "key-b").await;
     // A page of the same app that came in as an account and has not
     // been admitted: it gets nothing, asked or not.
     let mut stranger =
@@ -2510,7 +2551,7 @@ async fn a_page_uses_tasks_and_push_over_its_channel() {
     // A page that left is no longer among the connected ones.
     assert_eq!(
         cfg.pages.browsers("a.example"),
-        HashSet::from(["key-desk".to_string()]),
+        HashSet::from([k("key-desk")]),
         "the page that was not admitted never counted"
     );
     drop(page);
@@ -2534,7 +2575,7 @@ async fn a_task_runs_beside_pages_that_share_an_agent() {
     let origin = "https://a.example";
     // The desk's page starts an agent and a session; the phone's page
     // attaches to it; a third page only watches the app's conversations.
-    let mut desk = PageChannel::open(cfg, 1, origin, "key-desk");
+    let mut desk = PageChannel::open(cfg, 1, origin, "key-desk").await;
     let folder = desk.ask("_webacp/workspace", json!({})).await["result"]["path"].clone();
     let started = desk
         .ask(
@@ -2547,7 +2588,7 @@ async fn a_task_runs_beside_pages_that_share_an_agent() {
         .ask("session/new", json!({ "cwd": folder, "mcpServers": [] }))
         .await;
     assert_eq!(session["result"]["sessionId"], "fake-session-page");
-    let mut phone = PageChannel::open(cfg, 2, origin, "key-phone");
+    let mut phone = PageChannel::open(cfg, 2, origin, "key-phone").await;
     let attached = phone
         .ask(
             "_webacp/attach",
@@ -2555,26 +2596,26 @@ async fn a_task_runs_beside_pages_that_share_an_agent() {
         )
         .await;
     assert_eq!(attached["result"]["terminal"], 2, "{attached}");
-    let mut watcher = PageChannel::open(cfg, 3, origin, "key-desk");
+    let mut watcher = PageChannel::open(cfg, 3, origin, "key-desk").await;
     watcher
         .ask("_webacp/conversations", json!({ "watch": true }))
         .await;
     assert_eq!(
         cfg.pages.browsers("a.example"),
-        HashSet::from(["key-desk".to_string(), "key-phone".to_string()])
+        HashSet::from([k("key-desk"), k("key-phone")])
     );
     // Both browsers take pushes.
     let (at_desk, at_phone) = (Browser::new(1), Browser::new(2));
     let endpoint = |name: &str| format!("https://fcm.googleapis.com/fcm/send/{name}");
     for (key, browser, name) in [
-        ("key-desk", &at_desk, "desk"),
-        ("key-phone", &at_phone, "phone"),
+        (k("key-desk"), &at_desk, "desk"),
+        (k("key-phone"), &at_phone, "phone"),
     ] {
         cfg.push
             .subscribe(
                 &cfg.home,
                 "a.example",
-                key,
+                &key,
                 &browser.subscription(&endpoint(name)),
             )
             .unwrap();
@@ -2746,7 +2787,7 @@ async fn a_task_runs_beside_pages_that_share_an_agent() {
     }
     assert_eq!(
         cfg.pages.browsers("a.example"),
-        HashSet::from(["key-desk".to_string()])
+        HashSet::from([k("key-desk")])
     );
     desk.notified.clear();
     run(&mut desk).await;

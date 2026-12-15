@@ -107,8 +107,10 @@ impl Channel {
         if self.must_encrypt() {
             if let Some(id) = message.get("id") {
                 let id = id.clone();
-                let text = if self.cfg.require_e2e || self.program.is_some() {
+                let text = if self.program.is_some() {
                     "This device accepts only end-to-end encrypted connections (`_webacp/e2e/offer`)"
+                } else if self.cfg.require_e2e {
+                    E2E_REQUIRED_TEXT
                 } else {
                     "This page encrypted end to end before: this device takes it only encrypted (`_webacp/e2e/offer`)"
                 };
@@ -321,6 +323,18 @@ impl Channel {
             }
             for line in std::mem::take(&mut self.after_reply) {
                 self.run_said(line);
+            }
+            return;
+        }
+
+        // Only the methods of a conversation reach the agent, and no prompt
+        // that would change its setup on this computer (`agents::guard`).
+        if let Some(text) =
+            crate::agents::guard::refusal(&method, message.get("params"), self.may_manage())
+        {
+            tracing::warn!(channel = self.channel(), method, "refused: {text}");
+            if let Some(id) = id {
+                self.reply_error(&id, POLICY_DENIED, &text);
             }
             return;
         }

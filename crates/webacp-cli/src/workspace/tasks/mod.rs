@@ -366,6 +366,11 @@ fn check(task: &Task) -> Result<(), String> {
     if !(1..=MAX_PROMPT).contains(&prompt) || task.prompt.trim().is_empty() {
         return Err(format!("`prompt`: 1–{MAX_PROMPT} characters"));
     }
+    if let Some(command) = crate::agents::guard::setup_command(&task.prompt) {
+        return Err(format!(
+            "`prompt`: `/{command}` changes how the agent is set up on this computer; a task may not run it"
+        ));
+    }
     match &task.schedule {
         Schedule::Daily { time, days } => {
             if minutes_of(time).is_none() {

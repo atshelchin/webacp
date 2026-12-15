@@ -110,6 +110,23 @@ async fn sweep_program_keys(cfg: &Config) {
     }
 }
 
+/// What `up` says about end-to-end encryption, which every page must use
+/// unless the owner turned that off for local development.
+pub fn encryption_warnings(config: &crate::device::home::Config) -> Vec<String> {
+    let mut lines = Vec::new();
+    if config.allow_unencrypted_pages {
+        lines.push(
+            "  ! allow_unencrypted_pages is on: pages that do not encrypt are taken, and the relay can read them and write as them. For local development only.".into(),
+        );
+    }
+    if config.require_e2e == Some(false) && !config.allow_unencrypted_pages {
+        lines.push(
+            "  ! require_e2e = false no longer turns encryption off: every page must encrypt (allow_unencrypted_pages, for local development only).".into(),
+        );
+    }
+    lines
+}
+
 /// Ctrl-C, or the SIGTERM launchd and systemd stop a service with.
 async fn stop_signal() -> &'static str {
     #[cfg(unix)]
@@ -255,6 +272,10 @@ async fn start(
             W
         )
     );
+    for line in encryption_warnings(&config) {
+        eprintln!("{}", p.yellow(&line));
+        tracing::warn!("{line}");
+    }
     eprintln!();
     let cfg = Arc::new(Config {
         relay,
@@ -271,7 +292,7 @@ async fn start(
         running: Arc::new(run::Running::new()),
         lot: Arc::new(run::Lot::new(config.park_minutes, config.max_parked)),
         status: status::Status::default(),
-        require_e2e: config.require_e2e,
+        require_e2e: !config.allow_unencrypted_pages,
         auto_update: config.auto_update.unwrap_or(true),
         restart: tokio::sync::Notify::new(),
         apps_dir,

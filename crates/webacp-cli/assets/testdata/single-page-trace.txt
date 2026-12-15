@@ -1,6 +1,6 @@
 A< {"id":1,"jsonrpc":"2.0","result":{"registered":1}}
 A< {"id":2,"jsonrpc":"2.0","result":{"created":true,"path":"<DIR>/apps/a.example"}}
-agent< {"id":3,"jsonrpc":"2.0","method":"initialize","params":{"_meta":{"webacp":{"agent":"trace"}},"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"t","version":"1"},"protocolVersion":1}}
+agent< {"id":3,"jsonrpc":"2.0","method":"initialize","params":{"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"t","version":"1"},"protocolVersion":1}}
 A< {"jsonrpc":"2.0","id":3,"result":{"protocolVersion":1,"agentInfo":{"name":"t","version":"1"},"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true}}}}
 agent< {"id":4,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"<DIR>/apps/a.example","mcpServers":[{"args":["mcp-stdio","http://127.0.0.1:0/mcp//1"],"command":"<EXE>","env":[],"name":"webacp"}]}}
 A< {"jsonrpc":"2.0","id":4,"result":{"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[]}}}

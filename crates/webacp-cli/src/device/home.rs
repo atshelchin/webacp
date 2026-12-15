@@ -240,9 +240,18 @@ pub struct Config {
     /// Agents kept that way at most; the oldest goes first (default 8; 1 to 64).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_parked: Option<usize>,
-    /// Refuse pages that do not encrypt end to end.
+    /// Take pages that do not encrypt end to end. For developing a page
+    /// on this computer only: the relay can read such a page's messages and
+    /// write its own as that page. Off by default; `webacp up` warns while
+    /// it is on (`docs/PROTOCOL.md` §2.5).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub require_e2e: bool,
+    pub allow_unencrypted_pages: bool,
+    /// The setting of 0.10.4 and earlier, when encryption was optional.
+    /// Encryption is required now: `true` changes nothing, `false` no
+    /// longer turns it off (`allow_unencrypted_pages` does). Read, never
+    /// written back.
+    #[serde(default, skip_serializing)]
+    pub require_e2e: Option<bool>,
     /// `false`: do not update by itself (`webacp update` still does).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<bool>,
@@ -395,6 +404,38 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         std::fs::remove_dir_all(home.dir()).unwrap();
+    }
+
+    /// Encryption is required unless the owner says otherwise, by a setting
+    /// whose name says what it does; the old `require_e2e = false` does not
+    /// turn it off, and is not written back.
+    #[test]
+    fn every_page_must_encrypt_unless_the_owner_allows_it_for_development() {
+        let read = |text: &str| toml::from_str::<Config>(text).unwrap();
+        let default = read("");
+        assert!(!default.allow_unencrypted_pages);
+        assert!(crate::commands::up::encryption_warnings(&default).is_empty());
+        let old = read("require_e2e = false\n");
+        assert!(
+            !old.allow_unencrypted_pages,
+            "the old setting turns nothing off"
+        );
+        let warned = crate::commands::up::encryption_warnings(&old);
+        assert!(
+            warned[0].contains("no longer turns encryption off"),
+            "{warned:?}"
+        );
+        assert!(!toml::to_string(&old).unwrap().contains("require_e2e"));
+        assert!(crate::commands::up::encryption_warnings(&read("require_e2e = true\n")).is_empty());
+        let dev = read("allow_unencrypted_pages = true\n");
+        assert!(dev.allow_unencrypted_pages);
+        let warned = crate::commands::up::encryption_warnings(&dev);
+        assert!(warned[0].contains("relay can read them"), "{warned:?}");
+        assert!(
+            toml::to_string(&dev)
+                .unwrap()
+                .contains("allow_unencrypted_pages = true")
+        );
     }
 
     #[test]

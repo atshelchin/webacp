@@ -6,8 +6,26 @@ use crate::agents::run::scripted;
 
 pub const ORIGIN: &str = "https://a.example";
 
+/// The Ed25519 key a test page named `name` (`k1`, `other`…) signs with.
+pub fn signer(name: &str) -> ed25519_dalek::SigningKey {
+    use sha2::Digest as _;
+    let seed: [u8; 32] = sha2::Sha256::digest(format!("harness page {name}")).into();
+    ed25519_dalek::SigningKey::from_bytes(&seed)
+}
+
+/// The browser key of the test page named `name`; a key given as itself
+/// (43 characters of base64url) stays as it is.
+pub fn key(name: &str) -> String {
+    if webacp_proto::auth::valid_key(name) {
+        return name.to_string();
+    }
+    webacp_proto::auth::b64(&signer(name).verifying_key().to_bytes())
+}
+
 /// A device in a folder of its own: one shared folder, the app
-/// folders, keys `k1`… paired for [`ORIGIN`], `other` for another site.
+/// folders, pages `k1`… paired for [`ORIGIN`], `other` for another site.
+/// Like every device, it takes only pages that encrypt end to end: the
+/// pages [`Device::connect`] opens do.
 pub struct Device {
     pub cfg: Arc<Config>,
     pub base: PathBuf,
@@ -18,7 +36,17 @@ impl Device {
         Device::with_lot(name, crate::agents::run::Lot::new(None, None))
     }
 
+    /// A device whose owner set `allow_unencrypted_pages` (for developing
+    /// a page on this computer): pages in the clear are taken.
+    pub fn allowing_plaintext(name: &str) -> Device {
+        Device::build(name, crate::agents::run::Lot::new(None, None), false)
+    }
+
     pub fn with_lot(name: &str, lot: crate::agents::run::Lot) -> Device {
+        Device::build(name, lot, true)
+    }
+
+    fn build(name: &str, lot: crate::agents::run::Lot, require_e2e: bool) -> Device {
         let base = std::env::temp_dir().join(format!("webacp-ch-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let root = base.join("root");
@@ -27,8 +55,8 @@ impl Device {
         let base = base.canonicalize().unwrap();
         let home = crate::device::home::Home::at(base.join("home"));
         let identity = home.identity().unwrap();
-        let pair = |key: &str, origin: &str| crate::device::home::Pairing {
-            key: key.into(),
+        let pair = |name: &str, origin: &str| crate::device::home::Pairing {
+            key: key(name),
             origin: Some(origin.into()),
             name: "A".into(),
             created: 1,
@@ -64,7 +92,7 @@ impl Device {
             running: Arc::new(crate::agents::run::Running::new()),
             lot: Arc::new(lot),
             status: crate::device::status::Status::default(),
-            require_e2e: false,
+            require_e2e,
             auto_update: false,
             restart: tokio::sync::Notify::new(),
             apps_dir: base.join("apps"),
@@ -82,11 +110,11 @@ impl Device {
         Device { cfg, base }
     }
 
-    /// Pair one more browser key, for `origin`.
-    pub fn pair(&self, key: &str, origin: &str) {
+    /// Pair one more page (a name, or a key), for `origin`.
+    pub fn pair(&self, name: &str, origin: &str) {
         let mut pairings = self.cfg.home.pairings().unwrap();
         pairings.push(crate::device::home::Pairing {
-            key: key.into(),
+            key: key(name),
             origin: Some(origin.into()),
             name: "A".into(),
             created: 1,
@@ -95,8 +123,9 @@ impl Device {
         self.cfg.home.save_pairings(&pairings).unwrap();
     }
 
-    /// Forget browser key `key` and tell the channels.
-    pub fn revoke(&self, key: &str) {
+    /// Forget the page `name` (or key) and tell the channels.
+    pub fn revoke(&self, name: &str) {
+        let key = key(name);
         let mut pairings = self.cfg.home.pairings().unwrap();
         pairings.retain(|p| p.key != key);
         self.cfg.home.save_pairings(&pairings).unwrap();
@@ -111,23 +140,56 @@ impl Device {
         spec
     }
 
-    /// A page of [`ORIGIN`] with browser key `key` connects as channel `channel`.
-    pub fn connect(&self, channel: u32, key: &str) -> Page {
-        let origin = if key == "other" {
+    /// The page `name` of [`ORIGIN`] (`other`: of another site) connects as
+    /// channel `channel` and agrees on end-to-end keys with the device.
+    pub async fn connect(&self, channel: u32, name: &str) -> Page {
+        let origin = if name == "other" {
             "https://b.example"
         } else {
             ORIGIN
         };
-        self.connect_as(channel, key, origin, None)
+        self.connect_as(channel, name, origin, None).await
     }
 
-    /// A page of `origin` with browser key `key` connects as channel
-    /// `channel`; `account`: as that sub3 account instead of a pairing.
-    pub fn connect_as(&self, channel: u32, key: &str, origin: &str, account: Option<&str>) -> Page {
+    /// The page `name` of `origin` connects as channel `channel`, encrypting
+    /// end to end; `account`: as that sub3 account instead of a pairing
+    /// (whose grant the device already holds).
+    pub async fn connect_as(
+        &self,
+        channel: u32,
+        name: &str,
+        origin: &str,
+        account: Option<&str>,
+    ) -> Page {
+        use ed25519_dalek::Signer as _;
+        let mut page = self.connect_plain(channel, name, origin, account);
+        let x = crate::pages::e2e::tests::Page::new();
+        let sig = webacp_proto::auth::b64(
+            &signer(name)
+                .sign(webacp_proto::auth::e2e_offer_text(&self.cfg.device, &x.public).as_bytes())
+                .to_bytes(),
+        );
+        page.send(json!({ "jsonrpc": "2.0", "method": "_webacp/e2e/offer", "params": { "pub": x.public, "sig": sig } }));
+        let accept = page.recv().await;
+        assert_eq!(accept["method"], "_webacp/e2e/accept", "{accept}");
+        page.session = Some(std::sync::Mutex::new(x.finish(&accept["params"])));
+        page
+    }
+
+    /// The page `name` (or key) of `origin` connects as channel `channel`
+    /// and sends in the clear: what a page of 0.10.4 did, or the relay
+    /// with a key it knows.
+    pub fn connect_plain(
+        &self,
+        channel: u32,
+        name: &str,
+        origin: &str,
+        account: Option<&str>,
+    ) -> Page {
         let info = proto::ChannelInfo {
             channel,
             origin: Some(origin.into()),
-            key: Some(key.into()),
+            key: Some(key(name)),
             account: account.map(str::to_owned),
         };
         let (tx, rx) = mpsc::unbounded_channel();
@@ -136,6 +198,7 @@ impl Device {
             handle: Some(spawn(self.cfg.clone(), info, None, tx)),
             out: rx,
             next: 100,
+            session: None,
         }
     }
 
@@ -156,7 +219,7 @@ impl Device {
         if account.is_none() {
             self.pair(&key, origin);
         }
-        let mut page = self.connect_as(channel, &key, origin, account);
+        let mut page = self.connect_plain(channel, &key, origin, account);
         let x = crate::pages::e2e::tests::Page::new();
         let sig = auth::b64(
             &browser
@@ -248,20 +311,24 @@ impl Sealed {
     }
 }
 
-/// A page connected to the device: what it sends, what it receives.
+/// A page connected to the device: what it sends, what it receives. Once
+/// it agreed on keys ([`Device::connect`]), every message is sealed on the
+/// way out and opened on the way in, and nothing in the clear is taken.
 pub struct Page {
     pub channel: u32,
     pub handle: Option<ChannelHandle>,
     pub out: mpsc::UnboundedReceiver<String>,
     pub next: u64,
+    pub session: Option<std::sync::Mutex<crate::pages::e2e::Session>>,
 }
 
 impl Page {
     pub fn send(&self, message: Value) {
-        self.handle
-            .as_ref()
-            .expect("connected")
-            .send(&message.to_string());
+        let text = match &self.session {
+            Some(session) => session.lock().unwrap().seal(&message.to_string()),
+            None => message.to_string(),
+        };
+        self.handle.as_ref().expect("connected").send(&text);
     }
 
     /// Send request `method` with a fresh id; the id.
@@ -279,7 +346,19 @@ impl Page {
             .expect("channel open");
         let (channel, payload) = proto::decode(&frame).expect("a frame");
         assert_eq!(channel, self.channel, "{frame}");
-        payload.to_string()
+        let Some(session) = &self.session else {
+            return payload.to_string();
+        };
+        let sealed: Value = serde_json::from_str(payload).expect("JSON");
+        assert_eq!(
+            sealed["method"], "_webacp/e2e",
+            "nothing in clear: {sealed}"
+        );
+        session
+            .lock()
+            .unwrap()
+            .open(&sealed["params"])
+            .expect("a frame that opens")
     }
 
     pub async fn recv(&mut self) -> Value {

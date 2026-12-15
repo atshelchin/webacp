@@ -91,7 +91,7 @@ impl Config {
             running: Arc::new(run::Running::new()),
             lot: Arc::new(run::Lot::new(None, None)),
             status: status::Status::default(),
-            require_e2e: false,
+            require_e2e: true,
             auto_update: false,
             restart: tokio::sync::Notify::new(),
             apps_dir,

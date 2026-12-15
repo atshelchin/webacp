@@ -258,6 +258,20 @@ impl Channel {
             .and_then(|webacp| webacp.get("label"))
             .cloned();
         self.take_label(label.as_ref());
+        // The rest of `_meta` does not reach the agent either, as for a
+        // session's setup (`page_meta`): what an agent reads there is the
+        // device's to decide, not the page's.
+        self.page_meta("initialize", params);
+        // ACP version 1, the protocol the device checks: an agent may serve
+        // a later one with other methods (Claude Code's adapter signs in
+        // with `auth/login` there), which the device would not know.
+        if params
+            .get("protocolVersion")
+            .and_then(Value::as_u64)
+            .is_some_and(|version| version > 1)
+        {
+            params.insert("protocolVersion".into(), json!(1));
+        }
         let run = AgentRun::start(
             &self.cfg,
             spec,

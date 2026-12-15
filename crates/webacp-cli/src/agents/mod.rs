@@ -12,6 +12,7 @@
 // Running them: one process each and its life (`run`), npm agents kept
 // installed (`managed`), the endpoint for page tools they call (`mcp`), and
 // the login-shell environment they start in (`shell_env`).
+pub mod guard;
 pub mod managed;
 pub mod mcp;
 pub mod run;

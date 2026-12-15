@@ -122,9 +122,9 @@ async fn attach(page: &mut Page, label: &str) -> Value {
 /// A page that started the agent with session s1 in the app folder, and a
 /// second page of the same app attached to it.
 async fn two(device: &Device, agent: &str) -> (Page, Page, Agent) {
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     let played = started(device, &mut a, agent, "s1").await;
-    let mut b = device.connect(2, "k2");
+    let mut b = device.connect(2, "k2").await;
     attach(&mut b, "phone").await;
     let (terminals, _) = a.notice("_webacp/terminals").await;
     assert_eq!(
@@ -138,7 +138,7 @@ async fn two(device: &Device, agent: &str) -> (Page, Page, Agent) {
 async fn every_page_on_the_agent_hears_it() {
     let device = Device::new("fanout");
     let (mut a, mut b, played) = two(&device, "fanout").await;
-    let mut c = device.connect(3, "k3");
+    let mut c = device.connect(3, "k3").await;
     let r = attach(&mut c, "laptop").await;
     assert_eq!(r["terminal"], 3);
     assert_eq!(
@@ -175,9 +175,9 @@ async fn every_page_on_the_agent_hears_it() {
 #[tokio::test]
 async fn a_page_of_another_app_cannot_attach() {
     let device = Device::new("isolation");
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     let played = started(&device, &mut a, "isolation", "s1").await;
-    let mut other = device.connect(2, "other");
+    let mut other = device.connect(2, "other").await;
     let id = other.request("_webacp/attach", json!({ "sessionId": "s1" }));
     let (refused, _) = other.answer(id).await;
     assert_eq!(
@@ -187,7 +187,7 @@ async fn a_page_of_another_app_cannot_attach() {
     let id = other.request("_webacp/queue/remove", json!({ "id": "q1" }));
     assert_eq!(other.answer(id).await.0["error"]["code"], AGENT_UNAVAILABLE);
     // A page of the app asking for a session nobody runs: the same answer.
-    let mut b = device.connect(3, "k2");
+    let mut b = device.connect(3, "k2").await;
     let id = b.request("_webacp/attach", json!({ "sessionId": "nope" }));
     assert_eq!(b.answer(id).await.0["error"]["code"], AGENT_UNAVAILABLE);
     played.say(chunk("agent_message_chunk", "only for a.example"));
@@ -201,7 +201,7 @@ async fn a_page_of_another_app_cannot_attach() {
 #[tokio::test]
 async fn the_agent_waits_when_the_last_page_leaves_and_another_page_takes_it_up() {
     let device = Device::new("parked");
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     let mut played = started(&device, &mut a, "parked", "s1").await;
     a.request("session/prompt", says("Plan my week"));
     let prompt = played.next().await;
@@ -219,7 +219,7 @@ async fn the_agent_waits_when_the_last_page_leaves_and_another_page_takes_it_up(
     played.say(chunk("agent_message_chunk", " a plan"));
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    let mut b = device.connect(2, "k2");
+    let mut b = device.connect(2, "k2").await;
     let r = attach(&mut b, "phone").await;
     assert_eq!(
         (lot.len(), device.cfg.running.count()),
@@ -244,7 +244,7 @@ async fn the_agent_waits_when_the_last_page_leaves_and_another_page_takes_it_up(
         (json!("end_turn"), json!(false))
     );
     // The page that started it can no longer resume it: it is taken.
-    let mut a2 = device.connect(3, "k1");
+    let mut a2 = device.connect(3, "k1").await;
     let id = a2.request("_webacp/resume", json!({}));
     assert_eq!(a2.answer(id).await.0["error"]["code"], AGENT_UNAVAILABLE);
     // B goes on with it.
@@ -288,7 +288,7 @@ fn script() -> Vec<Value> {
 async fn attach_at(at: usize) {
     let name = format!("catchup{at}");
     let device = Device::new(&name);
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     let mut played = started(&device, &mut a, &name, "s1").await;
     let blocks = json!([{ "type": "text", "text": "<guide>Plan with care.</guide>", "_meta": { "webacp": { "context": true } } },
                         { "type": "text", "text": "Plan my week" }]);
@@ -300,7 +300,7 @@ async fn attach_at(at: usize) {
         json!({ "jsonrpc": "2.0", "id": pid, "method": "session/prompt", "params": { "sessionId": "s1", "prompt": blocks } }),
     ];
     let prompt = played.next().await;
-    let mut b = device.connect(2, "k2");
+    let mut b = device.connect(2, "k2").await;
     let mut answer = Value::Null;
     let mut b_got = Vec::new();
     let steps = script();
@@ -396,7 +396,7 @@ async fn attaching_while_the_agent_streams() {
     for round in 0..20u64 {
         let name = format!("race{round}");
         let device = Device::new(&name);
-        let mut a = device.connect(1, "k1");
+        let mut a = device.connect(1, "k1").await;
         let mut played = started(&device, &mut a, &name, "s1").await;
         let pid = a.request("session/prompt", says("Go"));
         let mut seen_by_a = vec![
@@ -417,7 +417,7 @@ async fn attaching_while_the_agent_streams() {
             played
         });
         tokio::time::sleep(Duration::from_micros(round * 150)).await;
-        let mut b = device.connect(2, "k2");
+        let mut b = device.connect(2, "k2").await;
         let answer = attach(&mut b, "phone").await;
         for _ in 0..count {
             seen_by_a.push(next_from_agent(&mut a).await);
@@ -563,7 +563,7 @@ async fn prompts_sent_while_the_agent_works_wait_their_turn() {
 #[tokio::test]
 async fn a_page_alone_that_sends_while_busy_waits_too() {
     let device = Device::new("alone");
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     let mut played = started(&device, &mut a, "alone", "s1").await;
     let p1 = a.request("session/prompt", says("one"));
     let p2 = a.request("session/prompt", says("two"));
@@ -701,7 +701,7 @@ async fn the_first_answer_to_a_permission_counts() {
     played.say(permission(1));
     next_from_agent(&mut a).await;
     next_from_agent(&mut b).await;
-    let mut c = device.connect(3, "k3");
+    let mut c = device.connect(3, "k3").await;
     let r = attach(&mut c, "tablet").await;
     assert_eq!(r["following"], 1);
     assert_eq!(c.recv().await, permission(1));
@@ -729,10 +729,10 @@ fn tool(name: &str) -> Value {
 #[tokio::test]
 async fn the_page_whose_prompt_is_worked_on_runs_the_tools() {
     let device = Device::new("tools");
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     register(&mut a, json!([tool("ui_render"), tool("only_a")])).await;
     let mut played = started(&device, &mut a, "tools", "s1").await;
-    let mut b = device.connect(2, "k2");
+    let mut b = device.connect(2, "k2").await;
     register(&mut b, json!([tool("ui_render"), tool("only_b")])).await;
     attach(&mut b, "phone").await;
     let names: Vec<Value> = device
@@ -826,10 +826,10 @@ async fn the_page_whose_prompt_is_worked_on_runs_the_tools() {
 async fn a_tool_that_waits_for_the_person_is_answered_where_the_person_is() {
     let device = Device::new("person");
     let ask = json!([{ "name": "ask_user", "inputSchema": { "type": "object", "x-webacp-person": true } }]);
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     register(&mut a, ask.clone()).await;
     let mut played = started(&device, &mut a, "person", "s1").await;
-    let mut b = device.connect(2, "k2");
+    let mut b = device.connect(2, "k2").await;
     register(&mut b, ask).await;
     attach(&mut b, "phone").await;
     a.notice("_webacp/terminals").await;
@@ -917,7 +917,7 @@ async fn stop_leaves_the_agent_to_the_other_pages() {
 #[tokio::test]
 async fn stopping_answers_the_prompts_that_were_waiting() {
     let device = Device::new("stopqueue");
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     let mut played = started(&device, &mut a, "stopqueue", "s1").await;
     a.request("session/prompt", says("one"));
     played.next().await;
@@ -940,15 +940,15 @@ async fn stopping_answers_the_prompts_that_were_waiting() {
 #[tokio::test]
 async fn pages_that_watch_hear_when_the_conversations_change() {
     let device = Device::new("changes");
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     let mut played = started(&device, &mut a, "changes", "s1").await;
-    let mut c = device.connect(3, "k3");
+    let mut c = device.connect(3, "k3").await;
     let id = c.request("_webacp/conversations", json!({ "watch": true }));
     c.answer(id).await;
-    let mut other = device.connect(4, "other");
+    let mut other = device.connect(4, "other").await;
     let id = other.request("_webacp/conversations", json!({ "watch": true }));
     other.answer(id).await;
-    let mut quiet = device.connect(5, "k4");
+    let mut quiet = device.connect(5, "k4").await;
 
     let p = a.request("session/prompt", says("Plan my week"));
     let prompt = played.next().await;
@@ -1050,7 +1050,7 @@ async fn each_page_keeps_its_own_encryption() {
         let browser = SigningKey::from_bytes(&[seed; 32]);
         let key = auth::b64(&browser.verifying_key().to_bytes());
         device.pair(&key, ORIGIN);
-        let mut page = device.connect(channel, &key);
+        let mut page = device.connect_plain(channel, &key, ORIGIN, None);
         let x = crate::pages::e2e::tests::Page::new();
         let sig = auth::b64(
             &browser
@@ -1184,13 +1184,13 @@ async fn when_the_agent_exits_every_page_hears_it() {
 #[tokio::test]
 async fn an_agent_takes_so_many_pages() {
     let device = Device::new("cap");
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     let _played = started(&device, &mut a, "cap", "s1").await;
     let mut pages = Vec::new();
     for n in 2..=(crate::agents::run::MAX_TERMINALS as u32 + 1) {
         let key = format!("cap{n}");
         device.pair(&key, ORIGIN);
-        let mut page = device.connect(n, &key);
+        let mut page = device.connect(n, &key).await;
         let id = page.request("_webacp/attach", json!({ "sessionId": "s1" }));
         let (answer, _) = page.answer(id).await;
         pages.push((page, answer));
@@ -1207,7 +1207,7 @@ async fn an_agent_takes_so_many_pages() {
 #[tokio::test]
 async fn the_info_says_what_the_device_can_do() {
     let device = Device::new("info");
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     let id = a.request("_webacp/info", json!({}));
     let (info, _) = a.answer(id).await;
     let features: Vec<&str> = info["result"]["features"]
@@ -1312,10 +1312,11 @@ async fn a_voice_message_reaches_the_other_pages_as_the_agent_got_it() {
 /// relay, what an encrypting page's agent says.
 #[tokio::test]
 async fn a_page_that_does_not_encrypt_cannot_attach_to_an_encrypted_agent() {
-    let device = Device::new("downgrade");
+    // On a device that takes pages in the clear at all (local development).
+    let device = Device::allowing_plaintext("downgrade");
     let mut a = device.sealed(1, 21, ORIGIN, None).await;
     let played = started_sealed(&mut a, "downgrade", "s1").await;
-    let mut plain = device.connect(2, "k2");
+    let mut plain = device.connect_plain(2, "k2", ORIGIN, None);
     let id = plain.request("_webacp/attach", json!({ "sessionId": "s1" }));
     assert_eq!(plain.answer(id).await.0["error"]["code"], E2E_REQUIRED);
     let mut b = device.sealed(3, 22, ORIGIN, None).await;
@@ -1334,13 +1335,13 @@ async fn a_page_that_does_not_encrypt_cannot_attach_to_an_encrypted_agent() {
     assert!(plain.quiet(200).await);
 
     // A run started in clear takes encrypting pages; after one, no more pages in clear.
-    let device = Device::new("upgrade");
-    let mut c = device.connect(1, "k1");
+    let device = Device::allowing_plaintext("upgrade");
+    let mut c = device.connect_plain(1, "k1", ORIGIN, None);
     let _played = started(&device, &mut c, "upgrade", "s1").await;
     let mut d = device.sealed(2, 23, ORIGIN, None).await;
     let id = d.request("_webacp/attach", json!({ "sessionId": "s1" }));
     assert!(d.answer(id).await.get("result").is_some());
-    let mut e = device.connect(3, "k3");
+    let mut e = device.connect_plain(3, "k3", ORIGIN, None);
     let id = e.request("_webacp/attach", json!({ "sessionId": "s1" }));
     assert_eq!(e.answer(id).await.0["error"]["code"], E2E_REQUIRED);
 }
@@ -1354,9 +1355,11 @@ async fn only_pages_of_the_same_origin_attach_not_of_the_same_folder_name() {
     device.pair("h1", "http://x.example");
     device.pair("h2", "https://http-x.example");
     device.pair("h3", "http://x.example");
-    let mut a = device.connect_as(1, "h1", "http://x.example", None);
+    let mut a = device.connect_as(1, "h1", "http://x.example", None).await;
     let played = started(&device, &mut a, "scope", "s1").await;
-    let mut b = device.connect_as(2, "h2", "https://http-x.example", None);
+    let mut b = device
+        .connect_as(2, "h2", "https://http-x.example", None)
+        .await;
     let id = b.request("_webacp/workspace", json!({}));
     assert!(
         b.answer(id).await.0["result"]["path"]
@@ -1371,7 +1374,7 @@ async fn only_pages_of_the_same_origin_attach_not_of_the_same_folder_name() {
         AGENT_UNAVAILABLE,
         "but not its agent"
     );
-    let mut c = device.connect_as(3, "h3", "http://x.example", None);
+    let mut c = device.connect_as(3, "h3", "http://x.example", None).await;
     let id = c.request("_webacp/attach", json!({ "sessionId": "s1" }));
     assert!(c.answer(id).await.0.get("result").is_some());
     played.say(chunk("agent_message_chunk", "x"));
@@ -1435,7 +1438,7 @@ async fn a_revoked_page_takes_back_what_it_asked_and_the_others_go_on() {
 #[tokio::test]
 async fn a_revoked_page_alone_on_its_agent_ends_it() {
     let device = Device::new("revokealone");
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     let mut played = started(&device, &mut a, "revokealone", "s1").await;
     device.revoke("k1");
     let closed = tokio::time::timeout(Duration::from_secs(5), played.heard.recv())
@@ -1482,7 +1485,7 @@ async fn an_account_page_attaches_under_its_grant_and_is_let_go_when_revoked() {
             last_used: now,
         }])
         .unwrap();
-    let mut a = device.connect(1, "k1");
+    let mut a = device.connect(1, "k1").await;
     let played = started(&device, &mut a, "account", "s1").await;
     let mut b = device.sealed(2, 31, ORIGIN, Some(owner)).await;
     assert_eq!(b.key, key);
@@ -1606,7 +1609,7 @@ async fn an_attached_page_reads_files_as_the_page_that_started_the_agent() {
     }
     assert!(from_home[0]["code"].is_i64(), "{from_home:?}");
     assert_eq!(from_home[0], from_home[1]);
-    let mut other = device.connect(3, "other");
+    let mut other = device.connect(3, "other").await;
     let id = other.request(
         "_webacp/file/read",
         json!({ "path": folder.join("notes.md") }),

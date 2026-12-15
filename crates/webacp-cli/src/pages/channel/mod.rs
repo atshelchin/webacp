@@ -64,6 +64,8 @@ pub use webacp_proto::codes::rpc::{
     ACCOUNT_REFUSED, AGENT_UNAVAILABLE, E2E_REQUIRED, INVALID_PARAMS, METHOD_NOT_FOUND,
     POLICY_DENIED,
 };
+/// What a page that does not encrypt is told (`docs/PROTOCOL.md` §2.5).
+pub const E2E_REQUIRED_TEXT: &str = "This computer takes only end-to-end encrypted pages: send `_webacp/e2e/offer` first (webacp protocol §2.5). Its webacp 0.10.4 and earlier also took pages in the clear; this page must be updated to encrypt";
 
 /// The pages connected now, by channel: which app and which browser each
 /// is, and how to tell it what the device did by itself (a scheduled task
