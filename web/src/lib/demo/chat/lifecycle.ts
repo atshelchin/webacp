@@ -144,6 +144,7 @@ export class Lifecycle extends ChatPart {
 				...(continues ? { _meta: { webacp: { continues } } } : {})
 			});
 			chat.sessionId = session.sessionId;
+			chat.turns.startSegment();
 			chat.conversations.continued = continues;
 			chat.continues = '';
 			chat.modes = readModes(session);

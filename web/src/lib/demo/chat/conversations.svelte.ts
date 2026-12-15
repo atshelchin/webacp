@@ -148,7 +148,7 @@ export class Conversations extends ChatPart {
 		const count = items.length;
 		const current = () => generation === chat.generation && conn === chat.conn
 			&& restored === chat.restored && items === chat.items && items.length === count;
-		const records: any[] = [];
+		const pages: { entries: any[]; first: boolean }[] = [];
 		try {
 			for (const sessionId of sessionIds) {
 				for (let offset: number | null = 0; offset !== null; ) {
@@ -157,7 +157,8 @@ export class Conversations extends ChatPart {
 					if (page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset)) {
 						throw new Error('Invalid conversation page offset');
 					}
-					records.push(...page.entries);
+					if (!Array.isArray(page.entries)) throw new Error('Invalid conversation page');
+					pages.push({ entries: page.entries, first: offset === 0 });
 					offset = page.next;
 				}
 			}
@@ -171,16 +172,19 @@ export class Conversations extends ChatPart {
 		chat.figures = 0;
 		chat.replay = 'show'; // figures come back from their tool calls
 		try {
-			for (const { from, msg } of records) {
-				if (from === 'page' && msg?.method === 'session/prompt') {
-					const blocks: any[] = msg.params?.prompt ?? [];
-					const text = blocks.filter((b) => b.type === 'text' && !PAGE_NOTE.test(b.text ?? '')).map((b) => b.text).join('\n\n');
-					const files = blocks.filter((b) => b.type !== 'text').map((b) => ({ name: b.resource?.uri?.split('/').pop() ?? b.type, kind: (b.type === 'image' ? 'image' : 'text') as Attachment['kind'] }));
-					chat.turns.closeThought();
-					chat.items.push({ kind: 'user', id: nextId(), text, ...(files.length ? { attachments: files } : {}) });
-				} else if (from === 'agent' && msg?.method === 'session/update') {
-					const u = msg.params?.update ?? {};
-					if (u.sessionUpdate !== 'current_mode_update' && u.sessionUpdate !== 'config_option_update') chat.turns.onUpdate(u);
+			for (const { entries, first } of pages) {
+				if (first) chat.turns.startSegment();
+				for (const { from, msg } of entries) {
+					if (from === 'page' && msg?.method === 'session/prompt') {
+						const blocks: any[] = msg.params?.prompt ?? [];
+						const text = blocks.filter((b) => b.type === 'text' && !PAGE_NOTE.test(b.text ?? '')).map((b) => b.text).join('\n\n');
+						const files = blocks.filter((b) => b.type !== 'text').map((b) => ({ name: b.resource?.uri?.split('/').pop() ?? b.type, kind: (b.type === 'image' ? 'image' : 'text') as Attachment['kind'] }));
+						chat.turns.closeThought();
+						chat.items.push({ kind: 'user', id: nextId(), text, ...(files.length ? { attachments: files } : {}) });
+					} else if (from === 'agent' && msg?.method === 'session/update') {
+						const u = msg.params?.update ?? {};
+						if (u.sessionUpdate !== 'current_mode_update' && u.sessionUpdate !== 'config_option_update') chat.turns.onUpdate(u);
+					}
 				}
 			}
 			chat.turns.closeThought();

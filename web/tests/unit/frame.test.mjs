@@ -16,6 +16,8 @@ test('a streaming reply shows the newest text once per frame and cancels on unmo
 	});
 	const reply = stream();
 	assert.equal(reply.read(), 'start');
+	await Promise.resolve();
+	assert.equal(frames.size, 0, 'an already drawn history row needs no animation frame');
 	for (const chunk of [' one', ' two', ' three']) {
 		reply.append(chunk);
 		await Promise.resolve(); // Separate Svelte flushes in the same animation frame.

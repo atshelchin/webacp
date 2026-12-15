@@ -190,7 +190,6 @@ export class Turns extends ChatPart {
 	onUpdate(u: any) {
 		const chat = this.chat;
 		if (chat.replay === 'hide') return;
-		if (chat.replay === 'show' && u.sessionUpdate === 'tool_call') this.#rebuildFigure(u);
 		const text = u.content?.type === 'text' ? u.content.text : '';
 		if (u.content?.type === 'image' && (u.sessionUpdate === 'agent_message_chunk' || u.sessionUpdate === 'user_message_chunk')) {
 			this.closeThought();
@@ -213,7 +212,10 @@ export class Turns extends ChatPart {
 				if (existing) {
 					Object.assign(existing, fields);
 					this.#saveTool();
-				} else chat.items.push({ kind: 'tool', id: nextId(), callId: u.toolCallId, ...fields });
+				} else {
+					if (chat.replay === 'show') this.#rebuildFigure(u);
+					chat.items.push({ kind: 'tool', id: nextId(), callId: u.toolCallId, ...fields });
+				}
 				return;
 			}
 			case 'tool_call_update': {
@@ -249,9 +251,9 @@ export class Turns extends ChatPart {
 		const chat = this.chat;
 		const input = u.rawInput ?? {};
 		const title = String(u.title ?? '');
-		if (/show_widget/.test(title) && typeof input.html === 'string' && !this.tool(u.toolCallId)) queueMicrotask(() => chat.widget(String(input.title ?? 'Widget'), input.html));
-		else if (/show_graph/.test(title) && Array.isArray(input.functions) && !this.tool(u.toolCallId)) queueMicrotask(() => chat.graph(input));
-		else if (/show_chart/.test(title) && Array.isArray(input.series) && !this.tool(u.toolCallId)) queueMicrotask(() => chat.chart(input));
+		if (/show_widget/.test(title) && typeof input.html === 'string') queueMicrotask(() => chat.widget(String(input.title ?? 'Widget'), input.html));
+		else if (/show_graph/.test(title) && Array.isArray(input.functions)) queueMicrotask(() => chat.graph(input));
+		else if (/show_chart/.test(title) && Array.isArray(input.series)) queueMicrotask(() => chat.chart(input));
 	}
 
 	// Keeping watches only the last row. A tool can finish out of order.
@@ -265,6 +267,7 @@ export class Turns extends ChatPart {
 	#indexes = new WeakMap<Item[], {
 		size: number;
 		tools: Map<string, Extract<Item, { kind: 'tool' }>>;
+		figures: Map<string, Extract<Item, { kind: 'widget' | 'graph' | 'chart' }>>;
 		thought?: Extract<Item, { kind: 'thought' }>;
 	}>();
 
@@ -272,19 +275,33 @@ export class Turns extends ChatPart {
 		const items = this.chat.items;
 		let index = this.#indexes.get(items);
 		if (!index || index.size > items.length) {
-			index = { size: 0, tools: new Map() };
+			index = { size: 0, tools: new Map(), figures: new Map() };
 			this.#indexes.set(items, index);
 		}
 		while (index.size < items.length) {
 			const row = items[index.size++];
-			if (row.kind === 'tool') index.tools.set(row.callId, row);
-			if (row.kind === 'thought') index.thought = row;
+			const { kind } = row;
+			if (kind === 'tool') index.tools.set(row.callId, row);
+			else if (kind === 'thought') index.thought = row;
+			else if (kind === 'widget' || kind === 'graph' || kind === 'chart') {
+				// Preserve the first figure for an id, even in an old transcript with duplicates.
+				if (row.figure !== undefined && !index.figures.has(row.figure)) index.figures.set(row.figure, row);
+			}
 		}
 		return index;
 	}
 
+	/** A continuation keeps the transcript and its figures, but tool ids belong to one session. */
+	startSegment() {
+		this.#index().tools.clear();
+	}
+
 	tool(callId: string) {
 		return this.#index().tools.get(callId);
+	}
+
+	figure(id: string) {
+		return this.#index().figures.get(id);
 	}
 
 	#append(kind: 'user' | 'agent' | 'thought', text: string) {

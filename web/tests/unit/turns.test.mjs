@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Turns } from '../../src/lib/demo/chat/turns.ts';
+import { PageTools } from '../../src/lib/demo/chat/page-tools.svelte.ts';
 
 test('replay reads a linear number of transcript rows even when completions are delayed', () => {
 	let reads = 0;
@@ -17,6 +18,25 @@ test('replay reads a linear number of transcript rows even when completions are 
 	assert.ok(reads <= 8 * n, 'transcript reads = ' + reads);
 	assert.equal(items.length, n);
 	items.forEach((item, i) => assert.equal(item.title, 'result ' + i));
+});
+
+test('placed figures read a transcript once and keep the first match across append and restore', () => {
+	let visits = 0;
+	const items = Array.from({ length: 200 }, (_, i) => ({
+		get kind() { visits++; return ['graph', 'widget', 'chart'][i % 3]; }, figure: 'fig-' + (i + 1)
+	}));
+	const chat = { items };
+	chat.turns = new Turns(chat);
+	const tools = new PageTools(chat);
+	for (const item of items) assert.equal(tools.figure(item.figure), item);
+	assert.ok(visits <= 6 * items.length, 'kind reads = ' + visits);
+	const duplicate = { kind: 'widget', figure: 'fig-1' };
+	items.push(duplicate, { kind: 'chart', figure: 'fig-201' });
+	assert.equal(tools.figure('fig-1'), items[0]);
+	assert.equal(tools.figure('fig-201'), items.at(-1));
+	chat.items = [duplicate];
+	assert.equal(tools.figure('fig-1'), duplicate);
+	assert.equal(tools.figure('fig-201'), undefined);
 });
 
 test('tool and thought lookups follow the last occurrence across append, restore and reset', () => {

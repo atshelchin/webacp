@@ -82,7 +82,7 @@ export class PageTools extends ChatPart {
 	}
 
 	figure(id: string) {
-		return this.chat.items.find((i): i is Extract<Item, { kind: 'widget' | 'graph' | 'chart' }> => (i.kind === 'widget' || i.kind === 'graph' || i.kind === 'chart') && i.figure === id);
+		return this.chat.turns.figure(id);
 	}
 
 	deviceAction(request: DeviceAction): Promise<ToolResult> {

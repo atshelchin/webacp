@@ -8,8 +8,14 @@ import { chromium } from 'playwright-core';
 
 const assets = fileURLToPath(new URL('../../.svelte-kit/cloudflare/client/', import.meta.url));
 const site = 'http://127.0.0.1:5280';
-const demoPolicy = /^\/demo\n\s+Content-Security-Policy: (.+)$/m.exec(readFileSync(assets + '_headers', 'utf8'))?.[1];
-assert.ok(demoPolicy, 'the built demo has a content security policy');
+const headers = readFileSync(assets + '_headers', 'utf8');
+const policies = new Map([...headers.matchAll(/^(\/\S*)\n\s+Content-Security-Policy: (.+)$/gm)].map(([, route, policy]) => [route, policy]));
+for (const route of ['/', '/f/', '/console', '/demo']) {
+	const scripts = policies.get(route)?.match(/script-src ([^;]+)/)?.[1];
+	assert.ok(scripts, `${route} has a script policy`);
+	assert.equal(scripts.includes('https://static.cloudflareinsights.com'), route !== '/f/', `analytics policy for ${route}`);
+}
+const demoPolicy = policies.get('/demo');
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
 	const context = await browser.newContext({ viewport: { width: 320, height: 680 }, serviceWorkers: 'block' });

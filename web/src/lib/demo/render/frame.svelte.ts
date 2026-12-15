@@ -5,13 +5,15 @@ export class PerFrame<T> {
 	#value = $state<T>();
 
 	constructor(get: () => T) {
-		this.#value = get();
+		let drawn = get();
+		this.#value = drawn;
 		let frame = 0;
 		$effect(() => {
-			get();
+			if (Object.is(get(), drawn)) return;
 			frame ||= requestAnimationFrame(() => {
 				frame = 0;
-				this.#value = get();
+				drawn = get();
+				this.#value = drawn;
 			});
 		});
 		$effect(() => () => cancelAnimationFrame(frame));

@@ -11,20 +11,20 @@
 	};
 	const icon = $derived(icons[tool.toolKind ?? ''] ?? 'tool');
 	const details = $derived.by(() => {
-		const parts: { label: string; text: string; diff?: boolean }[] = [];
+		// Collapsed rows only need to know whether there is anything to show.
+		const parts: { label: string; text: () => string; diff?: boolean }[] = [];
 		for (const c of tool.content ?? []) {
-			if (c.type === 'diff') parts.push({ label: c.path ?? 'diff', text: diffText(c.oldText ?? '', c.newText ?? ''), diff: true });
-			else if (c.type === 'content' && c.content?.type === 'text') parts.push({ label: 'Output', text: c.content.text });
-			else if (c.type === 'terminal') parts.push({ label: 'Terminal', text: `(terminal ${c.terminalId})` });
+			if (c.type === 'diff') parts.push({ label: c.path ?? 'diff', text: () => diffText(c.oldText ?? '', c.newText ?? ''), diff: true });
+			else if (c.type === 'content' && c.content?.type === 'text') parts.push({ label: 'Output', text: () => c.content.text });
+			else if (c.type === 'terminal') parts.push({ label: 'Terminal', text: () => `(terminal ${c.terminalId})` });
 		}
-		if (tool.rawInput && Object.keys(tool.rawInput as object).length) parts.unshift({ label: 'Input', text: JSON.stringify(tool.rawInput, null, 2) });
+		if (tool.rawInput && Object.keys(tool.rawInput as object).length) parts.unshift({ label: 'Input', text: () => JSON.stringify(tool.rawInput, null, 2) });
 		return parts;
 	});
 
 	function diffText(before: string, after: string) {
 		const a = before ? before.split('\n') : [];
 		const b = after.split('\n');
-		if (!a.length) return b.map((l) => `+ ${l}`).join('\n');
 		return [...a.map((l) => `- ${l}`), ...b.map((l) => `+ ${l}`)].join('\n');
 	}
 </script>
@@ -44,7 +44,7 @@
 		<div class="details">
 			{#each details as part, i (i)}
 				<div class="label">{part.label}</div>
-				<pre class:diff={part.diff}>{#each part.text.split('\n') as line, j (j)}<span class:add={part.diff && line.startsWith('+ ')} class:del={part.diff && line.startsWith('- ')}>{line}{'\n'}</span>{/each}</pre>
+				<pre class:diff={part.diff}>{#each part.text().split('\n') as line, j (j)}<span class:add={part.diff && line.startsWith('+ ')} class:del={part.diff && line.startsWith('- ')}>{line}{'\n'}</span>{/each}</pre>
 			{/each}
 		</div>
 	{/if}

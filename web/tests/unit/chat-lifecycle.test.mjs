@@ -64,7 +64,7 @@ function onlineChat(t, reply) {
 		close() {},
 		async request(method, params) {
 			calls.push({ method, params });
-			return reply(method);
+			return reply(method, params);
 		}
 	};
 	return { chat, calls };
@@ -202,6 +202,22 @@ test('opening history without a kept transcript replays the agent session throug
 	assert.equal(chat.restored, null);
 	assert.equal(chat.sessionId, entry.sessionId);
 	assert.equal(chat.phase, 'ready');
+});
+
+test('reused tool ids stay separate across recorded sessions and a live continuation, but not across pages', async (t) => {
+	const call = (title) => ({ sessionUpdate: 'tool_call', toolCallId: '1', title });
+	const { chat, calls } = onlineChat(t, (method, params) => {
+		if (method === 'initialize') return {};
+		if (method === 'session/new') return { sessionId: 'live' };
+		const update = params.offset ? { sessionUpdate: 'tool_call_update', toolCallId: '1', status: 'completed' } : call(params.sessionId);
+		return { entries: [{ from: 'agent', msg: { method: 'session/update', params: { update } } }], next: params.offset ? null : 7 };
+	});
+	await chat.openHistory({ ...entry, segments: ['first', entry.sessionId], record: 'previous.jsonl' });
+	assert.deepEqual(calls.map((c) => [c.params.sessionId, c.params.offset]), [['first', 0], ['first', 7], ['previous', 0], ['previous', 7]]);
+	chat.continues = entry.sessionId;
+	await chat.lifecycle.startSession();
+	chat.turns.onUpdate(call('live'));
+	assert.deepEqual(chat.items.map((i) => [i.title, i.status]), [['first', 'completed'], ['previous', 'completed'], ['live', 'pending']]);
 });
 
 test('a replacement restore for the same session blocks an older fallback', { timeout: 3000 }, async (t) => {

@@ -197,7 +197,9 @@ test('a voice transcript appears once, only the final reply piece has actions, a
 				{ kind: 'user', id: 1, text: 'Keep these words', audio: { url: 'data:audio/wav,', seconds: 2 },
 					segments: [{ main: true, text: 'Keep these words' }, { main: false, text: 'Background words' }] },
 				{ kind: 'agent', id: 2, text: 'Checking' },
-				{ kind: 'tool', id: 3, status: 'completed', title: 'Read file' },
+				{ kind: 'tool', id: 3, status: 'completed', title: 'Read file',
+					rawInput: { toJSON() { window.formatted = true; return { path: 'report.md' }; } },
+					content: [{ type: 'diff', path: 'report.md', oldText: 'before', newText: 'after' }] },
 				{ kind: 'agent', id: 4, text: 'Checked' },
 				{ kind: 'user', id: 5, text: 'Next', segments: [{ main: true, text: 'Next' }] },
 				{ kind: 'agent', id: 6, text: 'Still streaming' }
@@ -211,6 +213,9 @@ test('a voice transcript appears once, only the final reply piece has actions, a
 	assert.doesNotMatch(spoken, /Background words/);
 	assert.equal(await users.first().getByLabel('Other voices').count(), 1);
 	assert.equal(await users.last().getByLabel('Other voices').count(), 0);
+	assert.equal(await page.evaluate(() => !!window.formatted), false, 'collapsed tools do not serialize their input');
+	await page.getByRole('button', { name: 'Read file' }).click();
+	assert.match(await page.locator('.tool .details').innerText(), /"path": "report.md"[^]*- before\s+\+ after/);
 
 	// 3a4c1bd: the text before the tool and the still-streaming reply have no actions.
 	const actions = () => page.locator('.thread .agent').evaluateAll((rows) =>
