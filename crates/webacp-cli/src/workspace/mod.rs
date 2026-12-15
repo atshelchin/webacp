@@ -26,6 +26,7 @@ pub mod app;
 pub mod handoff;
 pub mod memory;
 pub mod record;
+pub mod tasks;
 
 pub use record::{Recorder, list, read};
 
@@ -70,6 +71,62 @@ pub fn dir_name(origin: Option<&str>, program: &str) -> Option<String> {
         .collect();
     let name = name.trim_matches(['-', '.']).to_string();
     (!name.is_empty() && name != "program").then_some(name)
+}
+
+/// A browser (or program) key this device lets in now, and the app it is
+/// let in for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trusted {
+    /// The app's folder name.
+    pub app: String,
+    pub origin: Option<String>,
+    /// The origin, or the name a program paired with.
+    pub label: String,
+    pub key: String,
+}
+
+/// Every key this device lets in now: the pairings, and the browsers the
+/// owner's account signed in from (not expired, not revoked). What the
+/// device does for an app when no page is connected (scheduled tasks,
+/// pushes) it does only for these: a revoked app gets nothing more.
+pub fn trusted(home: &Home) -> anyhow::Result<Vec<Trusted>> {
+    let mut out = Vec::new();
+    for pairing in home.pairings()? {
+        if let Some(app) = dir_name(pairing.origin.as_deref(), &pairing.name) {
+            out.push(Trusted {
+                app,
+                label: pairing.origin.clone().unwrap_or(pairing.name),
+                origin: pairing.origin,
+                key: pairing.key,
+            });
+        }
+    }
+    if let Some(owner) = home.owner()? {
+        let now = now_ms();
+        let revoked = home.revoked()?;
+        for grant in home.grants()? {
+            let refused = revoked
+                .keys
+                .get(&grant.key)
+                .is_some_and(|until| *until > now);
+            if grant.owner != owner.owner
+                || grant.expires <= now
+                || grant.issued < revoked.before
+                || refused
+            {
+                continue;
+            }
+            if let Some(app) = dir_name(Some(&grant.origin), "") {
+                out.push(Trusted {
+                    app,
+                    label: grant.origin.clone(),
+                    origin: Some(grant.origin),
+                    key: grant.key,
+                });
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `which` as typed on the command line: a folder name or an origin.
@@ -282,11 +339,12 @@ pub fn export(home: &Home, which: &str, out: Option<PathBuf>) -> anyhow::Result<
                             || Some(o) == origin.as_deref()
                     })
             });
-        let remembering = state["memory"]["updating"].as_str().is_some_and(|d| {
-            Path::new(d) == dir || dir.canonicalize().is_ok_and(|c| Path::new(d) == c)
-        });
+        let here =
+            |d: &str| Path::new(d) == dir || dir.canonicalize().is_ok_and(|c| Path::new(d) == c);
+        let remembering = state["memory"]["updating"].as_str().is_some_and(here);
+        let scheduled = state["tasks"]["running"].as_str().is_some_and(here);
         anyhow::ensure!(
-            !busy && !remembering,
+            !busy && !remembering && !scheduled,
             "an agent is working in {} now; export when it is done (a database could be half written)",
             dir.display()
         );
@@ -458,6 +516,78 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("webacp-ws-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn only_keys_let_in_now_are_trusted() {
+        use crate::account::{Grant, Owner, Revoked};
+        let home = Home::at(temp("trusted"));
+        assert!(trusted(&home).unwrap().is_empty());
+        home.save_pairings(&[
+            crate::home::Pairing {
+                key: "paired".into(),
+                origin: Some("https://a.example".into()),
+                name: "A".into(),
+                created: 1,
+            },
+            crate::home::Pairing {
+                key: "program".into(),
+                origin: None,
+                name: "My Bot".into(),
+                created: 1,
+            },
+        ])
+        .unwrap();
+        let now = now_ms();
+        let grant = |key: &str, owner: &str, issued: u64, expires: u64| Grant {
+            key: key.into(),
+            origin: "https://b.example".into(),
+            owner: owner.into(),
+            issued,
+            expires,
+            label: String::new(),
+            first_used: issued,
+            last_used: issued,
+        };
+        home.save_grants(&[
+            grant("live", "0xowner", now - 5000, now + 60_000),
+            grant("expired", "0xowner", now - 9000, now - 1),
+            grant("anothers", "0xother", now - 5000, now + 60_000),
+            grant("early", "0xowner", now - 50_000, now + 60_000),
+            grant("revoked", "0xowner", now - 5000, now + 60_000),
+        ])
+        .unwrap();
+        // Nobody owns this computer: no account's browser is let in.
+        let keys = |home: &Home| -> Vec<String> {
+            trusted(home).unwrap().into_iter().map(|t| t.key).collect()
+        };
+        assert_eq!(keys(&home), ["paired", "program"]);
+        home.save_owner(Some(&Owner {
+            owner: "0xowner".into(),
+            since: 1,
+            sub3: "https://sub3.dev".into(),
+            token: None,
+        }))
+        .unwrap();
+        home.save_revoked(&Revoked {
+            keys: [("revoked".to_string(), now + 60_000)].into(),
+            before: now - 20_000,
+        })
+        .unwrap();
+        let all = trusted(&home).unwrap();
+        assert_eq!(
+            all.iter().map(|t| t.key.as_str()).collect::<Vec<_>>(),
+            ["paired", "program", "live"]
+        );
+        assert_eq!(
+            all.iter().map(|t| t.app.as_str()).collect::<Vec<_>>(),
+            ["a.example", "program-my-bot", "b.example"]
+        );
+        assert_eq!(all[1].label, "My Bot");
+        // What cannot be read is an error, not "nobody": the caller waits.
+        std::fs::write(home.dir().join("pairings.json"), "{").unwrap();
+        assert!(trusted(&home).is_err());
+        std::fs::remove_dir_all(home.dir()).unwrap();
     }
 
     #[test]

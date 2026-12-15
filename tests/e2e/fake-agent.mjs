@@ -1,20 +1,24 @@
 // A stand-in ACP agent for tests: it spends nothing, notes what it is told
 // (FAKE_AGENT_LOG, one JSON line each), and in the upkeep run asks to change
-// files, so the device's answers can be checked.
+// files, so the device's answers can be checked. In a scheduled task's run
+// (tasks.mjs) it asks for a command, a file of the folder and the device's own
+// corner, and writes the file it is let.
 import fs from "node:fs";
+import path from "node:path";
 import readline from "node:readline";
 
 const log = (entry) => fs.appendFileSync(process.env.FAKE_AGENT_LOG, `${JSON.stringify(entry)}\n`);
 const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 const waiting = new Map();
+const folders = new Map();
 let nextId = 1000;
 
-function ask(sessionId, path) {
+function ask(sessionId, path, call = { title: path, kind: "edit", locations: [{ path }] }) {
   return new Promise((resolve) => {
     const id = nextId++;
     waiting.set(id, resolve);
     const options = [{ optionId: "yes", kind: "allow_once", name: "Allow" }, { optionId: "no", kind: "reject_once", name: "Reject" }];
-    send({ id, method: "session/request_permission", params: { sessionId, options, toolCall: { toolCallId: `t${id}`, title: path, kind: "edit", locations: [{ path }] } } });
+    send({ id, method: "session/request_permission", params: { sessionId, options, toolCall: { toolCallId: `t${id}`, ...call } } });
   });
 }
 
@@ -25,12 +29,29 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const m = JSON.parse(line);
   if (!m.method) return waiting.get(m.id)?.(m.result?.outcome);
   if (m.method === "initialize") return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
-  if (m.method === "session/new") return send({ id: m.id, result: { sessionId: `fake-${process.pid}-${nextId++}` } });
+  if (m.method === "session/new") {
+    const sessionId = `fake-${process.pid}-${nextId++}`;
+    folders.set(sessionId, m.params.cwd);
+    log({ opened: sessionId, meta: m.params._meta ?? null });
+    return send({ id: m.id, result: { sessionId } });
+  }
   if (m.method === "session/prompt") {
     const { sessionId } = m.params;
     const text = m.params.prompt.map((block) => block.text ?? "").join("\n");
     const upkeep = text.startsWith("You go over");
-    log({ upkeep, text });
+    const task = text.includes("<webacp-task>");
+    log({ upkeep, task, text });
+    if (task) {
+      const command = "curl https://example.com/cards";
+      const ran = await ask(sessionId, "", { title: command, kind: "execute", rawInput: { command } });
+      const wrote = await ask(sessionId, "data/today.md");
+      if (wrote?.optionId === "yes") fs.writeFileSync(path.join(folders.get(sessionId), "data/today.md"), "12 cards\n");
+      const own = await ask(sessionId, ".webacp/tasks.json");
+      log({ answers: [ran, wrote, own].map((outcome) => outcome?.optionId ?? "cancelled") });
+      const said = "## 12 cards due; list is in data/today.md\n\nI could not fetch new cards: the network was refused.";
+      send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: said } } } });
+      return send({ id: m.id, result: { stopReason: "end_turn" } });
+    }
     if (upkeep) {
       for (const file of ["memory/person.md", "lists/books.md", "lists/README.md", "goals/read.md", "data/app.db"]) {
         const outcome = await ask(sessionId, file);

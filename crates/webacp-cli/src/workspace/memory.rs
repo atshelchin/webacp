@@ -11,7 +11,8 @@
 //! sums them up in labels.
 //!
 //! The run has no page to ask: the device answers its permission requests
-//! itself, and lets it write inside `memory/` only.
+//! itself, and lets it write inside `memory/` only. The [`Driver`] that does
+//! so also drives an app's scheduled tasks (`super::tasks`), by their rule.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -228,13 +229,13 @@ async fn distill(
         .or_else(|| (spec.id == "claude").then(|| "haiku".to_string()));
     let run = AgentRun::start(cfg, spec, None, Vec::new(), Some(dir)).map_err(Retry)?;
     tracing::info!(folder = %dir.display(), session, agent = run.spec.id, "going over a conversation for the app's memory");
-    let mut driver = Driver {
+    let mut driver = Driver::new(
         run,
-        next: 0,
-        said: String::new(),
-        dir: dir.to_path_buf(),
-        setup,
-    };
+        Rule::Upkeep {
+            dir: dir.to_path_buf(),
+            setup,
+        },
+    );
     let outcome = tokio::time::timeout(RUN_LIMIT, driver.go(dir, model.as_deref(), &prompt)).await;
     let Driver { run, said, .. } = driver;
     run.shutdown().await;
@@ -325,31 +326,62 @@ fn prompt(
     format!("{memory}{rest}<conversation>\n{conversation}</conversation>")
 }
 
-/// Drives one agent run over ACP for the upkeep, answering what a page
-/// would answer.
-struct Driver {
-    run: AgentRun,
+/// Drives one agent run over ACP with no page there, answering what a page
+/// would answer: for the upkeep, and for an app's scheduled tasks
+/// (`super::tasks`).
+pub(super) struct Driver {
+    pub(super) run: AgentRun,
     next: u64,
+    /// What the agent said in the turn.
     said: String,
-    dir: PathBuf,
-    setup: Option<Setup>,
+    /// Where its last message starts in `said` (after its last tool call),
+    /// and where the one before did.
+    last: usize,
+    before: usize,
+    rule: Rule,
+    /// What a task run was refused, in words for the person.
+    pub(super) refused: Vec<String>,
+    /// The session was opened with what the agent takes to start contained
+    /// (`AgentSpec::unattended_meta`).
+    pub(super) contained: bool,
+    /// The tool calls the agent announced, by id: a permission request may
+    /// name the call and leave out what it does.
+    calls: HashMap<String, Value>,
 }
 
+/// Whose permission requests a [`Driver`] answers, and so by which rule.
+pub(super) enum Rule {
+    /// The upkeep after a conversation: [`allowed`].
+    Upkeep { dir: PathBuf, setup: Option<Setup> },
+    /// A scheduled task in the app's folder: `super::tasks::permitted`.
+    Task { dir: PathBuf },
+}
+
+/// Announced tool calls remembered in one run, at most.
+const MAX_CALLS: usize = 512;
+
 impl Driver {
-    async fn go(&mut self, dir: &Path, model: Option<&str>, prompt: &str) -> Result<(), String> {
-        self.run.init_id = Some(id_key(&json!(self.next + 1)));
-        self.request(
-            "initialize",
-            json!({ "protocolVersion": 1,
-                    "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
-                    "clientInfo": { "name": "webacp-memory", "version": env!("CARGO_PKG_VERSION") } }),
-        )
-        .await?;
-        let mut params = json!({ "cwd": dir, "mcpServers": [] });
-        if let (Some(ask), true) = (&self.run.spec.ask_mode, self.run.takes_options) {
-            params["configOptions"] = json!([{ "configId": MODE_CONFIG_ID, "value": ask }]);
+    pub(super) fn new(run: AgentRun, rule: Rule) -> Driver {
+        Driver {
+            run,
+            next: 0,
+            said: String::new(),
+            last: 0,
+            before: 0,
+            rule,
+            refused: Vec::new(),
+            contained: false,
+            calls: HashMap::new(),
         }
-        let session = self.request("session/new", params).await?;
+    }
+
+    /// The upkeep's whole run: a session in `dir`, `model` if the agent has
+    /// it, one prompt.
+    async fn go(&mut self, dir: &Path, model: Option<&str>, prompt: &str) -> Result<(), String> {
+        self.initialize("webacp-memory").await?;
+        // As before scheduled tasks: the upkeep runs with the agent's own
+        // rules, and is not started contained.
+        let session = self.open(dir, None, false).await?;
         let id = session["sessionId"]
             .as_str()
             .ok_or("no session id")?
@@ -364,13 +396,126 @@ impl Driver {
                 )
                 .await;
         }
-        self.said.clear();
-        self.request(
-            "session/prompt",
-            json!({ "sessionId": id, "prompt": [{ "type": "text", "text": prompt }] }),
-        )
-        .await?;
+        self.prompt(&id, prompt, None).await?;
         Ok(())
+    }
+
+    pub(super) async fn initialize(&mut self, client: &str) -> Result<Value, String> {
+        self.run.init_id = Some(id_key(&json!(self.next + 1)));
+        self.request(
+            "initialize",
+            json!({ "protocolVersion": 1,
+                    "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
+                    "clientInfo": { "name": client, "version": env!("CARGO_PKG_VERSION") } }),
+        )
+        .await
+    }
+
+    /// `session/new` in `dir`, in the agent's asking mode. With `rules`, as
+    /// a page's session in the app's folder `dir` is: recorded there as a
+    /// conversation of the app, and told the folder's rules in front of its
+    /// first prompt. With `contain`, started as the agent starts for a run
+    /// nobody watches, if it has a way (`AgentSpec::unattended_meta` goes
+    /// into the request's `_meta`); [`Driver::contained`] says whether.
+    pub(super) async fn open(
+        &mut self,
+        dir: &Path,
+        rules: Option<String>,
+        contain: bool,
+    ) -> Result<Value, String> {
+        let mut params = json!({ "cwd": dir, "mcpServers": [] });
+        if let (Some(ask), true) = (&self.run.spec.ask_mode, self.run.takes_options) {
+            params["configOptions"] = json!([{ "configId": MODE_CONFIG_ID, "value": ask }]);
+        }
+        let meta = self
+            .run
+            .spec
+            .unattended_meta
+            .as_ref()
+            .and_then(Value::as_object)
+            .filter(|_| contain);
+        if let Some(meta) = meta {
+            params["_meta"] = json!(meta);
+        }
+        let contained = meta.is_some();
+        if let Some(rules) = rules {
+            let id = json!(self.next + 1);
+            let cwd = dir.display().to_string();
+            self.run
+                .recorder
+                .setup(&id, dir, None, false, None, Some(cwd));
+            self.run.setup_context.insert(id_key(&id), rules);
+            self.run.setups.insert(id_key(&id), None);
+        }
+        let opened = self.request("session/new", params).await?;
+        self.contained = contained;
+        Ok(opened)
+    }
+
+    /// Make sure session `id` asks before commands and changes, for a run
+    /// nobody watches: `opened` is the agent's answer to `session/new`. A
+    /// page's session trusts that the mode it sent was taken; here it is
+    /// checked, and set again if the agent did not take it (Claude Code
+    /// would otherwise start in `auto`, where nothing is asked).
+    pub(super) async fn must_ask(&mut self, id: &str, opened: &Value) -> Result<(), String> {
+        let Some(ask) = self.run.spec.ask_mode.clone() else {
+            // Made to ask by its environment, or the owner's own agent.
+            return Ok(());
+        };
+        match in_mode(opened, &ask) {
+            Some(true) => return Ok(()),
+            // It does not say; the mode went with the setup request, or its
+            // environment sets it for every session (Codex).
+            None if self.run.takes_options || !self.run.spec.env.is_empty() => return Ok(()),
+            _ => {}
+        }
+        let mut set = self
+            .request(
+                "session/set_config_option",
+                json!({ "sessionId": id, "configId": MODE_CONFIG_ID, "value": ask }),
+            )
+            .await;
+        if set.is_err() {
+            set = self
+                .request(
+                    "session/set_mode",
+                    json!({ "sessionId": id, "modeId": ask }),
+                )
+                .await;
+        }
+        set.map(|_| ()).map_err(|error| {
+            format!(
+                "{} could not be put in the mode that asks before it acts ({error})",
+                self.run.spec.name
+            )
+        })
+    }
+
+    /// One turn: `text`, with `device` in front of it for the agent only
+    /// (not recorded); the answer that ends the turn.
+    pub(super) async fn prompt(
+        &mut self,
+        session: &str,
+        text: &str,
+        device: Option<String>,
+    ) -> Result<Value, String> {
+        self.said.clear();
+        (self.last, self.before) = (0, 0);
+        self.next += 1;
+        let id = self.next;
+        let message = json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
+            "params": { "sessionId": session, "prompt": [{ "type": "text", "text": text }] } });
+        self.run.send_prompt(&message, device);
+        self.answer(id, "session/prompt").await
+    }
+
+    /// The agent's last message of the turn: what it said after its last
+    /// tool call (or before it, if it said nothing after).
+    pub(super) fn last_message(&self) -> &str {
+        match &self.said[self.last..] {
+            tail if tail.trim().is_empty() => &self.said[self.before..self.last],
+            tail => tail,
+        }
     }
 
     /// Send a request and work until its answer comes.
@@ -379,6 +524,11 @@ impl Driver {
         let id = self.next;
         self.run
             .send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        self.answer(id, method).await
+    }
+
+    /// Work until the answer to request `id` comes.
+    async fn answer(&mut self, id: u64, method: &str) -> Result<Value, String> {
         loop {
             let line = self.run.lines.recv().await.ok_or("the agent exited")?;
             let Ok(message) = serde_json::from_str::<Value>(&line) else {
@@ -402,29 +552,62 @@ impl Driver {
                     };
                 }
                 (Some("session/request_permission"), Some(request)) => {
-                    let allowed = allowed(&message["params"], &self.dir, self.setup.as_ref());
-                    let options = message
-                        .pointer("/params/options")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
+                    let params = &message["params"];
+                    let title = params
+                        .pointer("/toolCall/title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    // A task run is never answered "always": that would
+                    // outlast it, in the person's own agent settings.
+                    let (verdict, allow, reject): (Result<(), String>, &[&str], &[&str]) =
+                        match &self.rule {
+                            Rule::Upkeep { dir, setup } => (
+                                allowed(params, dir, setup.as_ref())
+                                    .then_some(())
+                                    .ok_or_else(String::new),
+                                &["allow_once", "allow_always"],
+                                &["reject_once", "reject_always"],
+                            ),
+                            Rule::Task { dir } => (
+                                super::tasks::permitted(&self.asked(params), dir),
+                                &["allow_once"],
+                                &["reject_once"],
+                            ),
+                        };
+                    let options = params["options"].as_array().cloned().unwrap_or_default();
                     let pick = |kinds: &[&str]| {
                         options
                             .iter()
                             .find(|o| kinds.contains(&o["kind"].as_str().unwrap_or_default()))
                             .and_then(|o| o["optionId"].as_str().map(str::to_owned))
                     };
-                    let choice = if allowed {
-                        pick(&["allow_once", "allow_always"])
-                    } else {
-                        pick(&["reject_once", "reject_always"])
+                    let choice = match &verdict {
+                        Ok(()) => pick(allow),
+                        Err(_) => pick(reject),
                     };
-                    let title = message
-                        .pointer("/params/toolCall/title")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    tracing::debug!(allowed, title, "memory upkeep permission");
+                    tracing::debug!(
+                        allowed = verdict.is_ok() && choice.is_some(),
+                        title,
+                        "answered a permission request with no page there"
+                    );
+                    if matches!(self.rule, Rule::Task { .. }) {
+                        let refused = match (verdict, &choice) {
+                            (Err(line), _) => Some(line),
+                            // Allowed, but only "always" was offered.
+                            (Ok(()), None) => Some(super::tasks::refusal(
+                                "do something it could only be allowed for good",
+                                &title,
+                            )),
+                            (Ok(()), Some(_)) => None,
+                        };
+                        if let Some(line) = refused
+                            && self.refused.len() < super::tasks::MAX_REFUSED
+                            && !self.refused.contains(&line)
+                        {
+                            self.refused.push(line);
+                        }
+                    }
                     let outcome = match choice {
                         Some(option) => json!({ "outcome": "selected", "optionId": option }),
                         None => json!({ "outcome": "cancelled" }),
@@ -437,16 +620,105 @@ impl Driver {
                 }
                 (Some("session/update"), None) => {
                     let u = &message["params"]["update"];
-                    if u["sessionUpdate"] == "agent_message_chunk"
-                        && let Some(text) = u.pointer("/content/text").and_then(Value::as_str)
-                    {
-                        self.said.push_str(text);
+                    match u["sessionUpdate"].as_str().unwrap_or_default() {
+                        "agent_message_chunk" => {
+                            if let Some(text) = u.pointer("/content/text").and_then(Value::as_str) {
+                                self.said.push_str(text);
+                            }
+                        }
+                        kind @ ("tool_call" | "tool_call_update") => {
+                            if kind == "tool_call" {
+                                if !self.said[self.last..].trim().is_empty() {
+                                    self.before = self.last;
+                                }
+                                self.last = self.said.len();
+                            }
+                            if matches!(self.rule, Rule::Task { .. }) {
+                                self.announced(u);
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 _ => {}
             }
         }
     }
+
+    /// Remember what the agent says of a tool call (`tool_call`,
+    /// `tool_call_update`).
+    fn announced(&mut self, update: &Value) {
+        let Some(id) = update["toolCallId"].as_str() else {
+            return;
+        };
+        if self.calls.len() >= MAX_CALLS && !self.calls.contains_key(id) {
+            return;
+        }
+        let known = self
+            .calls
+            .entry(id.to_string())
+            .or_insert_with(|| json!({ "locations": [] }));
+        for key in ["kind", "title", "rawInput"] {
+            if !update[key].is_null() {
+                known[key] = update[key].clone();
+            }
+        }
+        // Its locations, and the files of its diffs (`content`): a rename's
+        // new name is only there.
+        let places: Vec<Value> = ["locations", "content"]
+            .iter()
+            .flat_map(|list| update[*list].as_array().into_iter().flatten())
+            .filter_map(|entry| entry["path"].as_str())
+            .map(|path| json!({ "path": path }))
+            .collect();
+        if let Some(all) = known["locations"].as_array_mut() {
+            all.extend(places);
+        }
+    }
+
+    /// The tool call a permission request is about, with what the agent
+    /// announced of it before: its kind and title where the request has
+    /// none, and every place either of them names.
+    fn asked(&self, params: &Value) -> Value {
+        let mut call = params["toolCall"].clone();
+        let Some(known) = call["toolCallId"]
+            .as_str()
+            .and_then(|id| self.calls.get(id))
+        else {
+            return call;
+        };
+        let mut places = call["locations"].as_array().cloned().unwrap_or_default();
+        places.extend(known["locations"].as_array().cloned().unwrap_or_default());
+        for (key, value) in known["rawInput"].as_object().into_iter().flatten() {
+            if key.to_ascii_lowercase().ends_with("path")
+                && let Some(path) = value.as_str()
+            {
+                places.push(json!({ "path": path }));
+            }
+        }
+        call["locations"] = json!(places);
+        for key in ["kind", "title", "rawInput"] {
+            if call[key].is_null() {
+                call[key] = known[key].clone();
+            }
+        }
+        call
+    }
+}
+
+/// Whether a session's setup answer says it is in mode `ask`; `None` if it
+/// does not say which mode it is in.
+fn in_mode(opened: &Value, ask: &str) -> Option<bool> {
+    opened["configOptions"]
+        .as_array()
+        .and_then(|options| options.iter().find(|o| o["id"] == MODE_CONFIG_ID))
+        .and_then(|option| option["currentValue"].as_str())
+        .or_else(|| {
+            opened
+                .pointer("/modes/currentModeId")
+                .and_then(Value::as_str)
+        })
+        .map(|mode| mode == ask)
 }
 
 /// The model option whose value or name holds `wanted`: (config id, value).
@@ -604,6 +876,19 @@ mod tests {
         );
         let claude_write = json!({ "toolCall": { "title": "Write", "rawInput": { "file_path": "/apps/a.example/memory/decisions.md", "content": "…" } } });
         assert!(allowed(&claude_write, dir, None));
+    }
+
+    #[test]
+    fn a_session_says_which_mode_it_is_in() {
+        let options = json!({ "sessionId": "s", "configOptions": [
+            { "id": "model", "currentValue": "default" }, { "id": "mode", "currentValue": "default" }] });
+        assert_eq!(in_mode(&options, "default"), Some(true));
+        assert_eq!(in_mode(&options, "read-only"), Some(false));
+        let modes =
+            json!({ "sessionId": "s", "modes": { "currentModeId": "auto", "availableModes": [] } });
+        assert_eq!(in_mode(&modes, "default"), Some(false));
+        assert_eq!(in_mode(&modes, "auto"), Some(true));
+        assert_eq!(in_mode(&json!({ "sessionId": "s" }), "default"), None);
     }
 
     #[test]

@@ -71,6 +71,16 @@ pub fn entry(conversations: &Path, session: &str) -> Option<Value> {
         .find(|e| e["sessionId"] == session)
 }
 
+/// The agent of the app's latest conversation with a page (not a scheduled
+/// run): the one the person last chose here.
+pub fn last_agent(conversations: &Path) -> Option<String> {
+    read_index(conversations)
+        .into_iter()
+        .filter(|e| e["task"].is_null())
+        .max_by_key(|e| e["updated"].as_u64().unwrap_or(0))
+        .and_then(|e| e["agent"].as_str().map(str::to_owned))
+}
+
 /// Set fields of `session`'s index entry (it must exist).
 pub fn mark(conversations: &Path, session: &str, change: impl FnOnce(&mut Value)) {
     update_index(conversations, session, change);
@@ -143,6 +153,10 @@ pub fn list(dir: &Path) -> Value {
             let mut item = latest.clone();
             item["title"] = if first["title"].as_str().is_some_and(|t| !t.is_empty()) { first["title"].clone() } else { latest["title"].clone() };
             item["started"] = first["started"].clone();
+            // A scheduled run a page went on with is still that task's.
+            if !first["task"].is_null() {
+                item["task"] = first["task"].clone();
+            }
             item["segments"] = json!(members.iter().map(|e| json!({ "sessionId": e["sessionId"], "agent": e["agent"], "file": e["file"] })).collect::<Vec<_>>());
             if let Some(map) = item.as_object_mut() {
                 map.remove("continues");

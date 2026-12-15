@@ -125,6 +125,17 @@ impl Home {
         write_private(&self.dir.join(name), text)
     }
 
+    /// As [`Home::write_private_file`], whole or not at all: written beside
+    /// it, then moved into its place.
+    pub fn replace_private_file(&self, name: &str, text: &str) -> anyhow::Result<()> {
+        self.ensure_dir()?;
+        let part = self.dir.join(format!(".{name}.{}", std::process::id()));
+        let _ = std::fs::remove_file(&part);
+        write_private(&part, text)?;
+        std::fs::rename(&part, self.dir.join(name))
+            .with_context(|| format!("writing {}", self.dir.join(name).display()))
+    }
+
     pub fn save_pairings(&self, pairings: &[Pairing]) -> anyhow::Result<()> {
         self.ensure_dir()?;
         write_private(
@@ -191,6 +202,20 @@ pub struct Config {
     /// Speech on this computer (`[speech]`, DESIGN.md §18).
     #[serde(default, skip_serializing_if = "crate::home::speech_default")]
     pub speech: crate::speech::SpeechConfig,
+    /// Apps' scheduled tasks (`[tasks]`, DESIGN.md §19).
+    #[serde(default, skip_serializing_if = "crate::home::tasks_default")]
+    pub tasks: crate::workspace::tasks::TasksConfig,
+    /// Web Push from this computer (`[push]`, DESIGN.md §19).
+    #[serde(default, skip_serializing_if = "crate::home::push_default")]
+    pub push: crate::push::PushConfig,
+}
+
+fn tasks_default(tasks: &crate::workspace::tasks::TasksConfig) -> bool {
+    *tasks == crate::workspace::tasks::TasksConfig::default()
+}
+
+fn push_default(push: &crate::push::PushConfig) -> bool {
+    *push == crate::push::PushConfig::default()
 }
 
 fn speech_default(speech: &crate::speech::SpeechConfig) -> bool {
@@ -316,6 +341,20 @@ mod tests {
             home.config().unwrap().relay.as_deref(),
             Some("wss://r.example")
         );
+        // Sections nobody set are not written into the file.
+        let written = std::fs::read_to_string(home.dir().join("config.toml")).unwrap();
+        assert!(!written.contains("[tasks]") && !written.contains("[push]"));
+        std::fs::write(
+            home.dir().join("config.toml"),
+            "[tasks]\nenabled = false\n[push]\nhosts = [\"push.example.com\"]\n",
+        )
+        .unwrap();
+        let read = home.config().unwrap();
+        assert_eq!(read.tasks.enabled, Some(false));
+        assert_eq!(read.push.hosts, ["push.example.com"]);
+        home.save_config(&read).unwrap();
+        let written = std::fs::read_to_string(home.dir().join("config.toml")).unwrap();
+        assert!(written.contains("[tasks]") && written.contains("[push]"));
         let pairing = Pairing {
             key: "k".into(),
             origin: Some("https://a.example".into()),

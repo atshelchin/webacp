@@ -10,6 +10,7 @@ mod manage;
 mod managed;
 mod mcp;
 mod pairing;
+mod push;
 mod relay;
 mod run;
 mod service;
@@ -216,12 +217,63 @@ pub struct Config {
     pub jobs: manage::Jobs,
     /// Speech on this computer (§18).
     pub speech: Arc<speech::Speech>,
+    /// Apps' scheduled tasks (§19).
+    pub tasks: workspace::tasks::Tasks,
+    /// Web Push to browsers that are not connected (§19).
+    pub push: push::Push,
+    /// The pages connected now, to tell them what the device did by itself.
+    pub pages: channel::Pages,
 }
 
 impl Config {
     /// The shared folders now.
     pub fn roots(&self) -> Vec<PathBuf> {
         self.roots.read().unwrap().clone()
+    }
+
+    /// A device for tests: its own home and app folders, `agents` and
+    /// nothing else on it, no relay.
+    #[cfg(test)]
+    pub async fn for_tests(
+        home: Home,
+        apps_dir: PathBuf,
+        agents: Vec<agents::AgentSpec>,
+        tasks: workspace::tasks::Tasks,
+        push: push::Push,
+    ) -> Arc<Config> {
+        let identity = home.identity().unwrap();
+        let speech = speech::Speech::new(&home.dir().join("data"), Default::default());
+        Arc::new(Config {
+            relay: "ws://127.0.0.1:1".into(),
+            device: identity.device.clone(),
+            name: "test-computer".into(),
+            identity,
+            roots: std::sync::RwLock::new(vec![apps_dir.clone()]),
+            lock_roots: false,
+            env: shell_env::ShellEnv {
+                path: std::env::var_os("PATH").unwrap_or_default(),
+                extra: Vec::new(),
+            },
+            agents,
+            mcp: mcp::Hub::start().await.unwrap(),
+            max_agents: DEFAULT_MAX_AGENTS,
+            running: Arc::new(run::Running::new()),
+            lot: Arc::new(run::Lot::default()),
+            status: status::Status::default(),
+            require_e2e: false,
+            auto_update: false,
+            restart: tokio::sync::Notify::new(),
+            apps_dir,
+            memory: None,
+            sub3: account::Sub3::production(),
+            revoked: tokio::sync::broadcast::channel(16).0,
+            jobs: manage::Jobs::default(),
+            speech,
+            tasks,
+            push,
+            pages: channel::Pages::default(),
+            home,
+        })
     }
 }
 
@@ -433,6 +485,15 @@ async fn run() -> anyhow::Result<()> {
                             "    {}",
                             p.dim(&format!(
                                 "going over a conversation for the memory of {}",
+                                ui::tilde(std::path::Path::new(dir))
+                            ))
+                        );
+                    }
+                    if let Some(dir) = state["tasks"]["running"].as_str() {
+                        println!(
+                            "    {}",
+                            p.dim(&format!(
+                                "running a scheduled task of {}",
                                 ui::tilde(std::path::Path::new(dir))
                             ))
                         );
@@ -1140,6 +1201,9 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>, service: bool) -> an
         revoked: tokio::sync::broadcast::channel(16).0,
         jobs: manage::Jobs::default(),
         speech: speech.clone(),
+        tasks: workspace::tasks::Tasks::new(&config.tasks),
+        push: push::Push::new(&config.push),
+        pages: channel::Pages::default(),
     });
     // The installer turns it on; so does running as the service (an update from before speech, too), unless
     // `[speech] auto = false`. A `webacp up` by hand (a terminal, tests) installs nothing by itself.
@@ -1149,6 +1213,8 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>, service: bool) -> an
     update::spawn(cfg.clone());
     managed::spawn(cfg.clone());
     workspace::memory::spawn(cfg.clone());
+    workspace::tasks::spawn(cfg.clone());
+    push::forget_revoked(&cfg);
     let mut restarting = false;
     let result = tokio::select! {
         result = relay::run(cfg.clone()) => result,

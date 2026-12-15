@@ -70,10 +70,19 @@ pub fn use_shell_proxy(extra: &[(std::ffi::OsString, std::ffi::OsString)]) {
 }
 
 fn client() -> reqwest::Client {
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(180))
-        .user_agent(concat!("webacp/", env!("CARGO_PKG_VERSION")));
+    with_shell_proxy(
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(180))
+            .user_agent(concat!("webacp/", env!("CARGO_PKG_VERSION"))),
+    )
+    .build()
+    .expect("an HTTP client")
+}
+
+/// `builder` with the login shell's proxy, for what a background service
+/// must reach on the internet (GitHub for updates, push services).
+pub fn with_shell_proxy(mut builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     // reqwest reads proxies from this process's environment; add the shell's
     // when this process has none (a service started by launchd or systemd).
     let own = PROXY_VARS
@@ -93,7 +102,7 @@ fn client() -> reqwest::Client {
             builder = builder.proxy(proxy.no_proxy(no_proxy));
         }
     }
-    builder.build().expect("an HTTP client")
+    builder
 }
 
 /// Whether version `a` is newer than `b` (`x.y.z`, a leading `v` ignored).
