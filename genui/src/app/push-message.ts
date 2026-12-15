@@ -1,5 +1,5 @@
 // What a push message from the person's computer becomes on screen (the service worker, ./sw.ts,
-// shows it; the computer wrote it: docs/webacp/tasks-push.md). Pure, so it is tested without a
+// shows it; the computer wrote it: webacp docs/notes/tasks-push.md). Pure, so it is tested without a
 // browser. The message is data from the person's own computer, decrypted by the browser; its
 // texts go into a system notification as plain text, nothing is interpreted.
 

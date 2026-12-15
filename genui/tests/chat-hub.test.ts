@@ -3,7 +3,7 @@
 // agent instructions.
 import { afterEach, describe, expect, test } from 'bun:test';
 import '../src/chat/strings-zh.ts';
-import { validateConfig } from '../src/config.ts';
+import { validateConfig } from '../src/app/config.ts';
 import { memoryBackend } from '../src/storage.ts';
 import { checkCode } from '../src/webacp.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';

@@ -3,14 +3,14 @@
 // Lumen receiver's progress. The camera and the worker are always released when it closes.
 import { formatBytes, strings } from '../components/codes.ts';
 import { h } from '../components/layout.ts';
-import { t } from '../i18n.ts';
-import { icon } from '../icons.ts';
+import { t } from '../i18n/i18n.ts';
+import { icon } from '../icons/icons.ts';
 import { DEFAULT_MAX_BYTES } from '../lumen/index.ts';
-import type { ScanOptions, ScanResult } from '../scan.ts';
+import type { ScanOptions, ScanResult } from './scan.ts';
 import { CameraError, ExposureHold, capabilities, listCameras, openCamera, prepareTrack, problemOf, setTorch, stopStream } from './camera.ts';
 import { type LumenResult, LumenClient } from './lumen-client.ts';
 import { type QrDetector, createQrDetector } from './qr-detect.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 function iconButton(cls: string, name: Parameters<typeof icon>[0], label: string): HTMLButtonElement {
 	const b = h('button', `g-scan-icon ${cls}`);

@@ -14,8 +14,8 @@
 // go through functions captured here, so agent code that patches prototypes later
 // cannot reach it. The page validates every message anyway: nothing here is trusted.
 import kitCss from './widget-kit.css' with { type: 'text' };
-import { narrowingPolicy } from './widget/policy.ts';
-import { createScenes } from './widget/scenes.ts';
+import { narrowingPolicy } from './policy.ts';
+import { createScenes } from './scenes.ts';
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Theme = { scheme: 'light' | 'dark'; vars: Record<string, string> };

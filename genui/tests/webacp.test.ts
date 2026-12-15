@@ -6,7 +6,7 @@
 // in tests/chat*.test.ts. No real relay, device or agent is involved.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { blockJson, formatEvent, ownToolName } from '../src/chat/format.ts';
-import type { UIEvent } from '../src/protocol.ts';
+import type { UIEvent } from '../src/core/protocol.ts';
 import { WebAcpConnection } from '../src/webacp-connection.ts';
 import { CLOSE_E2E_FAILED, type Pairing, checkCode, connectUrl, deviceIdOf, installCommands, newPairing, pairingStatus, requestPairing } from '../src/webacp.ts';
 import { World, identity, until } from './fake-relay.ts';

@@ -1,7 +1,7 @@
 // Synthetic pictures for the QR still-image reader (tests/qr-scan.test.ts, tests/browser-codes.ts):
 // a QR code as a terminal prints it with half-block glyphs, and plain / degraded codes.
 // Everything is generated from our own encoder: no stored screenshots.
-import { type QrEcc, encodeQr } from '../src/qr.ts';
+import { type QrEcc, encodeQr } from '../src/scan/qr.ts';
 import type { Pixels } from '../src/scan/qr-still.ts';
 
 /** Deterministic PRNG (mulberry32). */

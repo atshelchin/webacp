@@ -10,13 +10,13 @@
 // markdown-it is a chunk of its own, preloaded next to the entry (loadMarkdown; the
 // build adds a modulepreload for it). Text drawn before it is there shows as plain
 // paragraphs and is redrawn in place, in one step, when it comes.
-import { registerGuide } from './guides.ts';
-import type { RuntimeOptions } from './runtime.ts';
-import { type CodeView, codeBlock } from './rich/code.ts';
-import { type BuildContext, buildTokens } from './rich/dom.ts';
-import { type RichLabels, labels } from './rich/labels.ts';
-import { type MarkdownItClass, type ParsedBlock, commonPrefix, createMarkdown, fenceClosed, fenceLang, isRichFence, mayHaveMath, parseBlocks, reparseFrom } from './rich/markdown.ts';
-import { cancelMath, loadMath, mathLoaded } from './rich/math.ts';
+import { registerGuide } from '../core/guides.ts';
+import type { RuntimeOptions } from '../core/runtime.ts';
+import { type CodeView, codeBlock } from './code.ts';
+import { type BuildContext, buildTokens } from './dom.ts';
+import { type RichLabels, labels } from './labels.ts';
+import { type MarkdownItClass, type ParsedBlock, commonPrefix, createMarkdown, fenceClosed, fenceLang, isRichFence, mayHaveMath, parseBlocks, reparseFrom } from './markdown.ts';
+import { cancelMath, loadMath, mathLoaded } from './math.ts';
 
 export interface RichOptions {
 	/** The text is still arriving: the last block may be incomplete. */
@@ -73,7 +73,7 @@ const mdWaiting = new Set<() => void>();
 
 /** Starts loading markdown-it (once; again after a failure). The page calls it first thing. */
 export function loadMarkdown(): Promise<void> {
-	mdLoading ??= import('./rich/markdown-it.ts').then(
+	mdLoading ??= import('./markdown-it.ts').then(
 		(m) => {
 			MarkdownIt = m.default;
 			const waiting = [...mdWaiting];
@@ -350,4 +350,4 @@ export function setRichLabels(next: Partial<RichLabels>): void {
 	if (unreadable) Object.assign(labels.unreadable, unreadable);
 }
 
-registerGuide('rich', 'Rich message text: Markdown, math, code, diagrams, charts and inline UI', async () => (await import('./rich/guide.ts')).RICH_GUIDE());
+registerGuide('rich', 'Rich message text: Markdown, math, code, diagrams, charts and inline UI', async () => (await import('./guide.ts')).RICH_GUIDE());

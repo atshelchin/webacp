@@ -3,8 +3,8 @@
 // chunk of its own: only opening a conversation this browser kept no copy of, catching
 // up with a running agent, or fixing a title reads one. Untrusted input throughout:
 // anything malformed is skipped, never thrown.
-import { type StateDelta, applyDelta, applySetStates } from '../delta.ts';
-import { type Json, type JsonObject, isPlainObject } from '../protocol.ts';
+import { type StateDelta, applyDelta, applySetStates } from '../core/delta.ts';
+import { type Json, type JsonObject, isPlainObject } from '../core/protocol.ts';
 import { type AskSpec, readAsk } from './ask.ts';
 import { ownToolName } from './format.ts';
 import { cleanTitle } from './history.ts';
@@ -176,7 +176,7 @@ export function recordSteps(entries: unknown, o: RecordOptions): RecordStep[] {
 	const blocks = new Set<string>();
 	const seen = new Set<string>();
 	// What the agent knew of each block's state, as the page tracked it when it sent the
-	// events (src/surfaces.ts): an event's delta folds into it into a whole state.
+	// events (src/core/surfaces.ts): an event's delta folds into it into a whole state.
 	const known = new Map<string, JsonObject>();
 	const stateStep = (document: string, state: JsonObject | undefined, delta: StateDelta | undefined) => {
 		const whole = state ?? (delta ? applyDelta(known.get(document) ?? {}, delta) : undefined);

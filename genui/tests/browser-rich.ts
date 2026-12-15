@@ -1,8 +1,8 @@
 // Real-browser checks of rich content: Markdown → DOM (tables, task lists, links, images),
 // math (KaTeX + fonts), highlighted code with Copy, hostile input, mermaid diagrams,
 // inline chart / graph / genui blocks, streaming identity and cost, dispose, icons.
-import { getComponent } from '../src/registry.ts';
-import { disposeRich, loadMarkdown, markdownLoaded, renderRich } from '../src/rich.ts';
+import { getComponent } from '../src/core/registry.ts';
+import { disposeRich, loadMarkdown, markdownLoaded, renderRich } from '../src/rich/rich.ts';
 import { assert, equal, mount, test, until } from './harness.ts';
 
 const box = () => {

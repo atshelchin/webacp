@@ -1,5 +1,5 @@
 /* Owner: the "widget" package — the sandboxed widget block in the app (src/widget/card.ts).
-   The widget's own content is styled inside its sandbox (src/widget-kit.css). */
+   The widget's own content is styled inside its sandbox (src/widget/widget-kit.css). */
 
 .g-widget { min-width: 0; }
 

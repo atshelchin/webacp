@@ -3,7 +3,7 @@
 // (Copy, Read aloud) under the last piece of a reply. Read aloud highlights the
 // sentence and word being said (../read-along.ts).
 import type { AgentItem } from '../../chat/types.ts';
-import { disposeRich, renderRich, type RichOptions } from '../../rich.ts';
+import { disposeRich, renderRich, type RichOptions } from '../../rich/rich.ts';
 import { effect } from '../../signal.ts';
 import { Scope, copyButton, h, icon } from '../dom.ts';
 import { attachReadAlong, readAloud, warmReadAlong } from '../reading.ts';

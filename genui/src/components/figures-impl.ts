@@ -5,10 +5,10 @@
 // textContent; colors are palette slots (c1…c6) mapped to classes → CSS tokens.
 // Formulas are compiled by mathexpr.ts (no eval / Function).
 // The DOM side, loaded on first use; the specs are in figures.ts.
-import { type Evaluator, compile, isReserved } from '../mathexpr.ts';
-import { isPlainObject } from '../protocol.ts';
-import type { ComponentImpl, Ctx, Props } from '../registry.ts';
-import { toText } from '../store.ts';
+import { type Evaluator, compile, isReserved } from '../core/mathexpr.ts';
+import { isPlainObject } from '../core/protocol.ts';
+import type { ComponentImpl, Ctx, Props } from '../core/registry.ts';
+import { toText } from '../core/store.ts';
 import { h, hooks, setText, uid } from './layout.ts';
 
 // ---- Shared helpers -------------------------------------------------------------

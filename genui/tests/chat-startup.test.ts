@@ -4,13 +4,13 @@
 // session tokens signed with a real Ed25519 key) and a DOM stand-in just big enough for
 // the gate's panels.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { createAccount, firstGate } from '../src/account.ts';
+import { createAccount, firstGate } from '../src/account/account.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { memoryTranscripts } from '../src/chat/transcripts.ts';
 import type { AgentItem, Item, LoadState, PrefStore } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
-import type { AccountConfig } from '../src/config.ts';
-import { pickStrings } from '../src/i18n.ts';
+import type { AccountConfig } from '../src/app/config.ts';
+import { pickStrings } from '../src/i18n/i18n.ts';
 import { effect } from '../src/signal.ts';
 import { memoryBackend } from '../src/storage.ts';
 import { b64url } from '../src/webacp.ts';

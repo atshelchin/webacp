@@ -1,5 +1,5 @@
 /* The landing page and docs. Tokens (--color-*, --radius, --space-*, --font-*…) come
- * first in the same file, generated at build time from app.json and src/theme.css, so the
+ * first in the same file, generated at build time from app.json and src/styles/theme.css, so the
  * site and the chat app share one visual language. No :is()/:where(), no web fonts, no JS.
  * Light/dark follow prefers-color-scheme. */
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Store, evaluate, related } from '../src/store.ts';
+import { Store, evaluate, related } from '../src/core/store.ts';
 
 const manual = () => {
 	const queue: (() => void)[] = [];

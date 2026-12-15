@@ -2,7 +2,7 @@
 
 给要写这样一个程序的开发者（任何语言）。读完本文就能实现，不需要读本仓库的源码。
 
-> **现状**：设备一侧（WebACP 的 `_webacp/account/keys/add`、程序频道）在本仓库的 `program-keys` 分支上，**未发布**（`crates/webacp-cli`；说明见 `docs/webacp/program-keys.md`）；sub3 一侧是一种通用登录消息——“带用途标签的钥匙”（key with a use label），WebACP 用的标签是 `program-<设备 id>`，已在 sub3 仓库里实现、尚未部署。所以**今天它只在本仓库的测试替身上运行**（`tests/fake-relay.ts`、`tests/fake-sub3.ts`），没有在真实的 relay、设备和 sub3 上跑过。下面写的是双方约定的样子。
+> **现状**：设备一侧（WebACP 的 `_webacp/account/keys/add`、程序频道）在本仓库的 `program-keys` 分支上，**未发布**（`crates/webacp-cli`；说明见 `../../docs/notes/program-keys.md`）；sub3 一侧是一种通用登录消息——“带用途标签的钥匙”（key with a use label），WebACP 用的标签是 `program-<设备 id>`，已在 sub3 仓库里实现、尚未部署。所以**今天它只在本仓库的测试替身上运行**（`tests/fake-relay.ts`、`tests/fake-sub3.ts`），没有在真实的 relay、设备和 sub3 上跑过。下面写的是双方约定的样子。
 
 ## 1. 是什么，能做什么
 

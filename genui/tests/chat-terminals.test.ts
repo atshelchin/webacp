@@ -394,7 +394,7 @@ describe('0.4: one page alone', () => {
 	});
 });
 
-// What the port of the patch to 0.9.0 does that the page had missed (docs/webacp/README.md §6).
+// What the port of the patch to 0.9.0 does that the page had missed (webacp docs/notes/README.md §6).
 describe('0.4 on 0.9.0: encryption, loading, resume labels, failed turns, voice', () => {
 	const attachAsks = (world: World) => world.conns.reduce((n, x) => n + x.sent('_webacp/attach').length, 0);
 	const errors = (items: readonly Item[]) => items.filter((i) => i.kind === 'notice' && i.tone === 'error');

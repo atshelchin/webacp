@@ -4,7 +4,7 @@
 import type { Change, Model, ModelNode } from './document.ts';
 import { COMMON_PROPS, type PropSpec, coerce, isExpr } from './protocol.ts';
 import { type ComponentDef, type ComponentImpl, type Ctx, type Props, getComponent, implOf, loadImpl } from './registry.ts';
-import { labels } from './rich/labels.ts';
+import { labels } from '../rich/labels.ts';
 import { type Store, deepEqual, evaluate, related } from './store.ts';
 
 interface Mounted {

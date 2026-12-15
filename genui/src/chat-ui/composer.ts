@@ -14,8 +14,8 @@
 import { usageLevel } from '../chat/context-use.ts';
 import { formatSize, lineCount } from '../chat/index.ts';
 import type { Attachment, Conversation } from '../chat/types.ts';
-import { localized } from '../config.ts';
-import { t } from '../i18n.ts';
+import { localized } from '../app/config.ts';
+import { t } from '../i18n/i18n.ts';
 import { signal } from '../signal.ts';
 import type { Ctx } from './context.ts';
 import { Scope, type View, clock, h, icon, iconButton, placeInOrder, touchDevice } from './dom.ts';

@@ -1,8 +1,8 @@
 // Scanning QR codes and receiving Lumen Codes with the camera. The scanner UI, the camera
 // and the receiver worker load on first use (src/scan/). Results are DATA from an unknown
 // source: nothing here opens, follows or runs them.
-import type { Capability } from './actions.ts';
-import { type JsonObject, LIMITS, checkPath } from './protocol.ts';
+import type { Capability } from '../core/actions.ts';
+import { type JsonObject, LIMITS, checkPath } from '../core/protocol.ts';
 
 export type ScanResult = { kind: 'qr'; text: string } | { kind: 'lumen'; name: string; bytes: Uint8Array; text?: string };
 
@@ -27,7 +27,7 @@ export function scannerAvailable(): boolean {
 
 /** Opens the camera scanner; resolves with what was read, or null when dismissed. */
 export async function openScanner(options: ScanOptions): Promise<ScanResult | null> {
-	const { runScanner } = await import('./scan/dialog.ts');
+	const { runScanner } = await import('./dialog.ts');
 	return runScanner(options ?? {});
 }
 

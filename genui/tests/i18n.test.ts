@@ -2,8 +2,8 @@
 // exactly the English keys (./i18n.ts with ./i18n-more.ts), load on demand, and placeholders survive in both.
 import { describe, expect, test } from 'bun:test';
 import { chatStrings } from '../src/chat/strings.ts';
-import '../src/i18n-more.ts';
-import { langOf, loadLanguage, pickStrings } from '../src/i18n.ts';
+import '../src/i18n/i18n-more.ts';
+import { langOf, loadLanguage, pickStrings } from '../src/i18n/i18n.ts';
 
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
@@ -27,7 +27,7 @@ describe('strings', () => {
 
 	test('the Chinese tables have exactly the English keys and the same placeholders', async () => {
 		await loadLanguage('zh');
-		const { zh } = await import('../src/i18n-zh.ts');
+		const { zh } = await import('../src/i18n/i18n-zh.ts');
 		const pairs: [Record<string, unknown>, Record<string, unknown>][] = [
 			[pickStrings('en').s, zh],
 			[chatStrings('en'), chatStrings('zh')],

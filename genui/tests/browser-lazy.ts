@@ -1,9 +1,9 @@
-// The loading path of lazy components (src/registry.ts `load`, src/renderer.ts): placeholder
+// The loading path of lazy components (src/core/registry.ts `load`, src/core/renderer.ts): placeholder
 // sized from the props, upgrade in place with the props of the moment, patches and state
 // changes before the upgrade, removal before the upgrade, a failed load with retry, bindings
 // and cleanup after the upgrade, and synchronous mounting once loaded. Unlike the other
 // pages it does not preload the components (so it does not use harness.test()).
-import { type ComponentDef, type ComponentImpl, getComponent } from '../src/registry.ts';
+import { type ComponentDef, type ComponentImpl, getComponent } from '../src/core/registry.ts';
 import { assert, equal, frame, mount, until } from './harness.ts';
 
 const cases: [string, () => Promise<void>][] = [];

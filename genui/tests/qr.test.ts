@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import jsQR from 'jsqr';
-import { QR_MAX_BYTES, type QrEcc, dataCodewords, encodeQr, formatBits, qrCodewords, reedSolomon, versionBits } from '../src/qr.ts';
+import { QR_MAX_BYTES, type QrEcc, dataCodewords, encodeQr, formatBits, qrCodewords, reedSolomon, versionBits } from '../src/scan/qr.ts';
 import { JSQR_V23_SHIPPED } from '../src/scan/jsqr-fix.ts';
 
 const LEVELS: QrEcc[] = ['L', 'M', 'Q', 'H'];

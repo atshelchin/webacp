@@ -36,7 +36,7 @@ export interface UIEvent {
 	/** User-visible state at dispatch time (no `$`-prefixed runtime keys). */
 	state?: Json;
 	/** Set by the page when the agent already knows this document's state: only what
-	 * changed since (see src/delta.ts). The agent is sent this instead of `state`;
+	 * changed since (see src/core/delta.ts). The agent is sent this instead of `state`;
 	 * `null` means nothing changed. Absent: the agent gets the whole `state`. */
 	delta?: { changed?: JsonObject; removed?: string[]; omitted?: string[] } | null;
 }

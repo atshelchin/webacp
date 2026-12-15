@@ -2,9 +2,9 @@
 // Agent text never reaches an HTML parser: only tags from a fixed list are created,
 // links and images pass classifyHref / validateUrl, and the only foreign markup is
 // what KaTeX, highlight.js and mermaid produce, each contained in its own module.
-import { icon } from '../icons.ts';
-import { validateUrl } from '../protocol.ts';
-import type { RuntimeOptions } from '../runtime.ts';
+import { icon } from '../icons/icons.ts';
+import { validateUrl } from '../core/protocol.ts';
+import type { RuntimeOptions } from '../core/runtime.ts';
 import { codeBlock } from './code.ts';
 import { MAX_EMBED_DEPTH, embedBlock, embedDepth, unreadable } from './embed.ts';
 import { labels } from './labels.ts';

@@ -1,10 +1,10 @@
 // Pure parts of the widget sandbox: origins, the two CSP layers, the bridge's message
 // validation, rate limits, the consent store and the widget/model prop specs.
 import { describe, expect, test } from 'bun:test';
-import { contentSecurityPolicy, widgetTestOrigins } from '../src/csp.ts';
-import { validateDocument } from '../src/protocol.ts';
-import { getComponent } from '../src/registry.ts';
-import { getGuide, guideTopics } from '../src/guides.ts';
+import { contentSecurityPolicy, widgetTestOrigins } from '../src/app/csp.ts';
+import { validateDocument } from '../src/core/protocol.ts';
+import { getComponent } from '../src/core/registry.ts';
+import { getGuide, guideTopics } from '../src/core/guides.ts';
 import { VENDOR_LIBS } from '../src/vendor/index.ts';
 import { allowDomains, allowTestOrigins, checkExternal, isDomainAllowed, isWidgetOrigin, listAllowedDomains, onAllowedDomainsChange, revokeDomain, useWidgetPrefs } from '../src/widget/consent.ts';
 import { WIDGET_LIMITS, checkPayload, clampHeight, floodGuard, parseFrameMessage, rateLimiter } from '../src/widget/messages.ts';

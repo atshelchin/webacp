@@ -4,9 +4,9 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"dev": "bun dev.ts",
-		"build": "bun build.ts",
-		"preview": "bun preview.ts",
+		"dev": "bun scripts/dev.ts",
+		"build": "bun scripts/build.ts",
+		"preview": "bun scripts/preview.ts",
 		"test": "bun test",
 		"typecheck": "tsc --noEmit -p .",
 		"e2e": "bun tests/e2e.ts",

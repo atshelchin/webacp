@@ -2,8 +2,8 @@
 import { expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { validateDocument } from '../src/protocol.ts';
-import { getComponent } from '../src/registry.ts';
+import { validateDocument } from '../src/core/protocol.ts';
+import { getComponent } from '../src/core/registry.ts';
 
 const dir = join(import.meta.dir, 'docs');
 for (const name of readdirSync(dir).filter((f) => f.endsWith('.json'))) {

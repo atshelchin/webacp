@@ -1,6 +1,6 @@
 // The DOM side of `widget` and `model`, loaded on first use; the specs are in widget.ts.
-import type { Json } from '../protocol.ts';
-import type { ComponentImpl, Ctx, Props } from '../registry.ts';
+import type { Json } from '../core/protocol.ts';
+import type { ComponentImpl, Ctx, Props } from '../core/registry.ts';
 import { type CardSpec, type WidgetCard, createWidgetCard } from '../widget/card.ts';
 import { isWidgetOrigin } from '../widget/consent.ts';
 import { MODEL_MAX_BYTES } from './widget.ts';

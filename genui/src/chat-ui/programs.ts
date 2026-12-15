@@ -5,11 +5,11 @@
 // their dates and a revoke button. A chunk of its own (settings loads it); the engine part is
 // src/chat/program-keys.ts. The DOM is built once: effects and answers only patch it, and the
 // list's rows are kept by key.
-import { t } from '../i18n.ts';
+import { t } from '../i18n/i18n.ts';
 import type { ProgramKeyErrorCode, ProgramKeyInfo, ProgramKeys, ProgramKeysState } from '../chat/types.ts';
 import type { Ctx } from './context.ts';
 import { Scope, copyButton, gButton, h, modal, withCode } from './dom.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 const DAYS = [30, 90, 365] as const;
 type Days = (typeof DAYS)[number];

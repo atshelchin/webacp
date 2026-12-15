@@ -1,6 +1,6 @@
 // Scheduled tasks: work the person's computer does by the clock, whether or not this page is
 // open. The computer keeps them and runs them (the unreleased `tasks-push` device patch,
-// docs/webacp/tasks-push.md): at the time, it starts an agent in the app's folder with the task's
+// webacp docs/notes/tasks-push.md): at the time, it starts an agent in the app's folder with the task's
 // prompt, answers its permission requests itself (files in the app's folder only), records the
 // run as a conversation and tells the result. What an agent does without asking (the person's
 // own allow rules, commands it holds to be harmless) the computer never hears of and cannot

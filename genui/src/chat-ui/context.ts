@@ -1,13 +1,13 @@
 // What every view of the chat page gets: the engine, the strings, the config,
 // and a few page-wide services (toasts, the trusted confirm, the image viewer,
 // the composer). Built once by app.ts; views never reach for globals.
-import type { Account } from '../account.ts';
-import type { Capability } from '../actions.ts';
+import type { Account } from '../account/account.ts';
+import type { Capability } from '../core/actions.ts';
 import type { Conversation, Hub } from '../chat/types.ts';
-import type { LoadedApp } from '../config.ts';
-import type { Strings } from '../i18n.ts';
+import type { LoadedApp } from '../app/config.ts';
+import type { Strings } from '../i18n/i18n.ts';
 import type { ReadonlySignal, Signal } from '../signal.ts';
-import type { AppearanceMode } from '../theme.ts';
+import type { AppearanceMode } from '../styles/theme.ts';
 
 export type LanguagePref = 'auto' | 'en' | 'zh';
 

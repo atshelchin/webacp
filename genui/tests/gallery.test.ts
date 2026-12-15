@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { validateDocument } from '../src/protocol.ts';
-import { componentTypes, getComponent } from '../src/registry.ts';
+import { validateDocument } from '../src/core/protocol.ts';
+import { componentTypes, getComponent } from '../src/core/registry.ts';
 import gallery from './gallery.json';
 
 test('the gallery is a valid UI Document', () => {

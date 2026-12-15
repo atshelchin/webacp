@@ -1,7 +1,7 @@
-import { MANIFEST, MAX_PACKAGE_FILE_BYTES, PACKAGE_DIR, type PackageManifest, manifestText, readManifest, sameManifest, sha256Hex } from '../package.ts';
+import { MANIFEST, MAX_PACKAGE_FILE_BYTES, PACKAGE_DIR, type PackageManifest, manifestText, readManifest, sameManifest, sha256Hex } from '../app/package.ts';
 import { atLeast } from './util.ts';
 
-// Installing the app's package on the person's computer (../package.ts says what it is).
+// Installing the app's package on the person's computer (../app/package.ts says what it is).
 //
 // The computer is the source of truth: `package/MANIFEST.json` in the app's folder says which
 // files, with which contents, are installed there. The page reads it once per page load, writes

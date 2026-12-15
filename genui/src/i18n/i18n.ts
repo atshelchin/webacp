@@ -4,7 +4,7 @@
 // strings only lazily loaded views read are in ./i18n-more.ts.
 // `{name}` placeholders are filled by `t()`; results go into textContent only;
 // `backticks` mark inline code where a view renders them (withCode).
-import { fill } from './chat/strings.ts';
+import { fill } from '../chat/strings.ts';
 import type { MoreStrings } from './i18n-more.ts';
 
 const en = {
@@ -310,7 +310,7 @@ export function langOf(locale: 'auto' | 'zh' | 'en', language = globalThis.navig
 let zhLoading: Promise<typeof import('./i18n-zh.ts')> | null = null;
 
 /** Loads the strings of `lang` (the entry carries English only; Chinese is a chunk that
- * src/boot.ts preloads when this browser showed Chinese last time). Chinese: its module,
+ * src/app/boot.ts preloads when this browser showed Chinese last time). Chinese: its module,
  * for the labels it carries besides the tables. */
 export function loadLanguage(lang: 'zh' | 'en'): Promise<typeof import('./i18n-zh.ts') | null> {
 	if (lang !== 'zh') return Promise.resolve(null);

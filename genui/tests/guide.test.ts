@@ -5,11 +5,11 @@ import { describe, expect, test } from 'bun:test';
 import '../src/chat/index.ts';
 import { chatInstructions, coreInstructions, firstPromptGuide, MAX_INSTRUCTIONS } from '../src/chat/instructions.ts';
 import { formatEvent } from '../src/chat/format.ts';
-import { buildModel, patchModel } from '../src/document.ts';
-import { getGuide, guideTopics } from '../src/guides.ts';
-import { type ComponentSpec, type ValidateOptions, validateDocument, validatePatch } from '../src/protocol.ts';
-import { componentTypes, describeComponentsCompact, everydayTypes, getComponent } from '../src/registry.ts';
-import { runtimeGuide } from '../src/runtime.ts';
+import { buildModel, patchModel } from '../src/core/document.ts';
+import { getGuide, guideTopics } from '../src/core/guides.ts';
+import { type ComponentSpec, type ValidateOptions, validateDocument, validatePatch } from '../src/core/protocol.ts';
+import { componentTypes, describeComponentsCompact, everydayTypes, getComponent } from '../src/core/registry.ts';
+import { runtimeGuide } from '../src/core/runtime.ts';
 import { CORPUS, type CorpusItem, type Expect } from './corpus.ts';
 
 const lookup = (t: string): ComponentSpec | undefined => getComponent(t);

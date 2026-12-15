@@ -1,4 +1,4 @@
-// The app's Content-Security-Policy (src/csp.ts) in a real browser. The page loads itself
+// The app's Content-Security-Policy (src/app/csp.ts) in a real browser. The page loads itself
 // twice in iframes: ?mode=strict under the app policy exactly as the build writes it, and
 // ?mode=loose with the old `style-src 'self' 'unsafe-inline'` instead of the style
 // directives. Each frame installs its policy as a <meta> (before anything but this script
@@ -8,10 +8,10 @@
 // spoken clip (blob: audio) and the audio unlock, the read-along highlight primitives, the
 // scanner dialog open / close. The parent fails on ANY violation in the strict frame and
 // compares every diagram between the two (element counts, text, sizes).
-import { APP_STYLES, type CspApp, contentSecurityPolicy } from '../src/csp.ts';
+import { APP_STYLES, type CspApp, contentSecurityPolicy } from '../src/app/csp.ts';
 import { browserAudioOut, encodeWav, base64 } from '../src/chat/voice.ts';
-import { renderRich } from '../src/rich.ts';
-import { openScanner } from '../src/scan.ts';
+import { renderRich } from '../src/rich/rich.ts';
+import { openScanner } from '../src/scan/scan.ts';
 import { mount, until } from './harness.ts';
 
 const mode = new URLSearchParams(location.search).get('mode');

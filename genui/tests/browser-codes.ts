@@ -11,8 +11,8 @@
 // last test uses Chrome's own fake camera instead.
 import jsQR from 'jsqr';
 import { formatBytes } from '../src/components/codes.ts';
-import { encodeQr } from '../src/qr.ts';
-import { createScanCapability, openScanner, scannerAvailable } from '../src/scan.ts';
+import { encodeQr } from '../src/scan/qr.ts';
+import { createScanCapability, openScanner, scannerAvailable } from '../src/scan/scan.ts';
 import { LumenClient, type LumenResult } from '../src/scan/lumen-client.ts';
 import { createQrDetector } from '../src/scan/qr-detect.ts';
 import type { Pixels } from '../src/scan/qr-still.ts';

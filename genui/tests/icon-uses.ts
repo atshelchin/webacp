@@ -1,7 +1,7 @@
 // The icon names the page's own code uses (not agents' documents): literals in icon
 // contexts — icon(…), iconButton(…), button(…, icon), `icon:` / `iconName:` fields,
-// maps typed Record<…, IconName> — across src/ (src/icons.ts excepted). Their path
-// data is in the entry (src/icons.ts SHELL); tests/icons.test.ts keeps it that way.
+// maps typed Record<…, IconName> — across src/ (src/icons/icons.ts excepted). Their path
+// data is in the entry (src/icons/icons.ts SHELL); tests/icons.test.ts keeps it that way.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -11,7 +11,7 @@ function files(dir: string, out: string[] = []): string[] {
 	for (const f of readdirSync(dir)) {
 		const p = join(dir, f);
 		if (statSync(p).isDirectory()) files(p, out);
-		else if (/\.ts$/.test(p) && !/\.d\.ts$/.test(p) && !p.endsWith(`${join('src', 'icons.ts')}`) && !p.endsWith('icons-catalogue.ts')) out.push(p);
+		else if (/\.ts$/.test(p) && !/\.d\.ts$/.test(p) && !p.endsWith(`${join('src', 'icons', 'icons.ts')}`) && !p.endsWith('icons-catalogue.ts')) out.push(p);
 	}
 	return out;
 }

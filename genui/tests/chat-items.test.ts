@@ -2,7 +2,7 @@
 // device cards) and hostile frames, against the fake device and agent.
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
-import { registerGuide } from '../src/guides.ts';
+import { registerGuide } from '../src/core/guides.ts';
 import type { FormItem, Item, PermissionItem, ToolItem } from '../src/chat/types.ts';
 import { setup, until } from './chat-kit.ts';
 

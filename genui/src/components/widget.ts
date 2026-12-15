@@ -3,9 +3,9 @@
 // built-in content. The agent's long reference is the guide topic "widget".
 // The specs only: the DOM side (widget-impl.ts) loads on first use, the guide text when
 // the agent asks for it.
-import { registerGuide } from '../guides.ts';
-import { LIMITS, P } from '../protocol.ts';
-import type { ComponentDef } from '../registry.ts';
+import { registerGuide } from '../core/guides.ts';
+import { LIMITS, P } from '../core/protocol.ts';
+import type { ComponentDef } from '../core/registry.ts';
 import { checkExternal } from '../widget/consent.ts';
 
 registerGuide('widget', 'Sandboxed widgets (HTML/CSS/JS), the design kit, 3D, physics and models', async () => (await import('../widget/guide.ts')).widgetGuide());

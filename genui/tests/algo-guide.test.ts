@@ -2,10 +2,10 @@
 // every library has an entry and a one-line summary, the guide documents exactly the
 // keys of each API object, and each bundle is one network-free classic script.
 import { describe, expect, test } from 'bun:test';
-import { bundleVendor, vendorNames } from '../build.ts';
+import { bundleVendor, vendorNames } from '../scripts/build.ts';
 import { LIB_API, apiName } from '../src/algo/guide.ts';
-import { getGuide } from '../src/guides.ts';
-import { describeComponents, getComponent } from '../src/registry.ts';
+import { getGuide } from '../src/core/guides.ts';
+import { describeComponents, getComponent } from '../src/core/registry.ts';
 import { VENDOR_LIBS } from '../src/vendor/index.ts';
 import { crypto } from '../src/algo/crypto.ts';
 import { eth } from '../src/algo/eth.ts';

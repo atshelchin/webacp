@@ -2,7 +2,7 @@
 // /v1/orders in the shapes of sub3's spec (and its own examples/testing/fake-sub3.mjs), session tokens signed
 // with a real Ed25519 key, a fake popup window and a manual clock. Nothing talks to the real sub3.
 import { describe, expect, test } from 'bun:test';
-import { createSub3, Sub3Error, wellKnown, type Entitlement, type MessageLike, type Sub3Config, type WindowLike } from '../src/sub3.ts';
+import { createSub3, Sub3Error, wellKnown, type Entitlement, type MessageLike, type Sub3Config, type WindowLike } from '../src/account/sub3.ts';
 import { b64url } from '../src/webacp.ts';
 
 const ORIGIN = 'https://app.example';

@@ -3,12 +3,12 @@
 // conversation title, and the browser's device tools (./device-tools.ts).
 // Each is an MCP Tool plus a function that runs in the page. Results are MCP
 // CallToolResults; `structuredContent` only for plain objects (§3.6).
-import { WIDGET_TOPICS, getGuide, guideTopics } from '../guides.ts';
-import { type Json, checkPath, isPlainObject } from '../protocol.ts';
-import { describeComponents } from '../registry.ts';
-import { SANDBOXED } from '../runtime.ts';
-import { deepEqual } from '../store.ts';
-import type { ApplyResult, Snapshot } from '../transport.ts';
+import { WIDGET_TOPICS, getGuide, guideTopics } from '../core/guides.ts';
+import { type Json, checkPath, isPlainObject } from '../core/protocol.ts';
+import { describeComponents } from '../core/registry.ts';
+import { SANDBOXED } from '../core/runtime.ts';
+import { deepEqual } from '../core/store.ts';
+import type { ApplyResult, Snapshot } from '../core/transport.ts';
 import { type AskSpec, readAsk } from './ask.ts';
 import { DEVICE_TOOLS } from './device-tools.ts';
 import { TASK_TOOLS } from './task-tools.ts';
@@ -190,7 +190,7 @@ export const UI_TOOLS: PageTool[] = [
 				// Widgets off: their topics and components are not offered.
 				if (off && (WIDGET_TOPICS.has(args.topic) || SANDBOXED.has(args.topic.replace(/^component:/, '').trim()))) return toolError('Sandboxed widgets are turned off in this app; use the other components.');
 				if (off && args.topic === 'components') found = describeComponents(SANDBOXED);
-				// Most texts are downloaded on first use (src/guides.ts).
+				// Most texts are downloaded on first use (src/core/guides.ts).
 				else found = await getGuide(args.topic);
 			} catch (e) {
 				return toolError(`The topic "${clip(args.topic, 60)}" could not be loaded (${e instanceof Error ? e.message : String(e)}); try again.`);

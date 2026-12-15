@@ -2,12 +2,12 @@
 // thread and its GenUI blocks. A port of the webacp demo's `Chat` (its
 // per-conversation half; the shared half is the hub). Protocol sections (§)
 // refer to webacp docs/PROTOCOL.md.
-import { type StateDelta, applyDelta } from '../delta.ts';
-import { WIDGET_TOPICS, guideTopics } from '../guides.ts';
-import { type Json, type JsonObject, type UIEvent, isPlainObject } from '../protocol.ts';
+import { type StateDelta, applyDelta } from '../core/delta.ts';
+import { WIDGET_TOPICS, guideTopics } from '../core/guides.ts';
+import { type Json, type JsonObject, type UIEvent, isPlainObject } from '../core/protocol.ts';
 import { batch, computed, effect, signal, type ReadonlySignal, type Signal } from '../signal.ts';
-import type { Surfaces } from '../surfaces.ts';
-import type { TransportStatus } from '../transport.ts';
+import type { Surfaces } from '../core/surfaces.ts';
+import type { TransportStatus } from '../core/transport.ts';
 import {
 	type AccountGrant,
 	CLOSE_ACCOUNT_REFUSED,
@@ -1426,7 +1426,7 @@ export class ConversationImpl implements Conversation {
 					return this.#calls.get(String(params?.id))?.();
 				case '_webacp/voice/transcript':
 					return this.#voiceTranscript(params);
-				// A voice call (docs/webacp/voice-call.md).
+				// A voice call (webacp docs/notes/voice-call.md).
 				case '_webacp/voice/heard':
 					if (params?.queued !== true) this.#callHeard(params);
 					return this.voice.callNote(method, params);
@@ -1753,7 +1753,7 @@ export class ConversationImpl implements Conversation {
 		return blocks;
 	}
 
-	// ---- A voice call on the computer (docs/webacp/voice-call.md) ----------------------------
+	// ---- A voice call on the computer (webacp docs/notes/voice-call.md) ----------------------
 
 	/** The computer takes voice calls: the page sends its microphone, the computer listens and answers aloud. */
 	get callsOnDevice(): boolean {

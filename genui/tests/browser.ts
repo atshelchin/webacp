@@ -1,15 +1,15 @@
 // Real-browser DOM assertions. Writes "PASS n/n" or "FAIL k/n" plus failures into #result.
-import { buildModel } from '../src/document.ts';
-import { type UIDocument, validateDocument } from '../src/protocol.ts';
-import { getComponent, preloadComponents } from '../src/registry.ts';
-import { Renderer } from '../src/renderer.ts';
-import { loadMarkdown } from '../src/rich.ts';
-import { type RuntimeOptions, createRuntime } from '../src/runtime.ts';
-import { Store } from '../src/store.ts';
-import type { Transport } from '../src/transport.ts';
-import type { UIEvent } from '../src/protocol.ts';
+import { buildModel } from '../src/core/document.ts';
+import { type UIDocument, validateDocument } from '../src/core/protocol.ts';
+import { getComponent, preloadComponents } from '../src/core/registry.ts';
+import { Renderer } from '../src/core/renderer.ts';
+import { loadMarkdown } from '../src/rich/rich.ts';
+import { type RuntimeOptions, createRuntime } from '../src/core/runtime.ts';
+import { Store } from '../src/core/store.ts';
+import type { Transport } from '../src/core/transport.ts';
+import type { UIEvent } from '../src/core/protocol.ts';
 import { createToaster } from '../src/components/feedback.ts';
-import { applyTheme, deriveTokens, setAppearance } from '../src/theme.ts';
+import { applyTheme, deriveTokens, setAppearance } from '../src/styles/theme.ts';
 import gallery from './gallery.json';
 import clipUrl from './assets/clip.mp4';
 import vttUrl from './assets/clip.vtt';

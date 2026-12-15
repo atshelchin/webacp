@@ -2,15 +2,15 @@
 // checkout, `$account` for GenUI blocks, the built-in `account.*` capabilities
 // and the gate (sign-in / paywall screens) in front of the chat page.
 //
-// LIMIT: the gate is client-side only (see src/sub3.ts): anything that must
+// LIMIT: the gate is client-side only (see src/account/sub3.ts): anything that must
 // really be protected belongs behind a server that checks the session token.
-import type { Capability } from './actions.ts';
-import { gButton, h, modal } from './chat-ui/dom.ts';
-import { type AccountConfig, SUB3_SANDBOX } from './config.ts';
-import { type Strings, t } from './i18n.ts';
-import type { Json } from './protocol.ts';
-import { type ReadonlySignal, signal } from './signal.ts';
-import type { AppStorage } from './storage.ts';
+import type { Capability } from '../core/actions.ts';
+import { gButton, h, modal } from '../chat-ui/dom.ts';
+import { type AccountConfig, SUB3_SANDBOX } from '../app/config.ts';
+import { type Strings, t } from '../i18n/i18n.ts';
+import type { Json } from '../core/protocol.ts';
+import { type ReadonlySignal, signal } from '../signal.ts';
+import type { AppStorage } from '../storage.ts';
 import { type Entitlement, type ProgramGrant, Sub3Error, type Sub3Deps, type Sub3Session, createSub3 } from './sub3.ts';
 
 /** What the sidebar shows for the account (null until the first answer). */
@@ -48,7 +48,7 @@ export interface Account {
 	readonly productSite: string;
 	/** Sign out without asking `beforeSignOut` (this browser's permission is gone already). */
 	signOutNow(): void;
-	/** Call from a click: the person's signature for a program's key (src/sub3.ts `programGrant`); the session stays as it is. */
+	/** Call from a click: the person's signature for a program's key (src/account/sub3.ts `programGrant`); the session stays as it is. */
 	programGrant(key: string, days: number, device: string): Promise<ProgramGrant>;
 }
 

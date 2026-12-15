@@ -1,5 +1,5 @@
 // What every page renderer needs: the config, the URL map and the asset registry.
-import type { AppConfig } from '../src/config.ts';
+import type { AppConfig } from '../src/app/config.ts';
 import type { Asset, Assets } from './assets.ts';
 import type { Html } from './html.ts';
 import type { Heading } from './markdown.ts';

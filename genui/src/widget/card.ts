@@ -4,10 +4,10 @@
 // textContent. The iframe element never moves in the DOM between modes (a <dialog>
 // becomes modal around it; full screen is requested on its parent), so the widget's
 // state survives; "Run again" deliberately starts a fresh frame.
-import { type IconName, icon } from '../icons.ts';
-import { pickStrings, t } from '../i18n.ts';
-import '../i18n-more.ts';
-import type { Json, JsonObject } from '../protocol.ts';
+import { type IconName, icon } from '../icons/icons.ts';
+import { pickStrings, t } from '../i18n/i18n.ts';
+import '../i18n/i18n-more.ts';
+import type { Json, JsonObject } from '../core/protocol.ts';
 import { allowDomains, isDomainAllowed, onAllowedDomainsChange } from './consent.ts';
 import { type WidgetFrame, createFrame } from './frame.ts';
 import { type LiveSlot, claimLive, releaseLive } from './manager.ts';
@@ -48,7 +48,7 @@ export interface WidgetCard {
 type State = 'idle' | 'consent' | 'declined' | 'disabled' | 'loading' | 'live' | 'suspended' | 'error';
 
 const HEIGHTS = { sm: 160, md: 320, lg: 480, xl: 640 } as const;
-/** The page's strings (English, or Chinese once loaded: src/i18n.ts), read when a card is made. */
+/** The page's strings (English, or Chinese once loaded: src/i18n/i18n.ts), read when a card is made. */
 const strings = () => pickStrings('auto', document.documentElement.lang || navigator.language).s;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {

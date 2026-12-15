@@ -1,9 +1,9 @@
 // The multi-document manager without a DOM (rendering is covered in the browser):
 // routing by document id, limits, restore, and pending state per surface.
 import { describe, expect, test } from 'bun:test';
-import type { UIEvent } from '../src/protocol.ts';
-import { type SurfacesOptions, createSurfaces } from '../src/surfaces.ts';
-import type { Transport } from '../src/transport.ts';
+import type { UIEvent } from '../src/core/protocol.ts';
+import { type SurfacesOptions, createSurfaces } from '../src/core/surfaces.ts';
+import type { Transport } from '../src/core/transport.ts';
 
 const doc = (id: string, extra: object = {}) => ({
 	version: 1,

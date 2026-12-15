@@ -1,4 +1,4 @@
-// Production preview: `bun preview.ts <appDir> [--port N] [--fake-agent]`.
+// Production preview: `bun scripts/preview.ts <appDir> [--port N] [--fake-agent]`.
 // Builds the site exactly as `bun run build` does, into a temporary directory, and serves it
 // the way a plain static host would: files only (no directory listing), a directory with
 // index.html at its slash URL (and a redirect to it without the slash), the site's 404.html
@@ -17,7 +17,7 @@ const args = process.argv.slice(2);
 const option = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const appDir = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--port');
 if (!appDir || !existsSync(resolve(appDir, 'app.json'))) {
-	console.error('usage: bun preview.ts <appDir with app.json> [--port 48450] [--fake-agent]');
+	console.error('usage: bun scripts/preview.ts <appDir with app.json> [--port 48450] [--fake-agent]');
 	process.exit(1);
 }
 const port = Number(option('--port') ?? 48450);
@@ -42,7 +42,7 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal
 
 let source = resolve(appDir);
 if (args.includes('--fake-agent')) {
-	const { World, scriptAgent } = await import('./tests/fake-relay.ts');
+	const { World, scriptAgent } = await import('../tests/fake-relay.ts');
 	const world = await new World({ port: port + 1, deviceName: 'fake-computer', autoApprove: 1000 }).start();
 	scriptAgent(world, undefined, { tasks: true, push: true });
 	stops.push(() => world.server.stop(true));

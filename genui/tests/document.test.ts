@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { type Model, buildModel, patchModel, toDocument } from '../src/document.ts';
-import { type Patch, type UIDocument, type ValidateOptions, validateDocument, validatePatch } from '../src/protocol.ts';
-import { getComponent } from '../src/registry.ts';
+import { type Model, buildModel, patchModel, toDocument } from '../src/core/document.ts';
+import { type Patch, type UIDocument, type ValidateOptions, validateDocument, validatePatch } from '../src/core/protocol.ts';
+import { getComponent } from '../src/core/registry.ts';
 
 const opts: ValidateOptions = { lookup: getComponent };
 

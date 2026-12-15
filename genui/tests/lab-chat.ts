@@ -14,11 +14,11 @@ import type { ChatEnv, HistoryEntry } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
 import { blockMounter, createApp } from '../src/chat-ui/app.ts';
 import { createThread } from '../src/chat-ui/thread.ts';
-import { validateConfig } from '../src/config.ts';
-import { pickStrings } from '../src/i18n.ts';
+import { validateConfig } from '../src/app/config.ts';
+import { pickStrings } from '../src/i18n/i18n.ts';
 import { signal } from '../src/signal.ts';
 import { type KvBackend, memoryBackend } from '../src/storage.ts';
-import { applyTheme } from '../src/theme.ts';
+import { applyTheme } from '../src/styles/theme.ts';
 import { World, chatAgent } from './fake-relay.ts';
 
 (globalThis as any).Bun ??= { sleep: (ms: number) => new Promise((r) => setTimeout(r, ms)) };

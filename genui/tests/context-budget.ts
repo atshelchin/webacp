@@ -11,11 +11,11 @@
 import '../src/chat/index.ts';
 import { EVENT_NOTE, LEGACY_EVENT_NOTES, formatEvent } from '../src/chat/format.ts';
 import { firstPromptGuide } from '../src/chat/instructions.ts';
-import { stateDelta } from '../src/delta.ts';
-import { guideTopics, getGuide } from '../src/guides.ts';
-import { ICON_NAMES } from '../src/icons.ts';
-import type { JsonObject, UIEvent } from '../src/protocol.ts';
-import { runtimeGuide } from '../src/runtime.ts';
+import { stateDelta } from '../src/core/delta.ts';
+import { guideTopics, getGuide } from '../src/core/guides.ts';
+import { ICON_NAMES } from '../src/icons/icons.ts';
+import type { JsonObject, UIEvent } from '../src/core/protocol.ts';
+import { runtimeGuide } from '../src/core/runtime.ts';
 import { dashboard, lesson, quiz } from './corpus.ts';
 
 /** The first prompt's guide block without the app's text, measured on the code before this change. */

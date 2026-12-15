@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { type ActionEnv, type Capability, runActions } from '../src/actions.ts';
-import type { JsonObject } from '../src/protocol.ts';
-import { Store } from '../src/store.ts';
+import { type ActionEnv, type Capability, runActions } from '../src/core/actions.ts';
+import type { JsonObject } from '../src/core/protocol.ts';
+import { Store } from '../src/core/store.ts';
 
 function env(state: JsonObject = {}, capabilities: Record<string, Capability> = {}, confirmAnswer = true) {
 	const log: string[] = [];

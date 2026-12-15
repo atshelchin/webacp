@@ -1,5 +1,5 @@
 // The engine's strings in Simplified Chinese (./strings.ts has the English and the type).
-// Loaded with the page's Chinese strings (src/i18n-zh.ts), only when the page shows Chinese.
+// Loaded with the page's Chinese strings (src/i18n/i18n-zh.ts), only when the page shows Chinese.
 import { type ChatStrings, useChatZh } from './strings.ts';
 
 export const zh: ChatStrings = {

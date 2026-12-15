@@ -1,6 +1,6 @@
-import { LIMITS, P } from '../protocol.ts';
-import type { ComponentDef } from '../registry.ts';
-import { disposeRich, renderRich } from '../rich.ts';
+import { LIMITS, P } from '../core/protocol.ts';
+import type { ComponentDef } from '../core/registry.ts';
+import { disposeRich, renderRich } from '../rich/rich.ts';
 import { codeBlock } from '../rich/code.ts';
 import { h, tokens } from './layout.ts';
 import { iconFor, iconProp } from './rich.ts';

@@ -4,7 +4,7 @@
 // references or CSS url()s) and imported, never assigned through innerHTML. Rendered
 // SVG is cached per (color scheme, source); diagrams redraw when the scheme changes.
 // This module is a chunk itself: ./diagram.ts makes the view's element and loads it.
-import { icon } from '../icons.ts';
+import { icon } from '../icons/icons.ts';
 import { MAX_DIAGRAM } from './diagram.ts';
 import { labels } from './labels.ts';
 import { whenNear } from './near.ts';
@@ -178,7 +178,7 @@ function render(source: string, theme: Theme): Promise<string> {
 
 /** While mermaid draws, it measures its labels in the live page and styles them with style
  * ATTRIBUTES (d3 .attr('style', …)), which the app's CSP refuses (style-src-attr 'none',
- * src/csp.ts): they would be reported and not applied while it measures. Until `restore()`,
+ * src/app/csp.ts): they would be reported and not applied while it measures. Until `restore()`,
  * a style attribute is set through CSSOM instead (the same declarations; CSP allows CSSOM). */
 function stylesThroughCssom(): () => void {
 	const proto = Element.prototype;

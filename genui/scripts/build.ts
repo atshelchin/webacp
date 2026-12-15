@@ -1,4 +1,4 @@
-// Static build: `bun build.ts <appDir> [--out dist] [--origin https://…]`.
+// Static build: `bun scripts/build.ts <appDir> [--out dist] [--origin https://…]`.
 // One plain static site; the JS is the same for every business (the config is
 // fetched at run time, never compiled in):
 //   index.html, zh/…, docs/…, sitemap.xml…  site/render.ts (prerendered pages)
@@ -6,30 +6,31 @@
 //   app/app.json, logo…                     the app directory, copied (not the site's own
 //                                           files: site.json, docs/, og.*, hero.*)
 //   app/<package>/MANIFEST.json             the list of the app's package (`agent.package`,
-//                                           src/package.ts), written here
-//   app/sw.js, app/manifest.webmanifest     the service worker (src/sw.ts: push messages) and
+//                                           src/app/package.ts), written here
+//   app/sw.js, app/manifest.webmanifest     the service worker (src/app/sw.ts: push messages) and
 //                                           the web app manifest, from the brand
 //   vendor/<name>.js                        src/vendor/<name>.entry.ts, one IIFE each
-//   widget.html + widget/…                  src/widget-host.html, when it exists
+//   widget.html + widget/…                  src/widget/widget-host.html, when it exists
 //   .well-known/sub3.json                   when the app has sub3 accounts (not sub3's demo
 //                                           product) and a logo
-// Every HTML file gets its Content-Security-Policy (src/csp.ts) as a <meta>.
+// Every HTML file gets its Content-Security-Policy (src/app/csp.ts) as a <meta>.
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { renderSite } from './site/render.ts';
-import { type LoadedApp, SUB3_DEMO_PRODUCT, configWarnings, loadApp } from './src/config.ts';
-import { contentSecurityPolicy, withCsp } from './src/csp.ts';
-import { MANIFEST, MAX_PACKAGE_FILES, MAX_PACKAGE_FILE_BYTES, type PackageManifest, aboutOf, manifestText, packageIndex, packagePath, sha256Hex, withIndex } from './src/package.ts';
-import { jsqrFix } from './src/scan/jsqr-fix.ts';
-import { wellKnown } from './src/sub3.ts';
+import { renderSite } from '../site/render.ts';
+import { type LoadedApp, SUB3_DEMO_PRODUCT, configWarnings, loadApp } from '../src/app/config.ts';
+import { contentSecurityPolicy, withCsp } from '../src/app/csp.ts';
+import { MANIFEST, MAX_PACKAGE_FILES, MAX_PACKAGE_FILE_BYTES, type PackageManifest, aboutOf, manifestText, packageIndex, packagePath, sha256Hex, withIndex } from '../src/app/package.ts';
+import { jsqrFix } from '../src/scan/jsqr-fix.ts';
+import { wellKnown } from '../src/account/sub3.ts';
 
-export { contentSecurityPolicy } from './src/csp.ts';
+export { contentSecurityPolicy } from '../src/app/csp.ts';
 
-const ROOT = import.meta.dir;
+/** The runtime's folder (genui/): this script lives in its scripts/. */
+const ROOT = resolve(import.meta.dir, '..');
 const VENDOR = join(ROOT, 'src', 'vendor');
-const WIDGET = join(ROOT, 'src', 'widget-host.html');
+const WIDGET = join(ROOT, 'src', 'widget', 'widget-host.html');
 /** Files of the app directory only the site uses (site/render.ts): not copied into app/. */
 const SITE_ONLY = /^(?:site\.json|docs|(?:og|hero)(?:[.-][\w.-]*)?)$/;
 /** Site paths renderSite must not write: the build owns them. */
@@ -71,7 +72,7 @@ export async function buildVendor(out: string): Promise<string[]> {
 	return names;
 }
 
-/** src/widget-host.html → widget.html (+ its files under widget/). False when there is none.
+/** src/widget/widget-host.html → widget.html (+ its files under widget/). False when there is none.
  * The page runs in an opaque origin (sandbox="allow-scripts"), where module scripts and
  * `crossorigin` stylesheets are CORS requests a static host does not answer: so its
  * scripts are bundled as classic IIFE scripts and the tags lose type="module" / crossorigin. */
@@ -100,9 +101,9 @@ export async function buildWidget(out: string): Promise<boolean> {
  * instructions, sent with the tools when it is (as chunks they would cost a round trip each
  * before "Online"). */
 export const PRELOAD = ['src/rich/markdown-it.ts', 'src/webacp-connection.ts', 'src/chat/instructions.ts'];
-/** The same for a browser showing Chinese: src/boot.ts adds these links when the page's
+/** The same for a browser showing Chinese: src/app/boot.ts adds these links when the page's
  * language last time was Chinese (the entry itself carries English only). */
-export const PRELOAD_ZH = ['src/i18n-zh.ts'];
+export const PRELOAD_ZH = ['src/i18n/i18n-zh.ts'];
 
 export interface Metafile {
 	inputs: Record<string, { imports?: { path: string; kind: string }[] }>;
@@ -148,16 +149,16 @@ export async function buildApp(dir: string): Promise<Metafile> {
 	const meta = r.metafile as Metafile;
 	const preload = PRELOAD.flatMap((source) => chunkUrls(meta, source));
 	const zh = PRELOAD_ZH.flatMap((source) => chunkUrls(meta, source));
-	// src/boot.ts: a classic script that must run before the first paint (Bun folds every
+	// src/app/boot.ts: a classic script that must run before the first paint (Bun folds every
 	// <script> of the page into the module bundle, so it is built and linked here).
 	const boot = await Bun.build({
-		entrypoints: [join(ROOT, 'src', 'boot.ts')],
+		entrypoints: [join(ROOT, 'src', 'app', 'boot.ts')],
 		target: 'browser',
 		format: 'iife',
 		minify: true,
 		define: { __PRELOAD_ZH__: JSON.stringify(zh) },
 	});
-	if (!boot.success) throw failed('src/boot.ts', boot.logs);
+	if (!boot.success) throw failed('src/app/boot.ts', boot.logs);
 	await Bun.write(join(dir, 'boot.js'), await boot.outputs[0].text());
 	const page = join(dir, 'index.html');
 	const html = await Bun.file(page).text();
@@ -171,11 +172,11 @@ export async function buildApp(dir: string): Promise<Metafile> {
 	return meta;
 }
 
-/** The page's service worker (src/sw.ts): one classic script at /app/sw.js, so its scope is /app/. */
+/** The page's service worker (src/app/sw.ts): one classic script at /app/sw.js, so its scope is /app/. */
 export async function bundleWorker(): Promise<string> {
-	const r = await Bun.build({ entrypoints: [join(ROOT, 'src', 'sw.ts')], target: 'browser', format: 'iife', minify: true });
-	if (!r.success) throw failed('src/sw.ts', r.logs);
-	if (r.outputs.length !== 1) throw new Error(`src/sw.ts: must bundle to one script (it emitted ${r.outputs.length} files)`);
+	const r = await Bun.build({ entrypoints: [join(ROOT, 'src', 'app', 'sw.ts')], target: 'browser', format: 'iife', minify: true });
+	if (!r.success) throw failed('src/app/sw.ts', r.logs);
+	if (r.outputs.length !== 1) throw new Error(`src/app/sw.ts: must bundle to one script (it emitted ${r.outputs.length} files)`);
 	return r.outputs[0].text();
 }
 
@@ -209,7 +210,7 @@ export const MANIFEST_LINK = '<link rel="manifest" href="/app/manifest.webmanife
 const MAX_RULES = 16_000;
 
 /**
- * The manifest of an app's package (`agent.package`, src/package.ts): every file under the folder,
+ * The manifest of an app's package (`agent.package`, src/app/package.ts): every file under the folder,
  * read as text. Throws with every problem named: a file that is not UTF-8 text, too large, with a
  * name a computer would not keep, too many files, none.
  */

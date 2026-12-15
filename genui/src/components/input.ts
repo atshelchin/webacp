@@ -1,6 +1,6 @@
-import { type Json, P, isPlainObject } from '../protocol.ts';
-import type { ComponentDef, Ctx, Props } from '../registry.ts';
-import { deepEqual, toText } from '../store.ts';
+import { type Json, P, isPlainObject } from '../core/protocol.ts';
+import type { ComponentDef, Ctx, Props } from '../core/registry.ts';
+import { deepEqual, toText } from '../core/store.ts';
 import { h, setText, tokens, uid } from './layout.ts';
 import { iconFor, iconProp } from './rich.ts';
 

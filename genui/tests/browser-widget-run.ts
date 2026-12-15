@@ -5,7 +5,7 @@
 // - a TCP listener on 48744 and a UDP listener on 48745 (preconnect / WebRTC STUN probes;
 //   A's GET /__counts reports them), and one TCP listener per resource-hint vector on
 //   48746–48759 (/__counts → ports: {port: connections});
-// - widget.html built with GENUI_WIDGET_TEST_ORIGINS="A B" (src/csp.ts: a test build only;
+// - widget.html built with GENUI_WIDGET_TEST_ORIGINS="A B" (src/app/csp.ts: a test build only;
 //   the production base policy allows https: and nothing else);
 // - real clicks: the page queues {x, y} in window.__takeClicks(); this script dispatches
 //   them with CDP Input.dispatchMouseEvent (trusted, with user activation); {kind: 'hover'}
@@ -17,7 +17,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, normalize, sep } from 'node:path';
-import { buildVendor, buildWidget } from '../build.ts';
+import { buildVendor, buildWidget } from '../scripts/build.ts';
 import { type Chrome, launchChrome } from './cdp.ts';
 
 const TESTS = import.meta.dir;

@@ -1,4 +1,4 @@
-/* Owner: the "chat" package — the chat page (src/chat-ui/*, src/account.ts views).
+/* Owner: the "chat" package — the chat page (src/chat-ui/*, src/account/account.ts views).
  * Only tokens from theme.css plus the few chat surfaces derived below; no :is()
  * (Bun rewrites it with a fallback of different specificity). */
 

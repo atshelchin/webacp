@@ -1,6 +1,6 @@
 // A code block: header (language or file name + Copy), a scrollable <pre>, highlighting
 // applied in place. Shared by Markdown fences and the `code` component.
-import { icon } from '../icons.ts';
+import { icon } from '../icons/icons.ts';
 import { highlightInto } from './highlight.ts';
 import { labels } from './labels.ts';
 import { whenNear } from './near.ts';

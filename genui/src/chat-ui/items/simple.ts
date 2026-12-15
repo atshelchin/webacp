@@ -1,6 +1,6 @@
 // The small items: notices, images, the person's UI actions, the agent's plan.
 import type { ActionItem, ImageItem, NoticeItem, PlanItem } from '../../chat/types.ts';
-import { t } from '../../i18n.ts';
+import { t } from '../../i18n/i18n.ts';
 import { h, icon, iconButton } from '../dom.ts';
 import { dataUrlBytes, imageName } from '../data-url.ts';
 import { showAsCode, warmShowAsCode } from '../surfaces.ts';

@@ -1,8 +1,8 @@
 // The agent's thinking: one quiet toggle line ("Thinking…" while live, then
 // "Thought for Ns"); the text renders only while it is open.
 import type { ThoughtItem } from '../../chat/types.ts';
-import { t } from '../../i18n.ts';
-import { disposeRich, renderRich } from '../../rich.ts';
+import { t } from '../../i18n/i18n.ts';
+import { disposeRich, renderRich } from '../../rich/rich.ts';
 import { h, icon } from '../dom.ts';
 import type { ItemFactory } from './types.ts';
 

@@ -1,5 +1,5 @@
 // A fake WebACP relay + device (+ optionally a scripted agent) on Bun.serve, for
-// tests/webacp.test.ts, tests/e2e.ts and `bun dev.ts --fake-agent`. The relay
+// tests/webacp.test.ts, tests/e2e.ts and `bun scripts/dev.ts --fake-agent`. The relay
 // serves the pairing routes (with permissive CORS, noting the page's Origin) and
 // a WebSocket that checks the connect signature, the clock, the pairing and the
 // Origin; then it plays the device, optionally end to end encrypted. No real
@@ -1471,7 +1471,7 @@ export interface ChatAgentState {
 	written: { path: string; content: string }[];
 	/** Voice messages a 0.7+ device saved for the agent to transcribe (§3.8). */
 	voiceFiles: string[];
-	/** Voice calls (docs/webacp/voice-call.md): `_webacp/voice/call` and `next` as the page sent them. */
+	/** Voice calls (webacp docs/notes/voice-call.md): `_webacp/voice/call` and `next` as the page sent them. */
 	voiceCalls: { method: string; params: any }[];
 	/** Scheduled tasks and push (the unreleased `tasks-push` patch; `chatAgent(world, {tasks, push})`): the
 	 * app's tasks, the `_webacp/tasks*` and `_webacp/push/*` requests the device got, the subscriptions it
@@ -1821,7 +1821,7 @@ export function chatAgent(world: World, o: { loadSession?: boolean; promptCaps?:
 		}, 5);
 		return { stream, lang: installed[0], voice: 'pocket-en:alba', rate: 24000 };
 	};
-	// A voice call (docs/webacp/voice-call.md): a session of this channel's, then blocks for its next turn.
+	// A voice call (webacp docs/notes/voice-call.md): a session of this channel's, then blocks for its next turn.
 	h['_webacp/voice/call'] = (p, conn) => {
 		if (!o.calls) throw missing('_webacp/voice/call');
 		if (!conn.sessionIds.includes(p?.sessionId)) throw fail(-32602, `No session ${JSON.stringify(p?.sessionId)} on this channel`);
@@ -2554,7 +2554,7 @@ export function fakeToken(o: { address: string; iss: string; aud: string; iat?: 
 }
 
 /** The methods of the unreleased `terminals` patch and of accounts (installed by chatAgent when `world.options.terminals` / `accounts`). */
-/** Scheduled tasks and Web Push on the device (the unreleased `tasks-push` patch, docs/webacp/tasks-push.md):
+/** Scheduled tasks and Web Push on the device (the unreleased `tasks-push` patch, webacp docs/notes/tasks-push.md):
  * `_webacp/tasks*`, `_webacp/tasks/changed`, `_webacp/push/*`, and `features` in `_webacp/info`. Nothing runs by
  * the clock here: a test starts and ends a run with `state.startTask` / `state.finishTask`. One app. */
 function deviceTasks(world: World, state: ChatAgentState, o: { tasks?: boolean; push?: boolean }) {

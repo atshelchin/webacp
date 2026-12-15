@@ -1,11 +1,11 @@
 // The app config (`app.json`): the only thing a business system provides. It is
 // trusted (served by the business from the page's own origin) but still checked
 // strictly, so a mistake shows a readable error instead of a broken page.
-import type { Capability } from './actions.ts';
-import { TOOL_GROUPS, TOOL_NAMES } from './chat/tool-names.ts';
-import { ICON_NAMES, type IconName } from './icons.ts';
-import { CAPABILITY_RE, type Result, isPlainObject } from './protocol.ts';
-import type { AppearanceMode, BrandConfig } from './theme.ts';
+import type { Capability } from '../core/actions.ts';
+import { TOOL_GROUPS, TOOL_NAMES } from '../chat/tool-names.ts';
+import { ICON_NAMES, type IconName } from '../icons/icons.ts';
+import { CAPABILITY_RE, type Result, isPlainObject } from '../core/protocol.ts';
+import type { AppearanceMode, BrandConfig } from '../styles/theme.ts';
 
 export interface CapabilityConfig {
 	url: string;
@@ -37,7 +37,7 @@ export interface AppConfig {
 	/** `relay`: the app's WebACP relay (an origin); `relays`: more relays it allows (settings offer the choice,
 	 * invitations may name them); the page connects to no other, and the build's CSP lists exactly these. */
 	/** `package`: the folder of the app directory with the agent's reference files (its name, no `./`):
-	 * installed in `package/` of the app's folder on the person's computer (src/package.ts). */
+	 * installed in `package/` of the app's folder on the person's computer (src/app/package.ts). */
 	agent: { relay?: string; relays: string[]; agent?: string; e2e: boolean; instructions?: string; package?: string; sub3: string | null };
 	allowedOrigins: string[];
 	capabilities: Record<string, CapabilityConfig>;

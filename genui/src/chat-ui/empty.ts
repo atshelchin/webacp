@@ -3,8 +3,8 @@
 // fills the composer, never sends), the resume card for a parked run, and one
 // line of reassurance.
 import type { Conversation } from '../chat/types.ts';
-import { localized, suggestionPrompt } from '../config.ts';
-import { t } from '../i18n.ts';
+import { localized, suggestionPrompt } from '../app/config.ts';
+import { t } from '../i18n/i18n.ts';
 import type { Ctx } from './context.ts';
 import { Scope, type View, gButton, h, icon, withCode } from './dom.ts';
 import { actsWithoutAsking } from './pickers.ts';

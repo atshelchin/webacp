@@ -1,10 +1,10 @@
 // Real-browser checks of the shared core modules: many documents (surfaces.ts) with
 // the dispatch label, icons, signals and the rich-text stub.
-import { icon, loadIcons } from '../src/icons.ts';
-import type { UIEvent } from '../src/protocol.ts';
-import { renderRich } from '../src/rich.ts';
+import { icon, loadIcons } from '../src/icons/icons.ts';
+import type { UIEvent } from '../src/core/protocol.ts';
+import { renderRich } from '../src/rich/rich.ts';
 import { effect, signal } from '../src/signal.ts';
-import { createSurfaces } from '../src/surfaces.ts';
+import { createSurfaces } from '../src/core/surfaces.ts';
 import { assert, equal, frame, mount, test, until } from './harness.ts';
 
 const block = (id: string) => ({

@@ -8,8 +8,8 @@
 //   Adds the approval, server-log, WebRTC/preconnect and real-gesture cases, and counts the
 //   TCP connections each resource-hint vector opens (one listener port per vector).
 import { cardOf, fetchModel } from '../src/components/widget-impl.ts';
-import { disposeRich, loadMarkdown, renderRich } from '../src/rich.ts';
-import { createSurfaces } from '../src/surfaces.ts';
+import { disposeRich, loadMarkdown, renderRich } from '../src/rich/rich.ts';
+import { createSurfaces } from '../src/core/surfaces.ts';
 import { createWidgetCard } from '../src/widget/card.ts';
 import { allowTestOrigins, isDomainAllowed, listAllowedDomains, revokeDomain } from '../src/widget/consent.ts';
 import { liveWidgetCount } from '../src/widget/manager.ts';
@@ -630,7 +630,7 @@ if (FULL) {
 	});
 }
 
-// ---- resource hints and declarative shadow roots (src/widget-host.ts) -------------------
+// ---- resource hints and declarative shadow roots (src/widget/widget-host.ts) -----------
 // Each vector targets its own port (48746 + k): in full mode every one of them has a TCP
 // listener, so a preconnect that got through shows up as a connection on that port.
 

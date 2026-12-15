@@ -24,8 +24,8 @@
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, normalize, resolve, sep } from 'node:path';
-import { buildVendor, buildWidget } from '../build.ts';
-import { encodeQr } from '../src/qr.ts';
+import { buildVendor, buildWidget } from '../scripts/build.ts';
+import { encodeQr } from '../src/scan/qr.ts';
 import { jsqrFix } from '../src/scan/jsqr-fix.ts';
 import { type Chrome, launchChrome } from './cdp.ts';
 

@@ -11,7 +11,7 @@
 
 > **位置**：GenUI 自 2026-12-15 起在 WebACP 仓库里维护，是它的一个顶层目录（`genui/`），有自己的 Bun 工具链和测试；之前是一个没有提交记录的独立目录，所以这里没有更早的版本历史。本文里的路径都相对于 `genui/`。
 >
-> **GenUI 需要的设备改动都已经在本仓库的 `crates/` 里**（2026-12-15 合并，全部未发布）：定时任务与推送、程序密钥、多终端、语音通话、Parakeet 的特征提取。它们原来是 `docs/webacp/` 下基于 0.9.0、0.10.3、0.10.4 的补丁文件，现在那些文件已经删掉，各自的说明留在 `docs/webacp/`（`tasks-push.md`、`program-keys.md`、`README.md`、`voice-call.md`、`parakeet-front-end.md`），其中凡是写“补丁”“未发布的补丁”的地方，指的就是这些已经合并、尚未随版本发布的设备改动。合并时它们相遇之处怎么定的，见 `docs/webacp/merged.md`。唯一还是补丁的是 relay 上程序密钥那一处可选改动（`docs/webacp/program-keys-relay.patch`，没有应用）。
+> **GenUI 需要的设备改动都已经在本仓库的 `crates/` 里**（2026-12-15 合并，全部未发布）：定时任务与推送、程序密钥、多终端、语音通话、Parakeet 的特征提取。它们原来是 `docs/webacp/` 下基于 0.9.0、0.10.3、0.10.4 的补丁文件，现在那些文件已经删掉，各自的说明现在在仓库根目录的 `docs/notes/`（`../docs/notes/`：`tasks-push.md`、`program-keys.md`、`README.md`、`voice-call.md`、`parakeet-front-end.md`），其中凡是写“补丁”“未发布的补丁”的地方，指的就是这些已经合并、尚未随版本发布的设备改动。合并时它们相遇之处怎么定的，见 `../docs/notes/merged.md`。唯一还是补丁的是 relay 上程序密钥那一处可选改动（`../docs/notes/program-keys-relay.patch`，没有应用）。
 
 ## 目录
 
@@ -40,12 +40,12 @@
 - 构建产物是纯静态文件，可以放在任何静态托管上（需要 HTTPS）。
 
 ```text
- 应用目录 examples/<name>/                       构建 (build.ts)
+ 应用目录 examples/<name>/                       构建 (scripts/build.ts)
  app.json · instructions.md · logo · site.json · docs/ ──────────────┐
                                                                      ▼
  静态网站 ──  /, /zh/, /docs/…   落地页与文档（site/，构建时预渲染，无应用脚本）
-          └─  /app/              聊天页（src/main.ts → src/chat-ui + src/chat）
-                 ▲  │                     GenUI 块由 src/protocol·store·renderer·surfaces 渲染
+          └─  /app/              聊天页（src/app/main.ts → src/chat-ui + src/chat）
+                 ▲  │                     GenUI 块由 src/core/ 的 protocol·store·renderer·surfaces 渲染
    事件、ui_get  │  │ 工具调用 ui_render / ui_patch / ui_ask …（GenUI 文档与补丁）
                  │  ▼
            WebACP relay（默认 wss://relay.webacp.dev；JSON-RPC over WebSocket，端到端加密）
@@ -61,12 +61,12 @@ draft.md 是项目开始时的设计说明（零依赖、整页“stage”界面
 
 | draft 说的 | 现在 | 依据 / 原因 |
 | --- | --- | --- |
-| 整页界面：agent 生成整个页面，首页是一份静态 GenUI 文档（`home.json`），外壳由 `shell` 配置 | 两类静态页：预渲染的双语落地页与文档（`site/`，内容来自 `site.json` 和 `docs/*.md`）；`/app/` 是聊天页。GenUI 是对话中的块，一个对话可有多个文档（`src/surfaces.ts`） | `app.json` 里的 `home`、`shell` 现在报错：“已被聊天页取代” |
-| 零第三方依赖 | 17 个精确锁定的运行时依赖（见下表），按需加载 | 数学、图表、代码高亮、扫码、沙箱库等功能；`function-plot` 因使用 `new Function` 被拒绝，`graph` 组件用自己的解析器 `src/mathexpr.ts` |
-| 传输：HTTP / SSE / WebACP 任选 | 只实现了 WebACP（`src/webacp.ts`）；`src/transport.ts` 的 `Transport` 接口仍在 | 只有一个适配器 |
+| 整页界面：agent 生成整个页面，首页是一份静态 GenUI 文档（`home.json`），外壳由 `shell` 配置 | 两类静态页：预渲染的双语落地页与文档（`site/`，内容来自 `site.json` 和 `docs/*.md`）；`/app/` 是聊天页。GenUI 是对话中的块，一个对话可有多个文档（`src/core/surfaces.ts`） | `app.json` 里的 `home`、`shell` 现在报错：“已被聊天页取代” |
+| 零第三方依赖 | 17 个精确锁定的运行时依赖（见下表），按需加载 | 数学、图表、代码高亮、扫码、沙箱库等功能；`function-plot` 因使用 `new Function` 被拒绝，`graph` 组件用自己的解析器 `src/core/mathexpr.ts` |
+| 传输：HTTP / SSE / WebACP 任选 | 只实现了 WebACP（`src/webacp.ts`）；`src/core/transport.ts` 的 `Transport` 接口仍在 | 只有一个适配器 |
 | Runtime 不执行任意 JavaScript | 主页面仍然没有 `eval` 和内联脚本；agent 写的 HTML/JS 只在 `widget` 组件的 iframe 沙箱里运行 | 用于其他组件做不到的交互（`ui_guide widget`） |
 | 界面缓存与恢复（IndexedDB 里的最后一份文档） | 对话（文字、工具行、块及其状态）按 设备 + 会话 保存在本地；设备上的记录是事实来源 | `src/chat/transcripts.ts`、`record.ts`；`storage.ts` 的 `saveDocument`/`loadDocument` 已删除 |
-| 没有账号与付费 | 可选的 sub3 登录、订阅门槛、结账（`src/sub3.ts`、`account.ts`） | — |
+| 没有账号与付费 | 可选的 sub3 登录、订阅门槛、结账（`src/account/sub3.ts`、`account.ts`） | — |
 | 实现代码 3 000～5 000 行 | `src/` 约 37 100 行 TypeScript + 3 800 行 CSS（不含 3 200 行原样引入的 Lumen Code JS），`site/` 约 3 000 行，`tests/` 约 24 500 行（2026-12-10 计数） | 功能范围扩大（聊天引擎、语音、码、沙箱、站点） |
 | 只有界面渲染 | 还有：语音消息与语音对话、朗读与逐词高亮、二维码与 Lumen Code、设备工具、多浏览器同步 | — |
 
@@ -80,7 +80,7 @@ draft.md 是项目开始时的设计说明（零依赖、整页“stage”界面
 | `highlight.js` | 11.12.0 | 代码高亮（约 30 种语言）；落地页用 `lib/common`（构建时） | 按需块 |
 | `mermaid` | 11.17.2 | 图表（`diagram` 组件、` ```mermaid ` 块） | 按需块 |
 | `jsqr` | 1.4.0 | 摄像头 / 图片扫二维码（有 `BarcodeDetector` 时优先用它） | 按需块 |
-| `lucide` | 1.88.0 | 图标：应用只打包 `src/icons.ts` 选出的 155 个；落地页的 `features` 可用任意图标（构建时） | 入口包 |
+| `lucide` | 1.88.0 | 图标：应用只打包 `src/icons/icons.ts` 选出的 155 个；落地页的 `features` 可用任意图标（构建时） | 入口包 |
 | `three` | 0.187.0 | 沙箱库 `three`、`model` 组件 | `vendor/three.js` |
 | `matter-js` | 0.20.0 | 沙箱库 `matter`（2D 物理） | `vendor/matter.js` |
 | `d3` | 7.9.2 | 沙箱库 `d3` | `vendor/d3.js` |
@@ -90,7 +90,7 @@ draft.md 是项目开始时的设计说明（零依赖、整页“stage”界面
 | `@noble/post-quantum` | 0.8.0 | 沙箱库 `pq`（未经独立审计；Falcon 为实验性） | `vendor/pq.js` |
 | `@nimiq/identicons` | 1.6.2 | `identicon` 组件；沙箱库 `identicon` | 按需块；`vendor/identicon.js` |
 
-另有 **Lumen Code**：`src/lumen/*.js` 是 MIT 许可的上游源码原样复制（v1.2.2，哈希记录在 `src/lumen/VENDORED.md`，`tests/lumen.test.ts` 核对），不是 npm 依赖；`zip` 沙箱库是自己的实现（`src/algo/zip.ts`，基于平台的 `CompressionStream`）；二维码生成器是自己的实现（`src/qr.ts`）。
+另有 **Lumen Code**：`src/lumen/*.js` 是 MIT 许可的上游源码原样复制（v1.2.2，哈希记录在 `src/lumen/VENDORED.md`，`tests/lumen.test.ts` 核对），不是 npm 依赖；`zip` 沙箱库是自己的实现（`src/algo/zip.ts`，基于平台的 `CompressionStream`）；二维码生成器是自己的实现（`src/scan/qr.ts`）。
 
 ## 3. 快速开始
 
@@ -102,12 +102,12 @@ draft.md 是项目开始时的设计说明（零依赖、整页“stage”界面
 bun install          # 版本全部精确锁定（bun.lock）
 ```
 
-`package.json` 的脚本：`dev` = `bun dev.ts`、`build` = `bun build.ts`、`preview` = `bun preview.ts`（参数跟在后面，如 `bun run dev examples/language --fake-agent`）、`test` = `bun test`、`typecheck` = `tsc --noEmit -p .`、`e2e` = `bun tests/e2e.ts`、`test:browser` = `bun tests/browser-run.ts`、`program` = `bun headless/cli.ts`（程序密钥的命令行，见 6.5）。
+`package.json` 的脚本：`dev` = `bun scripts/dev.ts`、`build` = `bun scripts/build.ts`、`preview` = `bun scripts/preview.ts`（参数跟在后面，如 `bun run dev examples/language --fake-agent`）、`test` = `bun test`、`typecheck` = `tsc --noEmit -p .`、`e2e` = `bun tests/e2e.ts`、`test:browser` = `bun tests/browser-run.ts`、`program` = `bun headless/cli.ts`（程序密钥的命令行，见 6.5）。
 
 ### 3.2 开发：用假 agent
 
 ```sh
-bun dev.ts examples/language --fake-agent
+bun scripts/dev.ts examples/language --fake-agent
 # 落地页 http://localhost:48400/   聊天页 http://localhost:48400/app/
 ```
 
@@ -120,8 +120,8 @@ bun dev.ts examples/language --fake-agent
 ### 3.3 生产构建与预览
 
 ```sh
-bun preview.ts examples/language [--port 48450] [--fake-agent]   # 与 build 完全相同的构建，放在临时目录，按静态托管的方式提供
-bun build.ts examples/language --out dist [--origin https://coach.example.com]
+bun scripts/preview.ts examples/language [--port 48450] [--fake-agent]   # 与 build 完全相同的构建，放在临时目录，按静态托管的方式提供
+bun scripts/build.ts examples/language --out dist [--origin https://coach.example.com]
 ```
 
 `preview` 对每个 HTML 同时发送与 `<meta>` 相同的 CSP 响应头，提供 404 页，退出时删除临时目录。`--fake-agent` 时它复制应用目录并把配置里的 relay 改成本地假 relay（于是 CSP 也指向它）。两者都打印 CSP、体积摘要和配置警告（`configWarnings`）。`--origin` 用于 `sitemap.xml` 等需要绝对地址的地方，不给就不生成 sitemap。
@@ -185,7 +185,7 @@ my-app/
 3. 写 `instructions.md`：方法、每一步用什么界面、何时用本地动作何时 `dispatch`、进度存在应用文件夹的哪些文件里（示例见 `examples/language/instructions.md`）。它会出现在注册给 agent 的 instructions 和第一条提示里（见第 14 节）。
 4. 需要服务器参与的确定性操作写成 `capabilities`；需要登录或付费时加 `account`。
 5. 写 `site.json` 和 `docs/`。
-6. `bun dev.ts my-app --fake-agent` 看效果，`bun preview.ts my-app` 在 CSP 下检查，`bun build.ts my-app --out dist` 构建。配置有误时页面显示一页可读的错误列表，构建直接失败。
+6. `bun scripts/dev.ts my-app --fake-agent` 看效果，`bun scripts/preview.ts my-app` 在 CSP 下检查，`bun scripts/build.ts my-app --out dist` 构建。配置有误时页面显示一页可读的错误列表，构建直接失败。
 
 ### 4.2 `app.json` 一览
 
@@ -221,7 +221,7 @@ agent 不能自己注册能力，只能在 `call` 动作里点名；动作在人
 - 只能在聊天页里通过 WebACP 安装：页面连上电脑后，把包写进应用文件夹的 `package/`，并把每个文件的一行说明接在领域说明后面交给 agent；agent 用到哪个读哪个。
 - 部署新版本就是升级：页面按文件哈希比较，只写变化的文件。
 - 需要 WebACP 0.8+ 的设备。限制与细节见 [docs/app-config.md](docs/app-config.md) 2.7；示例见 `examples/memory/package/`。
-- 实现：`src/package.ts`（清单与索引，构建和页面共用）、`src/chat/package.ts`（安装）、`build.ts` 的 `packageManifest`；测试 `tests/package.test.ts`。
+- 实现：`src/app/package.ts`（清单与索引，构建和页面共用）、`src/chat/package.ts`（安装）、`scripts/build.ts` 的 `packageManifest`；测试 `tests/package.test.ts`。
 
 ### 4.6 上线前要改的
 
@@ -302,7 +302,7 @@ agent 不能自己注册能力，只能在 `call` 动作里点名；动作在人
 | localStorage `genui:sub3:…` | sub3 会话与授权 |
 | localStorage `genui:boot` | 外观（首屏前由 `boot.js` 读取） |
 
-`scope` = 未登录时 `app.id`，登录后 `app.id + "." + 钱包地址第 2–10 个十六进制字符`（`scopeOf`，`src/main.ts`）：一个钱包的配对、列表和副本不会显示给同一浏览器上登录的另一个钱包。这不是安全边界（同 origin、同磁盘）。
+`scope` = 未登录时 `app.id`，登录后 `app.id + "." + 钱包地址第 2–10 个十六进制字符`（`scopeOf`，`src/app/main.ts`）：一个钱包的配对、列表和副本不会显示给同一浏览器上登录的另一个钱包。这不是安全边界（同 origin、同磁盘）。
 
 ### 5.6 语音
 
@@ -324,11 +324,11 @@ agent 不能自己注册能力，只能在 `call` 动作里点名；动作在人
 
 ### 5.7 定时任务与通知
 
-**设备一侧在本仓库的 `tasks-push` 分支上，未发布**（`crates/webacp-cli/src/workspace/tasks.rs`、`push.rs`；说明见 `docs/webacp/tasks-push.md`）。页面靠 `_webacp/info.features` 里的 `"tasks"` 和 `"push"` 检测；已发布的设备没有 `features`，在它们上面这一节的东西都不出现、不调用。
+**设备一侧在本仓库的 `tasks-push` 分支上，未发布**（`crates/webacp-cli/src/workspace/tasks.rs`、`push.rs`；说明见 `../docs/notes/tasks-push.md`）。页面靠 `_webacp/info.features` 里的 `"tasks"` 和 `"push"` 检测；已发布的设备没有 `features`，在它们上面这一节的东西都不出现、不调用。
 
 定时任务是电脑按时间去做的事，页面关着也会做：到点由电脑在应用文件夹里启动 agent，把任务的提示交给它，自己代答权限请求（只允许读写应用文件夹里的文件，其他一律拒绝并记下），把这次运行记成一段对话。
 
-**电脑只能拒绝 agent 来问的请求，所以它还会把运行“关住”。** agent 按它自己的设置不用询问的操作（Claude Code 的允许规则、它认为只读的命令），电脑不知道，也拒绝不了：第一次在真实设备上试的时候，任务里的 `date` 就这样直接运行了。现在的设备补丁对它知道怎么做的 agent（目前只有 Claude Code）在启动时就去掉这些：不加载用户设置，没有命令行和联网的工具，只留读写文件的工具。每次运行的结果带 `contained`；为 `false` 时（其他 agent，或旧一版的设备），设置里那次结果下面会写明“这次运行用的是你的 agent 自己的规则”。在真实设备上复测过：同样的任务，`date` 和抓取网页都做不了，写文件照常（`docs/webacp/tasks-push.md` 第 9 节）。
+**电脑只能拒绝 agent 来问的请求，所以它还会把运行“关住”。** agent 按它自己的设置不用询问的操作（Claude Code 的允许规则、它认为只读的命令），电脑不知道，也拒绝不了：第一次在真实设备上试的时候，任务里的 `date` 就这样直接运行了。现在的设备补丁对它知道怎么做的 agent（目前只有 Claude Code）在启动时就去掉这些：不加载用户设置，没有命令行和联网的工具，只留读写文件的工具。每次运行的结果带 `contained`；为 `false` 时（其他 agent，或旧一版的设备），设置里那次结果下面会写明“这次运行用的是你的 agent 自己的规则”。在真实设备上复测过：同样的任务，`date` 和抓取网页都做不了，写文件照常（`../docs/notes/tasks-push.md` 第 9 节）。
 
 | 怎么来的 | 说明 |
 | --- | --- |
@@ -357,15 +357,15 @@ agent 不能自己注册能力，只能在 `call` 动作里点名；动作在人
 - iPhone 和 iPad 上要先把页面“添加到主屏幕”才能收推送（构建会生成 `app/manifest.webmanifest`）。
 - 关闭时只有当前连接的电脑立即忘掉订阅；这个人的其他电脑要等推送服务回答“已失效”才删除。
 - 无痕窗口不支持推送。
-- 电脑睡眠或关机时不会运行；醒来后补跑的规则由电脑决定（见 `docs/webacp/tasks-push.md`）。
+- 电脑睡眠或关机时不会运行；醒来后补跑的规则由电脑决定（见 `../docs/notes/tasks-push.md`）。
 
-代码：`src/chat/tasks.ts`（引擎）、`src/chat/task-tools.ts`（三个工具）、`src/chat/push.ts`（订阅与密钥）、`src/sw.ts` 和 `src/push-message.ts`（Service Worker 与通知文字）、`src/chat-ui/tasks.ts`（设置里的界面）；除工具定义外都是按需块。测试 `tests/tasks.test.ts`，对手是 `tests/fake-relay.ts` 的 `deviceTasks`。`bun dev.ts … --fake-agent` 的假电脑带这两项能力：“现在运行”约 2.5 秒后给出一个假结果。
+代码：`src/chat/tasks.ts`（引擎）、`src/chat/task-tools.ts`（三个工具）、`src/chat/push.ts`（订阅与密钥）、`src/app/sw.ts` 和 `src/app/push-message.ts`（Service Worker 与通知文字）、`src/chat-ui/tasks.ts`（设置里的界面）；除工具定义外都是按需块。测试 `tests/tasks.test.ts`，对手是 `tests/fake-relay.ts` 的 `deviceTasks`。`bun scripts/dev.ts … --fake-agent` 的假电脑带这两项能力：“现在运行”约 2.5 秒后给出一个假结果。
 
 ## 6. 账号、订阅与连接
 
 ### 6.1 两个 sub3 环境
 
-登录只证明“这个浏览器代表钱包 0x…”；产品（方案、`/v1/access`、结账、订单）按**地址**读取和购买，不需要令牌。所以两者可以在不同的 sub3 环境（`sub3Sites`，`src/config.ts`）：
+登录只证明“这个浏览器代表钱包 0x…”；产品（方案、`/v1/access`、结账、订单）按**地址**读取和购买，不需要令牌。所以两者可以在不同的 sub3 环境（`sub3Sites`，`src/app/config.ts`）：
 
 | | 登录环境 | 产品环境 |
 | --- | --- | --- |
@@ -394,11 +394,11 @@ agent 不能自己注册能力，只能在 `call` 动作里点名；动作在人
 
 ### 6.5 程序密钥（让自己的程序使用电脑）
 
-完整说明（给写程序的人，含线路层步骤和测试向量）见 [docs/programs.md](docs/programs.md)。**设备一侧在本仓库的 `program-keys` 分支上，未发布（`crates/webacp-cli`；说明见 `docs/webacp/program-keys.md`），sub3 一侧是一种通用登录消息（“带用途标签的钥匙”，WebACP 用标签 `program-<设备 id>`），已在 sub3 仓库的工作区里实现、尚未提交和部署；今天只在测试替身上运行**（第 12、13.5 节）。
+完整说明（给写程序的人，含线路层步骤和测试向量）见 [docs/programs.md](docs/programs.md)。**设备一侧在本仓库的 `program-keys` 分支上，未发布（`crates/webacp-cli`；说明见 `../docs/notes/program-keys.md`），sub3 一侧是一种通用登录消息（“带用途标签的钥匙”，WebACP 用标签 `program-<设备 id>`），已在 sub3 仓库的工作区里实现、尚未提交和部署；今天只在测试替身上运行**（第 12、13.5 节）。
 
 - 登录并连上电脑的人在设置 → 程序里生成一把密钥：名字、有效期 30 / 90 / 365 天（默认 30，没有永久），sub3 弹窗里签一次名，页面**只显示一次**密钥字符串（`wacp_sk_1_…`），“完成”或关闭对话框即清除；列表里有创建、到期、最近使用，可吊销。`chat.programKeys: false` 去掉这一节。
 - 不能生成时只有一句原因：没连上电脑 / 没登录 / 用配对码连接、没有账号 / 电脑没用这个钱包登录 WebACP / 电脑上的 WebACP 太旧（`_webacp/info` 没有 `programKeys`，已发布的 0.9.0 就是这样）/ sub3 还不能生成（它回的是普通登录）。
-- 代码：`src/program-secret.ts`（密钥字符串）、`src/chat/program-keys.ts`（引擎）、`src/chat-ui/programs.ts`（界面）都是按需块；`src/sub3.ts` `programGrant`（只用弹窗，被拦截就报错，绝不跳转；不替换已保存的会话和浏览器授权）。
+- 代码：`src/program-secret.ts`（密钥字符串）、`src/chat/program-keys.ts`（引擎）、`src/chat-ui/programs.ts`（界面）都是按需块；`src/account/sub3.ts` `programGrant`（只用弹窗，被拦截就报错，绝不跳转；不替换已保存的会话和浏览器授权）。
 - 程序一侧：`headless/client.ts`（库，不用 DOM；Bun，Node 22.7+ 加 `--experimental-transform-types`）和 `headless/cli.ts`（`bun run program …`：`whoami`、`info`、`agents`、`list`、`show`、`new`、`send`、`chat`、`files`、`read`、`write`、`revoke`，`--json`，`--allow <种类>`，区分的退出码）。程序不注册 GenUI 工具；读页面的对话时块显示为 `[block: 标题]`；接着页面的对话聊时第一条提示前加一句上下文（PROTOCOL.md 13.6）。
 
 ## 7. 组件与富内容
@@ -461,7 +461,7 @@ agent 的回复按 Markdown 渲染（原始 HTML 当文字显示），以下语�
 
 | 功能 | 说明 |
 | --- | --- |
-| 生成二维码 | `qrcode` 组件，自己的编码器（`src/qr.ts`）；ecc L 时最多 2953 UTF-8 字节（M 2331、Q 1663、H 1273），超出显示错误；可下载 SVG / PNG |
+| 生成二维码 | `qrcode` 组件，自己的编码器（`src/scan/qr.ts`）；ecc L 时最多 2953 UTF-8 字节（M 2331、Q 1663、H 1273），超出显示错误；可下载 SVG / PNG |
 | 扫二维码 | 扫码器（`scan` 能力、`scan_code` 工具、侧栏按钮）：摄像头实时扫，或选一张照片；有 `BarcodeDetector` 时用它，否则 jsQR；终端用方块字符画出的二维码会先做形态学闭运算填缝再识别（`src/scan/qr-still.ts`） |
 | jsQR 版本 23 | jsQR 1.4.0 的版本表把 version 23 的对齐图案中心写错（74 应为 78）：ecc L 的 version-23 码即使完美也读不出，M 的容错大幅下降。构建**没有**修补它；有 `BarcodeDetector` 的浏览器能读。`tests/qr-scan.test.ts` 把这个已知限制固定为测试，修好时会提醒 |
 | 发送 Lumen Code | `lumencode` 组件（文字，或 base64 文件 ≤ 200 000 字符 ≈ 146 KB）；输入框里的附件“显示为码”（≤ 1 MiB）。模式 c2/c4/c8、4–30 fps、纠错 low–very-high；在默认 12 fps 下约 10–50 KB/s（guide 中的估计） |
@@ -474,7 +474,7 @@ agent 生成的一切都是不可信输入。要点如下，细节与残余风�
 
 - **校验**：文档、补丁、URL、动作、表达式都经过校验，有深度、节点、大小、数量和频率限制；结构性错误整份拒绝，界面不变；只有可无损修正的小错以警告形式应用（PROTOCOL.md 第 9 节）。
 - **主页面**：没有 `eval`、没有内联脚本、没有 style 属性；文字一律 `textContent`；Markdown 不渲染 HTML；表达式和数学式由自己的解释器求值。
-- **CSP**：按页面类型生成（`src/csp.ts`），构建写进每个 HTML。`examples/language` 的聊天页（2026-12-10 实际构建）：
+- **CSP**：按页面类型生成（`src/app/csp.ts`），构建写进每个 HTML。`examples/language` 的聊天页（2026-12-10 实际构建）：
 
   ```text
   default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'none'; font-src 'self'; img-src 'self' data: https:; media-src 'self' blob: https:; connect-src 'self' https://relay.webacp.dev wss://relay.webacp.dev https://sub3.dev; frame-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'
@@ -493,7 +493,7 @@ agent 生成的一切都是不可信输入。要点如下，细节与残余风�
 
 **长对话**：线程只渲染最近 60 项或最近 15 轮（取较多者），向上滚动时每次补 60 项且不移动可见内容；离视口远的条目用 `content-visibility: auto`（最后 5 项、流式中、有焦点、正在朗读的除外）。引擎保留整个对话，窗口外的块仍接收补丁。`bun tests/perf-thread.ts`（`--cpu 4` 模拟慢 CPU，`--json` 输出原始数据）在无头 Chrome 里打开一个合成的 2 000 项对话，分别测“都不用 / 只用 content-visibility / 只用窗口 / 两者”，输出打开时间、交互时间、DOM 节点数、滚动帧时间、内存和流式每块耗时；本文没有收录它的数字（运行它需要独占 Chrome），请运行脚本获取。
 
-**体积**（`bun build.ts examples/language` 打印的摘要，2026-12-10 21:01 CST 构建；“first load” 是 `app/index.html` 直接引用的文件，含 `modulepreload`；另一项减少入口体积的工作当时正在进行，数字和分块会变）：
+**体积**（`bun scripts/build.ts examples/language` 打印的摘要，2026-12-10 21:01 CST 构建；“first load” 是 `app/index.html` 直接引用的文件，含 `modulepreload`；另一项减少入口体积的工作当时正在进行，数字和分块会变）：
 
 ```text
 Sizes:
@@ -511,7 +511,7 @@ Sizes:
 | 何时 | 加载 |
 | --- | --- |
 | 首次打开 `/app/` | `boot.js`、一个 CSS、入口 JS（聊天引擎与界面、协议与非懒组件、155 个图标、英文界面文字）和预加载的 markdown-it 块 |
-| 页面语言是中文 | 中文界面文字块（`src/i18n-zh.ts`） |
+| 页面语言是中文 | 中文界面文字块（`src/i18n/i18n-zh.ts`） |
 | 第一次出现公式 | KaTeX + texmath + 字体 |
 | 第一次出现代码块 | highlight.js 及语言 |
 | 第一次出现示意图 | mermaid |
@@ -524,49 +524,50 @@ Sizes:
 ## 10. 目录结构与开发约定
 
 ```text
-build.ts  dev.ts  preview.ts   构建、开发服务器、生产预览
+scripts/                       build.ts（构建）、dev.ts（开发服务器）、preview.ts（生产预览）
 index.html                     聊天页的 HTML 外壳（骨架 + 入口）
 site/                          落地页与文档：schema.ts（site.json 校验）、render.ts（renderSite）、markdown.ts、sections.ts、layout.ts、site.css
 src/
-  main.ts  boot.ts             启动：配置 → 主题 → 存储 → 账号门槛 → 聊天引擎 → 界面；首屏前的外观脚本
-  config.ts  csp.ts            app.json 校验与 sub3 环境；CSP
-  protocol.ts                  协议类型、LIMITS、校验（宽松模式与警告）
-  calc.ts  mathexpr.ts         calc 表达式与数字格式；安全的数学解析器
-  store.ts  document.ts        状态与表达式求值；文档模型与原子补丁
-  actions.ts  runtime.ts       动作执行；单文档运行时与首条提示的协议说明
-  surfaces.ts  delta.ts        多文档管理；状态差量
-  registry.ts  renderer.ts     组件注册、参考文本、懒加载；模型 → DOM
+  app/                         页面这一层：main.ts（启动：配置 → 主题 → 存储 → 账号门槛 → 聊天引擎 → 界面）、boot.ts（首屏前的外观脚本）、
+                               config.ts（app.json 校验与 sub3 环境）、csp.ts（CSP）、package.ts（应用包清单）、sw.ts + push-message.ts（Service Worker 与通知文字）
+  core/                        GenUI 运行时（不认识聊天页）：protocol.ts（协议类型、LIMITS、校验）、store.ts（状态与表达式求值）、
+                               calc.ts + mathexpr.ts（calc 表达式；安全的数学解析器）、document.ts（文档模型与原子补丁）、actions.ts（动作执行）、
+                               registry.ts（组件注册、参考文本、懒加载）、renderer.ts（模型 → DOM）、runtime.ts（单文档运行时）、
+                               surfaces.ts + delta.ts（多文档管理；状态差量）、transport.ts（与 agent 协议的边界）、guides.ts（guide 主题）
   components/                  组件（*-impl.ts 是懒加载的实现，*-guide.ts 是按需的主题文本）
-  rich.ts  rich/               富文本：Markdown、数学、高亮、mermaid、内联块、rich 主题
+  rich/                        富文本：rich.ts（入口）、Markdown、数学、高亮、mermaid、内联块、rich 主题
   chat/                        聊天引擎（无 DOM）：hub、conversation、tools、record、voice…
   chat-ui/                     聊天页视图：app、sidebar、thread、composer、items/…
-  webacp.ts  browser-key.ts  account-link.ts   WebACP 线路层、浏览器密钥、账号连接
-  account.ts  sub3.ts          门槛与方案界面；sub3 客户端
-  widget-host.ts  widget-host.html  widget/   沙箱宿主（框架内）与页面一侧
+  account/                     sub3 账号：account.ts（门槛与 account.* 能力）、account-plans.ts（方案界面，按需块）、
+                               account-link.ts（引擎看到的账号）、sub3.ts（sub3 客户端，无界面）
+  i18n/                        界面文字：i18n.ts（英文与 t()）、i18n-more.ts（只有按需视图读的英文）、i18n-zh.ts（中文表，按需块）
+  icons/                       icons.ts（Lucide 图标与 ICON_NAMES、入口用到的图形）、icons-catalogue.ts（其余图形，按需块）
+  styles/                      styles.css 只 @import 各领域 CSS：theme、rich、figures、widget、codes、chat、identity；theme.ts（品牌色 → 设计变量）
+  widget/                      widget：页面一侧（card、frame、manager…）与沙箱宿主（widget-host.html + widget-host.ts、widget-kit.css）
   vendor/                      沙箱库入口（*.entry.ts）与 VENDOR_LIBS
   algo/                        沙箱库实现：eth、crypto、pq、webauthn、zip、identicon，libs 主题
-  scan.ts  scan/  qr.ts        扫码（对话框、摄像头、静态图识别、worker）；二维码编码器
+  scan/                        二维码与 Lumen Code：scan.ts（扫码能力入口）、扫码器（对话框、摄像头、静态图识别、worker）、qr.ts（二维码编码器）
   lumen/                       Lumen Code（上游 JS 原样 + 自己的封装）
-  theme.ts  icons.ts  signal.ts  storage.ts  guides.ts
-  i18n.ts  i18n-zh.ts           界面文字（中文表按需加载）
-  styles.css 与各领域 CSS      theme、rich、figures、widget、codes、chat、identity
+  webacp.ts  webacp-connection.ts  browser-key.ts  program-secret.ts   WebACP 线路层与连接、浏览器密钥、程序密钥字符串（将换成共用的客户端，暂留原处）
+  signal.ts  storage.ts        各层共用的基础：signal / computed / effect；IndexedDB 与 localStorage
 headless/                      程序密钥的客户端库（client.ts）和命令行（cli.ts）；不进应用的包，src/ 不引用它
 tests/                         单元测试、浏览器测试页、运行脚本、假 relay / 假 sub3、夹具
+tools/                         评测与调试工具（silero、vad-eval）
 examples/                      language、memory、marketing 三个应用目录
-docs/                          本文的两篇参考
+docs/                          本文的几篇参考（app-config、security、programs、voice-interruption）；设备一侧的说明在仓库根目录的 docs/notes/
 ```
 
 **约定**：
 
 - **视图模式**（`src/chat-ui/app.ts` 开头）：视图是 `createX(ctx, …) → {el, dispose}`，用 `dom.ts` 的辅助函数构建一次 DOM（文字只经 `textContent`），用 `signal.ts` 的 `effect` 保持更新，收集在 `Scope` 里由 `dispose()` 撤销；`.get()` 订阅，`.peek()` 不订阅；线程条目是 `items/*.ts` 里的工厂，线程按 id 和对象身份做差异，只调用变化条目的 `update`；页面级服务（toast、确认、图片查看器、设置）来自 `Ctx`，视图不碰全局。
 - **不要从快速变化的 signal 重建带按钮的子树**：在按下和抬起之间被替换的按钮收不到点击（输入框的排队行、语音条、文件夹列表都按键做局部修补）。`tests/views-run.ts`、`voice-run.ts` 用真实指针检查这一点。
-- **CSS**：`src/styles.css` 只 `@import` 各领域文件；只改自己领域的文件；构建合并成一个带哈希的 CSS。
+- **CSS**：`src/styles/styles.css` 只 `@import` 各领域文件；只改自己领域的文件；构建合并成一个带哈希的 CSS。
 - **新组件**：在 `src/components/` 的某个组里写 `ComponentDef`（`type`、`summary`、`children`、`props`）。DOM 实现要么直接给 `create` + `update`，要么给 `load()`（只限叶子组件）和可选的 `skeleton(props)`；实现放在 `*-impl.ts` 里用 `import()` 加载。属性规格同时驱动校验、渲染和给 agent 的参考文本。常用组件要进 `registry.ts` 的 `EVERYDAY` 或 `SPECIAL` 列表（`tests/guide.test.ts` 检查）。
 - **guide 主题**：`registerGuide(topic, title, () => import(…))`，长文本按需下载。
 - **沙箱库**：新增 `src/vendor/<name>.entry.ts`（打包为单个 IIFE，不能引入 CSS 或资源，把 API 赋给 `globalThis.GenUILib[name]`），并在 `src/vendor/index.ts` 的 `VENDOR_LIBS` 里登记一行摘要；`tests/algo-guide.test.ts` 保证登记、`libs` 主题和打包一致。
 - **浏览器测试页**：每个领域一对 `tests/browser-<area>.html` + `.ts`，用 `tests/harness.ts` 的 `test`/`assert`/`equal`/`until`/`mount`；`bun run test:browser <area>` 单独运行。展示文档放在 `tests/docs/<name>.json`（`bun test` 校验），用 `tests/demo.html?doc=<name>` 查看或 `--shot` 截图。
 - **改了扫码 worker 或 `src/lumen/`**：运行 `bun src/scan/build-worker.ts` 重新生成 `worker.gen.js`（`tests/lumen.test.ts` 在它过期时失败）。不要编辑 `src/lumen/*.js`。
-- **CSP** 只在 `src/csp.ts` 改；页面不能自己写 CSP。
+- **CSP** 只在 `src/app/csp.ts` 改；页面不能自己写 CSP。
 
 ## 11. 测试
 
@@ -583,7 +584,7 @@ docs/                          本文的两篇参考
 | `bun tests/vad-run.ts` | Silero VAD 在真实 Chrome 里：应用的 CSP 下加载 worklet 和权重、每 32 ms 一个结果、推理耗时、说话 / 安静 / 键盘敲击各段的判断（假麦克风播放 `tests/fixtures/silero-ref.json` 的音频）。端口 48870/48871 | Chrome |
 | `sh tools/vad-eval/fetch.sh <dir>`，再 `bun tools/vad-eval/{features,sim,barge}.ts <dir>` | 语音判断的评测（docs/voice-interruption.md §4.7）：真人录音、慢速带停顿的中英文、35 类真实噪声，逐帧重放控制器，统计丢字、开头漏判、噪声误发、打断漏判 / 误打断。语料下载到 `<dir>`（约 130 MB，ESC-50 仅限评测，不进仓库） | curl、ffmpeg；慢速语音要 macOS |
 | `bun tools/vad-eval/room.ts <dir>` | 在本机扬声器和麦克风上闭环测插话：网页跑应用的麦克风、人声判断和打断检测，AI 声音被压低或停下；`afplay` 在 Chrome 之外播放 12 段插话的人声（正常和轻声开口）。统计成功率、从开口到 AI 停下的时间、误打断。会出声，约 2 分钟。`VOLUME=0.5` 让 AI 声音小一半 | macOS、Chrome |
-| `bun tools/vad-eval/call-room.ts <dir> <webacp> <webacp 源码> <语音模型目录>` | 真机测通话（docs/webacp/voice-call.md）：网页只当话筒和喇叭，打了通话补丁的 webacp 判断、识别，再把一个替身 agent 的长回复从本机扬声器念出来；`afplay` 先问一句，然后在每个回复念到几秒时插话。统计插话后多久停下、识别出的话，以及只有电脑在念时有没有被误压低、误打断、误判成有人说话。会出声，约 3 分钟。需要本地 relay | macOS、Chrome、打过补丁的 webacp |
+| `bun tools/vad-eval/call-room.ts <dir> <webacp> <webacp 源码> <语音模型目录>` | 真机测通话（../docs/notes/voice-call.md）：网页只当话筒和喇叭，打了通话补丁的 webacp 判断、识别，再把一个替身 agent 的长回复从本机扬声器念出来；`afplay` 先问一句，然后在每个回复念到几秒时插话。统计插话后多久停下、识别出的话，以及只有电脑在念时有没有被误压低、误打断、误判成有人说话。会出声，约 3 分钟。需要本地 relay | macOS、Chrome、打过补丁的 webacp |
 | `bun tests/voice-read-run.ts [--shots dir]` | 朗读：逐词高亮与音频时间一致、暂停、上一句 / 下一句、循环、倍速、跟随滚动、流式时朗读；浏览器声音路径（真实声音列表 + 替身 `speechSynthesis`）。端口 48865/48866 | Chrome |
 | `bun tests/perf-thread.ts [--cpu 4] [--json]` | 长对话性能（第 9 节）。端口 48880–48899 | Chrome |
 | `bun tests/loading-shots.ts --out dir` | 加载状态截图（浅色 / 深色、桌面 / 手机） | Chrome |
@@ -611,7 +612,7 @@ docs/                          本文的两篇参考
 | 程序密钥（生成、列表、吊销、密钥字符串、headless 客户端与 CLI、程序频道） | 单元测试（`program-keys`、`program-secret`、`headless`、`headless-cli`、`sub3` 里的 program grant）+ `tests/programs-run.ts`（真实 Chrome、真实 WebSocket，程序一侧是 Bun 的 WebSocket） | 对手是假 relay / 假设备 / sub3 替身，按本仓库对合约的理解编写；CLI 另在 Node 22.22.3 上对假 relay 跑过 `whoami`、`info`、`new`、`list --json`（一次性脚本，不在测试里） |
 | 应用包（清单、安装、升级、索引） | 单元测试（`package`，含一次示例构建） | 对手是假设备的 `workspace/write` 和 `file/read`；真实设备没有试过 |
 | 定时任务与通知（任务的增删改、三种通知、agent 的三个工具、推送订阅与密钥、通知文字） | 单元测试（`tasks`）；手工在真实 Chrome 里对着 `preview --fake-agent` 走过一遍：应用提供的任务 → 确认 → 现在运行 → 结果提示与列表标记；Service Worker 在页面的 CSP 下注册并激活 | 对手是假设备；浏览器的推送订阅没有试成（自动化的 Chrome 拒绝通知权限） |
-| 应用包安装、定时任务、三种通知，在**真实设备**上 | 2026-12-15 手工跑了一遍：打了补丁的 webacp（独立的设置目录）+ 本地 relay + 生产构建的页面 + 真实的 Claude Code；过程和结果见 `docs/webacp/tasks-push.md` 第 8 节；设备补丁加上“关住”之后又跑了一个任务确认它（第 9 节）；关页推送用授予了通知权限的 Chrome 真实送达过：测试消息和一次任务结果（第 10 节） | 只有 Claude Code、macOS、一次性任务和“现在运行”；推送只试了 Chrome |
+| 应用包安装、定时任务、三种通知，在**真实设备**上 | 2026-12-15 手工跑了一遍：打了补丁的 webacp（独立的设置目录）+ 本地 relay + 生产构建的页面 + 真实的 Claude Code；过程和结果见 `../docs/notes/tasks-push.md` 第 8 节；设备补丁加上“关住”之后又跑了一个任务确认它（第 9 节）；关页推送用授予了通知权限的 Chrome 真实送达过：测试消息和一次任务结果（第 10 节） | 只有 Claude Code、macOS、一次性任务和“现在运行”；推送只试了 Chrome |
 
 **未验证**（仓库里没有证据）：
 
@@ -624,10 +625,10 @@ docs/                          本文的两篇参考
 - 屏幕到摄像头的 Lumen Code 实际传输与速率；
 - 在真实静态托管上部署（`preview` 只模拟）；
 - `tests/perf-thread.ts` 的数字（本文未收录）；
-- **关页通知没有覆盖到的**：只在 Chrome（FCM）上真实送达过（`docs/webacp/tasks-push.md` 第 10 节）；Firefox、Safari、iOS 主屏幕应用、Edge 没有试；通知被点击后打开对话只在代码和单元测试里；页面在后台时的系统通知也只在单元测试里；
-- **定时任务在真实设备上没有覆盖到的**：每日任务按时间触发、间隔任务、补跑、电脑睡眠；Claude Code 以外的 agent；Windows 和 Linux（`docs/webacp/tasks-push.md` 第 8 节末尾）；
+- **关页通知没有覆盖到的**：只在 Chrome（FCM）上真实送达过（`../docs/notes/tasks-push.md` 第 10 节）；Firefox、Safari、iOS 主屏幕应用、Edge 没有试；通知被点击后打开对话只在代码和单元测试里；页面在后台时的系统通知也只在单元测试里；
+- **定时任务在真实设备上没有覆盖到的**：每日任务按时间触发、间隔任务、补跑、电脑睡眠；Claude Code 以外的 agent；Windows 和 Linux（`../docs/notes/tasks-push.md` 第 8 节末尾）；
 - **应用包**：在真实设备上只装过一次（macOS），升级（只写变化的文件）和 Windows 路径只有单元测试；
-- **程序密钥的一切真实环节**：真实设备上的 `_webacp/account/keys/add`、程序频道、首次使用的通知（设备补丁未发布，见 `docs/webacp/program-keys.md`；它自己的单元测试通过，但没有和本仓库的页面、程序连起来跑过）；真实 sub3 的 `use=program-<设备 id>` 登录消息（已在 sub3 仓库的工作区里实现，未部署；本仓库只有替身，`tests/programs-run.ts` 里的“sub3 弹窗”是一个空白窗口加测试钱包签名，`src/sub3.ts` 的弹窗处理只在单元测试里用假窗口验证过）；真实 relay 对没有 Origin 的程序配对的登记、设备签名的注销和对带 Origin 连接的拒绝（假 relay 按 webacp-relay 源码写成，没对照运行中的 relay）；可选的 relay 改动（电脑离线时被吊销的钥匙）不存在；Safari / Firefox 的弹窗拦截与 Ed25519 可导出密钥；Node 只验证了 22.22.3（需 `--experimental-transform-types`），没有验证 Node 的其他版本、Deno 或其他 WebSocket 库是否发送 `Origin`；Windows 上密钥文件的权限不检查。
+- **程序密钥的一切真实环节**：真实设备上的 `_webacp/account/keys/add`、程序频道、首次使用的通知（设备补丁未发布，见 `../docs/notes/program-keys.md`；它自己的单元测试通过，但没有和本仓库的页面、程序连起来跑过）；真实 sub3 的 `use=program-<设备 id>` 登录消息（已在 sub3 仓库的工作区里实现，未部署；本仓库只有替身，`tests/programs-run.ts` 里的“sub3 弹窗”是一个空白窗口加测试钱包签名，`src/account/sub3.ts` 的弹窗处理只在单元测试里用假窗口验证过）；真实 relay 对没有 Origin 的程序配对的登记、设备签名的注销和对带 Origin 连接的拒绝（假 relay 按 webacp-relay 源码写成，没对照运行中的 relay）；可选的 relay 改动（电脑离线时被吊销的钥匙）不存在；Safari / Firefox 的弹窗拦截与 Ed25519 可导出密钥；Node 只验证了 22.22.3（需 `--experimental-transform-types`），没有验证 Node 的其他版本、Deno 或其他 WebSocket 库是否发送 `Origin`；Windows 上密钥文件的权限不检查。
 
 ## 13. 需要 WebACP 配合的部分
 
@@ -680,7 +681,7 @@ docs/                          本文的两篇参考
 
 ### 13.3 页面已实现、但没有任何发布版提供的
 
-以下功能只存在于所有者针对 0.4.0 写的一个**未发布补丁**里，0.8.0、0.9.0 都没有；已有人把它移植到 0.9.0（`docs/webacp/`，仍未发布）。页面靠 `_webacp/info.features` 含 `"terminals"` 检测，发布版没有 `features`，所以页面在发布版上走右列的行为：
+以下功能只存在于所有者针对 0.4.0 写的一个**未发布补丁**里，0.8.0、0.9.0 都没有；已有人把它移植到 0.9.0（`../docs/notes/`，仍未发布）。页面靠 `_webacp/info.features` 含 `"terminals"` 检测，发布版没有 `features`，所以页面在发布版上走右列的行为：
 
 | 功能 | 在发布版（0.9.0）上 |
 | --- | --- |
@@ -711,11 +712,11 @@ docs/                          本文的两篇参考
 
 ### 13.5 程序密钥（未发布的设备补丁 + sub3 的新登录消息）
 
-按 2026-12-11/12 定下的合约实现（页面一侧和程序一侧都在本仓库；设备一侧是 `docs/webacp/` 里的补丁，未发布，说明见 `docs/webacp/program-keys.md`；sub3 一侧是“带用途标签的钥匙”登录消息，已在 sub3 仓库的工作区里实现，未部署。三边对同一条消息做过核对：sub3 网站代码写出的消息与本仓库测试替身写出的逐字相同，设备补丁的解析器能读它）。页面用到的：`_webacp/info.programKeys: true`（没有就说“WebACP 太旧”）；`_webacp/account/keys/add {name, grant: {message, signature}}` → `{key, name, origin, issued, expires}`；`_webacp/account` 的每项多了 `kind`（`browser` / `program`）和程序的 `name`（设备报告 `kind` 后，“已登录的浏览器”只列浏览器；没有 `kind` 的仍当浏览器）；`_webacp/account/revoke {key}` 也吊销程序密钥。sub3：`/login?key=ed25519:<pub>&use=program-<设备 id>&days=30|90|365`，回答多了 `keyUse`；陈述为 `Sign in to {audience} with sub3, and let its "program-<设备 id>" key, which may be used outside this browser, act for you there until {until}.`，三个资源 `{audience}`、`urn:sub3:key:ed25519:<pub>`、`urn:sub3:key-use:program-<设备 id>`。页面在交给电脑之前核对标签、钥匙、站点、到期（与所选天数相差 ≤ 10 分钟）；没有第三个资源或没有 `keyUse` 是“这个 sub3 还不能生成程序密钥”。生成之前页面先 `_webacp/workspace/setup` 一次（13.1），让程序的会话得到同样的规矩。`tests/fake-relay.ts` 的 `programKeys` 选项按合约模拟设备（含 `keys/add` 的每一种拒绝、标签必须是 `program-<它自己的 id>`）和 relay（`/v1/pair` 无 Origin、`/v1/pair/approve` 与 `/v1/revoke` 的设备签名）；默认的 0.9.0 设备没有程序密钥。电脑离线时被吊销的程序密钥：见 `docs/security.md` 第 5 节（没有可选的 relay 改动时，电脑重新上线后它仍可用，页面不会自动重发吊销）。
+按 2026-12-11/12 定下的合约实现（页面一侧和程序一侧都在本仓库；设备一侧是 `../docs/notes/` 里的补丁，未发布，说明见 `../docs/notes/program-keys.md`；sub3 一侧是“带用途标签的钥匙”登录消息，已在 sub3 仓库的工作区里实现，未部署。三边对同一条消息做过核对：sub3 网站代码写出的消息与本仓库测试替身写出的逐字相同，设备补丁的解析器能读它）。页面用到的：`_webacp/info.programKeys: true`（没有就说“WebACP 太旧”）；`_webacp/account/keys/add {name, grant: {message, signature}}` → `{key, name, origin, issued, expires}`；`_webacp/account` 的每项多了 `kind`（`browser` / `program`）和程序的 `name`（设备报告 `kind` 后，“已登录的浏览器”只列浏览器；没有 `kind` 的仍当浏览器）；`_webacp/account/revoke {key}` 也吊销程序密钥。sub3：`/login?key=ed25519:<pub>&use=program-<设备 id>&days=30|90|365`，回答多了 `keyUse`；陈述为 `Sign in to {audience} with sub3, and let its "program-<设备 id>" key, which may be used outside this browser, act for you there until {until}.`，三个资源 `{audience}`、`urn:sub3:key:ed25519:<pub>`、`urn:sub3:key-use:program-<设备 id>`。页面在交给电脑之前核对标签、钥匙、站点、到期（与所选天数相差 ≤ 10 分钟）；没有第三个资源或没有 `keyUse` 是“这个 sub3 还不能生成程序密钥”。生成之前页面先 `_webacp/workspace/setup` 一次（13.1），让程序的会话得到同样的规矩。`tests/fake-relay.ts` 的 `programKeys` 选项按合约模拟设备（含 `keys/add` 的每一种拒绝、标签必须是 `program-<它自己的 id>`）和 relay（`/v1/pair` 无 Origin、`/v1/pair/approve` 与 `/v1/revoke` 的设备签名）；默认的 0.9.0 设备没有程序密钥。电脑离线时被吊销的程序密钥：见 `docs/security.md` 第 5 节（没有可选的 relay 改动时，电脑重新上线后它仍可用，页面不会自动重发吊销）。
 
 ### 13.6 定时任务与推送（未发布的设备补丁）
 
-页面一侧在 `genui/`（5.7）；设备一侧在 `tasks-push` 分支的 `crates/webacp-cli`（基于 0.10.4，未发布），说明、合约和它自己的测试结果见 `docs/webacp/tasks-push.md`，协议正文在仓库的 `docs/PROTOCOL.md` §3.14、§3.15。relay 不需要改动。页面用到的：
+页面一侧在 `genui/`（5.7）；设备一侧在 `tasks-push` 分支的 `crates/webacp-cli`（基于 0.10.4，未发布），说明、合约和它自己的测试结果见 `../docs/notes/tasks-push.md`，协议正文在仓库的 `docs/PROTOCOL.md` §3.14、§3.15。relay 不需要改动。页面用到的：
 
 | 用途 | 方法 / 字段 |
 | --- | --- |
@@ -724,7 +725,7 @@ docs/                          本文的两篇参考
 | 运行记录 | `_webacp/conversations` 的列表项带 `"task": "<任务 id>"`，标题是任务的标题 |
 | 推送 | `_webacp/push/subscribe`、`_webacp/push/unsubscribe`、`_webacp/push/test` |
 
-页面的自动测试对手是按同一份合约写的假设备。2026-12-15 在真实设备上手工连起来跑过一遍（`docs/webacp/tasks-push.md` 第 8 节）：任务的登记、运行、按时间触发、拒绝、三种通知都通了（关页推送只试了 Chrome）。
+页面的自动测试对手是按同一份合约写的假设备。2026-12-15 在真实设备上手工连起来跑过一遍（`../docs/notes/tasks-push.md` 第 8 节）：任务的登记、运行、按时间触发、拒绝、三种通知都通了（关页推送只试了 Chrome）。
 
 ## 14. 已知问题与后续
 
@@ -734,13 +735,13 @@ docs/                          本文的两篇参考
 - **记录分页从最旧开始**（第 13.4 节第 4 条）。
 - **应用包里删掉的文件留在电脑上**（第 4.5 节）：WebACP 没有给应用的删除方法；它们不在清单和索引里，agent 不会被指向它们。
 - **定时任务的权限只有一档**（第 5.7 节）：无人值守的运行里只有读写应用文件夹会被允许；需要联网或运行命令的任务做不成，人打开那段对话后在场时再继续。没有“预先批准某条命令”的办法。
-- **只有 Claude Code 的运行是被关住的**（第 5.7 节）：其他 agent 的任务照样运行，但用的是它们自己的规则，电脑只能拒绝它们来问的请求；页面在结果下面写明。Claude Code 上，目录外读写的拦截没有在真实设备上触发过（`docs/webacp/tasks-push.md` 第 9 节）。
+- **只有 Claude Code 的运行是被关住的**（第 5.7 节）：其他 agent 的任务照样运行，但用的是它们自己的规则，电脑只能拒绝它们来问的请求；页面在结果下面写明。Claude Code 上，目录外读写的拦截没有在真实设备上触发过（`../docs/notes/tasks-push.md` 第 9 节）。
 - **关页通知**（第 5.7 节）：关闭时这个人的其他电脑要等推送服务回答“已失效”才删除订阅；iOS 要先添加到主屏幕，manifest 的图标是 `brand.logo`（SVG 时 iOS 不用它）；通知的图标是浏览器默认的。
 - **e2e 曾有两步偶发失败**：2026-12-15 上午连跑四次，一次 53 步全过，另外三次各有一步失败（两次是 `agent.relays: … Settings offers both`，一次是 `0.4 terminals: … joins the same agent`，后者报 `attaches: 2`）。第一步的原因已确认并修掉：设置对话框里单独加载的“程序”一节在对话框出现之后才冒出来（慢网络下晚 200–400 毫秒），把下面的内容推下去约 70 像素，“高级”正好被挤走；真实用户也会碰到。现在对话框等这些部分到齐再出现（最多等 400 毫秒，`src/chat-ui/settings.ts`），实测出现之后内容不再跳动。修完后 e2e 连跑三次都是 53 步全过，`test:browser` 通过。`attaches: 2` 那一次没有再出现，原因没有查到。
 - **jsQR version 23**（第 7.4 节），构建未修补。
 - **Safari / Firefox / 移动端未测**：widget 宿主依赖 Chrome 对不透明 origin 中 `'self'` 的匹配；资源提示防护只在 Chrome 中测量；需要 WebCrypto Ed25519 / X25519。
 - **配对校验码**只是一行提示，没有“不一致”按钮（不一致时用设置里的“忘记这台电脑”）。
 - **遗留**：`$message` / `$start` 事件名仍保留在协议里，但聊天页不再发送（输入框的文字直接作为提示发出）。
-- **开发服务器的 `/app/` 没有 CSP**：Bun 的热更新往页面里插入一段内联脚本，并用 `blob:` 脚本应用更新，应用的 CSP（`script-src 'self'`）都会拒绝；关掉热更新（`development: { hmr: false }`）时 Bun 只提供同源的块，可以加上同样的策略，但开发时就没有热更新了。要在 CSP 下检查用 `bun preview.ts`。
+- **开发服务器的 `/app/` 没有 CSP**：Bun 的热更新往页面里插入一段内联脚本，并用 `blob:` 脚本应用更新，应用的 CSP（`script-src 'self'`）都会拒绝；关掉热更新（`development: { hmr: false }`）时 Bun 只提供同源的块，可以加上同样的策略，但开发时就没有热更新了。要在 CSP 下检查用 `bun scripts/preview.ts`。
 - `scopeOf` 只用钱包地址的 32 位区分本地数据（不是安全边界，见 5.5）。
-- **能力返回的 `state`、`document` 不更新“agent 已知状态”**（之后的事件差量会多带这些变化，不会少）。能力返回 id 不同的 `document` 时整份拒绝并显示原因（`src/runtime.ts` `foreignDocument`）。
+- **能力返回的 `state`、`document` 不更新“agent 已知状态”**（之后的事件差量会多带这些变化，不会少）。能力返回 id 不同的 `document` 时整份拒绝并显示原因（`src/core/runtime.ts` `foreignDocument`）。

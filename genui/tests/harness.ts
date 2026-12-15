@@ -2,10 +2,10 @@
 // `bun run test:browser [area…]`). Register tests at module top level; they run in
 // order once the module has finished evaluating, and the page then shows
 // <pre id="result">PASS n/n</pre> (or FAIL k/n plus one "✗ name: error" line per failure).
-import type { UIEvent } from '../src/protocol.ts';
-import { preloadComponents } from '../src/registry.ts';
-import { type Runtime, type RuntimeOptions, createRuntime } from '../src/runtime.ts';
-import type { Transport } from '../src/transport.ts';
+import type { UIEvent } from '../src/core/protocol.ts';
+import { preloadComponents } from '../src/core/registry.ts';
+import { type Runtime, type RuntimeOptions, createRuntime } from '../src/core/runtime.ts';
+import type { Transport } from '../src/core/transport.ts';
 
 type Fn = () => void | Promise<void>;
 const cases: [string, Fn][] = [];
@@ -80,7 +80,7 @@ export function mount(doc?: unknown, options: Partial<RuntimeOptions> = {}): Mou
 /** Runs the registered tests (called automatically) and writes #result. */
 async function run(): Promise<void> {
 	const failures: string[] = [];
-	// Lazy components (src/registry.ts) then mount synchronously, as the tests expect;
+	// Lazy components (src/core/registry.ts) then mount synchronously, as the tests expect;
 	// tests/browser-lazy.ts covers the loading path itself.
 	await preloadComponents();
 	for (let i = 0; i < cases.length; i++) {

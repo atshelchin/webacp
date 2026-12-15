@@ -11,8 +11,8 @@
 // no CSP of their own (no inline styles or scripts either: the CSS is a hashed file).
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { type AppConfig, validateConfig } from '../src/config.ts';
-import { deriveTokens } from '../src/theme.ts';
+import { type AppConfig, validateConfig } from '../src/app/config.ts';
+import { deriveTokens } from '../src/styles/theme.ts';
 import { Assets, fileMtime, iconSvg } from './assets.ts';
 import { type Ctx, type DocPage, type Page, abs, fileOf, localize, prefix } from './context.ts';
 import { html, raw, textOf } from './html.ts';
@@ -45,7 +45,7 @@ export class SiteError extends Error {
 }
 
 const SITE_CSS = join(import.meta.dir, 'site.css');
-const THEME_CSS = join(import.meta.dir, '..', 'src', 'theme.css');
+const THEME_CSS = join(import.meta.dir, '..', 'src', 'styles', 'theme.css');
 
 function checkOrigin(origin: string | undefined): string {
 	if (origin === undefined || origin === '') return '';
@@ -97,12 +97,12 @@ function fallbackSite(app: AppConfig): SiteConfig {
 }
 
 /** Brand tokens for both schemes (from app.json, through the same deriveTokens as the app)
- * and the runtime's size/type tokens (from src/theme.css), so the site and the app match. */
+ * and the runtime's size/type tokens (from src/styles/theme.css), so the site and the app match. */
 export function tokenCss(app: Pick<AppConfig, 'brand'>): string {
 	const theme = readFileSync(THEME_CSS, 'utf8');
 	const root = /:root\s*\{([^}]*)\}/.exec(theme)?.[1] ?? '';
 	const base = (root.match(/--[\w-]+\s*:\s*[^;]+;/g) ?? []).map((d) => d.replace(/\s*:\s*/, ':')).join('');
-	if (!/--radius:/.test(base) || !/--font-family:/.test(base)) throw new Error('src/theme.css: the :root token block (--radius, --font-family…) was not found');
+	if (!/--radius:/.test(base) || !/--font-family:/.test(base)) throw new Error('src/styles/theme.css: the :root token block (--radius, --font-family…) was not found');
 	const decls = (t: Record<string, string>) =>
 		Object.entries(t)
 			.filter(([k]) => !k.startsWith('--color-chart'))

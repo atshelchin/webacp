@@ -25,10 +25,10 @@ export const labels = {
 	openImage: 'Open image',
 	truncated: 'This message is too long; only the first part is shown.',
 	table: 'Table',
-	/** A lazy component whose code did not load (src/renderer.ts). */
+	/** A lazy component whose code did not load (src/core/renderer.ts). */
 	loadFailed: 'This part could not be loaded ({type}).',
 	retry: 'Retry',
-	/** A `speak` action with no voice to read it (src/runtime.ts). */
+	/** A `speak` action with no voice to read it (src/core/runtime.ts). */
 	noVoice: 'No voice is available to read this aloud.',
 };
 

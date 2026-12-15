@@ -1,13 +1,13 @@
 // The signed-in account as the chat engine sees it for WebACP accounts (§2.8 of webacp): the session
 // token and this browser's key permission, read whenever the engine needs them. Kept out of main.ts so
-// the tests can join a real account (src/account.ts) to the engine.
+// the tests can join a real account (src/account/account.ts) to the engine.
 //
 // The token goes to the relay only when its issuer is the sub3 the relay trusts (`agent.sub3`). Since
 // people sign in exactly there whenever connecting by account is on (config.ts `sub3Sites`), that holds
 // by construction; `mismatch()` stays as the guard (and names the one fix: sign in again).
 import type { Account } from './account.ts';
-import type { AccountLink } from './chat/types.ts';
-import { unb64url } from './webacp.ts';
+import type { AccountLink } from '../chat/types.ts';
+import { unb64url } from '../webacp.ts';
 
 export interface AccountLinkOptions {
 	account: Account;

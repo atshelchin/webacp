@@ -12,11 +12,11 @@
 // - Text the engine writes (notices, outcomes) is in the hub's language
 //   (`HubOptions.lang`); agent text is never translated and is untrusted:
 //   render it with textContent / `renderRich`, never as HTML.
-import type { Capability } from '../actions.ts';
-import type { Json, UIEvent } from '../protocol.ts';
+import type { Capability } from '../core/actions.ts';
+import type { Json, UIEvent } from '../core/protocol.ts';
 import type { ReadonlySignal } from '../signal.ts';
 import type { KvBackend } from '../storage.ts';
-import type { Surfaces, SurfacesOptions } from '../surfaces.ts';
+import type { Surfaces, SurfacesOptions } from '../core/surfaces.ts';
 import type { WebSocketFactory } from '../webacp.ts';
 import type { ReadAlong } from './read-along.ts';
 
@@ -962,7 +962,7 @@ export interface AccountLink {
 	revoked(): void;
 	/** Call from a click: the owner's signature letting a program's key `key` act for them at this
 	 * site, on the computer `device` only (the label `program-<device>`), for `days` days (sub3 popup;
-	 * src/sub3.ts `programGrant`). Rejects with sub3's error codes (`blocked`, `cancelled`, `closed`,
+	 * src/account/sub3.ts `programGrant`). Rejects with sub3's error codes (`blocked`, `cancelled`, `closed`,
 	 * `unsupported`, `invalid`…). Absent: the app cannot ask. */
 	programGrant?(key: string, days: number, device: string): Promise<{ address: string; message: string; signature: string; expires: number }>;
 }

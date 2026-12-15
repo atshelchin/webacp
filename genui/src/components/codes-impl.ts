@@ -1,12 +1,12 @@
 // The DOM side of qrcode and lumencode, loaded on first use; the specs are in codes.ts.
-import { t } from '../i18n.ts';
-import { icon } from '../icons.ts';
+import { t } from '../i18n/i18n.ts';
+import { icon } from '../icons/icons.ts';
 import type { LumenPlayer, PlayerStats } from '../lumen/player.ts';
-import { type QrCode, type QrEcc, encodeQr } from '../qr.ts';
-import type { ComponentImpl, Ctx, Props } from '../registry.ts';
+import { type QrCode, type QrEcc, encodeQr } from '../scan/qr.ts';
+import type { ComponentImpl, Ctx, Props } from '../core/registry.ts';
 import { formatBytes, strings } from './codes.ts';
 import { h, setText, tokens } from './layout.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 function download(blob: Blob, name: string): void {
 	const url = URL.createObjectURL(blob);

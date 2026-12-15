@@ -8,8 +8,8 @@
 import { formatSize } from '../../chat/index.ts';
 import { chatStrings } from '../../chat/strings.ts';
 import type { DeviceItem } from '../../chat/types.ts';
-import type { IconName } from '../../icons.ts';
-import { t } from '../../i18n.ts';
+import type { IconName } from '../../icons/icons.ts';
+import { t } from '../../i18n/i18n.ts';
 import { Scope, gButton, h, icon } from '../dom.ts';
 import type { ItemFactory } from './types.ts';
 

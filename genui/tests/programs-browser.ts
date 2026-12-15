@@ -2,15 +2,15 @@
 // the fake relay + device the runner serves (a real WebSocket from this page, with its Origin).
 // sub3's popup is a stand-in here: the program grant opens a real window (so a popup blocker would
 // stop it) and records whether that happened inside the click, then signs sub3's "key with a use
-// label" message with the test wallet (src/sub3.ts's own popup handling is unit-tested). The runner
+// label" message with the test wallet (src/account/sub3.ts's own popup handling is unit-tested). The runner
 // drives everything with real CDP input and reads window.T.
 import type { AccountLink, ChatEnv, Conversation, Hub } from '../src/chat/types.ts';
 import { createHub } from '../src/chat/hub.ts';
 import { memoryTranscripts } from '../src/chat/transcripts.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
 import { blockMounter, createApp } from '../src/chat-ui/app.ts';
-import { validateConfig } from '../src/config.ts';
-import { loadLanguage, pickStrings } from '../src/i18n.ts';
+import { validateConfig } from '../src/app/config.ts';
+import { loadLanguage, pickStrings } from '../src/i18n/i18n.ts';
 import { signal } from '../src/signal.ts';
 import { memoryBackend } from '../src/storage.ts';
 import { b64url } from '../src/webacp.ts';

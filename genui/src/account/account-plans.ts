@@ -2,11 +2,11 @@
 // shown by the account gate when the membership does not reach the app's level, and in the
 // account menu's "Plans" (./account.ts decides when; this only draws and buys).
 import { alertBox } from './account.ts';
-import { gButton, h } from './chat-ui/dom.ts';
-import type { AccountConfig } from './config.ts';
-import { type Strings, t } from './i18n.ts';
+import { gButton, h } from '../chat-ui/dom.ts';
+import type { AccountConfig } from '../app/config.ts';
+import { type Strings, t } from '../i18n/i18n.ts';
 import type { Entitlement, Product, ProductItem, Sub3 } from './sub3.ts';
-import './i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 /** What the plans read from the account. */
 export interface PlansContext {

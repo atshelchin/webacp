@@ -1,9 +1,9 @@
 // The runtime facade without a DOM: event delivery, the status → busy mapping
 // and runtime-owned `$` state. (Rendering is covered by tests/browser.ts.)
 import { describe, expect, test } from 'bun:test';
-import type { UIEvent } from '../src/protocol.ts';
-import { createRuntime, foreignDocument, runtimeGuide, waitingFor } from '../src/runtime.ts';
-import type { Transport } from '../src/transport.ts';
+import type { UIEvent } from '../src/core/protocol.ts';
+import { createRuntime, foreignDocument, runtimeGuide, waitingFor } from '../src/core/runtime.ts';
+import type { Transport } from '../src/core/transport.ts';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 

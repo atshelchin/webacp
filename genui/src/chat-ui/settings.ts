@@ -1,8 +1,8 @@
 // Settings, in a dialog: appearance, language, the voice that reads replies,
 // notifications, scheduled tasks, what the agent may use in this page, allowed widget domains,
 // recent activity, and (advanced) the relay and forgetting this computer.
-import { t } from '../i18n.ts';
-import type { AppearanceMode } from '../theme.ts';
+import { t } from '../i18n/i18n.ts';
+import type { AppearanceMode } from '../styles/theme.ts';
 import { listAllowedDomains, onAllowedDomainsChange, revokeDomain } from '../widget/consent.ts';
 import type { Ctx, LanguagePref } from './context.ts';
 import { Scope, gButton, h, modal } from './dom.ts';
@@ -10,7 +10,7 @@ import { tasksSection } from './tasks.ts';
 import { voiceSettings } from './voice-settings.ts';
 import { PAUSE_CHOICES } from '../chat/voice-base.ts';
 import { computerVoice as deviceVoice, readsAloudWith } from '../chat/device-voice.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 let open: ReturnType<typeof modal> | null = null;
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { LIMITS, type ValidateOptions, checkPath, validateDocument, validatePatch, validateUrl } from '../src/protocol.ts';
-import { describeComponents, getComponent } from '../src/registry.ts';
+import { LIMITS, type ValidateOptions, checkPath, validateDocument, validatePatch, validateUrl } from '../src/core/protocol.ts';
+import { describeComponents, getComponent } from '../src/core/registry.ts';
 
 const opts: ValidateOptions = { lookup: getComponent };
 

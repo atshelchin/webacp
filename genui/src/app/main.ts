@@ -8,34 +8,34 @@
 // this browser loaded last is used at once (and refreshed behind it), the gate
 // is decided from the stored session (verified behind it, see account.ts), and
 // the engine shows the tab's last conversation from IndexedDB before it connects.
-import { type Account, createAccount } from './account.ts';
-import { accountLink } from './account-link.ts';
-import { type BrowserKey, browserLabel, loadBrowserKey, rotateBrowserKey } from './browser-key.ts';
-import type { Capability } from './actions.ts';
-import { createHub } from './chat/index.ts';
-import { NEW_CHAT, newChatCapability } from './chat/new-chat.ts';
-import type { AccountLink, Hub } from './chat/types.ts';
-import { blockMounter, createApp } from './chat-ui/app.ts';
-import type { LanguagePref } from './chat-ui/context.ts';
-import { h } from './chat-ui/dom.ts';
-import { createToaster } from './components/feedback.ts';
+import { type Account, createAccount } from '../account/account.ts';
+import { accountLink } from '../account/account-link.ts';
+import { type BrowserKey, browserLabel, loadBrowserKey, rotateBrowserKey } from '../browser-key.ts';
+import type { Capability } from '../core/actions.ts';
+import { createHub } from '../chat/index.ts';
+import { NEW_CHAT, newChatCapability } from '../chat/new-chat.ts';
+import type { AccountLink, Hub } from '../chat/types.ts';
+import { blockMounter, createApp } from '../chat-ui/app.ts';
+import type { LanguagePref } from '../chat-ui/context.ts';
+import { h } from '../chat-ui/dom.ts';
+import { createToaster } from '../components/feedback.ts';
 import { type LoadedApp, httpCapability, loadApp, localized, sub3Sites, validateConfig } from './config.ts';
-import { langOf, loadLanguage, pickStrings, t } from './i18n.ts';
-import type { Json } from './protocol.ts';
-import { loadMarkdown, setRichLabels } from './rich.ts';
-import { createScanCapability } from './scan.ts';
-import { effect, signal } from './signal.ts';
-import { createStorage } from './storage.ts';
-import { type AppearanceMode, applyTheme, setAppearance } from './theme.ts';
-import { PUBLIC_RELAY } from './webacp.ts';
-import { useWidgetPrefs } from './widget/consent.ts';
+import { langOf, loadLanguage, pickStrings, t } from '../i18n/i18n.ts';
+import type { Json } from '../core/protocol.ts';
+import { loadMarkdown, setRichLabels } from '../rich/rich.ts';
+import { createScanCapability } from '../scan/scan.ts';
+import { effect, signal } from '../signal.ts';
+import { createStorage } from '../storage.ts';
+import { type AppearanceMode, applyTheme, setAppearance } from '../styles/theme.ts';
+import { PUBLIC_RELAY } from '../webacp.ts';
+import { useWidgetPrefs } from '../widget/consent.ts';
 
 // Already on its way (index.html preloads it next to this script): a restored conversation's
 // first paint has its Markdown. Should it come late, messages show as plain text until it does.
 void loadMarkdown().catch(() => {});
 
 
-/** What index.html's boot script reads before the first paint (see src/boot.ts): the
+/** What index.html's boot script reads before the first paint (see src/app/boot.ts): the
  * appearance, and the language (Chinese: its strings are preloaded with the entry). */
 const BOOT_KEY = 'genui:boot';
 
@@ -143,7 +143,7 @@ async function start() {
 	// While connecting by account is on (`agent.sub3` not "off"), people sign in at the sub3 the relay
 	// trusts (production by default), with this browser's key in the sign-in: that one signature is
 	// the token and the permission the relay and the computers accept. The app's own product is read
-	// and bought in its environment by the signed-in address (config.ts `sub3Sites`, src/sub3.ts).
+	// and bought in its environment by the signed-in address (config.ts `sub3Sites`, src/account/sub3.ts).
 	const label = browserLabel(navigator.userAgent, lang);
 	const sites = sub3Sites(app);
 	const accounts = !!sites?.accounts;

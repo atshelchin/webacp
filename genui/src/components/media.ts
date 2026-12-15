@@ -1,5 +1,5 @@
-import { P } from '../protocol.ts';
-import type { ComponentDef, Ctx } from '../registry.ts';
+import { P } from '../core/protocol.ts';
+import type { ComponentDef, Ctx } from '../core/registry.ts';
 import { h, setText, tokens } from './layout.ts';
 
 // URLs arrive already validated by the renderer (`url` props: https, same-origin

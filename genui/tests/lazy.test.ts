@@ -1,12 +1,12 @@
-// Lazy components and guide texts (src/registry.ts, src/guides.ts) without a browser: every
+// Lazy components and guide texts (src/core/registry.ts, src/core/guides.ts) without a browser: every
 // lazy definition loads a DOM side, the media specs match media.ts, every guide topic loads.
 // The loading path in the page (placeholder, upgrade, retry) is tests/browser-lazy.ts.
 import { describe, expect, test } from 'bun:test';
 import { media as mediaFull } from '../src/components/media.ts';
 import { media as mediaSpec } from '../src/components/media-spec.ts';
-import { getGuide, guideTopics } from '../src/guides.ts';
+import { getGuide, guideTopics } from '../src/core/guides.ts';
 import { BUSY_MS, lazy } from '../src/chat-ui/lazy.ts';
-import { componentTypes, getComponent, implOf, loadImpl } from '../src/registry.ts';
+import { componentTypes, getComponent, implOf, loadImpl } from '../src/core/registry.ts';
 
 const lazyTypes = componentTypes().filter((t) => getComponent(t)!.load);
 

@@ -1,11 +1,11 @@
-// Development server: `bun dev.ts <appDir> [--port N] [--fake-agent]`.
+// Development server: `bun scripts/dev.ts <appDir> [--port N] [--fake-agent]`.
 // The same layout as the build (see build.ts):
 //   /app/        the chat app, bundled by Bun on the fly from index.html, with the
-//                boot script (src/boot.ts at /app/boot.js) added as the build does
+//                boot script (src/app/boot.ts at /app/boot.js) added as the build does
 //   /app/<file>  the app directory's files (app.json, instructions.md, logo…), and the
 //                manifest of its package (`agent.package`), made per request
 //   /vendor/<name>.js   src/vendor/<name>.entry.ts, bundled per request
-//   /widget.html        src/widget-host.html, when it exists, built per request as in
+//   /widget.html        src/widget/widget-host.html, when it exists, built per request as in
 //                       the build (classic scripts: it runs in an opaque origin)
 //   everything else     site/render.ts, rendered per request
 // --fake-agent starts tests/fake-relay.ts (a local relay + a scripted device that
@@ -15,19 +15,19 @@ import { tmpdir } from 'node:os';
 import { join, normalize, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { MANIFEST_LINK, appPackage, buildWidget, bundleVendor, bundleWorker, fileFetch, vendorNames, webManifest } from './build.ts';
-import index from './index.html';
-import { renderSite } from './site/render.ts';
-import { loadApp } from './src/config.ts';
-import { contentSecurityPolicy, withCsp } from './src/csp.ts';
-import { manifestText } from './src/package.ts';
-import { World, scriptAgent } from './tests/fake-relay.ts';
+import index from '../index.html';
+import { renderSite } from '../site/render.ts';
+import { loadApp } from '../src/app/config.ts';
+import { contentSecurityPolicy, withCsp } from '../src/app/csp.ts';
+import { manifestText } from '../src/app/package.ts';
+import { World, scriptAgent } from '../tests/fake-relay.ts';
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(name);
 const option = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const appDir = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--port');
 if (!appDir || !existsSync(resolve(appDir, 'app.json'))) {
-	console.error('usage: bun dev.ts <appDir with app.json> [--port 48400] [--fake-agent]');
+	console.error('usage: bun scripts/dev.ts <appDir with app.json> [--port 48400] [--fake-agent]');
 	process.exit(1);
 }
 const root = resolve(appDir);
@@ -65,7 +65,7 @@ const server = Bun.serve({
 		// No CSP on /app/ here (the site pages below get theirs): Bun's hot reloading injects an inline
 		// <script> into the page and applies each update as a blob: <script>, both of which the app's
 		// policy (script-src 'self') refuses. With `development: { hmr: false }` Bun serves plain
-		// same-origin chunks that the policy would allow; `bun preview.ts` serves the real build with it.
+		// same-origin chunks that the policy would allow; `bun scripts/preview.ts` serves the real build with it.
 		if (pathname === '/app/' || pathname === '/app/index.html') {
 			const html: string = await (await fetch(new URL(PAGE, req.url))).text();
 			const at = html.search(/<\/head>/i);
@@ -73,7 +73,7 @@ const server = Bun.serve({
 			return new Response(page, { headers: { ...noStore, 'content-type': 'text/html; charset=utf-8' } });
 		}
 		if (pathname === '/app/boot.js') {
-			const boot = await Bun.build({ entrypoints: [join(import.meta.dir, 'src', 'boot.ts')], target: 'browser', format: 'iife' });
+			const boot = await Bun.build({ entrypoints: [join(import.meta.dir, '..', 'src', 'app', 'boot.ts')], target: 'browser', format: 'iife' });
 			return new Response(await boot.outputs[0]!.text(), { headers: { ...noStore, 'content-type': 'text/javascript; charset=utf-8' } });
 		}
 		// The service worker and the web app manifest, as the build writes them.

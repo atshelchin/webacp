@@ -1,8 +1,8 @@
 // Rich-content components: Mermaid diagrams and icons.
-import { ICON_NAMES, type IconName, icon } from '../icons.ts';
-import { LIMITS, P } from '../protocol.ts';
-import { registerGuide } from '../guides.ts';
-import type { ComponentDef } from '../registry.ts';
+import { ICON_NAMES, type IconName, icon } from '../icons/icons.ts';
+import { LIMITS, P } from '../core/protocol.ts';
+import { registerGuide } from '../core/guides.ts';
+import type { ComponentDef } from '../core/registry.ts';
 import { diagramBlock, MAX_DIAGRAM } from '../rich/diagram.ts';
 import { h, hooks, tokens } from './layout.ts';
 

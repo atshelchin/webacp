@@ -3,8 +3,8 @@
 // toasts. A port of the webacp demo's `Hub` + `Shared`. Several conversations
 // run at once, each with its own connection and agent; past the device's
 // agent limit the least recently used idle background one ends its agent.
-import type { Json } from '../protocol.ts';
-import { runtimeGuide } from '../runtime.ts';
+import type { Json } from '../core/protocol.ts';
+import { runtimeGuide } from '../core/runtime.ts';
 import { batch, computed, effect, signal, type ReadonlySignal, type Signal } from '../signal.ts';
 import {
 	type AccountGrant,

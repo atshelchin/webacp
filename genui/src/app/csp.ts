@@ -2,8 +2,8 @@
 // build.ts injects it as a <meta> into each HTML file; page renderers never
 // write their own. A package that needs a change asks for it here.
 import { type AppConfig, sub3Sites } from './config.ts';
-import { PUBLIC_RELAY } from './webacp.ts';
-import { LOOPBACK_RE, widgetPolicy } from './widget/policy.ts';
+import { PUBLIC_RELAY } from '../webacp.ts';
+import { LOOPBACK_RE, widgetPolicy } from '../widget/policy.ts';
 
 export type PageKind = 'app' | 'site' | 'widget';
 export type CspApp = Pick<AppConfig, 'brand' | 'agent' | 'allowedOrigins' | 'account' | 'capabilities'>;

@@ -2,7 +2,7 @@
 // components (a form, or a row of choices, plus Skip). The page intercepts
 // the block's two events (`ask_submit`, `ask_skip`) itself, so answering
 // resolves the waiting tool call instead of starting an agent turn.
-import { type Json, type JsonObject, LIMITS } from '../protocol.ts';
+import { type Json, type JsonObject, LIMITS } from '../core/protocol.ts';
 import type { ChatStrings } from './strings.ts';
 import { clip, isObject } from './util.ts';
 

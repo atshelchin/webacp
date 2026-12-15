@@ -1,15 +1,15 @@
-// The app's package (src/package.ts): the manifest the build writes, the install on the person's
+// The app's package (src/app/package.ts): the manifest the build writes, the install on the person's
 // computer through WebACP (src/chat/package.ts), and what the agent is told about it.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { appPackage, build, fileFetch, packageManifest } from '../build.ts';
-import { loadApp, validateConfig } from '../src/config.ts';
+import { appPackage, build, fileFetch, packageManifest } from '../scripts/build.ts';
+import { loadApp, validateConfig } from '../src/app/config.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { type PackageSource, installPackage } from '../src/chat/package.ts';
-import { MANIFEST, type PackageManifest, aboutOf, manifestText, packageIndex, packagePath, readManifest, sha256Hex } from '../src/package.ts';
+import { MANIFEST, type PackageManifest, aboutOf, manifestText, packageIndex, packagePath, readManifest, sha256Hex } from '../src/app/package.ts';
 import { setup, until } from './chat-kit.ts';
 
 let cleanups: (() => void)[] = [];

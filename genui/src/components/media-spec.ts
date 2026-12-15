@@ -1,8 +1,8 @@
 // The specs of `image`, `audio` and `video`, so that the players (media.ts) load on first
 // use. The props mirror media.ts's definitions exactly (tests/lazy.test.ts compares them):
 // a change of a media prop goes into both files until media.ts imports its specs from here.
-import { P } from '../protocol.ts';
-import type { ComponentDef, ComponentImpl } from '../registry.ts';
+import { P } from '../core/protocol.ts';
+import type { ComponentDef, ComponentImpl } from '../core/registry.ts';
 
 const ratio = P.enum(['auto', 'square', 'landscape', 'wide', 'portrait'], { default: 'auto', doc: 'aspect ratio: 1:1, 4:3, 16:9, 3:4' });
 const caption = P.string({ doc: 'text under the media' });

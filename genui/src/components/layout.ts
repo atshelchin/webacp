@@ -1,5 +1,5 @@
-import { P } from '../protocol.ts';
-import type { ComponentDef, Ctx, Props } from '../registry.ts';
+import { P } from '../core/protocol.ts';
+import type { ComponentDef, Ctx, Props } from '../core/registry.ts';
 
 // ---- Small DOM helpers shared by the component files ------------------------
 

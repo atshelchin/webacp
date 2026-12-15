@@ -1,6 +1,6 @@
 # 应用目录参考：`app.json`、`site.json`、`docs/`
 
-本文件是 [README](../README.md) 第 4 节的完整参考，全部内容取自校验器：`app.json` 见 `src/config.ts`（`validateConfig`、`loadApp`），`site.json` 见 `site/schema.ts`（`validateSite`），文档页见 `site/render.ts` 与 `site/markdown.ts`。校验是严格的：未知字段、类型或长度不对都会报错，错误信息带字段路径；页面上显示一页错误列表（`showFatal`），构建直接失败。
+本文件是 [README](../README.md) 第 4 节的完整参考，全部内容取自校验器：`app.json` 见 `src/app/config.ts`（`validateConfig`、`loadApp`），`site.json` 见 `site/schema.ts`（`validateSite`），文档页见 `site/render.ts` 与 `site/markdown.ts`。校验是严格的：未知字段、类型或长度不对都会报错，错误信息带字段路径；页面上显示一页错误列表（`showFatal`），构建直接失败。
 
 ## 目录
 
@@ -24,7 +24,7 @@
 | `og*`、`hero*`（例如 `og.en.png`、`hero-phone.zh.svg`） | 否 | 落地页图片 | 只给落地页用（除非被 `brand.logo` / `brand.favicon` 引用） |
 | 其他文件 | 否 | 例如 agent 界面里同源引用的图片、`.glb` 模型 | 原样复制到 `app/` |
 
-规则（`build.ts`）：以 `.` 开头的文件不复制；`SITE_ONLY = /^(?:site\.json|docs|(?:og|hero)(?:[.-][\w.-]*)?)$/` 匹配的文件不进 `app/`；应用目录里**不能**有 `index.html`（运行时提供）。
+规则（`scripts/build.ts`）：以 `.` 开头的文件不复制；`SITE_ONLY = /^(?:site\.json|docs|(?:og|hero)(?:[.-][\w.-]*)?)$/` 匹配的文件不进 `app/`；应用目录里**不能**有 `index.html`（运行时提供）。
 
 ## 2. app.json
 
@@ -99,7 +99,7 @@
 | `brand.name` | string | 必填 | ≤ 60 字符。页面标题、落地页品牌名 |
 | `brand.logo` | string | — | 本地文件，或 `https://` URL（开发时也接受 `http://localhost` 等本机地址）。https 的 logo 在落地页上**不显示**（站点 CSP 只允许自己的图片） |
 | `brand.favicon` | string | — | 同上。落地页没有 favicon 时用 logo |
-| `brand.primaryColor` / `accentColor` | string | 主色 `#2563eb` | `#rgb` 或 `#rrggbb`。`src/theme.ts` 会在 HSL 亮度上微调，直到两种配色下都满足对比度 |
+| `brand.primaryColor` / `accentColor` | string | 主色 `#2563eb` | `#rgb` 或 `#rrggbb`。`src/styles/theme.ts` 会在 HSL 亮度上微调，直到两种配色下都满足对比度 |
 | `appearance.mode` | `system` \| `light` \| `dark` | `system` | 人在设置里的选择优先（存在本地） |
 | `locale` | `auto` \| `zh` \| `en` | `auto` | 界面文字的语言；人在设置里的选择优先。没有 `site.json` 时也决定落地页默认语言 |
 | `agent.relay` | string | `wss://relay.webacp.dev` | `wss://` origin；本机开发可用 `ws://localhost:端口`（也接受 `127.0.0.1`、`[::1]`）。**只能是 origin**：带路径、查询串或 `#` 是错误（页面连的是 `<relay>/v1/connect`、`/v1/pair`、`/v1/devices` 等固定路径，路径会被丢掉，放在路径下的 relay 连不上）；结尾的 `/` 可以。页面默认连它；进入 CSP 的 `connect-src` |

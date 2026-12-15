@@ -2,10 +2,10 @@
 // no-sound hint, time, send) and the voice-conversation bar. A chunk of its own, loaded with
 // the voice code: ./composer.ts shows them while a recording or a voice conversation runs.
 import type { Conversation, Hub, VoiceMessageState } from '../chat/types.ts';
-import { type Strings, t } from '../i18n.ts';
+import { type Strings, t } from '../i18n/i18n.ts';
 import { setHidden } from './composer.ts';
 import { type Scope, clock, dots, h, icon, iconButton, text } from './dom.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 /** The waveform's bars (the engine keeps the last 48 levels). */
 const BARS = 48;

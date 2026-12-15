@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FUNCTION_NAMES, MAX_DEPTH, compile } from '../src/mathexpr.ts';
+import { FUNCTION_NAMES, MAX_DEPTH, compile } from '../src/core/mathexpr.ts';
 
 /** Evaluates `src` with x, y, a, b bound (default x = 2, y = 3, a = 0.5, b = -1). */
 const ev = (src: string, values: Record<string, number> = {}): number => {

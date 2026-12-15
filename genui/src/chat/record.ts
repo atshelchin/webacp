@@ -7,8 +7,8 @@
 // reads untrusted input: anything malformed is skipped, never thrown.
 // The reader of whole records (recordSteps, replayEntries, recordTitle) is
 // ./record-read.ts, a chunk loaded when one is read; here: what live turns use too.
-import { type StateDelta, readDelta } from '../delta.ts';
-import type { JsonObject } from '../protocol.ts';
+import { type StateDelta, readDelta } from '../core/delta.ts';
+import type { JsonObject } from '../core/protocol.ts';
 import { isLongPaste, pastedText } from './attachments.ts';
 import { EVENT_NOTE, INLINE_EVENT_NOTE, LEGACY_EVENT_NOTES, ownToolName } from './format.ts';
 import { titleFrom } from './history.ts';

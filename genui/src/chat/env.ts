@@ -1,8 +1,8 @@
 // The browser behind the engine's seams (`ChatEnv`). Tests replace any part.
-import type { Json } from '../protocol.ts';
-import { openScanner, scannerAvailable } from '../scan.ts';
+import type { Json } from '../core/protocol.ts';
+import { openScanner, scannerAvailable } from '../scan/scan.ts';
 import { createStorage } from '../storage.ts';
-import { createSurfaces } from '../surfaces.ts';
+import { createSurfaces } from '../core/surfaces.ts';
 import { browserCodec, readAttachment } from './attachments.ts';
 import { indexedDbTranscripts, memoryTranscripts } from './transcripts.ts';
 import type { AudioOut, ChatEnv, PrefStore, TranscriptStore } from './types.ts';
@@ -63,7 +63,7 @@ function resilientTranscripts(name: string): TranscriptStore {
 
 const live = new Set<Notification>();
 
-/** Web Push through the page's service worker (src/sw.ts at ./sw.js, scope: the app's folder).
+/** Web Push through the page's service worker (src/app/sw.ts at ./sw.js, scope: the app's folder).
  * The worker is registered only when the person turns push on. */
 function browserPush(): ChatEnv['push'] {
 	if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || typeof PushManager !== 'function' || typeof Notification !== 'function') return undefined;

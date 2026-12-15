@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import jsQR from 'jsqr';
-import type { QrEcc } from '../src/qr.ts';
+import type { QrEcc } from '../src/scan/qr.ts';
 import { JSQR_V23_FIXED, JSQR_V23_SHIPPED, jsqrFix, patchJsqr } from '../src/scan/jsqr-fix.ts';
 import { type Gray, type JsQr, LIVE_CLOSED, type Pixels, STILL_LADDER, acceptText, closeGlyphs, closedFrame, darkOnLight, jsqrText, nativeText, plausibleCorners, readStill, shrink, toGray, toRgba } from '../src/scan/qr-still.ts';
 import { type TerminalOptions, cleanShot, negatives, rng, terminalShot } from './qr-scan-fixture.ts';

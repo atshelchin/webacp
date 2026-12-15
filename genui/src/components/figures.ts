@@ -3,9 +3,9 @@
 // scatter; several series, stacking, tooltips, keyboard, legend toggles).
 // The specs only: the DOM side (figures-impl.ts) loads on first use, the guide text
 // (figures-guide.ts) when the agent asks for it.
-import { registerGuide } from '../guides.ts';
-import { P } from '../protocol.ts';
-import type { ComponentDef } from '../registry.ts';
+import { registerGuide } from '../core/guides.ts';
+import { P } from '../core/protocol.ts';
+import type { ComponentDef } from '../core/registry.ts';
 
 const impl = () => import('./figures-impl.ts');
 /** chart heights by the `height` prop (figures-impl.ts HEIGHTS), else ≈ width × 0.55. */

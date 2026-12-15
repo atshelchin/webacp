@@ -2,7 +2,7 @@
 // ("one lesson = one conversation"), optionally with its first message. Trusted page
 // code like the account capabilities; the agent only names it in a `call` action, and
 // it runs on the person's tap.
-import type { Capability } from '../actions.ts';
+import type { Capability } from '../core/actions.ts';
 import type { Hub } from './types.ts';
 
 export const NEW_CHAT = 'chat.new';

@@ -1017,7 +1017,7 @@ export function browserAudioOut(language: () => string): AudioOut {
 			return new Promise<void>((resolve) => {
 				audio ??= sharedAudio();
 				const el = audio;
-				// The app's CSP allows blob: media, not data: (src/csp.ts): play the clip from a blob URL.
+				// The app's CSP allows blob: media, not data: (src/app/csp.ts): play the clip from a blob URL.
 				let blob = '';
 				const m = /^data:([\w.+-]+\/[\w.+-]+);base64,(.*)$/.exec(src);
 				if (m) {
@@ -1129,7 +1129,7 @@ export function browserAudioOut(language: () => string): AudioOut {
 }
 
 /**
- * The computer's voice in a voice call (docs/webacp/voice-call.md): 16-bit PCM pieces
+ * The computer's voice in a voice call (webacp docs/notes/voice-call.md): 16-bit PCM pieces
  * (`_webacp/speech/audio`), played back to back with Web Audio as they come; it lowers
  * its voice while someone may be talking over it, stops at once, and says which piece
  * is playing (the computer judges echo and what was heard by it).

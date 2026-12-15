@@ -8,11 +8,11 @@ import { RATES } from '../chat/read-along.ts';
 import { type Span, languageFor, splitSentences, wordUnits } from '../chat/speech-text.ts';
 import type { Hub } from '../chat/types.ts';
 import type { SpeechSegment, SpeakerState } from '../chat/voice.ts';
-import { t } from '../i18n.ts';
+import { t } from '../i18n/i18n.ts';
 import { effect } from '../signal.ts';
 import type { Ctx } from './context.ts';
 import { h, icon, iconButton } from './dom.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 /**
  * Set on the item element being read: it must be rendered for the highlight and

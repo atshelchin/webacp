@@ -6,12 +6,12 @@
 // Signed in (WebACP accounts, §2.8): "Your computers" comes first, the computers signed
 // in to WebACP with the same wallet, used without any code; pairing stays one click away
 // ("Add a computer another way"), and is all there is when the relay cannot do accounts.
-import { openScanner, scannerAvailable } from '../scan.ts';
-import { t } from '../i18n.ts';
+import { openScanner, scannerAvailable } from '../scan/scan.ts';
+import { t } from '../i18n/i18n.ts';
 import type { Ctx } from './context.ts';
 import { Scope, type View, copyButton, gButton, h, icon, spinner, withCode } from './dom.ts';
 import { signal } from '../signal.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 export function createPairing(ctx: Ctx): View {
 	const { s, hub } = ctx;

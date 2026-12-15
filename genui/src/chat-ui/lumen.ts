@@ -6,10 +6,10 @@
 // pause / stop; it stops when hidden and is destroyed when the dialog closes.
 import { formatSize } from '../chat/index.ts';
 import type { LumenPlayer, PlayerStats } from '../lumen/player.ts';
-import { t } from '../i18n.ts';
+import { t } from '../i18n/i18n.ts';
 import type { Ctx } from './context.ts';
 import { gButton, h, icon, modal } from './dom.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 export { dataUrlBytes, imageName } from './data-url.ts';
 

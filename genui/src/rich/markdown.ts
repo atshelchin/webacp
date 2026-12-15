@@ -2,7 +2,7 @@
 // the markdown-it instances, top-level block splitting for incremental rendering,
 // link classification and fence helpers. Rendering to DOM lives in dom.ts.
 import type { Env, MarkdownIt as Md, Token } from 'markdown-it';
-import { validateUrl } from '../protocol.ts';
+import { validateUrl } from '../core/protocol.ts';
 
 export type { Token };
 

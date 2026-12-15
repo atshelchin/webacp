@@ -3,9 +3,9 @@
 // Query: ?theme=light|dark|system &primary=%23e11d48 &accent=%23… &dialog (open it) &toast (show toasts)
 // &frame=390 (narrow frame width in px: headless Chrome cannot make the window narrower than ~500px)
 import { createToaster } from '../src/components/feedback.ts';
-import { preloadComponents } from '../src/registry.ts';
-import { createRuntime } from '../src/runtime.ts';
-import { type AppearanceMode, applyTheme } from '../src/theme.ts';
+import { preloadComponents } from '../src/core/registry.ts';
+import { createRuntime } from '../src/core/runtime.ts';
+import { type AppearanceMode, applyTheme } from '../src/styles/theme.ts';
 import gallery from './gallery.json';
 import clip from './assets/clip.mp4';
 import vtt from './assets/clip.vtt';

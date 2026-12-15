@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { imageSize } from '../site/assets.ts';
 import { type SiteFile, SiteError, renderSite, tokenCss, validateSite } from '../site/render.ts';
-import { contentSecurityPolicy, withCsp } from '../src/csp.ts';
-import { contrast, deriveTokens } from '../src/theme.ts';
+import { contentSecurityPolicy, withCsp } from '../src/app/csp.ts';
+import { contrast, deriveTokens } from '../src/styles/theme.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const EXAMPLES = ['language', 'memory', 'marketing'].map((n) => join(ROOT, 'examples', n));

@@ -2,7 +2,7 @@
 // one row of tiles (files, camera, and scanning a code where the browser can).
 // The conversation's options are behind the options button, as on wide screens
 // (options.ts).
-import { openScanner, scannerAvailable } from '../scan.ts';
+import { openScanner, scannerAvailable } from '../scan/scan.ts';
 import type { Ctx } from './context.ts';
 import { h, icon } from './dom.ts';
 import { dragToClose } from './sheet-drag.ts';

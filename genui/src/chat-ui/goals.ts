@@ -3,10 +3,10 @@
 // stay the same nodes while the list reloads. A chunk of its own: the sidebar loads it
 // (into its `loop` section) once there is a goal or an open proposal.
 import type { Goal, Proposal } from '../chat/types.ts';
-import { t } from '../i18n.ts';
+import { t } from '../i18n/i18n.ts';
 import type { Ctx } from './context.ts';
 import { Scope, type View, h, icon, placeInOrder } from './dom.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 export function createGoals(ctx: Ctx, loop: HTMLElement): View {
 	const { s, hub } = ctx;

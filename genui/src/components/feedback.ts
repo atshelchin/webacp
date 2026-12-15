@@ -1,5 +1,5 @@
-import { P, truthy } from '../protocol.ts';
-import type { ComponentDef } from '../registry.ts';
+import { P, truthy } from '../core/protocol.ts';
+import type { ComponentDef } from '../core/registry.ts';
 import { h, hooks, setText, tokens, uid } from './layout.ts';
 import { iconFor, iconProp } from './rich.ts';
 

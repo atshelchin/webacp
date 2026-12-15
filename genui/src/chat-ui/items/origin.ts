@@ -5,7 +5,7 @@
 // buttons are made once and patched; the step views are made only while it is open.
 import type { ThreadRow } from '../../chat/fold.ts';
 import type { Conversation, Item } from '../../chat/types.ts';
-import { t } from '../../i18n.ts';
+import { t } from '../../i18n/i18n.ts';
 import type { Ctx } from '../context.ts';
 import { type View, h, icon, placeInOrder } from '../dom.ts';
 import { ITEM_VIEWS, type ItemPlace, type ItemView } from './index.ts';

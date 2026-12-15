@@ -8,14 +8,14 @@
 //
 // Protocol: https://sub3.dev/spec.md (v1, frozen); "§" below refers to it.
 //
-// Two environments may be at work (src/config.ts `sub3Sites`): the SIGN-IN environment issues the
+// Two environments may be at work (src/app/config.ts `sub3Sites`): the SIGN-IN environment issues the
 // session (/login, its JWKS, the token's `iss`, the key permission) and the PRODUCT's environment
 // holds the product, /v1/access, /checkout and /v1/orders. The product side is keyed by the signed-in
 // ADDRESS and needs no token (§2.4, §2.5, §3.3 `user=`), so a sign-in at production serves a product
 // in the sandbox. Without `signIn` both are the product's environment, as before.
 
-import type { PrefBackend } from './storage.ts';
-import { unb64url } from './webacp.ts';
+import type { PrefBackend } from '../storage.ts';
+import { unb64url } from '../webacp.ts';
 
 export interface Sub3Config {
 	/** `handle/key` (or the `0x` productId) of the product created in the sub3 dashboard. */

@@ -1,12 +1,12 @@
-// qrcode: an SVG built from our own encoder (src/qr.ts). lumencode: the Lumen Code sender
+// qrcode: an SVG built from our own encoder (src/scan/qr.ts). lumencode: the Lumen Code sender
 // (src/lumen/player.ts). Strings come from i18n.ts in the page's language. The specs only:
 // the DOM side (codes-impl.ts) loads on first use, the guide text (codes-guide.ts) when the
 // agent asks for it.
 
-import { registerGuide } from '../guides.ts';
-import { type Strings, pickStrings } from '../i18n.ts';
-import { P } from '../protocol.ts';
-import type { ComponentDef } from '../registry.ts';
+import { registerGuide } from '../core/guides.ts';
+import { type Strings, pickStrings } from '../i18n/i18n.ts';
+import { P } from '../core/protocol.ts';
+import type { ComponentDef } from '../core/registry.ts';
 
 /** Shell strings in the page's language (main.ts sets <html lang>). */
 export const strings = (): Strings => pickStrings('auto', document.documentElement.lang || navigator.language).s;

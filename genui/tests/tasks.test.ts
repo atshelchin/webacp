@@ -1,12 +1,12 @@
-// Scheduled tasks and push (src/chat/tasks.ts, task-tools.ts, push.ts, src/push-message.ts), against
+// Scheduled tasks and push (src/chat/tasks.ts, task-tools.ts, push.ts, src/app/push-message.ts), against
 // the fake device with the unreleased `tasks-push` patch's methods (tests/fake-relay.ts `deviceTasks`).
 import { afterEach, describe, expect, test } from 'bun:test';
-import { validateConfig } from '../src/config.ts';
+import { validateConfig } from '../src/app/config.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { makeVapidKey } from '../src/chat/push.ts';
 import { TaskError, describeSchedule, readDraft, readSchedule, readTask } from '../src/chat/tasks.ts';
 import type { FormItem, PushSubscriptionInfo, TaskDraft } from '../src/chat/types.ts';
-import { notificationFor, openUrl } from '../src/push-message.ts';
+import { notificationFor, openUrl } from '../src/app/push-message.ts';
 import { b64url, unb64url } from '../src/webacp.ts';
 import { page, setup, until } from './chat-kit.ts';
 

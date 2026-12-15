@@ -1,4 +1,4 @@
-// The agent's reference for `widget` and `model`: guide topic "widget" (src/guides.ts),
+// The agent's reference for `widget` and `model`: guide topic "widget" (src/core/guides.ts),
 // sent only when the agent asks for it. Adapted from the reference demo's WIDGET_GUIDE.
 import { VENDOR_LIBS } from '../vendor/index.ts';
 

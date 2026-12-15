@@ -12,8 +12,8 @@ import type { AccountLink, ChatEnv, CheckNotice, Conversation, Hub, Item } from 
 import { memoryPrefs } from '../src/chat/util.ts';
 import { blockMounter, createApp } from '../src/chat-ui/app.ts';
 import { createThread } from '../src/chat-ui/thread.ts';
-import { validateConfig } from '../src/config.ts';
-import { pickStrings } from '../src/i18n.ts';
+import { validateConfig } from '../src/app/config.ts';
+import { pickStrings } from '../src/i18n/i18n.ts';
 import { type Signal, signal } from '../src/signal.ts';
 import { memoryBackend } from '../src/storage.ts';
 import { World, chatAgent } from './fake-relay.ts';

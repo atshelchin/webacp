@@ -22,7 +22,7 @@
 // with Retry when it fails or the computer is away.
 import { type ThreadRow, foldThread, groupStart } from '../chat/fold.ts';
 import type { Conversation, Item } from '../chat/types.ts';
-import { t } from '../i18n.ts';
+import { t } from '../i18n/i18n.ts';
 import { computed, signal } from '../signal.ts';
 import type { Ctx } from './context.ts';
 import { Scope, type View, dots, gButton, h, icon, iconButton, placeInOrder } from './dom.ts';

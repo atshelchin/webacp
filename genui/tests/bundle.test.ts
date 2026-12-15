@@ -3,13 +3,13 @@
 // checked by name in the build's metafile, so an import that pulls one back fails here.
 // Also: the chunks the first screen needs are preloaded beside the entry (and Chinese, by the
 // boot script, for a page that was in Chinese), and the English strings only lazily loaded
-// views read stay out of the entry (src/i18n-more.ts).
+// views read stay out of the entry (src/i18n/i18n-more.ts).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { type Metafile, PRELOAD, PRELOAD_ZH, buildApp, chunkUrls } from '../build.ts';
+import { type Metafile, PRELOAD, PRELOAD_ZH, buildApp, chunkUrls } from '../scripts/build.ts';
 
 /** The entry script's budget (gzip): 250 KB, set by the owner (2026-12-11). Do not lower it or
  * "restore" an older value: the entry was ~150 KB when this was set, the rest is headroom. What
@@ -20,9 +20,9 @@ const ENTRY_BUDGET = 250 * 1024;
 const LAZY: Record<string, string> = {
 	'node_modules/markdown-it/dist/markdown-it.mjs': 'markdown-it: preloaded beside the entry',
 	'node_modules/linkify-it/build/index.mjs': "markdown-it's linkify",
-	'src/i18n-zh.ts': 'Chinese strings: preloaded by the boot script for a Chinese page',
+	'src/i18n/i18n-zh.ts': 'Chinese strings: preloaded by the boot script for a Chinese page',
 	'src/chat/strings-zh.ts': "the engine's Chinese strings",
-	'src/i18n-more.ts': 'English strings only lazy views read',
+	'src/i18n/i18n-more.ts': 'English strings only lazy views read',
 	'src/webacp-connection.ts': 'the WebACP connection: preloaded beside the entry',
 	'src/chat/record-read.ts': 'reading whole records (opens without a kept copy, catch-up)',
 	'src/chat/device-result.ts': "a device card's answer",
@@ -52,8 +52,8 @@ const LAZY: Record<string, string> = {
 	'src/chat-ui/items/cards.ts': 'opened files and update cards',
 	'src/chat-ui/items/voice.ts': "a voice message's row",
 	'src/chat-ui/items/diff.ts': 'a tool row\'s diff (when opened)',
-	'src/account-plans.ts': 'the plans (paywall)',
-	'src/icons-catalogue.ts': 'icons only documents use',
+	'src/account/account-plans.ts': 'the plans (paywall)',
+	'src/icons/icons-catalogue.ts': 'icons only documents use',
 	'src/rich/mermaid.ts': 'the Mermaid wrapper',
 	'src/scan/dialog.ts': 'the scanner',
 	'node_modules/viem/_esm/index.js': 'viem (widgets only)',
@@ -116,7 +116,7 @@ describe('the first load', () => {
 		expect(() => chunkUrls(meta, 'src/nothing-like-this.ts')).toThrow('no chunk for src/nothing-like-this.ts');
 	});
 
-	test('English strings: entry code reads only src/i18n.ts; a module reading one of src/i18n-more.ts imports it', () => {
+	test('English strings: entry code reads only src/i18n/i18n.ts; a module reading one of src/i18n/i18n-more.ts imports it', () => {
 		const root = join(import.meta.dir, '..');
 		const read = (f: string) => readFileSync(join(root, f), 'utf8');
 		const keysOf = (file: string, start: string) => {
@@ -124,9 +124,9 @@ describe('the first load', () => {
 			const at = src.indexOf(start);
 			return [...src.slice(at, src.indexOf('\n};', at)).matchAll(/^\t(\w+): /gm)].map((m) => m[1]!);
 		};
-		const more = keysOf('src/i18n-more.ts', 'const more = {');
+		const more = keysOf('src/i18n/i18n-more.ts', 'const more = {');
 		expect(more.length).toBeGreaterThan(100);
-		const skip = new Set(['src/i18n.ts', 'src/i18n-more.ts', 'src/i18n-zh.ts']);
+		const skip = new Set(['src/i18n/i18n.ts', 'src/i18n/i18n-more.ts', 'src/i18n/i18n-zh.ts']);
 		const files = Object.keys(meta.inputs).filter((f) => f.startsWith('src/') && f.endsWith('.ts') && !skip.has(f));
 		const entryFiles = new Set([...inEntry()].filter((f) => files.includes(f)));
 		const wrong: string[] = [];
@@ -135,8 +135,8 @@ describe('the first load', () => {
 			if (entryFiles.has(f)) {
 				// Any `.key` in entry code (also in prose): it must be an entry string.
 				for (const k of more) if (new RegExp(`\\.${k}\\b`).test(src)) wrong.push(`${f} (in the entry) reads ${k}`);
-			} else if (more.some((k) => new RegExp(`\\bs\\.${k}\\b`).test(src)) && !/^import '(?:\.\.?\/)+i18n-more\.ts';$/m.test(src)) {
-				wrong.push(`${f} reads strings of src/i18n-more.ts without importing it`);
+			} else if (more.some((k) => new RegExp(`\\bs\\.${k}\\b`).test(src)) && !/^import '(?:\.\.?\/)+(?:i18n\/)?i18n-more\.ts';$/m.test(src)) {
+				wrong.push(`${f} reads strings of src/i18n/i18n-more.ts without importing it`);
 			}
 		}
 		expect(wrong).toEqual([]);

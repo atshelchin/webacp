@@ -3,7 +3,7 @@
 // and the encryption badge. On phones the status shows as a dot unless it is
 // something other than "Online".
 import type { Indicator } from '../chat/types.ts';
-import { t } from '../i18n.ts';
+import { t } from '../i18n/i18n.ts';
 import type { Ctx } from './context.ts';
 import { signal } from '../signal.ts';
 import { type MenuEntry, Scope, type View, h, icon, iconButton, menuButton } from './dom.ts';

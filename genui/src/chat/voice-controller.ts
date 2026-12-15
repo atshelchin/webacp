@@ -208,7 +208,7 @@ export class VoiceController implements Voice {
 		const c = this.#c;
 		if (!on) return this.stop();
 		if (this.conversing.peek()) return;
-		// The computer takes calls: it listens, the page only sends the microphone (docs/webacp/voice-call.md).
+		// The computer takes calls: it listens, the page only sends the microphone (webacp docs/notes/voice-call.md).
 		const onDevice = c.callsOnDevice;
 		// Each turn would wait for the agent to run a transcriber (and, unattended, allow it to): said, not started (§3.8).
 		const info = c.hub.info?.peek();
@@ -241,7 +241,7 @@ export class VoiceController implements Voice {
 		}
 	}
 
-	// ---- A voice call on the computer (docs/webacp/voice-call.md) ---------------------------
+	// ---- A voice call on the computer (webacp docs/notes/voice-call.md) ---------------------
 	// The page is only the microphone and the speaker: every 64 ms of the microphone goes to the
 	// computer, which notices the person's turns, prompts the agent and reads its reply aloud;
 	// its voice plays here, lowered or stopped when it says someone talks over it.

@@ -8,7 +8,7 @@
 import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, normalize, resolve, sep } from 'node:path';
-import { build } from '../build.ts';
+import { build } from '../scripts/build.ts';
 import { type Chrome, type Page, launchChrome } from './cdp.ts';
 import { World, scriptAgent } from './fake-relay.ts';
 import { USER, startFakeSub3 } from './fake-sub3.ts';

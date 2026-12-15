@@ -1,9 +1,9 @@
 // ```chart / ```graph / ```genui blocks: the JSON body becomes a GenUI node (or, for
 // genui, a whole document) rendered inline by its own runtime, with the same
 // validation as anything the agent sends.
-import { isPlainObject, LIMITS } from '../protocol.ts';
-import { getComponent } from '../registry.ts';
-import { type RuntimeOptions, createRuntime } from '../runtime.ts';
+import { isPlainObject, LIMITS } from '../core/protocol.ts';
+import { getComponent } from '../core/registry.ts';
+import { type RuntimeOptions, createRuntime } from '../core/runtime.ts';
 import { labels } from './labels.ts';
 
 export type EmbedKind = 'chart' | 'graph' | 'genui';

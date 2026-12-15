@@ -7,10 +7,10 @@ import { formatEvent } from '../src/chat/format.ts';
 import { recordSteps } from '../src/chat/record-read.ts';
 import { chatStrings } from '../src/chat/strings.ts';
 import { ALL_TOOLS, type ToolHost, UI_TOOLS, patchHint } from '../src/chat/tools.ts';
-import { DELTA_MAX, applyDelta, applySetStates, stateDelta } from '../src/delta.ts';
-import { type JsonObject, type UIEvent, nearest } from '../src/protocol.ts';
-import { createSurfaces } from '../src/surfaces.ts';
-import type { ApplyResult } from '../src/transport.ts';
+import { DELTA_MAX, applyDelta, applySetStates, stateDelta } from '../src/core/delta.ts';
+import { type JsonObject, type UIEvent, nearest } from '../src/core/protocol.ts';
+import { createSurfaces } from '../src/core/surfaces.ts';
+import type { ApplyResult } from '../src/core/transport.ts';
 
 const doc = (state: JsonObject = { answer: '', step: 1, answers: { q1: null, q2: null } }, extra: object = {}) => ({
 	version: 1,

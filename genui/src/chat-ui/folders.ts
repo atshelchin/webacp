@@ -17,12 +17,12 @@
 // Rows are keyed by path and patched, never rebuilt: a listing refreshed while
 // the pointer is down on a row must not replace that row.
 import type { BrowseList, Conversation, FolderList } from '../chat/types.ts';
-import { t } from '../i18n.ts';
+import { t } from '../i18n/i18n.ts';
 import { computed } from '../signal.ts';
 import type { Ctx } from './context.ts';
 import { Scope, h, icon, iconButton, placeInOrder, spinner, touchDevice } from './dom.ts';
 import { PHONE, dragToClose } from './sheet-drag.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 /** Listings seen, by device and path (`''`: the shared roots): shown at once next time. */
 const cache = new Map<string, FolderList>();

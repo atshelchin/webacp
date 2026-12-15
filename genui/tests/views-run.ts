@@ -20,7 +20,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, normalize, sep } from 'node:path';
-import { buildVendor } from '../build.ts';
+import { buildVendor } from '../scripts/build.ts';
 import { jsqrFix } from '../src/scan/jsqr-fix.ts';
 import { type Chrome, type Page, launchChrome } from './cdp.ts';
 

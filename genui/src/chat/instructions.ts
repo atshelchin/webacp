@@ -3,7 +3,7 @@ import type { PrefStore } from './types.ts';
 import { atLeast, readText, writeText } from './util.ts';
 
 // The app's package travels with the rules: one chunk, loaded when a session registers.
-export { packageIndex, withIndex } from '../package.ts';
+export { packageIndex, withIndex } from '../app/package.ts';
 export { installPackage } from './package.ts';
 
 // What the agent is told about the chat page: the short `instructions` sent

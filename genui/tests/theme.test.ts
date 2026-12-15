@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { contrast, deriveTokens } from '../src/theme.ts';
+import { contrast, deriveTokens } from '../src/styles/theme.ts';
 
 const SCHEMES = ['light', 'dark'] as const;
 const HEX = /^#[0-9a-f]{6}$/;
@@ -76,7 +76,7 @@ describe('deriveTokens', () => {
 });
 
 test('theme.css defaults equal deriveTokens({}) for each scheme block', async () => {
-	const css = await Bun.file(new URL('../src/theme.css', import.meta.url)).text();
+	const css = await Bun.file(new URL('../src/styles/theme.css', import.meta.url)).text();
 	const blocks = [...css.matchAll(/\/\* @tokens (light|dark) \*\/([\s\S]*?)\/\* @end \*\//g)];
 	expect(blocks.map((b) => b[1])).toEqual(['light', 'dark', 'dark']);
 	for (const [, scheme, body] of blocks) {

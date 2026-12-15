@@ -144,7 +144,7 @@ export type ChatStrings = typeof en;
 
 let zh: ChatStrings | null = null;
 
-/** ./strings-zh.ts registers itself here when it is loaded (src/i18n.ts loadLanguage). */
+/** ./strings-zh.ts registers itself here when it is loaded (src/i18n/i18n.ts loadLanguage). */
 export function useChatZh(table: ChatStrings): void {
 	zh = table;
 }

@@ -896,7 +896,7 @@ describe('long pauses are sent short (less to send and transcribe)', () => {
 	});
 });
 
-// ---- A voice call on the computer (docs/webacp/voice-call.md) ----------------------------
+// ---- A voice call on the computer (webacp docs/notes/voice-call.md) ----------------------
 
 /** The page as only microphone and speaker: the computer takes calls. */
 function callSetup() {

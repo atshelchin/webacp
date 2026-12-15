@@ -6,10 +6,10 @@
 // steps between the conversation's images (arrows, a swipe, ← / → when not
 // zoomed), downloads, shows the alt text as a caption, and locks the page's
 // scrolling. × / Esc close it, and so does a click on the backdrop at 1×.
-import type { Strings } from '../i18n.ts';
-import { t } from '../i18n.ts';
+import type { Strings } from '../i18n/i18n.ts';
+import { t } from '../i18n/i18n.ts';
 import { gButton, h, icon, iconButton, modal } from './dom.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 const SAFE_SRC = /^(?:data:image\/(?:png|jpeg|gif|webp);base64,|blob:|https:\/\/|\/(?!\/)|\.\/)/;
 const MIN = 1;

@@ -5,7 +5,7 @@ import { type Model, buildModel, patchModel, toDocument } from './document.ts';
 import { EVENT_NAME_RE, type Json, LIMITS, type UIEvent, type ValidateOptions, checkJson, checkPath, isPlainObject, validateDocument, validatePatch } from './protocol.ts';
 import { describeComponentsCompact, getComponent } from './registry.ts';
 import { Renderer } from './renderer.ts';
-import { labels } from './rich/labels.ts';
+import { labels } from '../rich/labels.ts';
 import { Store } from './store.ts';
 import type { ApplyResult, Transport, TransportHost, TransportStatus } from './transport.ts';
 

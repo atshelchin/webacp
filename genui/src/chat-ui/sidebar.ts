@@ -3,10 +3,10 @@
 // 7 days / Older, with live dots, rename and remove), and at the bottom the
 // computer, "Add a computer", "Settings", the account and a QR scan button.
 import type { HistoryEntry, SearchHit } from '../chat/types.ts';
-import { t } from '../i18n.ts';
-import { openScanner, scannerAvailable } from '../scan.ts';
+import { t } from '../i18n/i18n.ts';
+import { openScanner, scannerAvailable } from '../scan/scan.ts';
 import { computed } from '../signal.ts';
-import { shortAddress } from '../account.ts';
+import { shortAddress } from '../account/account.ts';
 import type { Ctx } from './context.ts';
 import { type MenuEntry, Scope, type View, gButton, h, icon, iconButton, menuButton, modal, placeInOrder } from './dom.ts';
 

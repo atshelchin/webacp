@@ -1,9 +1,9 @@
 // The page's strings in Simplified Chinese (./i18n.ts has the English, the type and
-// loadLanguage), with the engine's (./chat/strings-zh.ts) and the rich text labels.
+// loadLanguage), with the engine's (../chat/strings-zh.ts) and the rich text labels.
 // A chunk of its own: a page in English never loads it.
-import './chat/strings-zh.ts';
+import '../chat/strings-zh.ts';
 import { type Strings, useZh } from './i18n.ts';
-import type { RichLabels } from './rich/labels.ts';
+import type { RichLabels } from '../rich/labels.ts';
 
 export const zh: Strings = {
 	startFailed: '这个应用无法启动',
@@ -654,7 +654,7 @@ export const zh: Strings = {
 
 useZh(zh);
 
-/** Rich message text's labels (src/rich.ts setRichLabels). */
+/** Rich message text's labels (src/rich/rich.ts setRichLabels). */
 export const ZH_RICH: Partial<RichLabels> = {
 	copy: '复制',
 	copied: '已复制',

@@ -1,7 +1,7 @@
 // The bridge protocol between a widget frame and the page, and the page-side
 // validation of everything the frame sends. The frame runs agent-written code, so
 // every message is untrusted: exact shapes, sizes and names, or it is dropped.
-import { EVENT_NAME_RE, type Json, type JsonObject, LABEL_MAX, checkJson, isExpr, isPlainObject } from '../protocol.ts';
+import { EVENT_NAME_RE, type Json, type JsonObject, LABEL_MAX, checkJson, isExpr, isPlainObject } from '../core/protocol.ts';
 
 export const WIDGET_LIMITS = {
 	/** genui.set: the value as JSON. */

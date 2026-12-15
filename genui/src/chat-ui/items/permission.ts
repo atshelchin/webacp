@@ -2,7 +2,7 @@
 // optional details, one button per option (1–9 choose; see app.ts). "Always"
 // is visually secondary and never focused by default. Answered: one line.
 import type { PermissionItem } from '../../chat/types.ts';
-import { t } from '../../i18n.ts';
+import { t } from '../../i18n/i18n.ts';
 import { Scope, clock, h, icon } from '../dom.ts';
 import type { ItemFactory } from './types.ts';
 

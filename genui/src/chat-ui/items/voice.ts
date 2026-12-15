@@ -4,8 +4,8 @@
 // reload without the audio the button is disabled and says "not kept".
 // Built once per clip: the play button is never replaced while it plays.
 import type { UserItem } from '../../chat/types.ts';
-import type { Strings } from '../../i18n.ts';
-import { t } from '../../i18n.ts';
+import type { Strings } from '../../i18n/i18n.ts';
+import { t } from '../../i18n/i18n.ts';
 import { clock, h, icon } from '../dom.ts';
 
 const BARS = 32;

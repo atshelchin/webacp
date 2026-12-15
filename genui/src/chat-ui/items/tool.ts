@@ -2,8 +2,8 @@
 // that expands to its input, diffs, output and terminal note, each in a bounded
 // scrolling block. The page's own ui tools are a thin, quieter line.
 import type { ToolContent, ToolItem } from '../../chat/types.ts';
-import type { IconName } from '../../icons.ts';
-import { t } from '../../i18n.ts';
+import type { IconName } from '../../icons/icons.ts';
+import { t } from '../../i18n/i18n.ts';
 import { h, icon, spinner } from '../dom.ts';
 type DiffModule = typeof import('./diff.ts');
 let diffModule: DiffModule | null = null;

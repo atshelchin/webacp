@@ -9,7 +9,7 @@
 // the person's computers to hold it, and for no one else.
 //
 // A chunk of its own (HubImpl.push loads it). The service worker that shows the messages is
-// src/sw.ts.
+// src/app/sw.ts.
 import { computed, signal } from '../signal.ts';
 import { b64url, unb64url } from '../webacp.ts';
 import type { HubImpl } from './hub.ts';

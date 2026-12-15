@@ -17,13 +17,13 @@
 // - Dialogs and secondary views are chunks of their own, opened through ./lazy.ts
 //   (`lazy(() => import(…))`, then `.open(ctx, trigger, …)`): the first load carries
 //   only what the first screen shows.
-import type { Account } from '../account.ts';
-import type { Capability } from '../actions.ts';
+import type { Account } from '../account/account.ts';
+import type { Capability } from '../core/actions.ts';
 import type { Conversation, Hub, HubOptions } from '../chat/types.ts';
-import type { LoadedApp } from '../config.ts';
-import { type Strings, t } from '../i18n.ts';
+import type { LoadedApp } from '../app/config.ts';
+import { type Strings, t } from '../i18n/i18n.ts';
 import { type ReadonlySignal, type Signal, signal } from '../signal.ts';
-import type { AppearanceMode } from '../theme.ts';
+import type { AppearanceMode } from '../styles/theme.ts';
 import { createComposer } from './composer.ts';
 import type { Ctx, LanguagePref } from './context.ts';
 import { Scope, type View, h, icon, placeInOrder } from './dom.ts';

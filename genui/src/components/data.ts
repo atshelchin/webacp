@@ -1,6 +1,6 @@
-import { P, isPlainObject } from '../protocol.ts';
-import type { ComponentDef, Props } from '../registry.ts';
-import { toText } from '../store.ts';
+import { P, isPlainObject } from '../core/protocol.ts';
+import type { ComponentDef, Props } from '../core/registry.ts';
+import { toText } from '../core/store.ts';
 import { h, hooks, setText, tokens } from './layout.ts';
 import { iconFor, iconProp } from './rich.ts';
 

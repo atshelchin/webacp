@@ -1,5 +1,5 @@
 // The `rich` guide topic: what the agent can write in a message.
-import { getComponent } from '../registry.ts';
+import { getComponent } from '../core/registry.ts';
 
 const F = '```';
 

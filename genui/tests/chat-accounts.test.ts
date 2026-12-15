@@ -4,15 +4,15 @@
 // revocation, 4003 / 4005), and an older relay without accounts.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { privateKeyToAccount } from 'viem/accounts';
-import { createAccount } from '../src/account.ts';
-import { accountLink } from '../src/account-link.ts';
+import { createAccount } from '../src/account/account.ts';
+import { accountLink } from '../src/account/account-link.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { memoryTranscripts } from '../src/chat/transcripts.ts';
 import type { AccountLink } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
-import { type AccountConfig, sub3Sites } from '../src/config.ts';
-import { pickStrings } from '../src/i18n.ts';
-import type { MessageLike, WindowLike } from '../src/sub3.ts';
+import { type AccountConfig, sub3Sites } from '../src/app/config.ts';
+import { pickStrings } from '../src/i18n/i18n.ts';
+import type { MessageLike, WindowLike } from '../src/account/sub3.ts';
 import { memoryBackend } from '../src/storage.ts';
 import { b64url, ownedDevices } from '../src/webacp.ts';
 import { page, until } from './chat-kit.ts';
@@ -212,7 +212,7 @@ describe('connecting by account (no pairing code)', () => {
 	});
 });
 
-// ---- The app's real account joined to the engine (src/account.ts + src/account-link.ts, as main.ts does) ----
+// ---- The app's real account joined to the engine (src/account/account.ts + src/account/account-link.ts, as main.ts does) ----
 
 const PROD = 'https://sub3.dev';
 const SANDBOX = 'https://sub3.dev/sandbox';

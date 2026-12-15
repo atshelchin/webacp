@@ -3,10 +3,10 @@
 // (asks the computer again and switches to it when it is there) and Dismiss.
 // Built once per agent and patched: the device's presence refreshes every few
 // seconds and must not replace the buttons under the pointer.
-import { t } from '../i18n.ts';
+import { t } from '../i18n/i18n.ts';
 import type { Ctx } from './context.ts';
 import { Scope, type View, copyButton, h, icon, iconButton, withCode } from './dom.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 export function createInstallCard(ctx: Ctx, agentId: string, dismiss: () => void): View {
 	const { s, hub } = ctx;

@@ -1,8 +1,8 @@
 // Icons: every name is known synchronously; the page's own icons have their data in the
 // entry (SHELL), the others in the catalogue chunk, and none is in both or neither.
 import { describe, expect, test } from 'bun:test';
-import { CATALOGUE } from '../src/icons-catalogue.ts';
-import { ICON_NAMES, SHELL_ICONS } from '../src/icons.ts';
+import { CATALOGUE } from '../src/icons/icons-catalogue.ts';
+import { ICON_NAMES, SHELL_ICONS } from '../src/icons/icons.ts';
 import { shellIconUses } from './icon-uses.ts';
 
 describe('icons', () => {

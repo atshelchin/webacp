@@ -3,11 +3,11 @@
 // what the app offers to schedule, and whether results are also told while this page is closed
 // (Web Push). A chunk of its own (settings loads it); the engine parts are src/chat/tasks.ts and
 // src/chat/push.ts. Every text from the computer or the agent goes into textContent.
-import { t } from '../i18n.ts';
+import { t } from '../i18n/i18n.ts';
 import type { Push, PushState, Task, TaskTemplate, Tasks } from '../chat/types.ts';
 import type { Ctx } from './context.ts';
 import { Scope, gButton, h } from './dom.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 const reason = (error: unknown) => (error as { detail?: string })?.detail || (error instanceof Error ? error.message : String(error));
 

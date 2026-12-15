@@ -1,4 +1,4 @@
-// A voice call on this computer's own speakers and microphone (docs/webacp/voice-call.md): the page
+// A voice call on this computer's own speakers and microphone (webacp docs/notes/voice-call.md): the page
 // (call-page.ts) is only the microphone and the speaker, as the app is in a call; a webacp with the
 // voice-call patch listens, prompts a stand-in agent and reads its (long) reply aloud through the
 // speakers. `afplay` (outside Chrome: not in its echo canceller's reference) plays a person: a first

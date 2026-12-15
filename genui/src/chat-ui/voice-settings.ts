@@ -6,10 +6,10 @@ import { RATES } from '../chat/read-along.ts';
 import { languagesIn } from '../chat/speech-text.ts';
 import { readsAloudWith } from '../chat/device-voice.ts';
 import { type RankedVoice, type VoiceLike, loadVoices, onlyPlainVoices, rankVoices } from '../chat/voices.ts';
-import { t } from '../i18n.ts';
+import { t } from '../i18n/i18n.ts';
 import type { Ctx } from './context.ts';
 import { type Scope, h, iconButton } from './dom.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 /** At most this many voices per language (the best ones). */
 const SHOWN = 6;

@@ -1,6 +1,6 @@
 // Small DOM helpers for the chat page's views. Text is always set through
 // textContent / text nodes: no helper here ever parses HTML.
-import { type IconName, icon } from '../icons.ts';
+import { type IconName, icon } from '../icons/icons.ts';
 import { effect } from '../signal.ts';
 
 type Child = Node | string | null | undefined | false;

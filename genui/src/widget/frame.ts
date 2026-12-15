@@ -7,7 +7,7 @@
 // opaque) carrying the widget payload and a MessagePort; everything else goes over
 // that private port. Every message from the frame is validated (messages.ts), rate
 // limited and never evaluated.
-import type { Json, JsonObject } from '../protocol.ts';
+import type { Json, JsonObject } from '../core/protocol.ts';
 import { libNames, loadLib } from './libs.ts';
 import { type InitMessage, type ToFrame, WIDGET_LIMITS, type WidgetMode, type WidgetTheme, clampHeight, floodGuard, parseFrameMessage, rateLimiter } from './messages.ts';
 

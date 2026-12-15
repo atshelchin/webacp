@@ -1,4 +1,4 @@
-// A voice call on the computer (docs/webacp/voice-call.md), the conversation's side: the call
+// A voice call on the computer (webacp docs/notes/voice-call.md), the conversation's side: the call
 // starts in the conversation's session (made first if need be), the guide goes with its first
 // turn, the person's words the computer heard show as theirs, the reply streams as any reply,
 // and the turn ends when the computer says so; the page reads nothing aloud itself.

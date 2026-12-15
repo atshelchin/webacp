@@ -3,17 +3,17 @@
 // reference text (`describeComponents`).
 import { registerGuide, registerGuideFamily } from './guides.ts';
 import { COMMON_PROPS, type ComponentSpec, type Json, type PropSpec } from './protocol.ts';
-import { codes } from './components/codes.ts';
-import { data } from './components/data.ts';
-import { feedback } from './components/feedback.ts';
-import { figures } from './components/figures.ts';
-import { identity } from './components/identity.ts';
-import { input } from './components/input.ts';
-import { layout } from './components/layout.ts';
-import { media } from './components/media-spec.ts';
-import { rich } from './components/rich.ts';
-import { text } from './components/text.ts';
-import { widgets } from './components/widget.ts';
+import { codes } from '../components/codes.ts';
+import { data } from '../components/data.ts';
+import { feedback } from '../components/feedback.ts';
+import { figures } from '../components/figures.ts';
+import { identity } from '../components/identity.ts';
+import { input } from '../components/input.ts';
+import { layout } from '../components/layout.ts';
+import { media } from '../components/media-spec.ts';
+import { rich } from '../components/rich.ts';
+import { text } from '../components/text.ts';
+import { widgets } from '../components/widget.ts';
 
 /** Resolved prop values: expressions evaluated, bound paths read, values coerced
  * to their spec (or the spec default / undefined). Treat as read-only. */

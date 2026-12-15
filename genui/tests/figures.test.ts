@@ -2,13 +2,13 @@
 // dependency tracking, hostile input), number formatting, the pure plotting helpers,
 // the component specs and the agent guide topic.
 import { describe, expect, test } from 'bun:test';
-import { formatNumber, toNumber } from '../src/calc.ts';
+import { formatNumber, toNumber } from '../src/core/calc.ts';
 import { chartTicks, colorSlot, formatValue, niceStep, plotImplicit } from '../src/components/figures-impl.ts';
-import { getGuide, guideTopics } from '../src/guides.ts';
-import { compile } from '../src/mathexpr.ts';
-import { type ValidateOptions, isExpr, validateDocument } from '../src/protocol.ts';
-import { describeComponents, getComponent } from '../src/registry.ts';
-import { Store, evaluate } from '../src/store.ts';
+import { getGuide, guideTopics } from '../src/core/guides.ts';
+import { compile } from '../src/core/mathexpr.ts';
+import { type ValidateOptions, isExpr, validateDocument } from '../src/core/protocol.ts';
+import { describeComponents, getComponent } from '../src/core/registry.ts';
+import { Store, evaluate } from '../src/core/store.ts';
 
 const opts: ValidateOptions = { lookup: getComponent };
 const doc = (value: unknown, state: Record<string, unknown> = {}) => ({
@@ -135,7 +135,7 @@ describe('calc: evaluation', () => {
 		expect(deps.sort()).toEqual(['a', 'form.k']);
 	});
 	test('a statistic bound with calc updates when an input value changes (runtime level)', async () => {
-		const { createRuntime } = await import('../src/runtime.ts');
+		const { createRuntime } = await import('../src/core/runtime.ts');
 		expect(typeof createRuntime).toBe('function'); // DOM rendering is covered in tests/browser-figures.ts
 	});
 	test('compiled formulas are cached (no recompiling per state change)', () => {

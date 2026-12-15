@@ -3,8 +3,8 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { contentSecurityPolicy, withCsp } from '../src/csp.ts';
-import { type AppConfig, configWarnings, loadApp, localized, sub3Sites, suggestionPrompt, validateConfig } from '../src/config.ts';
+import { contentSecurityPolicy, withCsp } from '../src/app/csp.ts';
+import { type AppConfig, configWarnings, loadApp, localized, sub3Sites, suggestionPrompt, validateConfig } from '../src/app/config.ts';
 
 const fileFetch = (async (input: URL | string) => {
 	const file = Bun.file(fileURLToPath(input));

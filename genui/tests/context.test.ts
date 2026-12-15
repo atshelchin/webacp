@@ -7,7 +7,7 @@ import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { readHandover } from '../src/chat/instructions.ts';
 import { newChatCapability } from '../src/chat/new-chat.ts';
 import type { Hub } from '../src/chat/types.ts';
-import { validateConfig } from '../src/config.ts';
+import { validateConfig } from '../src/app/config.ts';
 import { setup, until } from './chat-kit.ts';
 
 let stops: (() => void)[] = [];

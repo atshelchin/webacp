@@ -1,6 +1,6 @@
-import { registerGuide } from '../guides.ts';
-import { P } from '../protocol.ts';
-import type { ComponentDef } from '../registry.ts';
+import { registerGuide } from '../core/guides.ts';
+import { P } from '../core/protocol.ts';
+import type { ComponentDef } from '../core/registry.ts';
 import { h, tokens } from './layout.ts';
 
 // The artwork and hashing live in an on-demand chunk (the upstream package carries its

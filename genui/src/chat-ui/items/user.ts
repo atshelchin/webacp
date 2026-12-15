@@ -2,7 +2,7 @@
 // chips), a voice message (./voice.ts), and the text in a right-aligned bubble.
 import { lineCount } from '../../chat/index.ts';
 import type { UserItem } from '../../chat/types.ts';
-import { t } from '../../i18n.ts';
+import { t } from '../../i18n/i18n.ts';
 import { h, icon } from '../dom.ts';
 import type { ItemFactory } from './types.ts';
 import type { VoiceBubble } from './voice.ts';

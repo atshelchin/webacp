@@ -14,7 +14,7 @@ import { type MenuEntry, Scope, h, icon } from './dom.ts';
 import { type OptionRow, optionRows } from './pickers.ts';
 import { PHONE, dragToClose } from './sheet-drag.ts';
 import { warmFolders } from './surfaces.ts';
-import '../i18n-more.ts';
+import '../i18n/i18n-more.ts';
 
 /** Longer choice lists show the current choice first. */
 const LONG_LIST = 6;

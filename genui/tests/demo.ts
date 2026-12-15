@@ -4,9 +4,9 @@
 // (frame: a narrow column of that many px; headless Chrome cannot make the window narrower
 // than ~500px). Sets body[data-ready] once rendered; errors are shown on the page.
 import { createToaster } from '../src/components/feedback.ts';
-import { preloadComponents } from '../src/registry.ts';
-import { createRuntime } from '../src/runtime.ts';
-import { type AppearanceMode, applyTheme } from '../src/theme.ts';
+import { preloadComponents } from '../src/core/registry.ts';
+import { createRuntime } from '../src/core/runtime.ts';
+import { type AppearanceMode, applyTheme } from '../src/styles/theme.ts';
 
 const q = new URLSearchParams(location.search);
 const theme = q.get('theme');
