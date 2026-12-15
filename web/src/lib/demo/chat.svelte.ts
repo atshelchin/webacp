@@ -43,6 +43,7 @@ import { HistorySync, type SyncState } from './history-sync.ts';
 import { ask as askNotification, show as showNote } from './notifications.ts';
 import { placedIn } from './blocks.ts';
 import { connectionReader, fileLink, kindOf } from '../files/link.ts';
+import { withoutLine } from './markdown.ts';
 
 export type AgentInfo = { id: string; name: string; available: boolean; deniedModes: string[]; /** The launch command (may be npx or a path): fallback copy for install hints. */ command?: string };
 export type Parked = { run: number; agent: string; sessions: string[]; parkedSeconds: number };
@@ -2102,6 +2103,7 @@ export class Chat implements Host {
 	 * the computer, inside the folders it shares; nothing outside them, and no
 	 * file that holds secrets. */
 	openFile(path: string) {
+		path = this.#onComputer(path);
 		if (!this.#conn || this.status !== 'online' || !this.device) {
 			this.notice('Your computer is not connected, so the file cannot be opened.', 'info');
 			return;
@@ -2123,6 +2125,47 @@ export class Chat implements Host {
 				this.items.push({ kind: 'viewer', id: nextItemId++, link, name: file.name, mime: file.mime, size: file.size });
 			})
 			.catch(failed);
+	}
+
+	/** A path the agent wrote, as the computer reads it: a relative one from this conversation's folder (agents write
+	 * `files/report.html`), without a line number after it. */
+	#onComputer(path: string): string {
+		const p = withoutLine(path.trim());
+		if (!this.cwd || /^(\/|~|[A-Za-z]:[\\/]|\\\\)/.test(p)) return p;
+		const sep = this.cwd.includes('\\') && !this.cwd.includes('/') ? '\\' : '/';
+		return this.cwd.replace(/[\\/]+$/, '') + sep + p.replace(/^\.[\\/]/, '');
+	}
+
+	#fileChecks = new Map<string, Promise<boolean>>();
+	#checking = 0;
+	#waiting: (() => void)[] = [];
+
+	/** Whether the computer would open `path` (a file in a folder it shares, not one with secrets): inline code that
+	 * names one becomes a link then. Asked a few at a time, each path once; "no" is asked again after a while (the
+	 * agent may name a file before it writes it). */
+	fileExists(path: string): Promise<boolean> {
+		const conn = this.#conn;
+		if (!conn || this.status !== 'online' || !atLeast(this.info?.version, '0.9.0')) return Promise.resolve(false);
+		const full = this.#onComputer(path);
+		let known = this.#fileChecks.get(full);
+		if (!known) {
+			known = (async () => {
+				while (this.#checking >= 4) await new Promise<void>((go) => this.#waiting.push(go));
+				this.#checking++;
+				try {
+					await conn.request('_webacp/file/read', { path: full, offset: 0, length: 0 });
+					return true;
+				} catch {
+					setTimeout(() => this.#fileChecks.delete(full), 10_000);
+					return false;
+				} finally {
+					this.#checking--;
+					this.#waiting.shift()?.();
+				}
+			})();
+			this.#fileChecks.set(full, known);
+		}
+		return known;
 	}
 
 	/** A small file, read whole and shown here (a device before 0.9: any file, the rest downloaded). */

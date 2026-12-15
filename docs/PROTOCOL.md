@@ -612,7 +612,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
 ### 3.12 打开电脑上的文件（0.3.7 起；分段读 0.9 起）
 
-agent 在回复里引用它电脑上的文件时，页面可以把路径变成可点链接。点击后页面请求整个文件：
+agent 在回复里引用它电脑上的文件时，页面可以把路径变成可点链接。`path` 可以是绝对路径、相对会话目录的路径，或 `~/` 开头的家目录路径（0.10.4 起）。点击后页面请求整个文件：
 
 → {"jsonrpc":"2.0","id":11,"method":"_webacp/file/read","params":{"path":"/Users/lin/notes.md","preview":true}}
 ← {"jsonrpc":"2.0","id":11,"result":{"path":"/Users/lin/notes.md","name":"notes.md","mime":"text/markdown","size":1832,"modified":1796911442607,"text":"…"}}

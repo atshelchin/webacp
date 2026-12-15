@@ -4,7 +4,6 @@ import MarkdownIt from 'markdown-it';
 // @ts-expect-error: no types are published for markdown-it-texmath
 import texmath from 'markdown-it-texmath';
 import katex from 'katex';
-import 'katex/dist/katex.min.css';
 import hljs from 'highlight.js/lib/core';
 import bash from 'highlight.js/lib/languages/bash';
 import css from 'highlight.js/lib/languages/css';
@@ -39,10 +38,33 @@ md.renderer.rules.fence = (tokens, idx) => {
 	return `<div class="code"><div class="code-head"><span>${escape(label || 'text')}</span><button type="button" class="copy-code">Copy</button></div><pre><code class="hljs">${body}</code></pre></div>`;
 };
 
-/** A link to a file on the person's computer (an absolute path, a Windows
- * path, or file://): opened on the device by the page, not navigated to. */
-const isLocalPath = (href: string) => /^\/(?!\/)/.test(href) || /^[A-Za-z]:[\\/]/.test(href) || href.startsWith('file://');
-const localPath = (href: string) => (href.startsWith('file://') ? decodeURIComponent(href.slice('file://'.length)) : href);
+/** A path without the line number an agent may put after it (`src/a.rs:12`, `a.md#L3-L9`). */
+export const withoutLine = (path: string) => path.replace(/#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/, '').replace(/(?<=[^\s:]):\d+(?::\d+)?$/, '');
+
+/** A link to a file on the person's computer: an absolute path, a Windows path, file://, or a relative one (from the
+ * conversation's folder: a web address has a scheme). Opened on the device by the page, not navigated to. */
+const isLocalPath = (href: string) =>
+	/^\/(?!\/)/.test(href) || /^[A-Za-z]:[\\/]/.test(href) || href.startsWith('file://') || (href !== '' && !/^([a-z][a-z0-9+.-]*:|\/\/|#|\?)/i.test(href));
+const localPath = (href: string) => withoutLine(href.startsWith('file://') ? decodeURIComponent(href.slice('file://'.length)) : safeDecode(href));
+const safeDecode = (s: string) => {
+	try {
+		return decodeURI(s);
+	} catch {
+		return s;
+	}
+};
+
+/** The path in inline code that may name a file (`files/report.html`, `/Users/me/a.pdf`, `README.md:12`): it becomes a
+ * link once the computer says the file is there. Not a command, not a web address. */
+export function filePathIn(code: string): string | null {
+	const s = withoutLine(code.trim());
+	if (s.length < 3 || s.length > 400 || /[\n<>"|*?`$]/.test(s) || /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || s.startsWith('-')) return null;
+	// Absolute, from home, or explicitly relative (spaces allowed).
+	if (/^(\/(?!\/)|~[\\/]|\.\.?[\\/]|[A-Za-z]:[\\/])/.test(s)) return s;
+	if (/\s/.test(s)) return null;
+	// Otherwise a relative path or a name with a file extension.
+	return /^[^\\/]*[\p{L}\p{N}_-][^\\/]*(?:[\\/][^\\/]+)*\.[A-Za-z][A-Za-z0-9]{0,7}$/u.test(s) && /[\p{L}_-]/u.test(s.replace(/\.[^.]*$/, '')) ? s : null;
+}
 
 // Let `file:` and Windows paths through as links (they become buttons).
 const defaultValidate = md.validateLink.bind(md);
@@ -59,6 +81,14 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
 		tokens[idx].attrSet('rel', 'noopener noreferrer');
 	}
 	return defaultLink(tokens, idx, options, env, self);
+};
+
+// Inline code that may name a file: marked for the page to check (`Markdown.svelte`).
+const defaultCode = md.renderer.rules.code_inline!;
+md.renderer.rules.code_inline = (tokens, idx, options, env, self) => {
+	const path = filePathIn(tokens[idx].content);
+	if (path) tokens[idx].attrSet('data-webacp-maybe', path);
+	return defaultCode(tokens, idx, options, env, self);
 };
 
 export const renderMarkdown = (text: string): string => md.render(text);

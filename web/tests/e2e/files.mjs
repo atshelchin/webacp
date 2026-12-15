@@ -275,6 +275,41 @@ try {
 	await sleep(1500);
 	check((await page.locator('img.shot').count()) >= 1, 'a small picture still shows in the conversation');
 
+	// Files as agents write them in a message: inline code with a path from the conversation's folder (after checking
+	// the file is there), a relative link, an absolute link with a line number; not a command or a missing file.
+	const sub = path.basename(dir);
+	fs.mkdirSync(path.join(dir, '合成 大西瓜'));
+	fs.writeFileSync(path.join(dir, '合成 大西瓜', 'notes.md'), '# 笔记\n');
+	await page.evaluate(
+		({ root, sub }) => {
+			const chat = window.hub.current;
+			chat.cwd = root;
+			chat.items.push({
+				kind: 'agent',
+				id: 990002,
+				text: `I made \`${sub}/pixel.png\` and [the page](${sub}/site/index.html), see [notes](<${root}/${sub}/合成 大西瓜/notes.md:3>). Run \`npm run build\`; \`${sub}/missing.png\` is not there yet; \`${sub}/.env\` holds secrets.`
+			});
+		},
+		{ root, sub }
+	);
+	const message = page.locator('.md').last();
+	const named = message.locator(`code[data-webacp-file="${sub}/pixel.png"]`);
+	check(await named.waitFor({ timeout: 10000 }).then(() => true).catch(() => false), 'inline code naming a file there becomes a link');
+	await sleep(1000);
+	const plain = await message.locator('code:not([data-webacp-file])').allTextContents();
+	check(plain.length === 3 && plain.includes('npm run build'), 'a command, a missing file and a file with secrets stay plain code', JSON.stringify(plain));
+	const shots = await page.locator('img.shot').count();
+	await named.click();
+	await sleep(1500);
+	check((await page.locator('img.shot').count()) === shots + 1, 'tapping it opens the file (a picture, from the conversation’s folder)');
+	const viewers = await page.locator('iframe.file-viewer').count();
+	await message.getByRole('link', { name: 'the page' }).click();
+	await page.waitForFunction((n) => document.querySelectorAll('iframe.file-viewer').length > n, viewers, { timeout: 10000 }).catch(() => {});
+	check((await page.locator('iframe.file-viewer').count()) === viewers + 1, 'a relative link opens the file in the viewer, not as a web address');
+	await message.getByRole('link', { name: 'notes' }).click();
+	const notes = await page.getByText(/笔记/).first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+	check(notes, 'an absolute link with a line number after it, spaces and non-Latin letters in its path, opens the file');
+
 	// A widget: on the preview origin, scripts run, the page is out of its reach.
 	await page.evaluate(() =>
 		window.hub.current.items.push({

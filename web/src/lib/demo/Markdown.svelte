@@ -1,19 +1,47 @@
 <script lang="ts">
+	import 'katex/dist/katex.min.css';
 	import { copyCodeButtons, renderMarkdown } from './markdown.ts';
 	import type { Chat } from './chat.svelte.ts';
 	let { text, chat }: { text: string; chat?: Chat } = $props();
 	const html = $derived(renderMarkdown(text));
-	/** A link to a file on the computer opens it on the device instead. */
+	/** A link to a file on the computer opens it on the device instead. Inline code that may name a file
+	 * (`files/report.html`) becomes one too, once the computer says the file is there. */
 	function fileLinks(node: HTMLElement) {
-		const onClick = (event: MouseEvent) => {
-			const link = (event.target as HTMLElement).closest('a[data-webacp-file]');
+		const open = (event: Event) => {
+			const link = (event.target as HTMLElement).closest('[data-webacp-file]');
 			const path = link?.getAttribute('data-webacp-file');
 			if (!link || !path || !chat) return;
+			if (event instanceof KeyboardEvent && event.key !== 'Enter' && event.key !== ' ') return;
 			event.preventDefault();
 			chat.openFile(path);
 		};
-		node.addEventListener('click', onClick);
-		return { destroy: () => node.removeEventListener('click', onClick) };
+		const check = () => {
+			if (!chat) return;
+			for (const code of node.querySelectorAll<HTMLElement>('code[data-webacp-maybe]')) {
+				const path = code.dataset.webacpMaybe!;
+				code.removeAttribute('data-webacp-maybe');
+				chat.fileExists(path).then((there) => {
+					if (!there || !code.isConnected) return;
+					code.dataset.webacpFile = path;
+					code.setAttribute('role', 'link');
+					code.tabIndex = 0;
+					code.title = 'Open';
+				});
+			}
+		};
+		// Again as the message streams in (the HTML is replaced).
+		const observer = new MutationObserver(check);
+		observer.observe(node, { childList: true, subtree: true });
+		check();
+		node.addEventListener('click', open);
+		node.addEventListener('keydown', open);
+		return {
+			destroy: () => {
+				observer.disconnect();
+				node.removeEventListener('click', open);
+				node.removeEventListener('keydown', open);
+			}
+		};
 	}
 </script>
 
@@ -78,6 +106,16 @@
 		border: none;
 		border-top: 1px solid var(--line);
 		margin: 20px 0;
+	}
+	.md :global(code[data-webacp-file]) {
+		color: var(--accent);
+		cursor: pointer;
+		text-decoration: underline;
+		text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+		text-underline-offset: 3px;
+	}
+	.md :global(code[data-webacp-file]:hover) {
+		text-decoration-color: var(--accent);
 	}
 	.md :global(:not(pre) > code) {
 		font-family: var(--mono);
