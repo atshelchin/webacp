@@ -788,10 +788,7 @@ async fn the_page_whose_prompt_is_worked_on_runs_the_tools() {
         (json!("_webacp/tools/call"), json!("ui_render"))
     );
     b.send(json!({ "jsonrpc": "2.0", "id": call["id"], "result": { "content": [{ "type": "text", "text": "drawn" }] } }));
-    let got = tokio::time::timeout(Duration::from_secs(5), answer)
-        .await
-        .unwrap()
-        .unwrap();
+    let got = expect_reply(answer).await;
     assert_eq!(got.unwrap()["content"][0]["text"], "drawn");
     let mirror = a.recv().await;
     assert_eq!(
@@ -806,20 +803,11 @@ async fn the_page_whose_prompt_is_worked_on_runs_the_tools() {
     let (answer, _cancel) = device.cfg.mcp.agent_calls(1, "only_a", json!({}));
     let call = a.recv().await;
     a.send(json!({ "jsonrpc": "2.0", "id": call["id"], "result": { "content": [] } }));
-    assert!(
-        tokio::time::timeout(Duration::from_secs(5), answer)
-            .await
-            .unwrap()
-            .unwrap()
-            .is_ok()
-    );
+    assert!(expect_reply(answer).await.is_ok());
     assert_eq!(b.recv().await["params"]["from"]["terminal"], 1);
     // A tool no page offers.
     let (answer, _cancel) = device.cfg.mcp.agent_calls(1, "nobody", json!({}));
-    let got = tokio::time::timeout(Duration::from_secs(5), answer)
-        .await
-        .unwrap()
-        .unwrap();
+    let got = expect_reply(answer).await;
     assert_eq!(got.unwrap_err(), "no page on this agent offers `nobody`");
     // B goes mid-turn: A runs the next call.
     b.close();
@@ -828,13 +816,7 @@ async fn the_page_whose_prompt_is_worked_on_runs_the_tools() {
     let call = a.recv().await;
     assert_eq!(call["method"], "_webacp/tools/call");
     a.send(json!({ "jsonrpc": "2.0", "id": call["id"], "result": { "content": [] } }));
-    assert!(
-        tokio::time::timeout(Duration::from_secs(5), answer)
-            .await
-            .unwrap()
-            .unwrap()
-            .is_ok()
-    );
+    assert!(expect_reply(answer).await.is_ok());
     // B's tool went with it.
     let names: Vec<Value> = device
         .cfg
@@ -877,10 +859,7 @@ async fn a_tool_that_waits_for_the_person_is_answered_where_the_person_is() {
     );
     // The person answers on B, the page that did not send the prompt.
     b.send(json!({ "jsonrpc": "2.0", "id": on_b["id"], "result": { "content": [{ "type": "text", "text": "Monday" }] } }));
-    let got = tokio::time::timeout(Duration::from_secs(5), answer)
-        .await
-        .unwrap()
-        .unwrap();
+    let got = expect_reply(answer).await;
     assert_eq!(got.unwrap()["content"][0]["text"], "Monday");
     // A closes its form and shows the answer (the two come in either order).
     let mut told = [a.recv().await, a.recv().await];
@@ -906,10 +885,7 @@ async fn a_tool_that_waits_for_the_person_is_answered_where_the_person_is() {
     cancel.send(()).unwrap();
     assert_eq!(a.recv().await["params"]["id"], on_a["id"]);
     assert_eq!(b.recv().await["params"]["id"], on_b["id"]);
-    let got = tokio::time::timeout(Duration::from_secs(5), answer)
-        .await
-        .unwrap()
-        .unwrap();
+    let got = expect_reply(answer).await;
     assert_eq!(got.unwrap_err(), "cancelled by the agent");
     assert!(a.quiet(100).await, "no result to show");
 }
@@ -1111,10 +1087,7 @@ async fn each_page_keeps_its_own_encryption() {
     .await["result"]["path"]
         .clone();
     a.send(serde_json::from_str(&sa.seal(&json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": { "protocolVersion": 1, "_meta": { "webacp": { "agent": "e2e" } } } }).to_string())).unwrap());
-    let mut played = tokio::time::timeout(Duration::from_secs(5), waiting)
-        .await
-        .unwrap()
-        .unwrap();
+    let mut played = expect_reply(waiting).await;
     let init = played.next().await;
     played.say(json!({ "jsonrpc": "2.0", "id": init["id"], "result": { "protocolVersion": 1 } }));
     a.send(serde_json::from_str(&sa.seal(&json!({ "jsonrpc": "2.0", "id": 3, "method": "session/new", "params": { "cwd": folder, "mcpServers": [] } }).to_string())).unwrap());

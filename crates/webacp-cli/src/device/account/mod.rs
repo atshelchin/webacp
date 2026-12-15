@@ -179,6 +179,23 @@ impl SignIn {
         self.address.to_ascii_lowercase()
     }
 
+    fn issued_by(&self, sub3: &Sub3) -> bool {
+        self.domain == sub3.domain && self.uri == sub3.login && self.chain_id == sub3.chain_id
+    }
+
+    fn check_target(&self, sub3: &Sub3, owner: &str, origin: &str) -> Result<(), Refused> {
+        if !self.issued_by(sub3) {
+            return Err(format!("The sign-in is not from {}", sub3.base));
+        }
+        if self.owner() != owner {
+            return Err("The sign-in is not from this computer's owner".into());
+        }
+        if self.audience() != origin {
+            return Err("The sign-in is for another website".into());
+        }
+        Ok(())
+    }
+
     /// The message as sub3 writes it for these fields.
     pub fn text(&self) -> String {
         let mut lines = vec![
@@ -334,40 +351,14 @@ pub fn checksum(lower: &str) -> Option<String> {
 
 /// `2026-10-27T15:06:40Z` (whole seconds, UTC, as sub3 writes it) → Unix seconds.
 pub fn time(text: &str) -> Option<u64> {
-    let b = text.as_bytes();
-    if b.len() != 20
-        || b[4] != b'-'
-        || b[7] != b'-'
-        || b[10] != b'T'
-        || b[13] != b':'
-        || b[16] != b':'
-        || b[19] != b'Z'
-    {
+    // RFC 3339 also allows offsets, fractions and other separators. Only
+    // the fixed-width UTC form belongs in this signed message.
+    if text.len() != 20 || text.as_bytes()[10] != b'T' || !text.ends_with('Z') {
         return None;
     }
-    let n = |r: std::ops::Range<usize>| text.get(r)?.parse::<i64>().ok();
-    let (year, month, day, hour, minute, second) = (
-        n(0..4)?,
-        n(5..7)?,
-        n(8..10)?,
-        n(11..13)?,
-        n(14..16)?,
-        n(17..19)?,
-    );
-    if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || hour > 23
-        || minute > 59
-        || second > 60
-    {
-        return None;
-    }
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
-    u64::try_from(days * 86_400 + hour * 3600 + minute * 60 + second).ok()
+    let date = chrono::DateTime::parse_from_rfc3339(text).ok()?;
+    // Preserve the old conversion of :60 to the start of the next minute.
+    u64::try_from(date.timestamp_millis().div_euclid(1_000)).ok()
 }
 
 // --- wallet signatures ---
@@ -812,6 +803,19 @@ pub async fn admit(
     Ok((entry, new))
 }
 
+/// Browser and program grants share the signed envelope. Each caller
+/// must still check the exact purpose and lifetime before accepting it.
+fn grant_fields(grant: &Value) -> Result<(SignIn, &str, &str), Refused> {
+    let message = grant["message"]
+        .as_str()
+        .ok_or("The sign-in has no message")?;
+    let signature = grant["signature"]
+        .as_str()
+        .ok_or("The sign-in has no signature")?;
+    let sign_in = parse(message).ok_or("The sign-in message is not one sub3 writes")?;
+    Ok((sign_in, message, signature))
+}
+
 /// Every check of §14.3 on one `{message, signature}`.
 async fn check(
     sub3: &Sub3,
@@ -821,25 +825,8 @@ async fn check(
     grant: &Value,
     revoked: &Revoked,
 ) -> Result<Grant, Refused> {
-    let message = grant["message"]
-        .as_str()
-        .ok_or("The sign-in has no message")?;
-    let signature = grant["signature"]
-        .as_str()
-        .ok_or("The sign-in has no signature")?;
-    let sign_in = parse(message).ok_or("The sign-in message is not one sub3 writes")?;
-    if sign_in.domain != sub3.domain
-        || sign_in.uri != sub3.login
-        || sign_in.chain_id != sub3.chain_id
-    {
-        return Err(format!("The sign-in is not from {}", sub3.base));
-    }
-    if sign_in.owner() != owner {
-        return Err("The sign-in is not from this computer's owner".into());
-    }
-    if sign_in.audience() != origin {
-        return Err("The sign-in is for another website".into());
-    }
+    let (sign_in, message, signature) = grant_fields(grant)?;
+    sign_in.check_target(sub3, owner, origin)?;
     // A program key's permission names a key too; it is not a browser's.
     if sign_in.form() != Form::Browser || sign_in.key() != Some(key) {
         return Err("The sign-in does not let this browser's key act for you".into());
@@ -1038,13 +1025,7 @@ pub async fn add_program_key(
             "Give the key a name of 1 to {MAX_PROGRAM_NAME} characters"
         ));
     }
-    let message = grant["message"]
-        .as_str()
-        .ok_or("The sign-in has no message")?;
-    let signature = grant["signature"]
-        .as_str()
-        .ok_or("The sign-in has no signature")?;
-    let sign_in = parse(message).ok_or("The sign-in message is not one sub3 writes")?;
+    let (sign_in, message, signature) = grant_fields(grant)?;
     let wanted = program_use(device);
     match (sign_in.form(), sign_in.key_use().unwrap_or_default()) {
         (Form::Use, label) if label == wanted => {}
@@ -1068,18 +1049,7 @@ pub async fn add_program_key(
         }
         (Form::Plain, _) => return Err("This sign-in does not name a key".into()),
     }
-    if sign_in.domain != sub3.domain
-        || sign_in.uri != sub3.login
-        || sign_in.chain_id != sub3.chain_id
-    {
-        return Err(format!("The sign-in is not from {}", sub3.base));
-    }
-    if sign_in.owner() != owner.owner {
-        return Err("The sign-in is not from this computer's owner".into());
-    }
-    if sign_in.audience() != origin {
-        return Err("The sign-in is for another website".into());
-    }
+    sign_in.check_target(sub3, &owner.owner, origin)?;
     let key = sign_in.key().unwrap_or_default().to_string();
     // A key a program can sign with: a point on the curve, not a weak one
     // (`parse` checks only that it is 32 bytes).
@@ -1117,7 +1087,7 @@ pub async fn add_program_key(
     if expires <= now_s {
         return Err("The sign-in has expired already".into());
     }
-    if expires - issued.min(expires) > PROGRAM_KEY_LIFETIME_S {
+    if expires.saturating_sub(issued) > PROGRAM_KEY_LIFETIME_S {
         return Err("A program key lasts at most 366 days".into());
     }
     let live = |grants: &[Grant]| {
@@ -1341,7 +1311,7 @@ async fn login_with(
     let url = format!(
         "{}/login?lang=auto&return={}",
         sub3.base,
-        urlencode(&format!("{origin}/{secret}/callback"))
+        super::query_escape(&format!("{origin}/{secret}/callback"))
     );
     show(&url);
     let body = tokio::time::timeout(Duration::from_secs(15 * 60), rx)
@@ -1365,10 +1335,7 @@ async fn login_with(
         .context("the sign-in result has no token")?
         .to_string();
     let sign_in = parse(message).context("the signed message is not one sub3 writes")?;
-    if sign_in.domain != sub3.domain
-        || sign_in.uri != sub3.login
-        || sign_in.chain_id != sub3.chain_id
-    {
+    if !sign_in.issued_by(sub3) {
         bail!("the sign-in is not from {}", sub3.base);
     }
     if sign_in.audience() != origin || sign_in.key().is_some() {
@@ -1397,17 +1364,6 @@ async fn login_with(
     }
     home.save_owner(Some(&record))?;
     Ok((record, token))
-}
-
-fn urlencode(text: &str) -> String {
-    text.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }
 
 /// Best effort: the URL is printed as well. `WEBACP_NO_BROWSER` (a

@@ -325,7 +325,7 @@ fn uninstall_impl() -> anyhow::Result<String> {
 /// `webacp logs [-f]`: the service's log, the last `lines` lines, then (with
 /// `follow`) what is appended.
 pub async fn logs(home: &Home, lines: usize, follow: bool) -> anyhow::Result<()> {
-    use std::io::{Read as _, Seek as _, SeekFrom};
+    use std::io::Seek as _;
     let path = log_path(home);
     let mut file = std::fs::File::open(&path).with_context(|| {
         format!(
@@ -333,31 +333,87 @@ pub async fn logs(home: &Home, lines: usize, follow: bool) -> anyhow::Result<()>
             path.display()
         )
     })?;
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
-    let all: Vec<&str> = text.lines().collect();
-    for line in &all[all.len().saturating_sub(lines)..] {
+    for line in log_tail(std::io::BufReader::new(&mut file), lines)? {
         println!("{line}");
     }
     if !follow {
         return Ok(());
     }
     let mut position = file.stream_position()?;
+    drop(file);
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         let length = std::fs::metadata(&path)?.len();
-        if length < position {
-            position = 0; // rotated
-        }
-        if length > position {
-            let mut file = std::fs::File::open(&path)?;
-            file.seek(SeekFrom::Start(position))?;
-            let mut more = String::new();
-            file.read_to_string(&mut more)?;
+        if length != position {
+            let more = log_update(std::fs::File::open(&path)?, &mut position, length)?;
             print!("{more}");
-            position = length;
         }
     }
+}
+
+/// Keep only the requested lines, still checking the whole file for
+/// invalid UTF-8 as before.
+fn log_tail(
+    mut file: impl std::io::BufRead,
+    lines: usize,
+) -> std::io::Result<std::collections::VecDeque<String>> {
+    let mut tail = std::collections::VecDeque::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if file.read_line(&mut line)? == 0 {
+            return Ok(tail);
+        }
+        if line.ends_with('\n') {
+            line.pop();
+            if line.ends_with('\r') {
+                line.pop();
+            }
+        }
+        tail.push_back(line);
+        // Reuse the oldest buffer instead of allocating for every row.
+        line = if tail.len() > lines {
+            tail.pop_front().unwrap()
+        } else {
+            String::new()
+        };
+    }
+}
+
+fn log_update(
+    mut file: impl std::io::Read + std::io::Seek,
+    position: &mut u64,
+    length: u64,
+) -> std::io::Result<String> {
+    if length < *position {
+        *position = 0; // rotated
+    }
+    file.seek(std::io::SeekFrom::Start(*position))?;
+    let mut more = String::new();
+    // The service may append again after the size check.
+    *position += file.read_to_string(&mut more)? as u64;
+    Ok(more)
+}
+
+#[test]
+fn log_tail_keeps_the_requested_lines_and_checks_the_whole_file() {
+    let data = &b"old\r\nkept\r\n\nend\r"[..];
+    assert_eq!(log_tail(data, 3).unwrap(), ["kept", "", "end\r"]);
+    assert!(log_tail(data, 0).unwrap().is_empty());
+    assert!(log_tail(&b"\xff\nok"[..], 1).is_err());
+}
+
+#[test]
+fn following_log_appends_never_replays_bytes_written_after_the_size_check() {
+    use std::io::Cursor;
+    let mut position = 2;
+    let log = "a\nb\n追加\n";
+    let first = log_update(Cursor::new(log), &mut position, 4).unwrap();
+    let second = log_update(Cursor::new(log), &mut position, log.len() as u64).unwrap();
+    let rotated = log_update(Cursor::new("new\n"), &mut position, 4).unwrap();
+    assert_eq!(first, "b\n追加\n");
+    assert!(second.is_empty(), "duplicate output {second:?}");
+    assert_eq!(rotated, "new\n");
 }
 
 /// Open the log for appending, starting afresh past 10 MB.

@@ -430,7 +430,7 @@ pub async fn link(home: &Home, relay: &str, app: Option<&str>, yes: bool) -> any
         .to_string();
 
     let relay_part = if relay != crate::config::DEFAULT_RELAY {
-        format!("&relay={}", query_escape(relay))
+        format!("&relay={}", super::query_escape(relay))
     } else {
         String::new()
     };
@@ -543,18 +543,6 @@ fn qr(text: &str, color: bool) -> String {
         out.push(line);
     }
     out.join("\n")
-}
-
-/// `text` safe in a URL query value.
-fn query_escape(text: &str) -> String {
-    text.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }
 
 pub fn list(home: &Home) -> anyhow::Result<()> {

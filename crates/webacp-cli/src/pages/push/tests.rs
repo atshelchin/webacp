@@ -209,20 +209,24 @@ fn a_subscription_must_be_whole_and_its_keys_a_pair() {
     let _ = std::fs::remove_dir_all(home.dir());
 }
 
+fn endpoint(n: usize) -> String {
+    format!("https://fcm.googleapis.com/fcm/send/{n}")
+}
+
+impl Browser {
+    fn subscribe(&self, push: &Push, home: &Home, app: &str, key: &str, n: usize) {
+        push.subscribe(home, app, key, &self.subscription(&endpoint(n)))
+            .unwrap();
+    }
+}
+
 #[test]
 fn subscriptions_are_replaced_capped_and_each_browsers_own() {
     let home = home("lifecycle");
     let (push, _) = Push::fake(&[]);
     let browser = Browser::new(1);
-    let endpoint = |n: usize| format!("https://fcm.googleapis.com/fcm/send/{n}");
     for n in 0..MAX_PER_APP {
-        push.subscribe(
-            &home,
-            "a.example",
-            "key-1",
-            &browser.subscription(&endpoint(n)),
-        )
-        .unwrap();
+        browser.subscribe(&push, &home, "a.example", "key-1", n);
     }
     // The same endpoint again: replaced, not added.
     let mut again = browser.subscription(&endpoint(3));
@@ -236,13 +240,7 @@ fn subscriptions_are_replaced_capped_and_each_browsers_own() {
         ("zh", "key-2")
     );
     // Another app's do not count against this one's.
-    push.subscribe(
-        &home,
-        "b.example",
-        "key-9",
-        &browser.subscription(&endpoint(100)),
-    )
-    .unwrap();
+    browser.subscribe(&push, &home, "b.example", "key-9", 100);
     // One more: the oldest of this app goes.
     push.change(&home, |all| {
         for (age, s) in all.iter_mut().enumerate() {
@@ -250,13 +248,7 @@ fn subscriptions_are_replaced_capped_and_each_browsers_own() {
         }
     })
     .unwrap();
-    push.subscribe(
-        &home,
-        "a.example",
-        "key-1",
-        &browser.subscription(&endpoint(50)),
-    )
-    .unwrap();
+    browser.subscribe(&push, &home, "a.example", "key-1", 50);
     let kept = push.load(&home);
     let of_a: Vec<&str> = kept
         .iter()
@@ -377,28 +369,9 @@ async fn a_browser_that_is_connected_is_not_pushed() {
     let home = home("connected");
     let (push, outbox) = Push::fake(&[]);
     let (here, away) = (Browser::new(1), Browser::new(2));
-    let endpoint = |n: u8| format!("https://fcm.googleapis.com/fcm/send/{n}");
-    push.subscribe(
-        &home,
-        "a.example",
-        "key-here",
-        &here.subscription(&endpoint(1)),
-    )
-    .unwrap();
-    push.subscribe(
-        &home,
-        "a.example",
-        "key-away",
-        &away.subscription(&endpoint(2)),
-    )
-    .unwrap();
-    push.subscribe(
-        &home,
-        "b.example",
-        "key-other",
-        &away.subscription(&endpoint(3)),
-    )
-    .unwrap();
+    here.subscribe(&push, &home, "a.example", "key-here", 1);
+    away.subscribe(&push, &home, "a.example", "key-away", 2);
+    away.subscribe(&push, &home, "b.example", "key-other", 3);
     let connected = HashSet::from(["key-here".to_string()]);
     let said = |_: &str| json!({ "kind": "task" });
     assert_eq!(
@@ -452,14 +425,7 @@ async fn a_subscription_that_ended_is_forgotten_and_a_failure_tried_once_more() 
     let home = home("gone");
     let (push, outbox) = Push::fake(&[]);
     let browser = Browser::new(4);
-    let endpoint = |n: u8| format!("https://fcm.googleapis.com/fcm/send/{n}");
-    push.subscribe(
-        &home,
-        "a.example",
-        "key-1",
-        &browser.subscription(&endpoint(1)),
-    )
-    .unwrap();
+    browser.subscribe(&push, &home, "a.example", "key-1", 1);
     let none = HashSet::new();
     let said = |_: &str| json!({ "kind": "task" });
 
@@ -503,13 +469,7 @@ async fn a_subscription_that_ended_is_forgotten_and_a_failure_tried_once_more() 
     assert_eq!(outbox.sent.lock().unwrap().len(), 6);
     assert!(push.load(&home).is_empty());
     // 404 on a test: the same.
-    push.subscribe(
-        &home,
-        "a.example",
-        "key-1",
-        &browser.subscription(&endpoint(2)),
-    )
-    .unwrap();
+    browser.subscribe(&push, &home, "a.example", "key-1", 2);
     outbox.answers.lock().unwrap().push_back(Ok(404));
     let tested = push
         .test(&home, "a.example", "key-1", &Value::Null, json!({}))

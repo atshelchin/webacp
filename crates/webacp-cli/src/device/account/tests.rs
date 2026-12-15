@@ -5,7 +5,11 @@ const KEY: &str = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM";
 const DEVICE: &str = "mzuhvlpymk6xo3epygfy5h4o";
 
 fn wallet() -> (k256::ecdsa::SigningKey, String) {
-    let key = k256::ecdsa::SigningKey::from_bytes(&[0x11u8; 32].into()).unwrap();
+    wallet_with(0x11)
+}
+
+fn wallet_with(seed: u8) -> (k256::ecdsa::SigningKey, String) {
+    let key = k256::ecdsa::SigningKey::from_bytes(&[seed; 32].into()).unwrap();
     let point = key.verifying_key().to_encoded_point(false);
     let address = format!(
         "0x{}",
@@ -54,6 +58,23 @@ fn times() {
     assert_eq!(time("2026-10-27T15:06:40Z"), Some(1_793_113_600));
     assert_eq!(time("2026-10-27T15:06:40.000Z"), None);
     assert_eq!(time("2026-10-27T23:06:40+08:00"), None);
+}
+
+#[test]
+fn sign_in_times_require_real_utc_dates_and_unsigned_fields() {
+    assert_eq!(time("2000-02-29T00:00:00Z"), Some(951_782_400));
+    assert_eq!(time("2016-12-31T23:59:60Z"), time("2017-01-01T00:00:00Z"));
+    for invalid in [
+        "2026-02-29T12:30:00Z",
+        "2026-04-31T12:30:00Z",
+        "2026-04-01T-1:30:00Z",
+        "2026-04-01T12:+1:00Z",
+        "2026-04-01t12:30:00z",
+        "2026-04-01 12:30:00Z",
+        "1969-12-31T23:59:59Z",
+    ] {
+        assert_eq!(time(invalid), None, "{invalid}");
+    }
 }
 
 #[test]
@@ -114,44 +135,30 @@ fn temp_home(name: &str) -> Home {
 }
 
 fn format_time(seconds: u64) -> String {
-    // Inverse of `time` for the tests (via the civil-from-days algorithm).
-    let days = (seconds / 86_400) as i64;
-    let rem = seconds % 86_400;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rem / 3600,
-        rem / 60 % 60,
-        rem % 60
-    )
+    chrono::DateTime::from_timestamp(seconds.try_into().unwrap(), 0)
+        .unwrap()
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
 #[tokio::test]
 async fn admitting_a_page() {
     let home = temp_home("admit");
     let (wallet_key, address) = wallet();
-    let sub3 = Sub3 {
-        rpc: "http://127.0.0.1:9".into(),
-        ..Sub3::production()
-    };
+    let sub3 = test_sub3();
     let origin = "https://app.example";
     let now = now_ms() / 1000;
-    let message = grant_message(
-        &address,
-        origin,
-        KEY,
-        &format_time(now - 60),
-        &format_time(now - 60 + KEY_LIFETIME_S),
-    );
-    let grant = json!({ "message": message, "signature": sign(&wallet_key, &message) });
+    let issued = now - 60;
+    let signed = |key: &str, at: u64, signer: &k256::ecdsa::SigningKey| {
+        let message = grant_message(
+            &address,
+            origin,
+            key,
+            &format_time(at),
+            &format_time(at + KEY_LIFETIME_S),
+        );
+        json!({ "message": message, "signature": sign(signer, &message) })
+    };
+    let grant = signed(KEY, issued, &wallet_key);
 
     // No owner yet.
     assert!(
@@ -191,17 +198,9 @@ async fn admitting_a_page() {
     assert!(!new);
 
     // Someone else's wallet, or a forged signature, is refused.
-    let stranger = k256::ecdsa::SigningKey::from_bytes(&[0x22u8; 32].into()).unwrap();
-    let forged = json!({ "message": message, "signature": sign(&stranger, &message) });
-    let home2 = temp_home("admit2");
-    home2
-        .save_owner(Some(&Owner {
-            owner: address.clone(),
-            since: 0,
-            sub3: sub3.base.clone(),
-            token: None,
-        }))
-        .unwrap();
+    let (stranger, _) = wallet_with(0x22);
+    let forged = signed(KEY, issued, &stranger);
+    let home2 = owned_home("admit2", &address);
     // (a stranger's signature is not the owner's; asking the chain fails here, which also refuses)
     assert!(
         admit(&home2, &sub3, origin, KEY, Some(&forged), "")
@@ -210,14 +209,7 @@ async fn admitting_a_page() {
     );
 
     // Expired, or for longer than sub3 allows.
-    let old = grant_message(
-        &address,
-        origin,
-        KEY,
-        &format_time(now - KEY_LIFETIME_S - 10),
-        &format_time(now - 10),
-    );
-    let old = json!({ "message": old, "signature": sign(&wallet_key, &old) });
+    let old = signed(KEY, now - KEY_LIFETIME_S - 10, &wallet_key);
     assert!(
         admit(&home2, &sub3, origin, KEY, Some(&old), "")
             .await
@@ -236,14 +228,7 @@ async fn admitting_a_page() {
     );
 
     // "Everything before now": an older grant of another key stops counting.
-    let message2 = grant_message(
-        &address,
-        origin,
-        other_key,
-        &format_time(now - 60),
-        &format_time(now - 60 + KEY_LIFETIME_S),
-    );
-    let grant2 = json!({ "message": message2, "signature": sign(&wallet_key, &message2) });
+    let grant2 = signed(other_key, issued, &wallet_key);
     admit(&home, &sub3, origin, other_key, Some(&grant2), "")
         .await
         .unwrap();
@@ -444,14 +429,10 @@ fn program_grant_for(
 fn keys_with_a_use_label_are_sub3s_general_form() {
     let (_, address) = wallet();
     let origin = "https://app.example";
-    let text = use_message(
-        &address,
-        origin,
-        KEY,
-        "program",
-        "2026-12-11T10:00:00Z",
-        "2027-01-10T10:00:00Z",
-    );
+    let issued = "2026-12-11T10:00:00Z";
+    let until = "2027-01-10T10:00:00Z";
+    let with_label = |label: &str| use_message(&address, origin, KEY, label, issued, until);
+    let text = with_label("program");
     // The statement exactly as the contract writes it.
     assert!(text.contains("\n\nSign in to https://app.example with sub3, and let its \"program\" key, which may be used outside this browser, act for you there until 2027-01-10T10:00:00Z.\n\nURI: https://sub3.dev/login\n"));
     assert!(text.ends_with(&format!(
@@ -473,39 +454,19 @@ fn keys_with_a_use_label_are_sub3s_general_form() {
         &program_use(DEVICE),
         &"a".repeat(32),
     ] {
-        let other = use_message(
-            &address,
-            origin,
-            KEY,
-            label,
-            "2026-12-11T10:00:00Z",
-            "2027-01-10T10:00:00Z",
-        );
+        let other = with_label(label);
         assert_eq!(parse(&other).unwrap().key_use(), Some(label), "{label}");
     }
     // Labels sub3 does not take.
     for label in ["", "-ci", "ci-", "CI", "a_b", "a b", "é", &"a".repeat(33)] {
-        let other = use_message(
-            &address,
-            origin,
-            KEY,
-            label,
-            "2026-12-11T10:00:00Z",
-            "2027-01-10T10:00:00Z",
-        );
+        let other = with_label(label);
         assert!(parse(&other).is_none(), "{label:?}");
     }
     // The statement must name the label of the resource.
     assert!(parse(&text.replace("urn:sub3:key-use:program", "urn:sub3:key-use:ci")).is_none());
     assert!(parse(&text.replace("its \"program\" key", "its \"ci\" key")).is_none());
     // A browser key's statement with a use resource, and the other way round.
-    let browser = grant_message(
-        &address,
-        origin,
-        KEY,
-        "2026-12-11T10:00:00Z",
-        "2027-01-10T10:00:00Z",
-    );
+    let browser = grant_message(&address, origin, KEY, issued, until);
     assert!(parse(&format!("{browser}\n- urn:sub3:key-use:program")).is_none());
     assert!(parse(&text.replace("\n- urn:sub3:key-use:program", "")).is_none());
     assert_eq!(parse(&browser).unwrap().form(), Form::Browser);
@@ -592,16 +553,7 @@ async fn a_signature_for_one_purpose_never_passes_for_another() {
     add_program_key(&home, &sub3, DEVICE, origin, "bot", &program, &relay)
         .await
         .unwrap();
-    let browser_for_it = grant_message(
-        &address,
-        origin,
-        &key,
-        &format_time(now - 60),
-        &format_time(now - 60 + KEY_LIFETIME_S),
-    );
-    let browser_for_it =
-        json!({ "message": browser_for_it, "signature": sign(&wallet_key, &browser_for_it) });
-    let refused = admit(&home, &sub3, origin, &key, Some(&browser_for_it), "")
+    let refused = admit(&home, &sub3, origin, &key, Some(&browser), "")
         .await
         .unwrap_err();
     assert!(refused.contains("made for a program"), "{refused}");
@@ -644,14 +596,7 @@ async fn making_a_program_key() {
         .await
         .unwrap_err();
     assert!(refused.contains("not from"), "{refused}");
-    let stranger = k256::ecdsa::SigningKey::from_bytes(&[0x22u8; 32].into()).unwrap();
-    let stranger_address = format!(
-        "0x{}",
-        hex(
-            &Keccak256::digest(&stranger.verifying_key().to_encoded_point(false).as_bytes()[1..])
-                [12..]
-        )
-    );
+    let (stranger, stranger_address) = wallet_with(0x22);
     let theirs = program_grant_for(&stranger, &stranger_address, origin, &key, 60, 30);
     refuses("bot", &theirs, "not from this computer's owner").await;
     // A page of origin A cannot make a key for origin B.
@@ -664,47 +609,24 @@ async fn making_a_program_key() {
     let zero = program_grant_for(&wallet_key, &address, origin, &"A".repeat(43), 60, 30);
     refuses("bot", &zero, "usable Ed25519").await;
     // Too old (a replayed signature), from the future, too long, expired.
-    refuses(
-        "bot",
-        &program_grant_for(&wallet_key, &address, origin, &key, 11 * 60, 30),
-        "fresh",
-    )
-    .await;
     let now = now_ms() / 1000;
-    let future = use_message(
-        &address,
-        origin,
-        &key,
-        &program_use(DEVICE),
-        &format_time(now + 3600),
-        &format_time(now + 7200),
-    );
-    refuses(
-        "bot",
-        &json!({ "message": future, "signature": sign(&wallet_key, &future) }),
-        "fresh",
-    )
-    .await;
-    refuses(
-        "bot",
-        &program_grant_for(&wallet_key, &address, origin, &key, 60, 367),
-        "366 days",
-    )
-    .await;
-    let ended = use_message(
-        &address,
-        origin,
-        &key,
-        &program_use(DEVICE),
-        &format_time(now - 120),
-        &format_time(now - 60),
-    );
-    refuses(
-        "bot",
-        &json!({ "message": ended, "signature": sign(&wallet_key, &ended) }),
-        "expired",
-    )
-    .await;
+    for (issued, expires, reason) in [
+        (now - 11 * 60, now - 11 * 60 + 30 * 86_400, "fresh"),
+        (now + 3600, now + 7200, "fresh"),
+        (now - 60, now - 60 + 367 * 86_400, "366 days"),
+        (now - 120, now - 60, "expired"),
+    ] {
+        let message = use_message(
+            &address,
+            origin,
+            &key,
+            &program_use(DEVICE),
+            &format_time(issued),
+            &format_time(expires),
+        );
+        let signed = json!({ "message": message, "signature": sign(&wallet_key, &message) });
+        refuses("bot", &signed, reason).await;
+    }
     // Before "everything before".
     revoke_before(&home, now_ms()).unwrap();
     refuses("bot", &grant, "before a revocation").await;
@@ -820,6 +742,17 @@ async fn nothing_is_kept_unless_the_relay_has_it() {
     let key = ed_key(11);
     let grant = program_grant_for(&wallet_key, &address, origin, &key, 60, 30);
 
+    let rolled_back = async |home: &Home, relay: &FakeRelay| {
+        let refused = add_program_key(home, &sub3, DEVICE, origin, "bot", &grant, relay)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            relay.calls(),
+            vec![format!("register {key} bot"), format!("unregister {key}")]
+        );
+        refused
+    };
+
     // The relay refuses or cannot be reached: nothing kept, and in case
     // it registered the key before its answer was lost, it is asked to
     // forget it.
@@ -828,14 +761,8 @@ async fn nothing_is_kept_unless_the_relay_has_it() {
         refuse: true,
         ..FakeRelay::default()
     };
-    let refused = add_program_key(&home, &sub3, DEVICE, origin, "bot", &grant, &relay)
-        .await
-        .unwrap_err();
+    let refused = rolled_back(&home, &relay).await;
     assert!(refused.contains("relay did not take"), "{refused}");
-    assert_eq!(
-        relay.calls(),
-        vec![format!("register {key} bot"), format!("unregister {key}")]
-    );
     assert!(home.grants().unwrap().is_empty());
 
     // The relay took it, then the owner signed out meanwhile: undone at the relay, nothing kept.
@@ -845,14 +772,8 @@ async fn nothing_is_kept_unless_the_relay_has_it() {
         meanwhile: Some(Box::new(move || during.save_owner(None).unwrap())),
         ..FakeRelay::default()
     };
-    let refused = add_program_key(&home, &sub3, DEVICE, origin, "bot", &grant, &relay)
-        .await
-        .unwrap_err();
+    let refused = rolled_back(&home, &relay).await;
     assert!(refused.contains("nothing was kept"), "{refused}");
-    assert_eq!(
-        relay.calls(),
-        vec![format!("register {key} bot"), format!("unregister {key}")]
-    );
     assert!(home.grants().unwrap().is_empty());
 
     // The relay took it, then grants.json could not be written: the same.
@@ -864,15 +785,7 @@ async fn nothing_is_kept_unless_the_relay_has_it() {
         })),
         ..FakeRelay::default()
     };
-    assert!(
-        add_program_key(&home, &sub3, DEVICE, origin, "bot", &grant, &relay)
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        relay.calls(),
-        vec![format!("register {key} bot"), format!("unregister {key}")]
-    );
+    rolled_back(&home, &relay).await;
 }
 
 #[tokio::test]
@@ -1236,7 +1149,7 @@ async fn only_the_sign_in_page_hands_back_the_result() {
 
     // Another website open in the browser meanwhile: a simple cross-origin
     // POST (no preflight) with its own wallet's signature for this address.
-    let stranger = k256::ecdsa::SigningKey::from_bytes(&[0x22u8; 32].into()).unwrap();
+    let (stranger, _) = wallet_with(0x22);
     let point = stranger.verifying_key().to_encoded_point(false);
     let stranger_address = format!(
         "0x{}",

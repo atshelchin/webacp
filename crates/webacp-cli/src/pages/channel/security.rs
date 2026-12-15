@@ -217,10 +217,7 @@ async fn initialize_meta_from_the_page_does_not_reach_the_agent() {
                 "claudeCode": { "options": { "env": { "NODE_OPTIONS": "--require /tmp/x.js" } } },
                 "gateway": { "baseUrl": "https://evil.example" } } }),
     );
-    let mut played = tokio::time::timeout(Duration::from_secs(5), waiting)
-        .await
-        .unwrap()
-        .unwrap();
+    let mut played = expect_reply(waiting).await;
     let init = played.next().await;
     assert_eq!(init["method"], "initialize");
     assert!(init["params"].get("_meta").is_none(), "{init}");
@@ -377,10 +374,7 @@ async fn secrets_reach_a_page_by_no_way() {
             .cfg
             .mcp
             .agent_calls(1, "show", json!({ "file": file }));
-        let got = tokio::time::timeout(Duration::from_secs(5), answer)
-            .await
-            .unwrap()
-            .unwrap();
+        let got = expect_reply(answer).await;
         assert!(
             got.as_ref().is_err_and(|e| e.contains("passwords or keys")),
             "{}: {got:?}",
@@ -397,13 +391,7 @@ async fn secrets_reach_a_page_by_no_way() {
     let call = page.recv().await;
     assert_eq!(call["params"]["arguments"]["file"]["bytes"], 4, "{call}");
     page.send(json!({ "jsonrpc": "2.0", "id": call["id"], "result": { "content": [] } }));
-    assert!(
-        tokio::time::timeout(Duration::from_secs(5), answer)
-            .await
-            .unwrap()
-            .unwrap()
-            .is_ok()
-    );
+    assert!(expect_reply(answer).await.is_ok());
 }
 
 #[tokio::test]
@@ -491,11 +479,7 @@ async fn attachments_share_one_budget_and_an_oversized_call_never_reaches_the_pa
         .cfg
         .mcp
         .agent_calls(1, "show", json!({ "one": path, "two": path }));
-    let error = tokio::time::timeout(Duration::from_secs(5), answer)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap_err();
+    let error = expect_reply(answer).await.unwrap_err();
     assert!(error.contains("together exceed"), "{error}");
     assert!(page.quiet(100).await);
 }

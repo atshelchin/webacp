@@ -9,6 +9,7 @@
 | `4b4d4d1` | 两页把相同旧内容改成不同的新内容，只有一方成功。按原始字节比较，已删除的文件和目录不得重建 | 通道 `only_one_page_can_replace_the_same_workspace_revision`，状态 `a_conditional_write_compares_the_original_bytes_and_never_recreates_a_file` |
 | `4b4d4d1` | 无条件写保留旧返回值。替换失败清理临时文件，写入和 setup 均拒绝链接 | 状态 `the_app_writes_its_own_files`、`a_failed_replacement_leaves_no_temporary_file`、`neither_setup_nor_page_writes_follow_links` |
 | `952cbc5` | 注销或重新登录后，迟到的中继响应不能恢复旧账号。并发授权更新不能互相覆盖 | 状态 `a_late_relay_response_cannot_restore_a_logout_or_replace_a_newer_login`、`concurrent_account_edits_keep_both_updates_and_readers_see_whole_files` |
+| `f705a31` 的时间边界 | 登录和授权时间必须是固定宽度 UTC 整秒。拒绝不存在的日期和带符号的时分秒，保留闰秒折算 | 样本 `sign_in_times_require_real_utc_dates_and_unsigned_fields`、`times`。旧算法把 2026 年 2 月 29 日算到次月。用途隔离见 `a_signature_for_one_purpose_never_passes_for_another` |
 | `952cbc5` | 入站队列同时限制字节数和条数。溢出只丢弃受影响页面的积压，普通关闭仍排空 | 状态 `limits_bytes_and_count_and_releases_space_on_receive`，通道 `overflowing_one_page_discards_its_backlog_and_normal_close_still_drains` |
 | `f62c15c` | 出站消息写入连接前仍计入该页积压。慢页脱离后其他页面仍按序收到消息 | 状态 `a_page_the_connection_cannot_keep_up_with_is_let_go`，使用模拟写端 |
 | `952cbc5` | 一次工具调用共用附件额度。过大的回复仍能关联原请求，后续加密序号有效 | 通道 `attachments_share_one_budget_and_an_oversized_call_never_reaches_the_page`、`oversized_reply_preserves_id_and_encrypted_sequence` |
@@ -72,6 +73,7 @@ Apple M2 Pro、Rust 1.100.0。每轮预热一次后取五次中位数，表中�
 | `15ded59` 的并发边界 | 查询或安装失败时，等待中的启动、后台检查和手动更新共用这次失败。下一次请求可立即重试 | Unix 模拟命令 `concurrent_runs_share_a_failed_install_but_a_new_run_retries`。覆盖同批四路请求，未模拟跨进程或真实 npm 超时 |
 | `e6ded96` | 登录 shell 超时后再试一次，两次失败后保留原 PATH 并补常用目录。nvm 选有 bin 目录的最高版本，避免按字典序把 v9 排在 v20 前 | Unix 状态 `a_timed_out_login_shell_gets_one_retry`、`failed_shell_attempts_restore_agent_paths_and_the_newest_installed_node`。用短超时和临时目录模拟 |
 | `a564e9e` | launchd 卸载返回后旧任务可能仍在。先轮询，再启动，遇到暂时失败要重试，耗尽后返回最后一次错误 | macOS 状态 `launchd_waits_for_bootout_and_retries_bootstrap`、`launchd_bounds_waits_and_reports_the_last_error`。模拟命令结果和等待，不修改系统服务 |
+| `8cafb0c` 的服务日志 | 首次读取时仅保留指定行数。跟随读取按实际读到的字节数推进，文件在查询大小后又有追加也不会重复输出 | 样本 `log_tail_keeps_the_requested_lines_and_checks_the_whole_file`、`following_log_appends_never_replays_bytes_written_after_the_size_check`。首次仍需扫全文以检查 UTF-8，未覆盖同长度文件替换 |
 | `fcf8715`、`8bf9e9b` | 直接启动已安装版本，避免每次都等 npx 查版本。使用中的版本目录须保留 | 状态 `a_session_runs_the_installed_version_and_holds_its_folder`、`package_folders_and_commands` 按平台路径比较，未设启动耗时门限 |
 | `50db04c` | 控制台登录时，Unix 的 BROWSER 和 PATH 优先指向无操作的浏览器入口，保留原搜索路径 | Unix 状态 `console_login_redirects_browser_openers_to_no_ops` 运行临时 open 和 xdg-open，`links_and_codes_are_found` 验证链接提取 |
 | `6d39b5e` | 代理列表只返回密钥名。一次请求内各代理共用配置与凭据快照，下一次请求反映改动 | Unix 状态 `management_lists_only_key_names_and_refreshes_on_the_next_request` 验证密钥、提供方和配置刷新，不计量磁盘读取次数 |

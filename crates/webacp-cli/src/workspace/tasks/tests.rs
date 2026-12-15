@@ -2219,135 +2219,63 @@ async fn a_run_fails_plainly_and_a_removed_task_stops() {
     );
 }
 
-/// A page as the relay hands it to the device: its channel, what it
-/// sends and what it gets.
+/// The channel harness, retaining notices that arrive while a page waits
+/// for an answer or for a different task. These tests run a child agent.
+#[cfg(unix)]
 struct PageChannel {
-    channel: u32,
-    handle: crate::pages::channel::ChannelHandle,
-    out: tokio::sync::mpsc::UnboundedReceiver<String>,
-    next: u64,
-    /// The notifications it got so far.
+    page: crate::pages::channel::harness::Page,
     notified: Vec<Value>,
-    /// Its end-to-end keys, once agreed.
-    session: Option<crate::pages::e2e::Session>,
 }
 
+#[cfg(unix)]
 impl PageChannel {
-    /// The paired page `name` (`harness::key`), encrypting end to end as
-    /// every page must.
-    async fn open(cfg: &Arc<Config>, channel: u32, origin: &str, name: &str) -> PageChannel {
-        use ed25519_dalek::Signer as _;
-        let mut page = PageChannel::open_as(cfg, channel, origin, &k(name), None);
-        let x = crate::pages::e2e::tests::Page::new();
-        let sig = webacp_proto::auth::b64(
-            &crate::pages::channel::test_keys::signer(name)
-                .sign(webacp_proto::auth::e2e_offer_text(&cfg.device, &x.public).as_bytes())
-                .to_bytes(),
-        );
-        page.handle.send(
-            &json!({ "jsonrpc": "2.0", "method": "_webacp/e2e/offer", "params": { "pub": x.public, "sig": sig } })
-                .to_string(),
-        );
-        let accept = page.message().await;
-        assert_eq!(accept["method"], "_webacp/e2e/accept", "{accept}");
-        page.session = Some(x.finish(&accept["params"]));
-        page
+    async fn open(cfg: &Arc<Config>, channel: u32, origin: &str, name: &str) -> Self {
+        let mut channel = Self::open_as(cfg, channel, origin, &k(name), None);
+        channel
+            .page
+            .encrypt(&cfg.device, &crate::pages::channel::test_keys::signer(name))
+            .await;
+        channel
     }
 
-    /// A page in the clear; `account`: it came in as that account's page
-    /// (and has yet to show the owner's permission).
+    /// In the clear, including a page yet to show its owner's permission.
     fn open_as(
         cfg: &Arc<Config>,
         channel: u32,
         origin: &str,
         key: &str,
         account: Option<&str>,
-    ) -> PageChannel {
-        let (tx, out) = tokio::sync::mpsc::unbounded_channel();
-        let info = webacp_proto::ChannelInfo {
-            channel,
-            origin: Some(origin.into()),
-            key: Some(key.into()),
-            account: account.map(str::to_owned),
-        };
-        PageChannel {
-            channel,
-            handle: crate::pages::channel::spawn(cfg.clone(), info, None, tx),
-            out,
-            next: 0,
+    ) -> Self {
+        let mut page =
+            crate::pages::channel::harness::Page::plain(cfg, channel, origin, key.into(), account);
+        page.timeout = Duration::from_secs(60);
+        page.next = 0;
+        Self {
+            page,
             notified: Vec::new(),
-            session: None,
         }
     }
 
-    async fn message(&mut self) -> Value {
-        let frame = tokio::time::timeout(Duration::from_secs(60), self.out.recv())
-            .await
-            .expect("a message in time")
-            .expect("the channel is open");
-        let (channel, payload) = webacp_proto::decode(&frame).unwrap();
-        assert_eq!(channel, self.channel);
-        let message: Value = serde_json::from_str(payload).unwrap();
-        match &mut self.session {
-            Some(session) => {
-                assert_eq!(
-                    message["method"], "_webacp/e2e",
-                    "nothing in clear: {message}"
-                );
-                serde_json::from_str(&session.open(&message["params"]).unwrap()).unwrap()
-            }
-            None => message,
-        }
-    }
-
-    /// A request and its answer (`result`, or `error`).
     async fn ask(&mut self, method: &str, params: Value) -> Value {
-        self.next += 1;
-        let id = self.next;
-        let text =
-            json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string();
-        let text = match &mut self.session {
-            Some(session) => session.seal(&text),
-            None => text,
-        };
-        self.handle.send(&text);
-        loop {
-            let message = self.message().await;
-            if message["id"] == json!(id) {
-                return message;
-            }
-            self.notified.push(message);
-        }
+        let id = self.page.request(method, params);
+        let (answer, before) = self.page.answer(id).await;
+        self.notified.extend(before);
+        answer
     }
 
-    /// The next notification `method` that `wanted` takes.
+    /// Scan the backlog once, then just the newly arriving messages.
     async fn notice(&mut self, method: &str, wanted: impl Fn(&Value) -> bool) -> Value {
-        loop {
-            let at = self
-                .notified
-                .iter()
-                .position(|m| m["method"] == method && wanted(&m["params"]));
-            if let Some(at) = at {
-                return self.notified.remove(at)["params"].clone();
-            }
-            let message = self.message().await;
-            self.notified.push(message);
+        let matches = |m: &Value| m["method"] == method && wanted(&m["params"]);
+        if let Some(at) = self.notified.iter().position(matches) {
+            return self.notified.remove(at)["params"].take();
         }
+        let (mut message, before) = self.page.recv_until(matches).await;
+        self.notified.extend(before);
+        message["params"].take()
     }
 
-    /// The next `_webacp/tasks/changed` that `wanted` takes.
     async fn changed(&mut self, wanted: impl Fn(&Value) -> bool) -> Value {
-        loop {
-            let at = self
-                .notified
-                .iter()
-                .position(|m| m["method"] == CHANGED && wanted(&m["params"]));
-            if let Some(at) = at {
-                return self.notified.remove(at)["params"].clone();
-            }
-            let message = self.message().await;
-            self.notified.push(message);
-        }
+        self.notice(CHANGED, wanted).await
     }
 }
 

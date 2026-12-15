@@ -7,6 +7,20 @@ pub mod home;
 pub mod pairing;
 pub mod status;
 
+/// One query value, leaving only RFC 3986 unreserved bytes unchanged.
+fn query_escape(text: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(b));
+        } else {
+            write!(out, "%{b:02X}").unwrap();
+        }
+    }
+    out
+}
+
 /// This computer's name.
 pub fn hostname() -> String {
     #[cfg(unix)]

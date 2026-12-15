@@ -162,22 +162,7 @@ impl Device {
         origin: &str,
         account: Option<&str>,
     ) -> Page {
-        let key = key(name);
-        let info = proto::ChannelInfo {
-            channel,
-            origin: Some(origin.into()),
-            key: Some(key.clone()),
-            account: account.map(str::to_owned),
-        };
-        let (tx, rx) = mpsc::unbounded_channel();
-        Page {
-            channel,
-            key,
-            handle: Some(spawn(self.cfg.clone(), info, None, tx)),
-            out: rx,
-            next: 100,
-            session: None,
-        }
+        Page::plain(&self.cfg, channel, origin, key(name), account)
     }
 
     /// A page of `origin` with a browser key of its own (from `seed`),
@@ -279,11 +264,38 @@ pub struct Page {
     pub handle: Option<ChannelHandle>,
     pub out: mpsc::UnboundedReceiver<String>,
     pub next: u64,
+    pub timeout: Duration,
     pub session: Option<std::sync::Mutex<crate::pages::e2e::Session>>,
 }
 
 impl Page {
-    async fn encrypt(&mut self, device: &str, browser: &ed25519_dalek::SigningKey) {
+    /// A channel in the clear until the page offers end-to-end keys.
+    pub fn plain(
+        cfg: &Arc<Config>,
+        channel: u32,
+        origin: &str,
+        key: String,
+        account: Option<&str>,
+    ) -> Self {
+        let info = proto::ChannelInfo {
+            channel,
+            origin: Some(origin.into()),
+            key: Some(key.clone()),
+            account: account.map(str::to_owned),
+        };
+        let (tx, rx) = mpsc::unbounded_channel();
+        Page {
+            channel,
+            key,
+            handle: Some(spawn(cfg.clone(), info, None, tx)),
+            out: rx,
+            next: 100,
+            timeout: Duration::from_secs(5),
+            session: None,
+        }
+    }
+
+    pub async fn encrypt(&mut self, device: &str, browser: &ed25519_dalek::SigningKey) {
         use ed25519_dalek::Signer as _;
         use webacp_proto::auth;
         let x = crate::pages::e2e::tests::Page::new();
@@ -313,9 +325,9 @@ impl Page {
         self.next
     }
 
-    /// The next payload the page receives (within 5 s), as sent.
+    /// The next payload the page receives, as sent.
     pub async fn recv_raw(&mut self) -> String {
-        let frame = tokio::time::timeout(Duration::from_secs(5), self.out.recv())
+        let frame = tokio::time::timeout(self.timeout, self.out.recv())
             .await
             .unwrap_or_else(|_| panic!("page {} got nothing in time", self.channel))
             .expect("channel open");
@@ -340,28 +352,25 @@ impl Page {
         serde_json::from_str(&self.recv_raw().await).expect("JSON")
     }
 
-    /// The answer to request `id`, skipping (and returning) what came before.
-    pub async fn answer(&mut self, id: u64) -> (Value, Vec<Value>) {
+    /// The next matching message and everything that came before it.
+    pub async fn recv_until(&mut self, wanted: impl Fn(&Value) -> bool) -> (Value, Vec<Value>) {
         let mut before = Vec::new();
         loop {
             let message = self.recv().await;
-            if message.get("method").is_none() && message["id"] == id {
+            if wanted(&message) {
                 return (message, before);
             }
             before.push(message);
         }
     }
 
-    /// The next notification `method`, skipping (and returning) what came before.
+    pub async fn answer(&mut self, id: u64) -> (Value, Vec<Value>) {
+        self.recv_until(|m| m.get("method").is_none() && m["id"] == id)
+            .await
+    }
+
     pub async fn notice(&mut self, method: &str) -> (Value, Vec<Value>) {
-        let mut before = Vec::new();
-        loop {
-            let message = self.recv().await;
-            if message["method"] == method {
-                return (message, before);
-            }
-            before.push(message);
-        }
+        self.recv_until(|m| m["method"] == method).await
     }
 
     /// Nothing arrives within `ms`.
@@ -377,6 +386,14 @@ impl Page {
     pub fn close(&mut self) {
         self.handle = None;
     }
+}
+
+/// A scripted agent or page tool must answer before the test times out.
+pub async fn expect_reply<T>(reply: oneshot::Receiver<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(5), reply)
+        .await
+        .expect("timely reply")
+        .expect("sender still connected")
 }
 
 /// Start agent `agent` from `page` (`initialize`), answered; a session
@@ -411,10 +428,7 @@ pub async fn initialized(
         json!({ "protocolVersion": 1, "clientCapabilities": {},
         "_meta": { "webacp": meta } }),
     );
-    let mut played = tokio::time::timeout(Duration::from_secs(5), waiting)
-        .await
-        .unwrap()
-        .unwrap();
+    let mut played = expect_reply(waiting).await;
     let init = played.next().await;
     assert_eq!(init["method"], "initialize");
     played.say(json!({ "jsonrpc": "2.0", "id": init["id"], "result": { "protocolVersion": 1, "agentCapabilities": { "loadSession": true } } }));
