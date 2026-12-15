@@ -31,6 +31,8 @@ jobs:
           targets: wasm32-unknown-unknown
           components: clippy
       - run: cargo clippy -p webacp-relay --target wasm32-unknown-unknown --locked -- -D warnings
+      # Its unit tests run on the host (the relay is not a default member).
+      - run: cargo test -p webacp-relay --locked
       - run: cargo install worker-build --version 0.9.0 --locked
       - run: worker-build --release
         working-directory: crates/webacp-relay
@@ -65,6 +67,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun test
+      - run: bun run build examples/memory
 
   # The browser client web/ and genui/ share. Its compiler and Bun's types are
   # genui's (clients/ts/tsconfig.json); both apps check it again on their own.
