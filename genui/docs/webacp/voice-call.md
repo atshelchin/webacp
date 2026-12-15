@@ -1,5 +1,7 @@
 # 通话补丁：页面只发声音，判断都在 webacp 里
 
+> **已合并（2026-12-15）**：这份改动已经在本仓库 `main` 的 `crates/` 里，未发布；补丁文件已删除。下文原样保留作为说明，文中的“补丁”指这份改动。合并后与其他改动相遇处的变化见 `merged.md`。
+
 给 WebACP 的作者看，由你决定要不要进核心。
 
 ## 0. 是什么、基于哪个提交
@@ -55,7 +57,7 @@ cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
   - 按顺序朗读，只念要点（约 320 个字符）；
   - 插话时停下朗读并发 `session/cancel`，下一轮告诉 agent 这个人听到了哪一句；被停掉的那个回复里还在路上的片段，不再转给页面；
   - agent 用工具干活时，这个人说的话排队等这一轮结束。
-- **`run.rs`**：新增 `send_recorded(message, unrecorded)`：通话说明和打断说明只给 agent，不写进对话记录。
+- **`run.rs`**：新增 `send_recorded(message, unrecorded)`：通话说明和打断说明只给 agent，不写进对话记录。（合并后没有这个函数了：设备把这些块标成 `_meta.webacp.unrecorded`，走和其他提示同一条路，见 `merged.md`。）
 - **`speech.rs`**：没指定语言时，先用 SenseVoice，听出不是中日韩粤再换 Parakeet。现在如果 Parakeet 什么也没听到（或者出错），而 SenseVoice 听到了话，就用 SenseVoice 的结果。语音消息也受益。这是兜底；Parakeet 本身的问题由 Parakeet 补丁修好（第 4 节）。
 - **`channel.rs`**：
   - `_webacp/voice/*` 的处理；
@@ -98,4 +100,4 @@ e2e 测试 19 项全部通过：
 
 - **上行带宽**：页面到设备是 16 位 PCM，约 43 KB/s（base64 之后）。可以换 Opus（浏览器用 WebCodecs 编码，设备解码）。
 - **"嗯……"拖音**：现在算作停顿，因为 Silero 不认为它是话，所以想的时候拖长音可能被提前发出。可以把"有声带振动但不像话"的声音算作还在想。
-- **多页面**：没有和 terminals 补丁（多个页面共用一个 agent）一起考虑。通话属于发起它的那个页面。
+- **多页面**：写这份补丁时没有和 terminals 补丁（多个页面共用一个 agent）一起考虑。通话属于发起它的那个页面。（合并时已经定了：见 `merged.md`。）

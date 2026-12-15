@@ -11,7 +11,7 @@
 
 > **位置**：GenUI 自 2026-12-15 起在 WebACP 仓库里维护，是它的一个顶层目录（`genui/`），有自己的 Bun 工具链和测试；之前是一个没有提交记录的独立目录，所以这里没有更早的版本历史。本文里的路径都相对于 `genui/`。
 >
-> **`docs/webacp/` 里的补丁**（合并中，见下一次提交的最终说法）。
+> **GenUI 需要的设备改动都已经在本仓库的 `crates/` 里**（2026-12-15 合并，全部未发布）：定时任务与推送、程序密钥、多终端、语音通话、Parakeet 的特征提取。它们原来是 `docs/webacp/` 下基于 0.9.0、0.10.3、0.10.4 的补丁文件，现在那些文件已经删掉，各自的说明留在 `docs/webacp/`（`tasks-push.md`、`program-keys.md`、`README.md`、`voice-call.md`、`parakeet-front-end.md`），其中凡是写“补丁”“未发布的补丁”的地方，指的就是这些已经合并、尚未随版本发布的设备改动。合并时它们相遇之处怎么定的，见 `docs/webacp/merged.md`。唯一还是补丁的是 relay 上程序密钥那一处可选改动（`docs/webacp/program-keys-relay.patch`，没有应用）。
 
 ## 目录
 
