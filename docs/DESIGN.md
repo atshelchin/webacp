@@ -689,6 +689,7 @@ agent 和文件做出来的、要跑或要渲染的东西，都不在 webacp.dev
 
 - 页面发来的录音（`_webacp/speech/transcribe`，或 `session/prompt` 里的 `audio` 内容块）由设备识别。
 - 普通话、粤语、日语、韩语用 SenseVoice，自带语种判别；欧洲语言用 Parakeet。两个都装了的时候，先按页面给的语种选，没给就看装的是哪种语言。
+- Parakeet 的特征按 sherpa-onnx 对 NeMo 模型的设置来做（`OfflineRecognizerTransducerNeMoImpl::PostInit`）：librosa 式的 mel 滤波器（Slaney 刻度，按宽度归一化），0 Hz 起，不去直流。最初照 Kaldi 默认值做（Kaldi 滤波器、20 Hz 起、去直流），干净录音上也有约 16% 的词和参考实现不同；房间里有一点底噪时，整句常常只剩半句，甚至什么也没有。改了以后，72 段英、德、西、俄录音（干净的、前面有底噪的、通篇有底噪的）和参考实现的词差异降到 1–5%，剩下的是个别词的取舍，两边互有对错（`features.rs` 的测试拿 librosa 自己算出的滤波器对照）。
 - `audio` 内容块识别后换成文字交给 agent，同时通知页面 `_webacp/voice/transcript`（0.3 时的做法）。识别不了时退回 0.7 的做法：把录音存成文件，请 agent 自己处理。
 
 ### 18.6 安装

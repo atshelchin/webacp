@@ -4,11 +4,17 @@
 //!
 //! - SenseVoice ([`FbankOptions::sensevoice`]): 80 bins, Hamming window,
 //!   edges snipped, 20 Hz to Nyquist, log floored at ε.
+//!   DC removed, Kaldi mel scale.
 //! - Parakeet ([`FbankOptions::nemo`]): 128 bins, Povey window, edges not
-//!   snipped (reflected), 20 Hz to Nyquist − 400 Hz, log(x + 2⁻²⁴).
+//!   snipped (reflected), 0 Hz to Nyquist − 400 Hz, log(x + 2⁻²⁴), DC kept,
+//!   librosa's mel filters (Slaney scale and area normalization), as
+//!   sherpa-onnx's `OfflineRecognizerTransducerNeMoImpl::PostInit` sets
+//!   kaldi-native-fbank up (`low_freq = 0`, `is_librosa`, no
+//!   `remove_dc_offset`). With Kaldi's filters and DC removal instead, the
+//!   model heard a room's faint noise badly: whole sentences came back as
+//!   half of one, or nothing.
 //!
-//! Both: 25 ms frames every 10 ms, DC removed, pre-emphasis 0.97, power
-//! spectrum, Kaldi mel scale.
+//! Both: 25 ms frames every 10 ms, pre-emphasis 0.97, power spectrum.
 
 use std::sync::Arc;
 
@@ -30,6 +36,11 @@ pub struct FbankOptions {
     pub high_hz: f32,
     /// true: log(x + ε/2) (NeMo); false: log(max(x, ε)) (Kaldi).
     pub additive_log_guard: bool,
+    /// Subtract each frame's mean before pre-emphasis (Kaldi).
+    pub remove_dc: bool,
+    /// librosa's mel filters (Slaney mel scale, each triangle normalized by
+    /// its width, up to and including the Nyquist bin); else Kaldi's.
+    pub librosa: bool,
 }
 
 impl FbankOptions {
@@ -41,6 +52,8 @@ impl FbankOptions {
             low_hz: 20.0,
             high_hz: 0.0,
             additive_log_guard: false,
+            remove_dc: true,
+            librosa: false,
         }
     }
 
@@ -49,9 +62,11 @@ impl FbankOptions {
             bins,
             window: Window::Povey,
             snip_edges: false,
-            low_hz: 20.0,
+            low_hz: 0.0,
             high_hz: -400.0,
             additive_log_guard: true,
+            remove_dc: false,
+            librosa: true,
         }
     }
 }
@@ -69,6 +84,61 @@ pub struct Fbank {
 
 fn kaldi_mel(hz: f32) -> f32 {
     1127.0 * (1.0 + hz / 700.0).ln()
+}
+
+/// The Slaney mel scale (librosa's default): linear to 1 kHz, logarithmic above.
+fn slaney_mel(hz: f32) -> f32 {
+    if hz <= 1000.0 {
+        hz * 3.0 / 200.0
+    } else {
+        15.0 + 14.545_079 * (hz / 1000.0).ln()
+    }
+}
+
+fn slaney_hz(mel: f32) -> f32 {
+    if mel <= 15.0 {
+        200.0 / 3.0 * mel
+    } else {
+        1000.0 * ((mel - 15.0) * 0.068_751_78).exp()
+    }
+}
+
+/// librosa's filters as kaldi-native-fbank makes them (`InitLibrosaMelBanks`):
+/// triangles in Hz between Slaney-mel-spaced edges, over the FFT bins up to
+/// and including Nyquist, each scaled by 2 / its width (area normalization).
+fn librosa_banks(
+    bins: usize,
+    low: f32,
+    high: f32,
+    bin_width: f32,
+    fft_bins: usize,
+) -> Vec<(usize, Vec<f32>)> {
+    let (mel_low, mel_high) = (slaney_mel(low), slaney_mel(high));
+    let delta = (mel_high - mel_low) / (bins + 1) as f32;
+    (0..bins)
+        .map(|m| {
+            let left = slaney_hz(mel_low + m as f32 * delta);
+            let center = slaney_hz(mel_low + (m + 1) as f32 * delta);
+            let right = slaney_hz(mel_low + (m + 2) as f32 * delta);
+            let mut first = None;
+            let mut weights = Vec::new();
+            for j in 0..=fft_bins {
+                let hz = bin_width * j as f32;
+                if hz > left && hz < right {
+                    let w = if hz <= center {
+                        (hz - left) / (center - left)
+                    } else {
+                        (right - hz) / (right - center)
+                    };
+                    first.get_or_insert(j);
+                    weights.push(w * 2.0 / (right - left));
+                } else if first.is_some() {
+                    break;
+                }
+            }
+            (first.unwrap_or(0), weights)
+        })
+        .collect()
 }
 
 impl Fbank {
@@ -89,17 +159,42 @@ impl Fbank {
         } else {
             nyquist + opts.high_hz
         };
-        let (low, high) = (kaldi_mel(opts.low_hz), kaldi_mel(high));
-        let delta = (high - low) / (opts.bins + 1) as f32;
         let bin_width = rate as f32 / fft_len as f32;
-        let banks = (0..opts.bins)
+        let banks = if opts.librosa {
+            librosa_banks(opts.bins, opts.low_hz, high, bin_width, fft_len / 2)
+        } else {
+            Self::kaldi_banks(opts.bins, opts.low_hz, high, bin_width, fft_len / 2)
+        };
+        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(fft_len);
+        Fbank {
+            opts,
+            frame,
+            shift,
+            fft_len,
+            window,
+            banks,
+            fft,
+        }
+    }
+
+    /// Kaldi's filters: triangles on the Kaldi mel scale, over the FFT bins below Nyquist.
+    fn kaldi_banks(
+        bins: usize,
+        low: f32,
+        high: f32,
+        bin_width: f32,
+        fft_bins: usize,
+    ) -> Vec<(usize, Vec<f32>)> {
+        let (low, high) = (kaldi_mel(low), kaldi_mel(high));
+        let delta = (high - low) / (bins + 1) as f32;
+        (0..bins)
             .map(|m| {
                 let left = low + m as f32 * delta;
                 let center = left + delta;
                 let right = center + delta;
                 let mut first = None;
                 let mut weights = Vec::new();
-                for j in 0..fft_len / 2 {
+                for j in 0..fft_bins {
                     let mel = kaldi_mel(j as f32 * bin_width);
                     if mel > left && mel < right {
                         let w = if mel <= center {
@@ -115,17 +210,7 @@ impl Fbank {
                 }
                 (first.unwrap_or(0), weights)
             })
-            .collect();
-        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(fft_len);
-        Fbank {
-            opts,
-            frame,
-            shift,
-            fft_len,
-            window,
-            banks,
-            fft,
-        }
+            .collect()
     }
 
     pub fn bins(&self) -> usize {
@@ -168,8 +253,10 @@ impl Fbank {
                 }
                 *b = samples[s as usize];
             }
-            let mean = buf[..self.frame].iter().sum::<f32>() / self.frame as f32;
-            buf[..self.frame].iter_mut().for_each(|b| *b -= mean);
+            if self.opts.remove_dc {
+                let mean = buf[..self.frame].iter().sum::<f32>() / self.frame as f32;
+                buf[..self.frame].iter_mut().for_each(|b| *b -= mean);
+            }
             for i in (1..self.frame).rev() {
                 buf[i] -= 0.97 * buf[i - 1];
             }
@@ -220,5 +307,65 @@ pub fn normalize_per_feature(x: &mut [f32], frames: usize, bins: usize) {
         for f in 0..frames {
             x[f * bins + b] = (x[f * bins + b] - mean) * inv;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() <= 1e-4 * b.abs().max(1e-6)
+    }
+
+    #[test]
+    fn the_slaney_mel_scale() {
+        assert_eq!(slaney_mel(1000.0), 15.0);
+        assert!((slaney_mel(6400.0) - 42.0).abs() < 1e-4);
+        for hz in [0.0, 300.0, 1000.0, 2500.0, 7600.0] {
+            assert!((slaney_hz(slaney_mel(hz)) - hz).abs() < 0.01, "{hz}");
+        }
+    }
+
+    /// Parakeet's filters against librosa's own (`librosa-mel-128.in`, made
+    /// with librosa.filters.mel): where each starts, its sum, its peak, and
+    /// five of them weight by weight.
+    #[test]
+    fn parakeets_filters_are_librosas() {
+        const LIBROSA: [(i32, f32, f32); 128] = include!("librosa-mel-128.in");
+        const ROWS: [(usize, &[f32]); 5] = include!("librosa-mel-128-rows.in");
+        let opts = FbankOptions::nemo(128);
+        let fbank = Fbank::new(16_000, opts);
+        assert!(!opts.remove_dc && opts.librosa && opts.low_hz == 0.0);
+        assert_eq!(fbank.banks.len(), 128);
+        for (m, ((first, weights), (want_first, sum, max))) in
+            fbank.banks.iter().zip(LIBROSA).enumerate()
+        {
+            assert_eq!(*first as i32, want_first, "filter {m} starts");
+            assert!(
+                close(weights.iter().sum(), sum),
+                "filter {m}: sum {} against {sum}",
+                weights.iter().sum::<f32>()
+            );
+            assert!(
+                close(weights.iter().cloned().fold(0.0, f32::max), max),
+                "filter {m}: peak"
+            );
+        }
+        for (m, want) in ROWS {
+            let got = &fbank.banks[m].1;
+            assert_eq!(got.len(), want.len(), "filter {m}");
+            // Within a ten-thousandth of the filter's peak (its edges are near zero).
+            let peak = want.iter().cloned().fold(0.0, f32::max);
+            for (g, w) in got.iter().zip(want) {
+                assert!((g - w).abs() <= 1e-4 * peak, "filter {m}: {g} against {w}");
+            }
+        }
+    }
+
+    #[test]
+    fn sensevoice_keeps_kaldis_front_end() {
+        let opts = FbankOptions::sensevoice();
+        assert!(opts.remove_dc && !opts.librosa && opts.low_hz == 20.0);
     }
 }

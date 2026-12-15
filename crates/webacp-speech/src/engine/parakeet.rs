@@ -1,7 +1,7 @@
 //! Parakeet TDT 0.6B v3 (NVIDIA): a token-and-duration transducer for 25
 //! European languages, as k2-fsa exported it (encoder, decoder, joiner;
 //! int8). Front end and greedy TDT search as sherpa-onnx runs this export:
-//! 128-bin Kaldi fbank (`FbankOptions::nemo`), each bin normalized over the
+//! 128-bin fbank with librosa's filters (`FbankOptions::nemo`), each bin normalized over the
 //! recording; the joiner gives token logits then duration logits, the
 //! duration (frames to skip) is the arg-max of the latter.
 
