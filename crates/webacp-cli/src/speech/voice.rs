@@ -9,9 +9,23 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+/// Recordings are what the person said: kept in the user's own data folder,
+/// not in the temporary folder every user of the computer shares.
+fn scratch_root() -> Result<PathBuf, String> {
+    crate::device::home::Home::locate()
+        .map(|home| home.data_dir())
+        .map_err(|e| format!("{e:#}"))
+}
+
 fn scratch_dir(kind: &str) -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join("webacp").join(kind);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    scratch_dir_in(&scratch_root()?, kind)
+}
+
+/// `root/kind`, readable by this user only.
+fn scratch_dir_in(root: &Path, kind: &str) -> Result<PathBuf, String> {
+    let dir = root.join(kind);
+    crate::device::home::private_dir(&dir)
+        .map_err(|e| format!("cannot create {}: {e:#}", dir.display()))?;
     prune(&dir, Duration::from_secs(24 * 3600));
     Ok(dir)
 }
@@ -86,4 +100,34 @@ fn wav_seconds(audio: &[u8]) -> Option<f64> {
     }
     let byte_rate = u32::from_le_bytes(audio[28..32].try_into().ok()?);
     (byte_rate > 0).then(|| (audio.len() - 44) as f64 / byte_rate as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A recording is what the person said: other users of the computer
+    /// must not read it, nor choose where it goes.
+    #[cfg(unix)]
+    #[test]
+    fn voice_messages_are_kept_where_only_this_user_can_read_them() {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert!(!scratch_root().unwrap().starts_with(std::env::temp_dir()));
+        let root = std::env::temp_dir().join(format!("webacp-voice-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mode = |dir: &Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+        let fresh = scratch_dir_in(&root, "voice").unwrap();
+        assert_eq!(mode(&fresh), 0o700);
+        // One left open is made private.
+        let open = root.join("other");
+        std::fs::create_dir_all(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(mode(&scratch_dir_in(&root, "other").unwrap()), 0o700);
+        // A link put in its place is not followed.
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("linked")).unwrap();
+        assert!(scratch_dir_in(&root, "linked").is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
