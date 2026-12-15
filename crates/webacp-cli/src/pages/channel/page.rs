@@ -1,0 +1,375 @@
+//! Messages from the page: end-to-end keys first, then each JSON-RPC
+//! message, answered here or passed to the agent.
+
+use super::*;
+
+impl Channel {
+    pub(super) async fn on_page_message(&mut self, payload: &str) {
+        let Ok(message) = serde_json::from_str::<Value>(payload) else {
+            tracing::warn!(channel = self.channel(), "dropped a frame that is not JSON");
+            return;
+        };
+        let method = message.get("method").and_then(Value::as_str);
+        if method == Some(e2e::OFFER) {
+            return self.e2e_offer(&message).await;
+        }
+        if self.info.account.is_some() && self.admitted.is_none() {
+            // Nothing reaches this device from an account's page before the owner's permission.
+            tracing::warn!(
+                channel = self.channel(),
+                "dropped a message from a page not admitted yet"
+            );
+            if let Some(id) = message.get("id") {
+                let id = id.clone();
+                self.reply_error(
+                    &id,
+                    ACCOUNT_REFUSED,
+                    "Show the owner's permission first: `_webacp/e2e/offer` with `grant`",
+                );
+            }
+            return;
+        }
+        if method == Some(e2e::METHOD) {
+            let Some(session) = &mut self.e2e else {
+                tracing::warn!(
+                    channel = self.channel(),
+                    "dropped an encrypted frame before any handshake"
+                );
+                return;
+            };
+            match session.open(&message["params"]) {
+                Ok(inner) => match serde_json::from_str::<Value>(&inner) {
+                    Ok(inner) => self.on_page_plain(inner).await,
+                    Err(_) => tracing::warn!(
+                        channel = self.channel(),
+                        "dropped an encrypted frame that is not JSON"
+                    ),
+                },
+                Err(error) => {
+                    // Out of order or tampered with: nothing after it can be trusted.
+                    tracing::warn!(
+                        channel = self.channel(),
+                        "ending the channel's encryption: {error}"
+                    );
+                    self.e2e = None;
+                    self.unlist_page();
+                    let close = proto::Control::Close {
+                        channel: self.channel(),
+                        reason: Some(format!("end-to-end: {error}")),
+                    };
+                    let _ = self.out.send(close.frame());
+                }
+            }
+            return;
+        }
+        if self.e2e.is_some() {
+            tracing::warn!(
+                channel = self.channel(),
+                "dropped a plaintext frame on an encrypted channel"
+            );
+            return;
+        }
+        // A program key's channel is always encrypted (§2.10).
+        if self.cfg.require_e2e || self.program.is_some() {
+            if let Some(id) = message.get("id") {
+                let id = id.clone();
+                self.reply_error(&id, E2E_REQUIRED, "This device accepts only end-to-end encrypted connections (`_webacp/e2e/offer`)");
+            }
+            return;
+        }
+        self.on_page_plain(message).await;
+    }
+
+    /// `_webacp/e2e/offer`: agree on keys with the page (see `e2e`). A page
+    /// that came in as an account also shows the owner's permission for its
+    /// key (`grant: {message, signature}`), checked first (§14.3); the offer
+    /// itself is signed with that key, so it is the key's holder showing it.
+    pub(super) async fn e2e_offer(&mut self, message: &Value) {
+        // A new offer replaces the keys: the page offers again whenever the
+        // device comes back online, not knowing whether it restarted.
+        let mut new_grant = None;
+        let mut outcome = match &self.info.key {
+            None => Err("this channel has no paired key".to_string()),
+            Some(key) => e2e::accept(&self.cfg.identity, key, &message["params"]),
+        };
+        // A program key: the device holds its grant already (no `grant` in
+        // the offer); the offer, signed with the key, is its use.
+        if outcome.is_ok()
+            && let Some(program) = &self.program
+        {
+            match crate::device::account::program_still_allowed(&self.cfg.home, program) {
+                Ok(()) => {
+                    // Its first use is told once, as its making was (§2.10).
+                    if let Some(first) =
+                        crate::device::account::note_program_use(&self.cfg.home, &program.key)
+                    {
+                        crate::device::status::notify_desktop(
+                            "webacp",
+                            &crate::device::account::first_use_notice(&first),
+                        );
+                    }
+                }
+                Err(reason) => outcome = Err(reason),
+            }
+        }
+        if outcome.is_ok() && self.info.account.is_some() {
+            let params = &message["params"];
+            let label = params["label"].as_str().unwrap_or_default();
+            let origin = self.info.origin.clone().unwrap_or_default();
+            let key = self.info.key.clone().unwrap_or_default();
+            match crate::device::account::admit(
+                &self.cfg.home,
+                &self.cfg.sub3,
+                &origin,
+                &key,
+                params.get("grant"),
+                label,
+            )
+            .await
+            {
+                Ok((grant, new)) => {
+                    if new {
+                        new_grant = Some(grant.clone());
+                    }
+                    self.admitted = Some(grant);
+                }
+                Err(reason) => {
+                    self.admitted = None;
+                    self.unlist_page();
+                    outcome = Err(reason);
+                }
+            }
+        }
+        if let Some(grant) = new_grant {
+            tracing::info!(channel = self.channel(), origin = %grant.origin, "a new browser signed in as the owner");
+            crate::device::status::notify_desktop(
+                "webacp",
+                &format!(
+                    "{} can now use this computer's agents ({}). Revoke: webacp revoke {}",
+                    grant.origin,
+                    if grant.label.is_empty() {
+                        "a new browser"
+                    } else {
+                        &grant.label
+                    },
+                    &grant.key[..8]
+                ),
+            );
+        }
+        match outcome {
+            Ok((session, params)) => {
+                // The answer goes in plaintext; everything after it is sealed.
+                self.e2e = None;
+                self.notify_page(e2e::ACCEPT, params);
+                self.e2e = Some(session);
+                tracing::info!(channel = self.channel(), "end-to-end encryption on");
+            }
+            Err(error) => {
+                tracing::warn!(
+                    channel = self.channel(),
+                    "end-to-end offer refused: {error}"
+                );
+                if let Some(id) = message.get("id") {
+                    let id = id.clone();
+                    self.reply_error(&id, E2E_REQUIRED, &error);
+                } else {
+                    self.notify_page("_webacp/e2e/refused", json!({ "reason": error }));
+                }
+            }
+        }
+    }
+
+    pub(super) async fn on_page_plain(&mut self, mut message: Value) {
+        let id = message.get("id").cloned();
+        let Some(method) = message
+            .get("method")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            // A response: to our own tool call, or to an agent request.
+            let Some(id) = id else { return };
+            if let Some(waiter) = id.as_str().and_then(|key| self.tool_calls.remove(key)) {
+                let outcome = match (message.get("result"), message.get("error")) {
+                    (Some(result), _) => Ok(result.clone()),
+                    (None, Some(error)) => Err(error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("error")
+                        .to_string()),
+                    (None, None) => Err("an empty response".to_string()),
+                };
+                let _ = waiter.send(outcome);
+                return;
+            }
+            if id.as_str().is_some_and(|key| key.starts_with("webacp:")) {
+                // A tool call that was cancelled, or answered on another page.
+                return;
+            }
+            // The first page to answer the agent's request counts.
+            let _ = self.pass_to_agent(message, None);
+            return;
+        };
+
+        if method.starts_with("_webacp/") {
+            self.list_page();
+        }
+        if method == "_webacp/push/test" {
+            let params = message.get("params").cloned().unwrap_or(Value::Null);
+            self.push_test(id, params);
+            return;
+        }
+        if method == "_webacp/speak" {
+            // Reading aloud is the page's (0.7): a page that still asks uses its own voice.
+            if let Some(id) = id {
+                self.reply_error(
+                    &id,
+                    AGENT_UNAVAILABLE,
+                    "This computer no longer reads aloud: the page does",
+                );
+            }
+            return;
+        }
+        if method == "_webacp/update" {
+            self.update(id);
+            return;
+        }
+        if method == "_webacp/speech/transcribe" || method == "_webacp/speech/install" {
+            let params = message.get("params").cloned().unwrap_or(Value::Null);
+            self.speech_job(&method, id, params);
+            return;
+        }
+        if method.starts_with("_webacp/") {
+            let params = message.get("params").cloned().unwrap_or(Value::Null);
+            let outcome = if method.starts_with("_webacp/voice/") {
+                self.voice(&method, &params).await
+            } else {
+                self.local(&method, &params).await
+            };
+            if let Some(id) = &id {
+                match &outcome {
+                    Ok(result) => self.reply(id, result.clone()),
+                    Err((code, text)) => self.reply_error(id, *code, text),
+                }
+            }
+            for line in std::mem::take(&mut self.after_reply) {
+                self.run_said(line);
+            }
+            return;
+        }
+
+        // Voice messages become words before the agent sees the prompt.
+        if method == "session/prompt"
+            && self.run.is_some()
+            && let Some(params) = message.get_mut("params").and_then(Value::as_object_mut)
+        {
+            self.voice_messages(params).await;
+        }
+
+        let checked = if method == "initialize" {
+            // An npm agent this device has not installed yet is installed
+            // before it starts (`managed::ready`).
+            if self.run.is_none()
+                && let Ok(spec) = self.agent_for(&message)
+            {
+                crate::agents::managed::ready(&self.cfg, &spec).await;
+            }
+            self.initialize(&mut message).map(|()| None)
+        } else if self.run.is_none() {
+            Err((AGENT_UNAVAILABLE, "No agent is running on this channel: send `initialize` (or `_webacp/resume`) first".into()))
+        } else {
+            let params = message.get_mut("params").and_then(Value::as_object_mut);
+            match (method.as_str(), params) {
+                (
+                    "session/new" | "session/load" | "session/resume" | "session/fork",
+                    Some(params),
+                ) => {
+                    let known = match method.as_str() {
+                        "session/load" | "session/resume" => params
+                            .get("sessionId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        _ => None,
+                    };
+                    // `_meta.webacp.continues`: the recorded session this one goes on from (§11.4).
+                    let continues = params
+                        .get_mut("_meta")
+                        .and_then(Value::as_object_mut)
+                        .and_then(|meta| meta.remove("webacp"))
+                        .and_then(|webacp| {
+                            webacp
+                                .get("continues")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                        });
+                    if params
+                        .get("_meta")
+                        .and_then(Value::as_object)
+                        .is_some_and(Map::is_empty)
+                    {
+                        params.remove("_meta");
+                    }
+                    let checked = self
+                        .with_run(|run| self.session_setup(run, params))
+                        .unwrap_or_else(|| Err(crate::agents::run::no_agent()));
+                    if checked.is_ok() {
+                        self.cwd = params.get("cwd").and_then(Value::as_str).map(PathBuf::from);
+                    }
+                    // Noted with the id the request goes to the agent with:
+                    // every session of an app is recorded in its folder,
+                    // wherever it works.
+                    checked.map(|(workspace, rules)| {
+                        Some(SetupNote {
+                            workspace,
+                            rules,
+                            known,
+                            load: method == "session/load",
+                            continues,
+                            cwd: params.get("cwd").and_then(Value::as_str).map(str::to_owned),
+                        })
+                    })
+                }
+                ("session/set_mode", Some(params)) => self
+                    .check_mode(params.get("modeId").and_then(Value::as_str))
+                    .map(|()| None),
+                ("session/set_config_option", Some(params))
+                    if params.get("configId").and_then(Value::as_str) == Some(MODE_CONFIG_ID) =>
+                {
+                    self.check_mode(params.get("value").and_then(Value::as_str))
+                        .map(|()| None)
+                }
+                _ => Ok(None),
+            }
+        };
+        let passed = checked.and_then(|note| {
+            if method == "session/prompt" {
+                // Only the device leaves blocks out of the record.
+                if let Some(prompt) = message
+                    .pointer_mut("/params/prompt")
+                    .and_then(Value::as_array_mut)
+                {
+                    prompt
+                        .iter_mut()
+                        .for_each(crate::workspace::record::recorded_mark);
+                }
+                if let Some(call) = self.call.as_mut() {
+                    call.page_prompt(&message);
+                }
+            }
+            self.pass_to_agent(message, note)
+        });
+        if let Err((code, text)) = passed {
+            tracing::info!(channel = self.channel(), method, "refused: {text}");
+            if let Some(id) = id {
+                // A call counts the page's prompts in flight: this one is not.
+                if method == "session/prompt"
+                    && let Some(call) = self.call.as_mut()
+                {
+                    let effects =
+                        call.agent_said(&json!({ "id": id, "error": { "message": text } }));
+                    self.call_effects(effects);
+                }
+                self.reply_error(&id, code, &text);
+            }
+        }
+    }
+}

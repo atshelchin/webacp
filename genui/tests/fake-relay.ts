@@ -1581,7 +1581,7 @@ export function chatAgent(world: World, o: { loadSession?: boolean; promptCaps?:
 	/** The device speaks and transcribes itself (before 0.7, and `speech` not turned off). */
 	const deviceSpeech = () => o.speech !== false && !since('0.7.0');
 	const takesAudio = () => !!(o.promptCaps ?? {}).audio;
-	// 0.7+: an audio block for an agent that does not take audio is saved and becomes a note (crates/webacp-cli/src/voice.rs).
+	// 0.7+: an audio block for an agent that does not take audio is saved and becomes a note (crates/webacp-cli/src/speech/voice.rs).
 	world.devicePrompt = (message) => {
 		if (!since('0.7.0') || takesAudio() || !Array.isArray(message.params?.prompt)) return message;
 		const prompt = message.params.prompt.map((b: any) => {

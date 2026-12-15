@@ -248,7 +248,7 @@ pub fn cut(text: &str, max: usize) -> String {
 pub fn codex_native(session: &str) -> Option<Vec<Vec<Step>>> {
     let home = std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
-        .or_else(|| crate::home::home_dir().map(|h| h.join(".codex")))?;
+        .or_else(|| crate::device::home::home_dir().map(|h| h.join(".codex")))?;
     let file = find_file(&home.join("sessions"), &format!("-{session}.jsonl"), 4)?;
     let reader = std::io::BufReader::new(std::fs::File::open(file).ok()?);
     let mut turns: Vec<Vec<Step>> = Vec::new();

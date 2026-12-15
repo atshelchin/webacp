@@ -79,7 +79,7 @@ pub enum Dot {
 
 /// `path` with the home folder written as `~`.
 pub fn tilde(path: &Path) -> String {
-    if let Some(home) = crate::home::home_dir()
+    if let Some(home) = crate::device::home::home_dir()
         && let Ok(rest) = path.strip_prefix(&home)
     {
         return if rest.as_os_str().is_empty() {

@@ -15,7 +15,7 @@
 - 这是第二版。第一版（SHA-256 `e07ff9aa50993115eb616aa42a35aac939526cf94b1836176032351adb790ef0`，19 个文件，+6663 / −70）没有 1.5 节说的"关住"；第 8 节的真机运行用的是第一版。两版之间多改的文件是 `agents.rs`，其余是在第一版改过的文件上接着改。
 
 - 基准是 `fa06a11`（标签 `v0.10.4`）。
-- 新增的文件：`crates/webacp-cli/src/workspace/tasks.rs`、`crates/webacp-cli/src/push.rs`、`tests/e2e/tasks.mjs`。
+- 新增的文件：`crates/webacp-cli/src/workspace/tasks.rs`、`crates/webacp-cli/src/push.rs`、`tests/e2e/tasks.mjs`（前两个现在在 `crates/webacp-cli/src/workspace/tasks/`、`crates/webacp-cli/src/pages/push/`）。
 - **relay 没有改动**，`crates/webacp-relay` 和 `crates/webacp-proto` 一行没动。
 - 版本号没改，没写更新日志，文档里标的是"未发布"。根目录的 `README.md` 没改（它列设置项的那一句里没有 `[tasks]`、`[push]`）。
 - 多了两个依赖，`Cargo.lock` 相应多了 118 行：

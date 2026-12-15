@@ -25,9 +25,9 @@ use tokio::sync::mpsc;
 
 use super::app::Setup;
 use super::{app, handoff, record};
-use crate::Config;
 use crate::agents::MODE_CONFIG_ID;
-use crate::run::{AgentRun, id_key};
+use crate::agents::run::{AgentRun, id_key};
+use crate::config::Config;
 
 /// `[memory]` in config.toml.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
@@ -232,7 +232,7 @@ async fn distill(
         .model
         .clone()
         .or_else(|| (spec.id == "claude").then(|| "haiku".to_string()));
-    crate::managed::ready(cfg, &spec).await;
+    crate::agents::managed::ready(cfg, &spec).await;
     let run = AgentRun::start(cfg, spec, None, Vec::new(), Some(dir)).map_err(Retry)?;
     tracing::info!(folder = %dir.display(), session, agent = run.spec.id, "going over a conversation for the app's memory");
     let mut driver = Driver::new(
@@ -249,7 +249,7 @@ async fn distill(
         Ok(Ok(())) => {
             record::mark(&conversations, session, |e| {
                 e["distilled"] = json!(total);
-                e["memoryUpdated"] = json!(crate::home::now_ms());
+                e["memoryUpdated"] = json!(crate::device::home::now_ms());
             });
             Ok(Some(
                 said.lines()
@@ -282,7 +282,7 @@ fn prompt(
         Some(origin) => format!("the web app at {origin}"),
         None => format!("the program \"{label}\""),
     };
-    let today = crate::ui::date(crate::home::now_ms());
+    let today = crate::ui::date(crate::device::home::now_ms());
     let part = if later_part {
         "the newest part of a conversation"
     } else {

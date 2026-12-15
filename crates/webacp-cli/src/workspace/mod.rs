@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, bail};
 use serde_json::{Value, json};
 
-use crate::home::{Home, now_ms};
+use crate::device::home::{Home, now_ms};
 
 pub mod app;
 pub mod handoff;
@@ -32,7 +32,7 @@ pub use record::{Recorder, list, read, rename};
 
 /// Where the app folders go unless `apps_dir` says otherwise.
 pub fn default_apps_dir() -> Option<PathBuf> {
-    crate::home::home_dir().map(|home| home.join("webacp-apps"))
+    crate::device::home::home_dir().map(|home| home.join("webacp-apps"))
 }
 
 pub fn apps_dir(home: &Home) -> anyhow::Result<PathBuf> {
@@ -326,7 +326,7 @@ pub fn export(home: &Home, which: &str, out: Option<PathBuf>) -> anyhow::Result<
         "no folder for {which} in {} (see `webacp apps`)",
         apps.display()
     );
-    if let Some(state) = crate::status::read(home) {
+    if let Some(state) = crate::device::status::read(home) {
         let origin = read_app(&dir).and_then(|app| app["origin"].as_str().map(str::to_owned));
         let busy = state["channels"]
             .as_array()
@@ -520,17 +520,17 @@ mod tests {
 
     #[test]
     fn only_keys_let_in_now_are_trusted() {
-        use crate::account::{Grant, Owner, Revoked};
+        use crate::device::account::{Grant, Owner, Revoked};
         let home = Home::at(temp("trusted"));
         assert!(trusted(&home).unwrap().is_empty());
         home.save_pairings(&[
-            crate::home::Pairing {
+            crate::device::home::Pairing {
                 key: "paired".into(),
                 origin: Some("https://a.example".into()),
                 name: "A".into(),
                 created: 1,
             },
-            crate::home::Pairing {
+            crate::device::home::Pairing {
                 key: "program".into(),
                 origin: None,
                 name: "My Bot".into(),

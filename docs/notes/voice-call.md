@@ -7,7 +7,7 @@
 ## 0. 是什么、基于哪个提交
 
 - 文件：`voice-call-on-0.10.3.patch`，SHA-256 `11f1e4baeb87d43f14c1b70a9f00bfe5fae32634bf44ee4bb5e03bc17cf539d7`。
-- 改了 14 个文件，+2610 / −7 行。其中有一个二进制文件：Silero VAD 的权重 `crates/webacp-cli/src/call/silero-16k.bin`（486 KB，float16），所以必须用 `git apply`（补丁是 `--binary` 格式）。
+- 改了 14 个文件，+2610 / −7 行。其中有一个二进制文件：Silero VAD 的权重 `crates/webacp-cli/src/call/silero-16k.bin`（486 KB，float16；现在在 `crates/webacp-cli/assets/silero-16k.bin`），所以必须用 `git apply`（补丁是 `--binary` 格式）。
 - 基于 `13c5a4c`（"Merge pull request #4 from atshelchin/speech-same-take"，0.10.3）。在这个提交的全新导出上验证过：
   - `git apply --check` 通过；
   - `cargo clippy --all-targets --locked -- -D warnings` 通过；
@@ -44,7 +44,7 @@ cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
   - 设备发：`_webacp/voice/hearing`、`heard`、`barge`、`turn_ended`、`error`、`ended`。
   - 朗读复用 `_webacp/speech/audio` / `done`，流的名字是 `call-<n>`。
 - **能力声明**：`_webacp/info` 的 `speech.call = {rate: 16000}`。
-- **`crates/webacp-cli/src/call/silero.rs`**：Silero VAD v5 的 16 kHz 分支，纯 Rust 实现，不用 ONNX Runtime，权重编进 webacp。
+- **`crates/webacp-cli/src/call/silero.rs`**（现在在 `crates/webacp-cli/src/speech/call/silero.rs`）：Silero VAD v5 的 16 kHz 分支，纯 Rust 实现，不用 ONNX Runtime，权重编进 webacp。
   - 为什么不放进语音程序：每 32 毫秒要判断一次，结果直接决定这个频道发什么，放在频道旁边最简单；而且语音程序闲置会退出。
   - 测试：同一段信号上和 genui 的 TS 实现（已经和 ONNX 模型逐块对照过）逐块一致，误差 < 2e-4。
 - **`call/ear.rs`**：人声门、说完、插话、录音裁剪，从 genui 的 `voice-base.ts` / `voice-controller.ts` 照搬过来。

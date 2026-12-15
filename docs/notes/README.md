@@ -15,7 +15,7 @@
 - 文件：`terminals-on-0.9.0.patch`
   - SHA-256 `d4280eaaa0a4e417546529c75f4bb1f4a6c72b0501fa195ff21572f69e62d58a`。
   - 改了 13 个文件，+5345 / −336 行（`git diff --stat` 的计数），补丁文件本身 6415 行。
-  - 新增一个文件：`crates/webacp-cli/src/testdata/single-page-trace.txt`。
+  - 新增一个文件：`crates/webacp-cli/src/testdata/single-page-trace.txt`（现在在 `crates/webacp-cli/assets/testdata/single-page-trace.txt`）。
 - **在哪个提交上做、在哪个提交上验证**：`e404a0f`（"console: the membership card links to the user's page on sub3"）。
   - 它是 `v0.9.0`（`a22fbb4`）之后的第三个提交。
   - `a22fbb4` 到 `e404a0f` 之间，`crates/` 和 `Cargo.*` 没有任何改动，只改了 `README.md` 和 `docs/DESIGN.md`。所以设备代码就是 0.9.0。

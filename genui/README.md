@@ -324,7 +324,7 @@ agent 不能自己注册能力，只能在 `call` 动作里点名；动作在人
 
 ### 5.7 定时任务与通知
 
-**设备一侧在本仓库的 `tasks-push` 分支上，未发布**（`crates/webacp-cli/src/workspace/tasks.rs`、`push.rs`；说明见 `../docs/notes/tasks-push.md`）。页面靠 `_webacp/info.features` 里的 `"tasks"` 和 `"push"` 检测；已发布的设备没有 `features`，在它们上面这一节的东西都不出现、不调用。
+**设备一侧在本仓库的 `tasks-push` 分支上，未发布**（`crates/webacp-cli/src/workspace/tasks/`、`pages/push/`；说明见 `../docs/notes/tasks-push.md`）。页面靠 `_webacp/info.features` 里的 `"tasks"` 和 `"push"` 检测；已发布的设备没有 `features`，在它们上面这一节的东西都不出现、不调用。
 
 定时任务是电脑按时间去做的事，页面关着也会做：到点由电脑在应用文件夹里启动 agent，把任务的提示交给它，自己代答权限请求（只允许读写应用文件夹里的文件，其他一律拒绝并记下），把这次运行记成一段对话。
 
