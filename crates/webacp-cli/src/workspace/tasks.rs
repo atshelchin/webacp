@@ -1502,7 +1502,20 @@ fn inside(dir: &Path, path: &str, change: bool) -> Result<(), &'static str> {
     if path.is_empty() || path.contains('\0') || path.starts_with('~') {
         return Err(outside);
     }
-    let given = Path::new(path);
+    // No way that goes up, by the text itself and whichever separator: `dir`
+    // is resolved, which on Windows makes it a verbatim path (`\\?\C:\…`),
+    // and joined to one `/` is no separator, so `Path::components` would not
+    // see the `..` in `data/../x`.
+    if path.split(['/', '\\']).any(|part| part == "..") {
+        return Err(outside);
+    }
+    // For the same reason the path is given Windows' own separator there.
+    let text = if cfg!(windows) {
+        path.replace('/', "\\")
+    } else {
+        path.to_string()
+    };
+    let given = Path::new(&text);
     let full = if given.is_absolute() {
         given.to_path_buf()
     } else {
