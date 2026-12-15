@@ -9,6 +9,7 @@ import {
 	type OwnedDevice as AccountDevice,
 	type WebAcpAccount as AccountState
 } from '../../../../clients/ts/accounts.ts';
+import { unb64url } from '../../../../clients/ts/base64url.ts';
 import { connectUrl, newPairing } from '../../../../clients/ts/pairing.ts';
 import { loadPairing, savePairing, type Pairing } from '../pairing.ts';
 import { REFUSED, WebAcp, type DeviceStatus } from '../webacp.ts';
@@ -54,8 +55,6 @@ export interface TerminalListener {
 	output: (bytes: Uint8Array) => void;
 	exit: (code: number | null) => void;
 }
-
-const fromB64url = (text: string) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
 export interface Job {
 	job: string;
@@ -224,7 +223,7 @@ export class Console {
 			onNotification: (method, params) => {
 				if (this.#conn !== conn) return;
 				const listener = this.#terminals.get(params?.term);
-				if (method === '_webacp/manage/terminal/output') listener?.output(fromB64url(params.data));
+				if (method === '_webacp/manage/terminal/output') listener?.output(unb64url(params.data));
 				else if (method === '_webacp/manage/terminal/exit') {
 					listener?.exit(params.code ?? null);
 					this.#terminals.delete(params.term);

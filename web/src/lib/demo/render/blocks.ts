@@ -76,5 +76,19 @@ export function splitMessage(text: string): Part[] {
 
 /** The figure ids a message places. */
 export function placedIn(text: string): string[] {
+	if (!text.includes('{{fig-')) return [];
 	return splitMessage(text).flatMap((p) => (p.kind === 'figure' ? [p.id] : []));
+}
+
+const placedCache = new WeakMap<object, { text: string; ids: string[] }>();
+
+/** placedIn for a message, remembered until its text changes: the page asks for every
+ * message on each chunk of the one that streams. */
+export function placedInMessage(message: { text: string }): string[] {
+	const text = message.text;
+	const known = placedCache.get(message);
+	if (known?.text === text) return known.ids;
+	const ids = placedIn(text);
+	placedCache.set(message, { text, ids });
+	return ids;
 }

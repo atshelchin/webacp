@@ -1,7 +1,7 @@
 // The encoding, the page's key and the device's identity, with the test
 // vectors of docs/PROTOCOL.md §2.2.
 import { describe, expect, test } from 'bun:test';
-import { b64url, unb64url } from './base64url.ts';
+import { b64url, unb64, unb64url } from './base64url.ts';
 import { checkCode, deviceIdOf, newPageKey } from './keys.ts';
 
 describe('base64url', () => {
@@ -18,6 +18,41 @@ describe('base64url', () => {
 	test('anything else is refused, not guessed at', () => {
 		expect(() => unb64url('+/8=')).toThrow('not base64url');
 		expect(() => unb64url('ab cd')).toThrow('not base64url');
+		expect(() => unb64url('-_8=')).toThrow('not base64url');
+		expect(() => unb64url('abcde')).toThrow('not base64url');
+	});
+
+	// The browser's Uint8Array.toBase64 / fromBase64 where it has them (Bun does), a loop
+	// where not: both must write and read the same.
+	test('the same with and without the platform encoder', () => {
+		const lengths = [0, 1, 2, 3, 4, 5, 31, 32, 33, 0x8000 - 1, 0x8000, 0x8000 + 1, 100_000];
+		const samples = lengths.map((n) => crypto.getRandomValues(new Uint8Array(n)));
+		const written = samples.map((bytes) => b64url(bytes));
+		const plain = samples.map((bytes) => Buffer.from(bytes).toString('base64'));
+		const from = (Uint8Array as any).fromBase64;
+		const to = (Uint8Array.prototype as any).toBase64;
+		expect(typeof from).toBe('function');
+		try {
+			delete (Uint8Array as any).fromBase64;
+			delete (Uint8Array.prototype as any).toBase64;
+			samples.forEach((bytes, i) => {
+				expect(b64url(bytes)).toBe(written[i]);
+				expect([...unb64url(written[i])]).toEqual([...bytes]);
+				expect([...unb64(plain[i])]).toEqual([...bytes]);
+			});
+			expect(() => unb64url('-_8=')).toThrow('not base64url');
+			expect(() => unb64url('abcde')).toThrow('not base64url');
+		} finally {
+			(Uint8Array as any).fromBase64 = from;
+			(Uint8Array.prototype as any).toBase64 = to;
+		}
+		samples.forEach((bytes, i) => {
+			expect([...unb64url(written[i])]).toEqual([...bytes]);
+			expect([...unb64(plain[i])]).toEqual([...bytes]);
+		});
+		expect(written[1]).toBe(Buffer.from(samples[1]).toString('base64url'));
+		expect([...unb64('+/8=')]).toEqual([0xfb, 0xff]);
+		expect([...unb64('+/8')]).toEqual([0xfb, 0xff]);
 	});
 });
 

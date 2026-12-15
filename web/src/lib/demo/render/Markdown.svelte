@@ -1,23 +1,57 @@
 <script lang="ts">
-	import 'katex/dist/katex.min.css';
-	import { copyCodeButtons, renderMarkdown } from './markdown.ts';
+	import { untrack } from 'svelte';
+	import { copyCodeButtons, loadMath, renderBlocks, waitsForMath, type Rendered } from './markdown.ts';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	let { text, chat }: { text: string; chat?: Chat } = $props();
-	const html = $derived(renderMarkdown(text));
-	/** A link to a file on the computer opens it on the device instead. Inline code that may name a file
-	 * (`files/report.html`) becomes one too, once the computer says the file is there. */
-	function fileLinks(node: HTMLElement) {
-		const open = (event: Event) => {
-			const link = (event.target as HTMLElement).closest('[data-webacp-file]');
-			const path = link?.getAttribute('data-webacp-file');
-			if (!link || !path || !chat) return;
-			if (event instanceof KeyboardEvent && event.key !== 'Enter' && event.key !== ' ') return;
-			event.preventDefault();
-			chat.openFile(path);
-		};
-		const check = () => {
-			if (!chat) return;
-			for (const code of node.querySelectorAll<HTMLElement>('code[data-webacp-maybe]')) {
+	let root: HTMLDivElement;
+	/** What is drawn, and the nodes of each of its blocks. */
+	let drawn: Rendered | undefined;
+	const nodes: Node[][] = [];
+
+	$effect(() => {
+		const value = text;
+		if (!waitsForMath(value)) {
+			// Only the text is a reason to draw again (not what asking about files reads).
+			untrack(() => draw(value));
+			return;
+		}
+		// Drawn once KaTeX is here, so a formula does not show as its source first
+		// (and as its source if KaTeX cannot be loaded).
+		let latest = true;
+		const later = () => latest && draw(text);
+		loadMath().then(later, later);
+		return () => (latest = false);
+	});
+
+	/** As a reply streams in, the blocks the new text cannot change keep their nodes
+	 * (markdown.ts renderBlocks): a chunk costs the last block or two, not the whole reply. */
+	function draw(value: string) {
+		const next = renderBlocks(value, drawn);
+		const old = drawn?.blocks ?? [];
+		let same = 0;
+		while (same < old.length && same < next.blocks.length && old[same].html === next.blocks[same].html) same++;
+		for (const gone of nodes.splice(same)) for (const node of gone) node.parentNode?.removeChild(node);
+		const added: Node[] = [];
+		for (const block of next.blocks.slice(same)) {
+			const template = document.createElement('template');
+			template.innerHTML = block.html;
+			const made = [...template.content.childNodes];
+			root.append(template.content);
+			nodes.push(made);
+			added.push(...made);
+		}
+		drawn = next;
+		checkFiles(added);
+	}
+
+	/** Inline code that may name a file (`files/report.html`) becomes a link to it, once the
+	 * computer says the file is there. Only new nodes: the others were asked about already. */
+	function checkFiles(added: Node[]) {
+		if (!chat) return;
+		for (const node of added) {
+			if (!(node instanceof HTMLElement)) continue;
+			const codes = node.matches('code[data-webacp-maybe]') ? [node] : node.querySelectorAll<HTMLElement>('code[data-webacp-maybe]');
+			for (const code of codes) {
 				const path = code.dataset.webacpMaybe!;
 				code.removeAttribute('data-webacp-maybe');
 				chat.fileExists(path).then((there) => {
@@ -28,16 +62,23 @@
 					code.title = 'Open';
 				});
 			}
+		}
+	}
+
+	/** A link to a file on the computer opens it on the device instead. */
+	function fileLinks(node: HTMLElement) {
+		const open = (event: Event) => {
+			const link = (event.target as HTMLElement).closest('[data-webacp-file]');
+			const path = link?.getAttribute('data-webacp-file');
+			if (!link || !path || !chat) return;
+			if (event instanceof KeyboardEvent && event.key !== 'Enter' && event.key !== ' ') return;
+			event.preventDefault();
+			chat.openFile(path);
 		};
-		// Again as the message streams in (the HTML is replaced).
-		const observer = new MutationObserver(check);
-		observer.observe(node, { childList: true, subtree: true });
-		check();
 		node.addEventListener('click', open);
 		node.addEventListener('keydown', open);
 		return {
 			destroy: () => {
-				observer.disconnect();
 				node.removeEventListener('click', open);
 				node.removeEventListener('keydown', open);
 			}
@@ -45,7 +86,7 @@
 	}
 </script>
 
-<div class="md" use:copyCodeButtons use:fileLinks>{@html html}</div>
+<div class="md" bind:this={root} use:copyCodeButtons use:fileLinks></div>
 
 <style>
 	.md {

@@ -46,7 +46,7 @@ Anything that needs the person (camera, files, opening a link, a form) shows a c
 
 **Answers that read like an article.** The page, not the model, owns the look (`INSTRUCTIONS` in `src/lib/demo/tools/tools.ts`):
 
-- Explanations are Markdown with KaTeX math in the message itself; figures are few, small and about one idea each.
+- Explanations are Markdown with KaTeX math in the message itself; figures are few, small and about one idea each. While a message streams in, the page draws it once a frame and redraws only its last block or two (`render/markdown.ts` `renderBlocks`); KaTeX is loaded the first time a message may have math.
 - Semantic components, drawn by the page in its own style; the agent gives only the content:
   - charts (`ChartCard.svelte`: bar, line, area, pie, donut, scatter; values on hover or tap);
   - function graphs (`GraphCard.svelte`, function-plot: functions, implicit curves like y² = x³ + 7, points, lines, `params` as sliders);

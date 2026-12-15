@@ -2,6 +2,7 @@
 // worker that plays them. A link names a computer and a path, nothing else: who may open it is decided by the
 // computer, by this browser's pairing or wallet sign-in, every time. Bytes come through the end-to-end encrypted
 // connection in parts (`_webacp/file/read` with `offset`), so audio and video seek and large files never load whole.
+import { unb64 } from '../../../../clients/ts/base64url.ts';
 
 export const PUBLIC_RELAY = 'wss://relay.webacp.dev';
 
@@ -62,10 +63,7 @@ export function connectionReader(device: string, request: (method: string, param
 			const r = await request('_webacp/file/read', { path, offset, length });
 			// Before 0.9 a computer ignores `offset` and sends the whole file.
 			if (r.offset === undefined) throw new Error('Update webacp on that computer to open files here (0.9 or later)');
-			const raw = atob(r.base64 ?? '');
-			const bytes = new Uint8Array(raw.length);
-			for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-			return { size: r.size, mime: r.mime, name: r.name, modified: r.modified ?? 0, bytes };
+			return { size: r.size, mime: r.mime, name: r.name, modified: r.modified ?? 0, bytes: unb64(r.base64 ?? '') };
 		}
 	};
 }

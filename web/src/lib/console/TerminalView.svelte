@@ -2,9 +2,6 @@
 	// A terminal on the computer (webacp DESIGN.md §16.6): its own shell, as if
 	// you had logged in there. Encrypted end to end; it closes with this view.
 	import { onMount } from 'svelte';
-	import { Terminal } from '@xterm/xterm';
-	import { FitAddon } from '@xterm/addon-fit';
-	import '@xterm/xterm/css/xterm.css';
 	import { message, type Console } from './console.svelte.ts';
 
 	let { app, name, onclose }: { app: Console; name: string; onclose: () => void } = $props();
@@ -12,6 +9,22 @@
 	let status = $state('Opening…');
 
 	onMount(() => {
+		// xterm.js is loaded when a terminal opens, not with the console.
+		let closed = false;
+		let close = () => {};
+		import('./xterm.ts').then(
+			(xterm) => {
+				if (!closed) close = open(xterm);
+			},
+			(e) => (status = message(e))
+		);
+		return () => {
+			closed = true;
+			close();
+		};
+	});
+
+	function open({ Terminal, FitAddon }: typeof import('./xterm.ts')) {
 		const term = new Terminal({
 			fontFamily: "ui-monospace, 'SF Mono', Menlo, monospace",
 			fontSize: 13,
@@ -52,7 +65,7 @@
 			if (id) app.closeTerminal(id);
 			term.dispose();
 		};
-	});
+	}
 </script>
 
 <div class="terminal">

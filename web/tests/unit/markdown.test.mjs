@@ -45,11 +45,12 @@ test("line numbers after a path", () => {
 
 test("links to files open on the computer; web links open a tab", () => {
   const html = renderMarkdown(
-    "[a](/Users/me/a.pdf:3) [b](files/合成.html) [c](file:///tmp/c%20d.png) [d](https://example.com/x.html) [e](#top) `files/x.py` `npm test`",
+    "[a](/Users/me/a.pdf:3) [b](files/合成.html) [c](file:///tmp/c%20d.png) [w](file:///C:/Users/me/w.txt) [d](https://example.com/x.html) [e](#top) `files/x.py` `npm test`",
   );
   assert.match(html, /data-webacp-file="\/Users\/me\/a\.pdf"/);
   assert.match(html, /data-webacp-file="files\/合成\.html"/);
   assert.match(html, /data-webacp-file="\/tmp\/c d\.png"/);
+  assert.match(html, /data-webacp-file="C:\/Users\/me\/w\.txt"/);
   assert.match(html, /href="https:\/\/example\.com\/x\.html" target="_blank"/);
   assert.doesNotMatch(html, /href="#top"[^>]*data-webacp-file/);
   assert.match(

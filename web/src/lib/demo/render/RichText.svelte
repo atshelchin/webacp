@@ -9,9 +9,12 @@
 	import MermaidBlock from './MermaidBlock.svelte';
 	import WidgetFrame from './WidgetFrame.svelte';
 	import { splitMessage } from './blocks.ts';
+	import { PerFrame } from './frame.svelte.ts';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	let { text, chat }: { text: string; chat: Chat } = $props();
-	const parts = $derived(splitMessage(text));
+	// While it streams, the message is cut and drawn once a frame, not once a chunk.
+	const shown = new PerFrame(() => text);
+	const parts = $derived(splitMessage(shown.current));
 </script>
 
 {#each parts as part, k (k)}

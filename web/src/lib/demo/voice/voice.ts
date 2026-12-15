@@ -1,6 +1,7 @@
 // Voice: recording what the person says (as 16 kHz mono WAV, which every
 // whisper reads without conversion), noticing when they stop talking, and
 // reading replies aloud with this browser's voice (`speechSynthesis`).
+import { unb64 } from '../../../../../clients/ts/base64url.ts';
 
 export type Recording = { data: string; mime: 'audio/wav'; seconds: number; url: string };
 
@@ -331,7 +332,7 @@ export class DeviceVoice {
 		if (!this.#open.has(stream)) return; // stopped
 		this.unlock();
 		const context = this.#context!;
-		const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+		const bytes = unb64(data);
 		const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
 		const buffer = context.createBuffer(1, pcm.length, rate);
 		const channel = buffer.getChannelData(0);

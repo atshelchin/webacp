@@ -32,7 +32,7 @@ import { type Device, type Pairing } from '../../pairing.ts';
 import type { DeviceAction, FormSpec, Host, ToolResult } from '../tools/tools.ts';
 import type { Attachment } from '../files/files.ts';
 import type { Recording } from '../voice/voice.ts';
-import { placedIn } from '../render/blocks.ts';
+import { placedInMessage } from '../render/blocks.ts';
 import type { Hub } from './hub.svelte.ts';
 import type { Shared } from './shared.svelte.ts';
 import type { AgentInfo, ConfigChoice, DeviceInfo, Goal, HistoryEntry, Item, Mode, Parked, Proposal, Queued, Restored, SpeechInstall, WaitingItem } from './types.ts';
@@ -271,7 +271,7 @@ export class Chat implements Host {
 	/** The figures the agent placed in its messages ({{fig-N}}): shown there, not where they were made. */
 	get placedFigures(): Set<string> {
 		const placed = new Set<string>();
-		for (const item of this.items) if (item.kind === 'agent') for (const id of placedIn(item.text)) placed.add(id);
+		for (const item of this.items) if (item.kind === 'agent') for (const id of placedInMessage(item)) placed.add(id);
 		return placed;
 	}
 
