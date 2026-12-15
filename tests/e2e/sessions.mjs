@@ -1,11 +1,11 @@
 // M2 + M3 end to end: E2E encryption, resume with replay, agent limit, page
-// tool cancel, status, require_e2e, several devices, program pairing.
+// tool cancel, status, plaintext refused by default, several devices, program pairing.
 // node --experimental-strip-types m3.mjs <webacp> <root> <clients/ts/index.ts>
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { RELAY, HTTP, b64, sleep, within, check, sign, newKey, finish } from "./lib.mjs";
+import { RELAY, HTTP, b64, sleep, within, check, sign, newKey, finish, pairDevice, requestCode } from "./lib.mjs";
 
 const [bin, root, e2ePath] = process.argv.slice(2);
 const E2E = await import(e2ePath);
@@ -23,21 +23,15 @@ function up(home) {
   p.ready = within(new Promise((r) => { const t = setInterval(() => { if (p.log.includes("connected to the relay")) { clearInterval(t); r(true); } }, 100); }), 20000);
   return p;
 }
-async function pairWith(home, key, { origin = ORIGIN, name = "Test App" } = {}) {
-  const headers = { "content-type": "application/json" };
-  if (origin) headers.Origin = origin;
-  const created = await (await fetch(`${HTTP}/v1/pair`, { method: "POST", headers, body: JSON.stringify({ key: key.pub, name }) })).json();
-  const out = cli(home, "pair", created.code, "--relay", RELAY, "--yes");
-  const status = await (await fetch(`${HTTP}/v1/pair/status?code=${created.code}&key=${key.pub}`)).json();
-  return { created, out, status };
-}
+// With the pairing check (PROTOCOL §2.2): `webacp pair --yes` answers, the page reveals; the codes both show.
+const pairWith = (home, key, { origin = ORIGIN, name = "Test App" } = {}) => pairDevice({ bin, env: home.env, key, origin: origin || null, name });
 
 class Page {
   constructor(key, device, { origin = ORIGIN, devicePub, idBase = 1 } = {}) {
     Object.assign(this, { key, device, origin, devicePub, nextId: idBase, pending: new Map(), raw: [], updates: [], other: [], chain: Promise.resolve(), session: null });
     this.onTool = null;
   }
-  async open({ e2e = false } = {}) {
+  async open({ e2e = true } = {}) {
     const ts = Date.now();
     const sig = await sign(this.key, `webacp/connect/v1\n${this.device}\n${ts}`);
     const opts = this.origin ? { headers: { Origin: this.origin } } : undefined;
@@ -111,8 +105,9 @@ const device = pa.status.device;
 check(pa.status.status === "approved" && typeof pa.status.devicePub === "string", "approval carries the device's public key");
 check(typeof pa.status.deviceName === "string" && pa.status.deviceName.length > 0, "and its name", pa.status.deviceName);
 check((await E2E.deviceIdOf(pa.status.devicePub)) === device, "the page can check the key against the device id");
-const printed = /Check code: (\d{3} \d{3})/.exec(pa.out.stderr)?.[1];
-const computed = await E2E.checkCode(key.pub, pa.status.devicePub);
+// The pairing check (§2.2): the six digits the terminal printed are the ones the page worked out.
+const printed = pa.printed;
+const computed = pa.check?.code;
 check(printed && printed === computed, "the terminal's check code equals the page's", `${printed} / ${computed}`);
 
 const upA = up(A);
@@ -209,34 +204,33 @@ pB.ws = null;
 
 // ---- A program (an app's server) pairs and connects without an Origin -----------
 const bot = await newKey();
-const botInfoCode = await (await fetch(`${HTTP}/v1/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: bot.pub, name: "build-bot" }) })).json();
+const botInfoCode = await requestCode(bot.pub, null, "build-bot");
 const botInfo = await (await fetch(`${HTTP}/v1/pair/info?code=${botInfoCode.code}`)).json();
 check(botInfo.kind === "program" && botInfo.origin === null, "a pairing without Origin is a program's", JSON.stringify(botInfo));
 const noName = await fetch(`${HTTP}/v1/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: bot.pub }) });
 check(noName.status === 400, "a program must give a name");
-const botPaired = cli(A, "pair", botInfoCode.code, "--relay", RELAY, "--yes");
-check(botPaired.status === 0 && /PROGRAM/.test(botPaired.stderr), "the device says plainly it is a program");
-const botPage = await new Page(bot, device, { origin: null, idBase: 5000 }).open();
+const botPaired = await pairDevice({ bin, env: A.env, key: bot, origin: null, name: "build-bot" });
+check(botPaired.out.status === 0 && /A program, not a web page/.test(botPaired.out.stderr), "the device says plainly it is a program");
+check(botPaired.printed && botPaired.printed === botPaired.check?.code, "a program's check code (no origin) is the device's too", `${botPaired.printed} / ${botPaired.check?.code}`);
+const botPage = await new Page(bot, device, { origin: null, devicePub: pa.status.devicePub, idBase: 5000 }).open();
 const botInfo2 = await within(botPage.request("_webacp/info"), 5000);
 check(botInfo2?.result?.device === device, "the program connects without an Origin");
-const botAsPage = await new Page(bot, device, { origin: ORIGIN, idBase: 6000 }).open().catch(() => null);
+const botAsPage = await new Page(bot, device, { origin: ORIGIN, idBase: 6000 }).open({ e2e: false }).catch(() => null);
 check((await within(botAsPage.closed, 5000)).code === 4003, "the program's key is refused from a web page");
 check(cli(A, "apps").stdout.includes('program "build-bot"'), "`webacp apps` lists it as a program");
 check(cli(A, "revoke", "build-bot").status === 0 && (await within(botPage.closed, 5000)).code === 4003, "revoke by name cuts the program off");
 
-// ---- require_e2e ------------------------------------------------------------------
+// ---- Plaintext is refused by default, after a restart too (2.5) ------------------------
 upA.kill("SIGINT");
 await sleep(6000); // the parked run ends with the process
-fs.writeFileSync(path.join(A.dir, "config.toml"), fs.readFileSync(path.join(A.dir, "config.toml"), "utf8") + "require_e2e = true\n");
 const upA2 = up(A);
 await upA2.ready;
-const plain = await new Page(key, device, { idBase: 7000 }).open();
+const plain = await new Page(key, device, { idBase: 7000 }).open({ e2e: false });
 const refused = await within(plain.request("_webacp/info"), 5000);
-// (This key encrypted before, so it would be refused anyway: 2.5.)
-check(refused?.error?.code === -32004, "require_e2e: a plaintext request is refused", refused?.error?.message);
+check(refused?.error?.code === -32004 && /only end-to-end encrypted/.test(refused.error.message), "a plaintext request is refused, saying why", refused?.error?.message);
 plain.close();
-const enc = await new Page(key, device, { devicePub: pa.status.devicePub, idBase: 8000 }).open({ e2e: true });
-check((await within(enc.request("_webacp/info"), 5000))?.result?.device === device, "require_e2e: an encrypted page works");
+const enc = await new Page(key, device, { devicePub: pa.status.devicePub, idBase: 8000 }).open();
+check((await within(enc.request("_webacp/info"), 5000))?.result?.device === device, "an encrypted page works");
 enc.close();
 
 upA2.kill("SIGINT");

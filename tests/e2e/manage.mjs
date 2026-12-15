@@ -3,12 +3,12 @@
 // key; only from a management site, end to end encrypted. A fake agent and
 // a fake login (fake-login.mjs): nothing real is installed or signed in.
 // node --experimental-strip-types tests/e2e/manage.mjs <webacp> <root> <clients/ts/index.ts>
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RELAY, HTTP, b64, sleep, within, check, sign as signEd, newKey, finish } from "./lib.mjs";
+import { RELAY, b64, sleep, within, check, sign as signEd, newKey, finish, pairDevice } from "./lib.mjs";
 
 const [bin, root, e2ePath] = process.argv.slice(2);
 const E2E = await import(e2ePath);
@@ -36,9 +36,7 @@ const env = { ...process.env, WEBACP_HOME: home, RUST_LOG: "webacp=info", FAKE_L
 
 async function pair(origin) {
   const key = await newKey();
-  const created = await (await fetch(`${HTTP}/v1/pair`, { method: "POST", headers: { "content-type": "application/json", Origin: origin }, body: str({ key: key.pub, name: "Console" }) })).json();
-  spawnSync(bin, ["pair", created.code, "--relay", RELAY, "--yes"], { env, encoding: "utf8", input: "" });
-  const status = await (await fetch(`${HTTP}/v1/pair/status?code=${created.code}&key=${key.pub}`)).json();
+  const { status } = await pairDevice({ bin, env, key, origin, name: "Console" });
   return { key, device: status.device, devicePub: status.devicePub, origin };
 }
 
@@ -162,9 +160,10 @@ try {
   r = await books.request("_webacp/manage/terminal/open", {});
   check(r?.error?.code === -32001, "nor open a terminal", str(r));
   books.ws.close();
+  // In the clear, the device takes nothing from any page (PROTOCOL §2.5): -32004 before any rule about managing.
   const plainPage = await open(console_, false);
   r = await plainPage.request("_webacp/manage/install", { id: "fake" });
-  check(r?.error?.code === -32001, "nor the console without end-to-end encryption", str(r));
+  check(r?.error?.code === -32004 && /only end-to-end encrypted/.test(r.error.message), "nor the console without end-to-end encryption", str(r));
   plainPage.ws.close();
 } finally {
   up.kill("SIGINT");

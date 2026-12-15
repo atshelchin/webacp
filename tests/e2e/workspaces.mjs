@@ -6,7 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { RELAY, HTTP, b64, sleep, within, check, sign, newKey, finish } from "./lib.mjs";
+import { RELAY, HTTP, b64, sleep, within, check, sign, newKey, finish, pairDevice } from "./lib.mjs";
 
 const [bin, root, e2ePath] = process.argv.slice(2);
 const E2E = await import(e2ePath);
@@ -23,21 +23,15 @@ function up(home) {
   p.ready = within(new Promise((r) => { const t = setInterval(() => { if (p.log.includes("connected to the relay")) { clearInterval(t); r(true); } }, 100); }), 20000);
   return p;
 }
-async function pairWith(home, key, { origin = ORIGIN, name = "Test App" } = {}) {
-  const headers = { "content-type": "application/json" };
-  if (origin) headers.Origin = origin;
-  const created = await (await fetch(`${HTTP}/v1/pair`, { method: "POST", headers, body: JSON.stringify({ key: key.pub, name }) })).json();
-  const out = cli(home, "pair", created.code, "--relay", RELAY, "--yes");
-  const status = await (await fetch(`${HTTP}/v1/pair/status?code=${created.code}&key=${key.pub}`)).json();
-  return { created, out, status };
-}
+// With the pairing check (PROTOCOL §2.2): `webacp pair --yes` answers, the page reveals; the codes both show.
+const pairWith = (home, key, { origin = ORIGIN, name = "Test App" } = {}) => pairDevice({ bin, env: home.env, key, origin: origin || null, name });
 
 class Page {
   constructor(key, device, { origin = ORIGIN, devicePub, idBase = 1 } = {}) {
     Object.assign(this, { key, device, origin, devicePub, nextId: idBase, pending: new Map(), raw: [], updates: [], other: [], chain: Promise.resolve(), session: null });
     this.onTool = null;
   }
-  async open({ e2e = false } = {}) {
+  async open({ e2e = true } = {}) {
     const ts = Date.now();
     const sig = await sign(this.key, `webacp/connect/v1\n${this.device}\n${ts}`);
     const opts = this.origin ? { headers: { Origin: this.origin } } : undefined;

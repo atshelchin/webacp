@@ -2,12 +2,12 @@
 // webacp.dev/f plays and seeks audio and video with), and the files webacp never sends: outside the shared folders,
 // or holding secrets. No agent needed.
 // node tests/e2e/files.mjs <webacp> <root>
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { RELAY, HTTP, b64, sleep, within, check, finish } from "./lib.mjs";
+import { RELAY, b64, sleep, within, check, finish, pairDevice, sealedSocket } from "./lib.mjs";
 
 const [bin, rootArg] = process.argv.slice(2);
 const str = JSON.stringify;
@@ -29,9 +29,7 @@ fs.writeFileSync(outside, "not shared\n");
 
 const pair = await globalThis.crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
 const key = b64(await globalThis.crypto.subtle.exportKey("raw", pair.publicKey));
-const created = await (await fetch(`${HTTP}/v1/pair`, { method: "POST", headers: { "content-type": "application/json", Origin: "https://files.example" }, body: str({ key, name: "Files" }) })).json();
-spawnSync(bin, ["pair", created.code, "--relay", RELAY, "--yes"], { env, encoding: "utf8", input: "" });
-const { device } = await (await fetch(`${HTTP}/v1/pair/status?code=${created.code}&key=${key}`)).json();
+const { status: { device, devicePub } } = await pairDevice({ bin, env, key, origin: "https://files.example", name: "Files" });
 
 const up = spawn(bin, ["up", "--root", root], { env, stdio: ["ignore", "ignore", "pipe"] });
 let upLog = ""; up.stderr.on("data", (d) => (upLog += d));
@@ -41,7 +39,8 @@ check(upLog.includes("connected to the relay"), "device is up", upLog);
 try {
   const ts = Date.now();
   const sig = b64(await globalThis.crypto.subtle.sign("Ed25519", pair.privateKey, new TextEncoder().encode(`webacp/connect/v1\n${device}\n${ts}`)));
-  const ws = new WebSocket(`${RELAY}/v1/connect?device=${device}&key=${key}&ts=${ts}&sig=${sig}`, { headers: { Origin: "https://files.example" } });
+  // End to end encrypted, as every page must (PROTOCOL §2.5).
+  const ws = sealedSocket(`${RELAY}/v1/connect?device=${device}&key=${key}&ts=${ts}&sig=${sig}`, { headers: { Origin: "https://files.example" } }, { signingKey: pair.privateKey, device, devicePub });
   const pending = new Map();
   let nextId = 1;
   await within(new Promise((online) => ws.addEventListener("message", (e) => {

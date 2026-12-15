@@ -7,12 +7,12 @@
 // node tests/e2e/call.mjs <webacp> <root> <speech-models-dir> <english.wav> <german.wav>
 //   WEBACP_SPEECH_BIN: the speech program (default: target/release/webacp-speech). DEBUG=<file>: the device's log there,
 //   and the call's notifications printed.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RELAY, HTTP, b64, sleep, within, check, finish } from "./lib.mjs";
+import { RELAY, b64, sleep, within, check, finish, pairDevice, sealedSocket } from "./lib.mjs";
 
 const [bin, root, models, english, german] = process.argv.slice(2);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -57,17 +57,14 @@ const room = (seconds) => Int16Array.from(silence(seconds), () => Math.round((Ma
 async function newPage(origin) {
   const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
   const key = b64(await crypto.subtle.exportKey("raw", pair.publicKey));
-  const headers = { "content-type": "application/json", Origin: origin };
-  const created = await (await fetch(`${HTTP}/v1/pair`, { method: "POST", headers, body: str({ key, name: "Test App" }) })).json();
-  spawnSync(bin, ["pair", created.code, "--relay", RELAY, "--yes"], { env, encoding: "utf8", input: "" });
-  const { device } = await (await fetch(`${HTTP}/v1/pair/status?code=${created.code}&key=${key}`)).json();
-  return { pair, key, device, origin, nextId: 1, pending: new Map(), heard: [], strays: [] };
+  const { status: { device, devicePub } } = await pairDevice({ bin, env, key, origin });
+  return { pair, key, device, devicePub, origin, nextId: 1, pending: new Map(), heard: [], strays: [] };
 }
 
 async function open(page) {
   const ts = Date.now();
   const sig = b64(await crypto.subtle.sign("Ed25519", page.pair.privateKey, new TextEncoder().encode(`webacp/connect/v1\n${page.device}\n${ts}`)));
-  page.ws = new WebSocket(`${RELAY}/v1/connect?device=${page.device}&key=${page.key}&ts=${ts}&sig=${sig}`, { headers: { Origin: page.origin } });
+  page.ws = sealedSocket(`${RELAY}/v1/connect?device=${page.device}&key=${page.key}&ts=${ts}&sig=${sig}`, { headers: { Origin: page.origin } }, { signingKey: page.pair.privateKey, device: page.device, devicePub: page.devicePub });
   await within(new Promise((online) => page.ws.addEventListener("message", (e) => {
     const m = JSON.parse(e.data);
     if (m.method === "_webacp/status" && m.params.device === "online") return online();

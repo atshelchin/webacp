@@ -5,7 +5,7 @@
 // It runs a stand-in sub3 on WEBACP_E2E_SUB3_PORT (default 8799); the relay must trust it (--var SUB3:…).
 // Run it last against a relay: the address that ran it cannot make pairing codes for 10 minutes after.
 import http from "node:http";
-import { HTTP, b64, check, newKey, finish } from "./lib.mjs";
+import { HTTP, b64, check, newKey, finish, commitment } from "./lib.mjs";
 
 const SUB3_PORT = Number(process.env.WEBACP_E2E_SUB3_PORT ?? 8799);
 const ORIGIN = "https://app.example";
@@ -28,12 +28,15 @@ const key = await newKey();
 const device = "a".repeat(24);
 
 // 1. Bodies: an ordinary request is answered as before; one far past what any request needs is not read.
-const ordinary = await post("/v1/pair", { key: key.pub, name: "Test App" }, { Origin: ORIGIN });
+const nonce = b64(crypto.getRandomValues(new Uint8Array(32)));
+const ordinary = await post("/v1/pair", { key: key.pub, name: "Test App", commit: await commitment(key.pub, nonce) }, { Origin: ORIGIN });
 check(ordinary.status === 200, "an ordinary pairing request is answered", ordinary.status);
 const padding = "x".repeat(64 * 1024);
 for (const [path, body, headers] of [
   ["/v1/pair", { key: key.pub, name: padding }, { Origin: ORIGIN }],
   ["/v1/pair/approve", { code: "K7QM-2XPD", device, pub: key.pub, name: padding, ts: Date.now(), sig: "x" }],
+  ["/v1/pair/nonce", { code: "K7QM-2XPD", device, pub: key.pub, name: padding, nonce, ts: Date.now(), sig: "x" }],
+  ["/v1/pair/reveal", { code: "K7QM-2XPD", key: key.pub, nonce: padding }],
   ["/v1/invite", { device, pub: key.pub, ts: Date.now(), sig: padding }],
   ["/v1/revoke", { device, pub: key.pub, key: key.pub, ts: Date.now(), sig: padding }],
   ["/v1/owner", { device, pub: key.pub, token: padding, ts: Date.now(), sig: "x" }],

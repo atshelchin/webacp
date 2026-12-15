@@ -2,7 +2,7 @@
 
 Real relay, real `webacp`, and (for `sessions.mjs`) a real Claude Code: they spend a little agent quota and take a few minutes. Not run in CI.
 
-Every script talks to the relay in `WEBACP_E2E_RELAY` (default `ws://127.0.0.1:8787`). What they share (keys, signing, waiting, PASS/FAIL lines) is in `lib.mjs`; each keeps the helpers it tunes for itself. CI only checks that they parse.
+Every script talks to the relay in `WEBACP_E2E_RELAY` (default `ws://127.0.0.1:8787`). What they share (keys, signing, waiting, PASS/FAIL lines, pairing with the check code: `pairDevice`, an end-to-end encrypted page socket: `sealedSocket`) is in `lib.mjs`; each keeps the helpers it tunes for itself. Every page encrypts, as every device requires; a page in the clear appears only where a check is about its refusal. CI only checks that they parse.
 
 ```sh
 # a local relay on ws://127.0.0.1:8787 (the installer check expects this repository name)
@@ -11,11 +11,13 @@ Every script talks to the relay in `WEBACP_E2E_RELAY` (default `ws://127.0.0.1:8
 cargo build
 mkdir -p /tmp/webacp-e2e/project
 
-# pairing, signed connections, refusals, impersonation, revocation, installers
+# pairing with the check code (commit, then reveal), older pages and devices refused
+# with a reason, signed and encrypted connections, refusals, impersonation,
+# revocation, installers
 node tests/e2e/pairing.mjs target/debug/webacp /tmp/webacp-e2e
 
 # end-to-end encryption, resume, agent limit, page tool cancel, status,
-# several devices, program pairing, require_e2e (needs Claude Code)
+# several devices, program pairing, plaintext refused by default (needs Claude Code)
 node --experimental-strip-types tests/e2e/sessions.mjs target/debug/webacp /tmp/webacp-e2e $PWD/clients/ts/index.ts
 ```
 
