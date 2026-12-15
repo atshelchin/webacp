@@ -163,31 +163,24 @@ impl Channel {
         self.run = Some(attached);
     }
 
-    pub(super) fn initialize(&mut self, message: &mut Value) -> Result<(), Refusal> {
-        if self.run.is_some() {
-            return Err((
-                POLICY_DENIED,
-                "This channel already runs an agent: open a new connection for another one".into(),
-            ));
-        }
-        let params = message
-            .get_mut("params")
-            .and_then(Value::as_object_mut)
-            .ok_or((INVALID_PARAMS, "`initialize` needs params".to_string()))?;
-        let wanted = params
-            .get("_meta")
+    /// The agent an `initialize` asks for (`_meta.webacp.agent`), else the
+    /// first one this device has.
+    pub(super) fn agent_for(&self, message: &Value) -> Result<crate::agents::AgentSpec, Refusal> {
+        let wanted = message
+            .get("params")
+            .and_then(|params| params.get("_meta"))
             .and_then(|meta| meta.get("webacp"))
             .and_then(|webacp| webacp.get("agent"))
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let spec = match &wanted {
+        match &wanted {
             Some(id) => self
                 .cfg
                 .agents
                 .iter()
                 .find(|spec| &spec.id == id)
                 .cloned()
-                .ok_or_else(|| (AGENT_UNAVAILABLE, format!("No agent {id:?} on this device")))?,
+                .ok_or_else(|| (AGENT_UNAVAILABLE, format!("No agent {id:?} on this device"))),
             None => self
                 .cfg
                 .agents
@@ -197,8 +190,22 @@ impl Channel {
                 .ok_or((
                     AGENT_UNAVAILABLE,
                     "No agent is installed on this device".to_string(),
-                ))?,
-        };
+                )),
+        }
+    }
+
+    pub(super) fn initialize(&mut self, message: &mut Value) -> Result<(), Refusal> {
+        if self.run.is_some() {
+            return Err((
+                POLICY_DENIED,
+                "This channel already runs an agent: open a new connection for another one".into(),
+            ));
+        }
+        let spec = self.agent_for(message)?;
+        let params = message
+            .get_mut("params")
+            .and_then(Value::as_object_mut)
+            .ok_or((INVALID_PARAMS, "`initialize` needs params".to_string()))?;
 
         // The page cannot serve this machine's files or terminals.
         let caps = params

@@ -266,6 +266,13 @@ impl Channel {
         }
 
         let checked = if method == "initialize" {
+            // An npm agent this device has not installed yet is installed
+            // before it starts (`managed::ready`).
+            if self.run.is_none()
+                && let Ok(spec) = self.agent_for(&message)
+            {
+                crate::managed::ready(&self.cfg, &spec).await;
+            }
             self.initialize(&mut message).map(|()| None)
         } else if self.run.is_none() {
             Err((AGENT_UNAVAILABLE, "No agent is running on this channel: send `initialize` (or `_webacp/resume`) first".into()))

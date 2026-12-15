@@ -232,6 +232,7 @@ async fn distill(
         .model
         .clone()
         .or_else(|| (spec.id == "claude").then(|| "haiku".to_string()));
+    crate::managed::ready(cfg, &spec).await;
     let run = AgentRun::start(cfg, spec, None, Vec::new(), Some(dir)).map_err(Retry)?;
     tracing::info!(folder = %dir.display(), session, agent = run.spec.id, "going over a conversation for the app's memory");
     let mut driver = Driver::new(

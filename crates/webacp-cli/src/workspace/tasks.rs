@@ -1193,6 +1193,7 @@ async fn attempt(
         Ok(spec) => spec,
         Err(why) => return Some(Outcome::failed(&why)),
     };
+    crate::managed::ready(cfg, &spec).await;
     // A place among the running agents: waited for, as the upkeep does.
     let full = || cfg.max_agents != 0 && cfg.running.count() >= cfg.max_agents;
     let run = loop {
