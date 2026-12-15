@@ -9,19 +9,60 @@ import type { HistoryEntry } from './types.ts';
  * that, the conversation least recently used, and not at work, ends its
  * agent (its transcript stays kept; writing in it again reopens it). */
 export class Hub {
-	readonly s = new Shared();
+	s = $state.raw(new Shared());
 	chats = $state<Chat[]>([]);
 	current = $state() as Chat;
+
+	readonly #presence: ReturnType<typeof setInterval>;
 
 	constructor() {
 		const first = new Chat(this);
 		this.chats = [first];
 		this.current = first;
-		setInterval(() => this.current.refreshPresence(), 20_000);
+		this.#presence = setInterval(() => this.current.refreshPresence(), 20_000);
+	}
+
+	/** Leaving /demo releases the browser resources. The device can still
+	 * park the agents and resume them next time, just as on a reload. */
+	dispose() {
+		clearInterval(this.#presence);
+		this.#release();
+	}
+
+	#release() {
+		this.current.cancelPairing();
+		for (const chat of this.chats) chat.dispose();
+		this.s.dispose();
 	}
 
 	init() {
 		return this.current.init();
+	}
+
+	/** Flush each conversation while it still belongs to its old computer.
+	 * A queued prompt, a late reply or a pending file read must never find
+	 * the next computer's connection or its history through shared state. */
+	replaceDevice(relay = this.s.relay) {
+		const previous = this.s;
+		this.#release();
+		this.s = new Shared();
+		this.s.relay = relay;
+		if (relay === previous.relay) {
+			this.s.account = previous.account;
+			this.s.accountState = previous.accountState;
+			this.s.accountNote = previous.accountNote;
+			this.s.online = { ...previous.online };
+		}
+		this.current = new Chat(this);
+		this.chats = [this.current];
+		return this.current;
+	}
+
+	useRelay(relay: string) {
+		if (relay === this.s.relay) return;
+		// A conversation link belongs to the previous relay.
+		if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+		return this.replaceDevice(relay).init();
 	}
 
 	/** How a conversation in the list is doing on this page, if it is live
@@ -99,7 +140,7 @@ export class Hub {
 		try {
 			await next.connect();
 			await next.waitOnline().catch(() => {});
-			await next.openEntry(entry);
+			if (!next.s.disposed) await next.openEntry(entry);
 		} finally {
 			next.opening = false;
 		}
@@ -128,12 +169,17 @@ export class Hub {
 	}
 
 	async selectDevice(id: string) {
+		const chat = this.current;
+		if (id === chat.device?.id) return;
+		chat.cancelPairing();
 		await this.#dropOthers();
-		await this.current.useDevice(id);
+		if (this.current === chat) await chat.useDevice(id);
 	}
 
 	async forgetDevice() {
+		const chat = this.current;
+		chat.cancelPairing();
 		await this.#dropOthers();
-		await this.current.dropCurrentDevice();
+		if (this.current === chat) await chat.dropCurrentDevice();
 	}
 }

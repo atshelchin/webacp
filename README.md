@@ -14,7 +14,7 @@ with your files, your logins and your subscription.
 browser (any app) ⇄ relay (Cloudflare, forwards ciphertext) ⇄ webacp (your computer) ⇄ agent
 ```
 
-## Try it in a minute
+## Try it
 
 1. Open [webacp.dev/demo](https://webacp.dev/demo) and click **Connect your computer**.
 2. Paste the line it shows into a terminal on the computer with your agents:
@@ -22,7 +22,8 @@ browser (any app) ⇄ relay (Cloudflare, forwards ciphertext) ⇄ webacp (your c
    curl -fsSL "https://webacp.dev/install.sh?pair=K7QM-2XPD" | sh     # macOS / Linux
    irm "https://webacp.dev/install.ps1?pair=K7QM-2XPD" | iex          # Windows
    ```
-3. Check that the six-digit code in the terminal matches the page, and say yes. Pick an agent and talk to it.
+3. On a computer with no owner or pairings, the first interactive run opens wallet sign-in to register the computer. The pairing code lasts ten minutes. Get a fresh command if it expires during sign-in.
+4. Check that the six-digit code in the terminal matches the page, and say yes. Pick an agent and talk to it.
 
 On your phone: run `webacp link` on the computer and scan the QR code. No second install.
 
@@ -38,18 +39,18 @@ connects out to a relay, so a browser can reach the agent from anywhere, and not
 | Nothing exposed on your network | needs a port or VPN | public URL | yes | **yes** |
 | Runs on your machine, your files | yes | yes | no | **yes** |
 | Your own agent and subscription | yes | yes | usually not | **yes** |
-| Approve each tool call in the page | no | depends | depends | **yes** |
+| Answer agent permission requests in the page | no | depends | depends | **yes** |
 | Other web apps can build on it | no | no | no | **yes, open protocol** |
 
 ## What you get
 
 - **Any [ACP](https://agentclientprotocol.com) agent.** Claude Code, Codex, goose, OpenCode, Grok Build, Antigravity,
   CodeBuddy Code and DeepSeek Harness are found automatically; add any other in `config.toml`.
-- **You approve, in the browser.** Sessions start in the agent's asking mode; tool calls show up as buttons.
+- **Permission prompts in the browser.** A paired page can switch agent modes. Some modes and existing allow rules let actions run without asking. Pair only pages you trust.
 - **Several computers, several agents at once**, and conversations that survive a page reload or a dropped
   connection (the agent waits for you, two hours by default).
 - **Files.** Open what the agent made (pictures, PDFs, audio, video, web pages) straight from the conversation.
-  Secrets (`.env`, SSH keys, credentials) are never sent.
+  The file API filters sensitive paths such as .env and SSH keys. Agents have their own permissions.
 - **Voice, on your computer.** Speech recognition and streaming voices in ten languages run locally, with no
   online service.
 - **Background service and self-update.** `webacp service install` and forget it.
@@ -76,10 +77,9 @@ There is no SDK on purpose: the protocol is small and fully documented.
 
 ## Security
 
-A web page that can drive an agent can run commands on your computer, so the boundaries matter: each web app is
-approved on the computer once, by origin, with a check code against key swapping; pages cannot start commands of
-their own, reach outside the folders you share, read secret files, or change how your agents are set up; every page
-encrypts end to end, so the relay only sees ciphertext. Read [SECURITY.md](SECURITY.md) for the full
+A page that can drive an agent can run commands on your computer. Compare the check codes, confirm the origin and
+review the shared folders before approving. The file API checks paths. The agent runs with its own permissions and
+may have broader access. Traffic between the device and page is encrypted end to end. Read [SECURITY.md](SECURITY.md) for the full
 model and its known limits, and report vulnerabilities privately there.
 
 ## Documentation

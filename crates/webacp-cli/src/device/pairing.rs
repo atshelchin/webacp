@@ -252,16 +252,17 @@ async fn pair_asking(
         );
     }
 
-    let mut pairings = home.pairings()?;
-    pairings.retain(|p| p.key != approved.key);
-    pairings.push(Pairing {
-        key: approved.key,
-        origin: info.origin.clone(),
-        name: name.clone(),
-        created: approved.created,
-        encrypted: false,
-    });
-    home.save_pairings(&pairings)?;
+    home.edit_pairings(|pairings| {
+        pairings.retain(|p| p.key != approved.key);
+        pairings.push(Pairing {
+            key: approved.key,
+            origin: info.origin.clone(),
+            name: name.clone(),
+            created: approved.created,
+            encrypted: false,
+        });
+        ((), true)
+    })?;
     let mut config = home.config()?;
     if config.relay.as_deref() != Some(relay) {
         config.relay = Some(relay.to_string());
@@ -690,17 +691,19 @@ impl crate::device::account::Registry for Registry<'_> {
 /// the start of a key) here and at the relay, which disconnects their pages
 /// at once.
 pub async fn revoke(home: &Home, relay: Option<&str>, which: &str) -> anyhow::Result<()> {
-    let mut pairings = home.pairings()?;
-    let (gone, kept): (Vec<_>, Vec<_>) = pairings.drain(..).partition(|p| {
-        p.origin.as_deref() == Some(which)
-            || (p.origin.is_none() && p.name == which)
-            || (which.len() >= 6 && p.key.starts_with(which))
-    });
+    let gone = home.edit_pairings(|pairings| {
+        let (gone, kept): (Vec<_>, Vec<_>) = pairings.drain(..).partition(|p| {
+            p.origin.as_deref() == Some(which)
+                || (p.origin.is_none() && p.name == which)
+                || (which.len() >= 6 && p.key.starts_with(which))
+        });
+        *pairings = kept;
+        let changed = !gone.is_empty();
+        (gone, changed)
+    })?;
     if gone.is_empty() {
         bail!("no pairing matches {which:?} (see `webacp apps`)");
     }
-    // Locally first: from now on the device refuses these browsers.
-    home.save_pairings(&kept)?;
     let apps = crate::workspace::apps_dir(home).ok();
     for p in &gone {
         eprintln!(

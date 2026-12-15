@@ -334,7 +334,7 @@ export const zh: Strings = {
 	pairConnect: '连接你的电脑',
 	pairPreparing: '正在准备…',
 	pairPaste: '在装有 agent 的电脑上打开终端，粘贴这一行：',
-	pairHint: '它会安装 `webacp`（不需要 sudo），显示一个校验码，并请你确认。',
+	pairHint: '首次设置需用钱包登录，再核对校验码。只配对可信页面。页面可以更改智能体权限，部分操作可能无需确认。',
 	pairInstalled: '已经装过？',
 	pairWaiting: '正在等你的电脑 · 配对码 {code} · {time} 前有效',
 	pairScan: '扫描二维码',

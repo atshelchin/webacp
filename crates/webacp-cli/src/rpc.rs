@@ -22,7 +22,10 @@ pub fn bare_notification(method: &str) -> Value {
 
 /// The answer to request `id`.
 pub fn result(id: impl Serialize, result: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+    // Move potentially large file results into the envelope without cloning.
+    let mut message = json!({ "jsonrpc": "2.0", "id": id });
+    message["result"] = result;
+    message
 }
 
 /// Request `id` refused: `code` (`webacp_proto::codes::rpc`) and a message

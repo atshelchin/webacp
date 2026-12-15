@@ -10,6 +10,7 @@ import {
 	type PairingRequest,
 	type PairingStatus,
 	newPairing,
+	type Fetch,
 	pairingStatus as askStatus,
 	presence as askPresence,
 	requestPairing
@@ -41,11 +42,16 @@ function db(): Promise<IDBDatabase> {
 
 async function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest): Promise<T> {
 	const conn = await db();
-	return new Promise((resolve, reject) => {
-		const request = run(conn.transaction(STORE, mode).objectStore(STORE));
-		request.onsuccess = () => resolve(request.result as T);
-		request.onerror = () => reject(request.error);
-	});
+	try {
+		return await new Promise<T>((resolve, reject) => {
+			const transaction = conn.transaction(STORE, mode);
+			const request = run(transaction.objectStore(STORE));
+			transaction.oncomplete = () => resolve(request.result as T);
+			transaction.onabort = () => reject(transaction.error ?? request.error);
+		});
+	} finally {
+		conn.close();
+	}
 }
 
 export async function loadPairing(relay: string): Promise<Pairing | undefined> {
@@ -67,17 +73,23 @@ export const forgetPairing = (relay: string) => tx('readwrite', (s) => s.delete(
  * picks up the code by itself. `through`: another relay than the page's,
  * for this one device (`via` is the pairing as that relay sees it: ask it
  * for the status). `request` holds the check's secret until it is done. */
-export async function startPairing(relay: string, appName: string, existing?: Pairing, invite?: string, through?: string) {
+export async function startPairing(relay: string, appName: string, existing?: Pairing, invite?: string, through?: string, ask: Fetch = fetch) {
 	const pairing: Pairing = existing ?? (await newPairing(relay));
 	const via = through ? relayFor(pairing, { id: '', relay: through }) : pairing;
-	const request = await requestPairing(fetch, via, appName, invite);
+	const request = await requestPairing(ask, via, appName, invite);
 	return { pairing, via, request, code: request.code, expires: request.expires };
 }
 
 /** The pairing as seen by the relay `device` is reached through: the same key, its own relay if it has one. */
 export const relayFor = (pairing: Pairing, device: Device): Pairing => (device.relay ? { ...pairing, relay: device.relay } : pairing);
 
-export const pairingStatus = (pairing: Pairing, request: PairingRequest): Promise<PairingStatus> => askStatus(fetch, pairing, request);
+export const pairingStatus = (pairing: Pairing, request: PairingRequest, ask: Fetch = fetch): Promise<PairingStatus> => askStatus(ask, pairing, request);
 
 /** Whether `device` is online (`undefined`: the relay would not say). */
-export const presence = (pairing: Pairing, device: string) => askPresence(fetch, pairing, device);
+export const presence = (pairing: Pairing, device: string, signal?: AbortSignal) =>
+	askPresence((url, init) => fetch(url, { ...init, signal: relayTimeout(signal) }), pairing, device);
+
+export function relayTimeout(signal?: AbortSignal) {
+	const timeout = AbortSignal.timeout(15_000);
+	return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}

@@ -12,7 +12,7 @@ cd examples/minimal && python3 -m http.server 5291    # then open http://localho
 
 The browser needs WebCrypto Ed25519 and X25519: Chrome / Edge 137+, Firefox 129+, Safari 17+.
 
-Click **Pair a computer** and run the command it shows on the computer with your agents. When the computer answers, the page shows a six-digit check code; the terminal shows one too and asks you to approve: approve only if they are the same. Then **Connect**, pick an agent and a folder, **Start**, and talk.
+Click **Pair a computer** and run the command it shows on the computer with your agents. First interactive setup on an unpaired computer with no owner requires wallet sign-in. If the ten-minute code expires, request a new one. Pair only a page you trust. It can change agent permission modes, and some actions may run without confirmation. When the computer answers, the page shows a six-digit check code; the terminal shows one too and asks you to approve: approve only if they are the same. Then **Connect**, pick an agent and a folder, **Start**, and talk.
 
 With a relay of your own (`crates/webacp-relay`, `npm run dev` gives `ws://127.0.0.1:8787`), put its address in the Relay field first; the page shows `webacp pair <code> --relay <it>`.
 
@@ -35,4 +35,4 @@ With a relay of your own (`crates/webacp-relay`, `npm run dev` gives `ws://127.0
 
 Kept short on purpose. A real app also wants: reconnecting with back-off and `_webacp/resume` (§3.4, §3.7), page tools (§3.2, §3.6), its own folder and conversation records (§3.11), files (§3.12), and showing thoughts, plans and tool progress from `session/update`. The demo in `web/` does all of these.
 
-Protocol log at the bottom of the page shows every message in plaintext, as the page sees it before sealing and after opening.
+The protocol log shows truncated plaintext messages and keeps only recent entries. It can contain private text. **Forget** closes this page's connection and removes its local key. Run `webacp revoke <origin>` on the computer to invalidate access from other tabs as well.

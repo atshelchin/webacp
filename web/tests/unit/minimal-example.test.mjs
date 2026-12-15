@@ -93,17 +93,17 @@ globalThis.WebSocket = class {
 	send(text) {
 		this.sent.push(text);
 	}
-	close() {}
+	close() { this.closed = true; }
 };
 
-let loads = 0;
+let api, loads = 0;
 /** The page, freshly loaded. */
 async function load() {
 	elements = {};
 	document.getElementById('relay').value = RELAY;
 	const file = path.join(dir, `page-${++loads}.mjs`);
-	fs.writeFileSync(file, script);
-	await import(pathToFileURL(file).href);
+	fs.writeFileSync(file, script + '\nexport { b64url, askPermission, closePermission };');
+	api = await import(pathToFileURL(file).href);
 	await new Promise((r) => setTimeout(r, 10));
 	return document.getElementById;
 }
@@ -187,4 +187,50 @@ test("the relay's names never become markup; plaintext it writes is dropped on a
 	deliver({ jsonrpc: '2.0', method: '_webacp/closed', params: { code: 4003, reason: 'revoked' } });
 	await new Promise((r) => setTimeout(r, 30));
 	assert.match($('status').textContent, /closed \(4003/);
+});
+
+test('large messages, overlapping permissions and Forget while connected', async () => {
+	fresh();
+	const $ = await load();
+	const input = Buffer.alloc(160000, 120);
+	assert.equal(api.b64url(input), input.toString('base64url'));
+	const device = await deviceKey();
+	approved = { device: device.id, devicePub: device.pub };
+	await $('pair').onclick();
+	await $('connect').onclick();
+	for (const id of [1, 2]) api.askPermission(id, { options: [] });
+	assert.equal($('permission').dataset.id, '1');
+	api.closePermission(1);
+	assert.equal($('permission').dataset.id, '2');
+	await $('forget').onclick();
+	assert.ok(socket.closed);
+	assert.equal(pairings.has(RELAY), false);
+	assert.ok($('permission').hidden && $('send').disabled && $('connect').disabled);
+	socket.onclose({ code: 1000 });
+	assert.ok($('connect').disabled);
+});
+
+test('invalid relay input is refused before contacting it', async () => {
+	fresh();
+	const $ = await load();
+	$('relay').value = 'wss://invalid.example/ bad';
+	await $('pair').onclick();
+	assert.equal(asked.length, 0);
+	assert.match($('pairing').textContent, /wss/);
+});
+
+test('an invalid code is rejected without rendering any commands', async () => {
+	fresh();
+	const $ = await load();
+	const original = fetch;
+	globalThis.fetch = async () => Response.json({ code: 'ABCD-EFGU' });
+	try {
+		await $('pair').onclick();
+		assert.match($('pairing').textContent, /Invalid pairing code/);
+		assert.equal(polls, 0);
+		assert.ok($('connect').disabled);
+		assert.equal($('pair').disabled, false);
+	} finally {
+		globalThis.fetch = original;
+	}
 });

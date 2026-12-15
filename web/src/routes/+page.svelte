@@ -18,7 +18,7 @@
 	<title>webacp — your coding agent, on any web page</title>
 	<meta
 		name="description"
-		content="webacp puts the coding agent already on your computer (Claude Code, Codex, goose, Cursor and more) behind any web app or your phone. Code stays on your machine, you approve every command, and many conversations run at once."
+		content="webacp puts the coding agent already on your computer (Claude Code, Codex, goose, Cursor and more) behind any web app or your phone. Run multiple conversations and respond to agent permission requests in the browser."
 	/>
 </svelte:head>
 
@@ -36,16 +36,16 @@
 		<h1>Your own coding agent, on any web page.</h1>
 		<p class="lead">
 			webacp puts the agent already running on your computer — Claude Code, Codex, goose, Cursor and others —
-			behind a web app, or your phone. Your code never leaves the machine, the agent stays signed in as you, and
-			every command it wants to run is a question you answer in the page.
+			behind a web app, or your phone. The agent uses your existing login and works on your local files.
+			When it requests permission, you can answer in the page.
 		</p>
 		<div class="actions">
 			<a class="button" href="/demo">Try the demo</a>
 			<a class="button secondary" href="#start">Install</a>
 		</div>
 		<ul class="points">
-			<li>Files stay on your computer</li>
-			<li>You approve every command</li>
+			<li>Work on local files</li>
+			<li>Permission prompts in the browser</li>
 			<li>Many conversations at once</li>
 			<li>Talk to it, hear it back</li>
 		</ul>
@@ -55,8 +55,8 @@
 		<h2>How it works</h2>
 		<ol class="steps">
 			<li><strong>An app shows one line.</strong> It installs webacp and carries a pairing code, so you paste it once.</li>
-			<li><strong>You confirm on your computer.</strong> The terminal names the site and a six-digit code; the page shows the same one. Nothing pairs unless you say yes.</li>
-			<li><strong>The app talks to your agent.</strong> Sessions run in the folders you share, and the agent asks before it acts.</li>
+			<li><strong>You confirm on your computer.</strong> First setup opens wallet sign-in. Check the site and compare both six-digit codes before you approve.</li>
+			<li><strong>The app talks to your agent.</strong> Only pair apps you trust. They can switch the agent to a mode that runs actions without asking.</li>
 		</ol>
 	</section>
 
@@ -103,9 +103,9 @@ webacp revoke &lt;origin&gt;    unpair; open pages are cut off at once</pre>
 	<section>
 		<h2>Safety</h2>
 		<ul>
-			<li>Agents work only in folders you share, starting in the mode that asks before acting.</li>
-			<li>A page cannot make your computer run a command of its own: the MCP servers it names are dropped.</li>
-			<li>Pages can encrypt end to end; when they do, the relay only forwards ciphertext it cannot read.</li>
+			<li>You choose the working folders. Agent permissions and existing allow rules still apply.</li>
+			<li>The device ignores MCP servers supplied by the page. An agent can run commands with its own privileges.</li>
+			<li>The device requires end-to-end encryption by default.</li>
 			<li>Each page holds a key it can use but cannot copy. Unpair any time with one command.</li>
 		</ul>
 	</section>

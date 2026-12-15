@@ -119,7 +119,18 @@ describe('messages', () => {
 		await online();
 		const sent = socket.frames.length; // the offer
 		await expect(conn.request('big', { text: 'x'.repeat(MAX_MESSAGE) })).rejects.toThrow('too large to send');
+		await expect(conn.request('big', { text: '字'.repeat(Math.ceil(MAX_MESSAGE / 3)) })).rejects.toThrow('too large to send');
 		expect(socket.frames.length).toBe(sent);
+		expect(conn.closed).toBe(false);
+	});
+
+	test('a write failure closes the channel and rejects every outstanding request', async () => {
+		const { conn, socket, online } = await open();
+		await online();
+		socket.send = () => { throw new Error('transport stopped'); };
+		const results = await Promise.allSettled([conn.request('a'), conn.request('b')]);
+		expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+		expect(conn.closed).toBe(true);
 	});
 });
 

@@ -67,6 +67,8 @@ export class Chat implements Host {
 	set pairState(value: 'idle' | 'starting' | 'waiting' | 'ended') { this.s.pairState = value; }
 	get pairCode(): string { return this.s.pairCode; }
 	set pairCode(value: string) { this.s.pairCode = value; }
+	get pairSeconds(): number { return this.s.pairSeconds; }
+	set pairSeconds(value: number) { this.s.pairSeconds = value; }
 	get pairCheck(): string { return this.s.pairCheck; }
 	set pairCheck(value: string) { this.s.pairCheck = value; }
 	get pairNote(): string { return this.s.pairNote; }
@@ -370,11 +372,11 @@ export class Chat implements Host {
 	deviceLabel(d: Device) { return this.computers.deviceLabel(d); }
 	/** Drop the current device from this page (pair it again to come back). */
 	forgetDevice() { return this.hub.forgetDevice(); }
-	dropCurrentDevice() { return this.computers.dropCurrentDevice(); }
+	dropCurrentDevice() { return this.computers.dropDevice(this.pairing?.current); }
 	selectDevice(id: string) { return this.hub.selectDevice(id); }
 	useDevice(id: string) { return this.computers.useDevice(id); }
 	signInWithWallet() { return this.wallet.signInWithWallet(); }
-	refreshAccount() { return this.wallet.refreshAccount(); }
+	refreshAccount(initial = false) { return this.wallet.refreshAccount(initial); }
 	signOutWallet() { return this.wallet.signOutWallet(); }
 	accountList() { return this.wallet.accountList(); }
 	revokeBrowser(key: string) { return this.wallet.revokeBrowser(key); }
@@ -393,8 +395,22 @@ export class Chat implements Host {
 		} catch {
 			// gone already
 		}
-		this.conn?.close();
+		this.dispose();
+	}
+
+	dispose() {
+		this.generation++;
 		this.#stopEffects();
+		this.keeping.flush();
+		this.speech.dispose();
+		for (const item of this.items) {
+			if (item.kind === 'user' && item.audio?.url) URL.revokeObjectURL(item.audio.url);
+		}
+		for (const item of this.queued) {
+			if (item.recording) URL.revokeObjectURL(item.recording.url);
+		}
+		this.queued = [];
+		this.connection.dispose();
 		this.reminders.close();
 	}
 }

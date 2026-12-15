@@ -1,6 +1,5 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
-	import SettingsDialog from '../settings/SettingsDialog.svelte';
 	import { permission as notifyPermission, supported as notifySupported } from '../chat/notifications.ts';
 	import { said, type Chat, type HistoryEntry } from '../chat/chat.svelte.ts';
 	let { chat, onpick = () => {} }: { chat: Chat; onpick?: () => void } = $props();
@@ -136,7 +135,15 @@
 		{#if !chat.device}
 			<div class="actions"><button class="link" onclick={() => (settings = true)}>Settings</button></div>
 		{/if}
-		{#if settings}<SettingsDialog {chat} onclose={() => (settings = false)} />{/if}
+		{#if settings}
+			{#await import('../settings/SettingsDialog.svelte')}
+				<span role="status">Loading settings…</span>
+			{:then dialog}
+				<dialog.default {chat} onclose={() => (settings = false)} />
+			{:catch}
+				<span role="alert">Could not load settings. <button class="link" onclick={() => (settings = false)}>Close</button></span>
+			{/await}
+		{/if}
 	</div>
 </aside>
 

@@ -128,47 +128,83 @@ impl Home {
     /// As [`Home::write_private_file`], whole or not at all: written beside
     /// it, then moved into its place.
     pub fn replace_private_file(&self, name: &str, text: &str) -> anyhow::Result<()> {
+        use std::io::Write as _;
         self.ensure_dir()?;
-        let part = self.dir.join(format!(".{name}.{}", std::process::id()));
-        let _ = std::fs::remove_file(&part);
-        write_private(&part, text)?;
-        std::fs::rename(&part, self.dir.join(name))
-            .with_context(|| format!("writing {}", self.dir.join(name).display()))
+        // Two writers can share a PID. Never unlink another writer's staging file.
+        let nonce = getrandom::u64().map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
+        let part = self.dir.join(format!(".{name}.{nonce:016x}"));
+        let mut file = private_options().create_new(true).open(&part)?;
+        let written = file.write_all(text.as_bytes());
+        drop(file);
+        let result = written.and_then(|()| std::fs::rename(&part, self.dir.join(name)));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        result.with_context(|| format!("writing {}", self.dir.join(name).display()))
+    }
+
+    /// A stable lock file beside the files replaced during an edit. The
+    /// handle releases the lock when dropped. Keep it out of async waits.
+    pub(super) fn lock_file(&self, name: &str) -> anyhow::Result<std::fs::File> {
+        self.ensure_dir()?;
+        let file = private_options()
+            .read(true)
+            .create(true)
+            .truncate(false)
+            .open(self.dir.join(name))?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    /// Serialize read-modify-write across the service and CLI. Atomic rename alone
+    /// would allow a concurrent encryption note to restore a revoked pairing.
+    pub fn edit_pairings<T>(
+        &self,
+        edit: impl FnOnce(&mut Vec<Pairing>) -> (T, bool),
+    ) -> anyhow::Result<T> {
+        let _lock = self.lock_file(".pairings.lock")?;
+        let mut pairings = self.pairings()?;
+        let (result, changed) = edit(&mut pairings);
+        if changed {
+            self.save_pairings(&pairings)?;
+        }
+        Ok(result)
     }
 
     /// Note that the page with `key` encrypted end to end
     /// ([`Pairing::encrypted`]). `true` when that is new.
     pub fn note_encrypted(&self, key: &str) -> anyhow::Result<bool> {
-        let mut pairings = self.pairings()?;
-        let Some(pairing) = pairings.iter_mut().find(|p| p.key == key && !p.encrypted) else {
-            return Ok(false);
-        };
-        pairing.encrypted = true;
-        self.save_pairings(&pairings)?;
-        Ok(true)
+        self.edit_pairings(|pairings| {
+            let Some(pairing) = pairings.iter_mut().find(|p| p.key == key && !p.encrypted) else {
+                return (false, false);
+            };
+            pairing.encrypted = true;
+            (true, true)
+        })
     }
 
     pub fn save_pairings(&self, pairings: &[Pairing]) -> anyhow::Result<()> {
-        self.ensure_dir()?;
-        write_private(
-            &self.dir.join("pairings.json"),
-            &serde_json::to_string_pretty(pairings)?,
-        )
+        self.replace_private_file("pairings.json", &serde_json::to_string_pretty(pairings)?)
     }
 }
 
-/// Write a file only the user can read (Unix: 0600, set before any byte is
-/// written).
-fn write_private(path: &Path, text: &str) -> anyhow::Result<()> {
-    use std::io::Write as _;
+/// Create files only the user can read (Unix: 0600, set before writing).
+fn private_options() -> std::fs::OpenOptions {
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    let mut file = options
+    options
+}
+
+fn write_private(path: &Path, text: &str) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    let mut file = private_options()
+        .create(true)
+        .truncate(true)
         .open(path)
         .with_context(|| format!("writing {}", path.display()))?;
     file.write_all(text.as_bytes())?;
@@ -436,6 +472,33 @@ mod tests {
                 .unwrap()
                 .contains("allow_unencrypted_pages = true")
         );
+    }
+
+    #[test]
+    fn concurrent_pairing_edits_keep_both_updates() {
+        let home = temp_home("pairing-edits");
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for key in ["first", "second"] {
+                let (home, start) = (&home, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    home.edit_pairings(|pairings| {
+                        pairings.push(Pairing {
+                            key: key.into(),
+                            origin: None,
+                            name: key.into(),
+                            created: 1,
+                            encrypted: false,
+                        });
+                        ((), true)
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        assert_eq!(home.pairings().unwrap().len(), 2);
+        std::fs::remove_dir_all(home.dir()).unwrap();
     }
 
     #[test]

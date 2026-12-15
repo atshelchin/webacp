@@ -342,6 +342,76 @@ fn owned_home(name: &str, address: &str) -> Home {
     home
 }
 
+#[test]
+fn concurrent_account_edits_keep_both_updates_and_readers_see_whole_files() {
+    let home = owned_home("concurrent-grants", "owner");
+    let grants = ["a", "b"].map(|key| Grant {
+        key: key.into(),
+        origin: "https://app.example".into(),
+        owner: "owner".into(),
+        issued: 1,
+        expires: u64::MAX,
+        label: "phone".into(),
+        kind: Kind::Browser,
+        name: String::new(),
+        first_used: 1,
+        last_used: 0,
+    });
+    home.save_grants(&grants).unwrap();
+    let start = std::sync::Barrier::new(3);
+    std::thread::scope(|scope| {
+        for index in 0..2 {
+            let writer = Home::at(home.dir().to_owned());
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                for _ in 0..16 {
+                    change_grants(&writer, |entries| {
+                        entries[index].last_used += 1;
+                        std::thread::yield_now();
+                        Ok(())
+                    })
+                    .unwrap();
+                }
+            });
+        }
+        start.wait();
+        for _ in 0..64 {
+            assert_eq!(home.grants().unwrap().len(), 2);
+            std::thread::yield_now();
+        }
+    });
+    assert!(home.grants().unwrap().iter().all(|g| g.last_used == 16));
+    std::fs::remove_dir_all(home.dir()).unwrap();
+}
+
+#[test]
+fn a_late_relay_response_cannot_restore_a_logout_or_replace_a_newer_login() {
+    let home = temp_home("late-owner");
+    let sign_in = Owner {
+        owner: "wallet".into(),
+        since: 1,
+        sub3: "test".into(),
+        token: Some("old".into()),
+    };
+    home.save_owner(Some(&sign_in)).unwrap();
+    home.sign_out().unwrap();
+    home.owner_reported(sign_in.clone()).unwrap();
+    assert!(home.owner().unwrap().is_none());
+
+    let newer = Owner {
+        since: 2,
+        token: Some("new".into()),
+        ..sign_in.clone()
+    };
+    home.save_owner(Some(&newer)).unwrap();
+    home.owner_reported(sign_in).unwrap();
+    assert_eq!(home.owner().unwrap().as_ref(), Some(&newer));
+    home.owner_reported(newer).unwrap();
+    assert!(home.owner().unwrap().unwrap().token.is_none());
+    std::fs::remove_dir_all(home.dir()).unwrap();
+}
+
 fn test_sub3() -> Sub3 {
     Sub3 {
         rpc: "http://127.0.0.1:9".into(),

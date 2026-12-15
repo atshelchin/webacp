@@ -40,30 +40,35 @@ pub async fn up_command(
 }
 
 /// `up`: tell the relay about an owner it has not heard of yet, and ring
-/// `revoked` when account.json, grants.json or revoked.json change (a
+/// `revoked` when pairings or account permissions change (a
 /// `webacp revoke` or `logout` in another process).
 fn account_watch(cfg: Arc<Config>) {
     tokio::spawn(async move {
-        if let Ok(Some(mut owner)) = cfg.home.owner()
-            && let Some(token) = owner.token.clone()
+        if let Ok(Some(owner)) = cfg.home.owner()
+            && let Some(token) = owner.token.as_deref()
         {
             match account::tell_relay(
                 &cfg.relay,
                 &cfg.identity,
                 &cfg.name,
-                Some((&owner.owner, &token)),
+                Some((&owner.owner, token)),
             )
             .await
             {
                 Ok(_) => {
-                    owner.token = None;
-                    let _ = cfg.home.save_owner(Some(&owner));
+                    let _ = cfg.home.owner_reported(owner);
                 }
                 Err(e) => tracing::warn!("could not tell the relay whose this computer is: {e:#}"),
             }
         }
         let stamp = |home: &Home| {
-            ["account.json", "grants.json", "revoked.json"].map(|f| {
+            [
+                "pairings.json",
+                "account.json",
+                "grants.json",
+                "revoked.json",
+            ]
+            .map(|f| {
                 std::fs::metadata(home.dir().join(f))
                     .and_then(|m| m.modified())
                     .ok()

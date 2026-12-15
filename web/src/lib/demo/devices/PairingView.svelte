@@ -1,11 +1,11 @@
 <script lang="ts">
 	import Icon from '../ui/Icon.svelte';
-	import QrScanner from './QrScanner.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	let { chat }: { chat: Chat } = $props();
 	let scanning = $state(false);
-	let copied = $state('');
+	let feedback = $state<{ command: string; copied: boolean } | null>(null);
 	let os = $state<'unix' | 'windows'>(navigator.userAgent.includes('Windows') ? 'windows' : 'unix');
+	const commands = $derived(chat.joining ? null : chat.commands);
 
 	/** A relay's host, as the person would recognise it. */
 	const hostOf = (relay: string) => {
@@ -16,19 +16,27 @@
 		}
 	};
 
-	async function copy(text: string) {
-		await navigator.clipboard.writeText(text);
-		copied = text;
-		setTimeout(() => (copied = ''), 1500);
+	async function copy(command: string) {
+		try {
+			await navigator.clipboard.writeText(command);
+			feedback = { command, copied: true };
+		} catch {
+			feedback = { command, copied: false };
+		}
 	}
+	$effect(() => {
+		if (!feedback?.copied) return;
+		const timer = setTimeout(() => (feedback = null), 1500);
+		return () => clearTimeout(timer);
+	});
 </script>
 
 <div class="pair">
 	<div class="mark"><Icon name="computer" size={22} /></div>
 	<h1>{chat.adding ? 'Add another computer' : 'Use the agent on your computer'}</h1>
 	<p class="lead">
-		Claude Code, Codex or goose on your own machine, right in this page. It asks before it acts, you answer
-		here, and only this page and your computer can read what you say.
+		Claude Code, Codex or goose on your own machine, right in this page. Pair only pages you trust.
+		A paired page can change the agent’s permission mode. Some actions can run without asking.
 	</p>
 
 	{#if chat.relayAsk}
@@ -40,7 +48,6 @@
 				else stays on {hostOf(chat.relay)}. Continue only if you or the computer's owner run that relay.
 			</p>
 			<button class="secondary" onclick={() => chat.pairThroughRelay()}>Pair through {hostOf(chat.relayAsk.relay)}</button>
-			{#if !chat.adding}<button class="link" onclick={() => chat.cancelPairing()}>Cancel</button>{/if}
 		</div>
 	{:else if chat.pairCheck && chat.pairState === 'waiting'}
 		<!-- The pairing check (PROTOCOL §2.2): the person compares the digits on the computer and approves there. -->
@@ -58,25 +65,29 @@
 			<div class="waiting"><span class="pulse"></span>Connecting to your computer…</div>
 			<p>As soon as it answers, this page shows a six-digit check code; your terminal shows it too.</p>
 		</div>
-	{:else if chat.pairState === 'waiting' && chat.commands}
+	{:else if chat.pairState === 'starting'}
+		<div class="waiting" role="status"><span class="pulse"></span>Getting a pairing code…</div>
+	{:else if chat.pairState === 'waiting' && commands}
+		{@const command = commands[os]}
+		{@const copied = feedback?.command === command && feedback.copied}
 		<div class="steps">
-			<div class="tabs" role="tablist">
-				<button role="tab" aria-selected={os === 'unix'} class:on={os === 'unix'} onclick={() => (os = 'unix')}>macOS / Linux</button>
-				<button role="tab" aria-selected={os === 'windows'} class:on={os === 'windows'} onclick={() => (os = 'windows')}>Windows</button>
+			<div class="tabs" role="group" aria-label="Operating system">
+				<button aria-pressed={os === 'unix'} class:on={os === 'unix'} onclick={() => (os = 'unix')}>macOS / Linux</button>
+				<button aria-pressed={os === 'windows'} class:on={os === 'windows'} onclick={() => (os = 'windows')}>Windows</button>
 			</div>
-			<p>Paste this in a terminal on the computer with your agents:</p>
-			{#each [os === 'unix' ? chat.commands.unix : chat.commands.windows] as command (command)}
-				<div class="cmd">
-					<code>{command}</code>
-					<button class="secondary" onclick={() => copy(command)}><Icon name={copied === command ? 'check' : 'copy'} size={14} /> {copied === command ? 'Copied' : 'Copy'}</button>
-				</div>
-			{/each}
-			<p class="hint">It installs <code>webacp</code> (no sudo), shows a check code, and asks you to confirm. Already installed? <code>{chat.commands.installed}</code></p>
-			<div class="waiting"><span class="pulse"></span>Waiting for your computer · code <strong>{chat.pairCode}</strong> · valid 10 minutes</div>
+			<p>Paste this into {os === 'windows' ? 'PowerShell' : 'a terminal'} on the computer with your agents.</p>
+			<div class="cmd">
+				<code>{command}</code>
+				<button class="secondary" onclick={() => copy(command)} aria-live="polite"><Icon name={copied ? 'check' : 'copy'} size={14} /> {copied ? 'Copied' : 'Copy'}</button>
+			</div>
+			{#if feedback?.command === command && !feedback.copied}
+				<p class="note" role="alert">Couldn’t copy automatically. Select the command above and copy it manually.</p>
+			{/if}
+			<p class="hint">On first setup, the terminal opens wallet sign-in to register this computer. Then compare the check codes before approving. Already installed? <code>{commands.installed}</code></p>
+			<div class="waiting"><span class="pulse"></span>Waiting for your computer · code <strong>{chat.pairCode}</strong></div>
 		</div>
-		<button class="scan" onclick={() => (scanning = true)}><Icon name="scan" size={16} /> Already set up? Scan the QR code from <code>webacp link</code></button>
 	{:else}
-		{#if chat.pairNote}<p class="note">{chat.pairNote}</p>{/if}
+		{#if chat.pairNote}<p class="note" role="alert">{chat.pairNote}</p>{/if}
 		{#if !chat.account}
 			<button class="start" onclick={() => chat.signInWithWallet()} disabled={chat.signingIn}>
 				<Icon name="key" size={16} />
@@ -89,18 +100,34 @@
 			</p>
 		{/if}
 		{#if chat.accountNote}<p class="note">{chat.accountNote}</p>{/if}
-		<div class="or"><span>or pair with a code</span></div>
-		<button class={chat.account ? 'start' : 'secondary'} onclick={() => chat.beginPairing(chat.adding)} disabled={chat.pairState === 'starting'}>
-			{chat.pairState === 'starting' ? 'Preparing…' : 'Connect your computer'}
+		{#if !chat.account}<div class="or"><span>or pair with a code</span></div>{/if}
+		<button class={chat.account ? 'start' : 'secondary'} onclick={() => chat.beginPairing(chat.adding)} disabled={chat.signingIn}>
+			{chat.pairState === 'ended' ? 'Get a new code' : 'Connect your computer'}
 		</button>
-		<button class="scan" onclick={() => (scanning = true)}><Icon name="scan" size={16} /> Scan a QR code</button>
+	{/if}
+	{#if chat.adding || chat.relayAsk || chat.pairState === 'waiting' || chat.pairState === 'starting'}
+		<div class="controls">
+			{#if chat.pairState === 'waiting' && chat.pairSeconds}
+				<span role="timer">Expires in {Math.floor(chat.pairSeconds / 60)}:{String(chat.pairSeconds % 60).padStart(2, '0')}</span>
+			{/if}
+			<button class="link" onclick={() => ((scanning = false), chat.cancelPairing())}>Cancel</button>
+		</div>
+	{/if}
+	{#if scanning}
+		{#await import('./QrScanner.svelte')}
+			<span role="status">Opening scanner…</span>
+			<button class="link" onclick={() => (scanning = false)}>Cancel scan</button>
+		{:then { default: QrScanner }}
+			<QrScanner onclose={() => (scanning = false)} onresult={(invite, relay) => ((scanning = false), chat.join(invite, relay))} />
+		{:catch}
+			<p class="note" role="alert">Couldn’t load the scanner. Check your connection and try again.</p>
+			<button class="link" onclick={() => (scanning = false)}>Dismiss</button>
+		{/await}
+	{:else if !chat.joining && !chat.pairCheck && !chat.relayAsk && chat.pairState !== 'starting'}
+		<button class="scan" disabled={chat.signingIn} onclick={() => (scanning = true)}><Icon name="scan" size={16} /> Scan a QR code</button>
 		<p class="hint qr-hint">Already have webacp on a computer? Run <code>webacp link</code> there and scan the code it shows.</p>
 	{/if}
-	{#if chat.adding}<button class="link" onclick={() => chat.cancelPairing()}>Cancel</button>{/if}
 </div>
-{#if scanning}
-	<QrScanner onclose={() => (scanning = false)} onresult={(invite, relay) => ((scanning = false), chat.join(invite, relay))} />
-{/if}
 
 <style>
 	.or {
@@ -119,6 +146,8 @@
 		border-top: 1px solid var(--line);
 	}
 	.pair {
+		min-width: 0;
+		overflow-wrap: anywhere;
 		max-width: 600px;
 		margin: auto;
 		display: flex;
@@ -180,6 +209,11 @@
 		color: var(--text);
 		box-shadow: var(--shadow);
 	}
+	.tabs button:focus-visible,
+	.link:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
 	.cmd {
 		display: flex;
 		align-items: center;
@@ -191,8 +225,10 @@
 	}
 	.cmd code {
 		flex: 1;
+		min-width: 0;
 		font-size: 13px;
 		word-break: break-all;
+		user-select: all;
 	}
 	.cmd button {
 		display: inline-flex;
@@ -205,7 +241,8 @@
 		font-size: 13px !important;
 		line-height: 1.6;
 	}
-	.waiting {
+	.waiting,
+	.controls {
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -213,6 +250,14 @@
 		font-size: 13.5px;
 		color: var(--muted);
 		margin-top: 4px;
+	}
+	.controls {
+		font-variant-numeric: tabular-nums;
+		gap: 16px;
+	}
+	.controls .link {
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 	.pulse {
 		width: 8px;
@@ -298,5 +343,27 @@
 		cursor: pointer;
 		color: var(--muted);
 		font-size: 13.5px;
+	}
+	@media (max-width: 480px) {
+		.pair {
+			padding: 16px 4px;
+			gap: 12px;
+		}
+		.waiting {
+			flex-wrap: wrap;
+			gap: 6px;
+		}
+		.cmd {
+			flex-direction: column;
+			align-items: stretch;
+		}
+		.cmd button {
+			justify-content: center;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.pulse {
+			animation: none;
+		}
 	}
 </style>

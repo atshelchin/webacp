@@ -66,11 +66,12 @@
 	let frame = 0;
 
 	async function record() {
-		if (!ready || recorder) return;
+		if (!ready || mic) return;
+		const source = new Mic();
+		mic = source;
 		try {
-			mic = new Mic();
-			await mic.open();
-			recorder = new Recorder(mic.stream!);
+			if (!(await source.open()) || mic !== source) return;
+			recorder = new Recorder(source.stream!);
 			chat.warmSpeech();
 			// The wave fills the bar from the start (quiet dots), the newest level coming in on the right.
 			levels = new Array(BARS).fill(0);
@@ -83,27 +84,32 @@
 			};
 			tick();
 		} catch (error) {
-			mic?.close();
-			mic = null;
+			if (mic !== source) return;
+			stopMic();
 			chat.notice(`Microphone: ${error instanceof Error ? error.message : error}`, 'error');
 		}
 	}
 
 	async function finishRecording() {
-		if (!recorder) return;
+		if (!recorder || preparing) return;
 		cancelAnimationFrame(frame);
 		preparing = true;
 		const current = recorder;
 		try {
 			const recording = await current.finish();
-			if (recording.seconds >= 0.5) chat.send(draft, $state.snapshot(attachments) as Attachment[], recording);
+			if (recorder !== current || recording.seconds < 0.5) {
+				URL.revokeObjectURL(recording.url);
+				return;
+			}
+			chat.send(draft, $state.snapshot(attachments) as Attachment[], recording);
 			draft = '';
 			attachments = [];
 			queueMicrotask(grow);
 		} catch (error) {
+			if (recorder !== current) return;
 			chat.notice(`Could not use the recording: ${error instanceof Error ? error.message : error}`, 'error');
 		} finally {
-			stopMic();
+			if (recorder === current) stopMic();
 		}
 	}
 
@@ -120,7 +126,11 @@
 		preparing = false;
 	}
 
-	$effect(() => () => stopMic());
+	$effect(() => {
+		// Do not carry a recording into a different conversation.
+		void chat;
+		return cancelRecording;
+	});
 
 	async function attach(files: Iterable<File>) {
 		for (const file of files) attachments.push(await readAttachment(file));

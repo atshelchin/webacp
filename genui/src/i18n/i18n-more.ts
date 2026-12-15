@@ -140,7 +140,7 @@ const more = {
 	pairConnect: 'Connect your computer',
 	pairPreparing: 'Preparing…',
 	pairPaste: 'Paste this in a terminal on the computer with your agents:',
-	pairHint: 'It installs `webacp` (no sudo), shows a check code and asks you to confirm.',
+	pairHint: 'First setup opens wallet sign-in. Compare the codes. Only pair trusted pages. They can change agent permissions and actions may run without asking.',
 	pairInstalled: 'Already installed?',
 	pairWaiting: 'Waiting for your computer · code {code} · valid until {time}',
 	pairScan: 'Scan a QR code',

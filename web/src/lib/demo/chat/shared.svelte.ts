@@ -1,3 +1,4 @@
+import { commandRelay } from '../../../../../clients/ts/install.ts';
 import type { Account } from '../../account.ts';
 import type { WebAcpAccount as AccountState } from '../../../../../clients/ts/accounts.ts';
 import type { Pairing } from '../../pairing.ts';
@@ -10,14 +11,26 @@ import { loadJson, nextId } from './util.ts';
 
 const PUBLIC_RELAY = 'wss://relay.webacp.dev';
 
+function initialRelay() {
+	const stored = localStorage.getItem('webacp.relay');
+	if (!stored) return import.meta.env.DEV ? 'ws://127.0.0.1:8787' : PUBLIC_RELAY;
+	try {
+		return commandRelay(stored);
+	} catch {
+		return PUBLIC_RELAY;
+	}
+}
+
 /** What the page's conversations share: the pairing and the device, the
  * history, the app's goals, the page tools' data, voice settings. */
 export class Shared {
-	relay = $state(localStorage.getItem('webacp.relay') ?? (import.meta.env.DEV ? 'ws://127.0.0.1:8787' : PUBLIC_RELAY));
+	relay = $state(initialRelay());
 	pairing = $state<Pairing | null>(null);
+	checkingPresence = false;
 	online = $state<Record<string, boolean | undefined>>({});
 	pairState = $state<'idle' | 'starting' | 'waiting' | 'ended'>('idle');
 	pairCode = $state('');
+	pairSeconds = $state(0);
 	/** The pairing check's six digits, once the computer answered (§2.2): the person compares them there. */
 	pairCheck = $state('');
 	pairNote = $state('');
@@ -35,6 +48,7 @@ export class Shared {
 	 * until the person agrees (computers.svelte.ts). */
 	relayAsk = $state<{ invite: string; relay: string } | null>(null);
 	pairRun = 0;
+	pairAbort?: AbortController;
 	info = $state<DeviceInfo | null>(null);
 	/** The computer getting speech (`installSpeech`): bytes so far and in all. */
 	speechInstalls = $state<Record<string, SpeechInstall>>({});
@@ -75,6 +89,19 @@ export class Shared {
 	 * tab's conversation" is not (it lives in sessionStorage, see Chat). */
 	readonly sync = new HistorySync<HistoryEntry>({ resolve: resolveHistoryEntry, keep: isUserTitle });
 
+	readonly #events = new AbortController();
+	readonly #stopEffects: () => void;
+
+	get signal() { return this.#events.signal; }
+	get disposed() { return this.signal.aborted; }
+
+	dispose() {
+		this.#events.abort();
+		this.#stopEffects();
+		this.sync.close();
+		this.speaker.stop();
+	}
+
 	constructor() {
 		this.speaker.onchange = (speaking) => {
 			this.speaking = speaking;
@@ -87,14 +114,15 @@ export class Shared {
 			setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), 8000);
 		};
 		if (typeof document !== 'undefined') {
-			document.addEventListener('visibilitychange', () => (this.visible = document.visibilityState === 'visible'));
-			window.addEventListener('focus', () => (this.focused = true));
-			window.addEventListener('blur', () => (this.focused = false));
+			const { signal } = this.#events;
+			document.addEventListener('visibilitychange', () => (this.visible = document.visibilityState === 'visible'), { signal });
+			window.addEventListener('focus', () => (this.focused = true), { signal });
+			window.addEventListener('blur', () => (this.focused = false), { signal });
 			window.addEventListener('storage', (event) => {
 				if (event.key === 'webacp.notify') this.notifyOn = event.newValue === 'on';
-			});
+			}, { signal });
 		}
-		$effect.root(() => {
+		this.#stopEffects = $effect.root(() => {
 			let unwatch: (() => void) | null = null;
 			let watched = '';
 			$effect(() => {
@@ -104,6 +132,7 @@ export class Shared {
 				watched = key;
 				unwatch = key ? this.sync.watch(key, (state) => { this.history = state.entries; }) : null;
 			});
+			return () => unwatch?.();
 		});
 	}
 }

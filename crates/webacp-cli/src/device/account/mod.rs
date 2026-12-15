@@ -506,7 +506,7 @@ pub async fn signature_ok(
 // --- what is kept ---
 
 /// `account.json`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Owner {
     /// Lowercase `0x` address.
     pub owner: String,
@@ -579,6 +579,12 @@ fn read<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> anyhow::Result<T
 }
 
 impl Home {
+    /// One lock for account edits, including the grants and revocations
+    /// they update. The individual save methods never acquire it again.
+    fn lock_account(&self) -> anyhow::Result<std::fs::File> {
+        self.lock_file(".account.lock")
+    }
+
     pub fn owner(&self) -> anyhow::Result<Option<Owner>> {
         read(&self.dir().join("account.json"))
     }
@@ -587,7 +593,7 @@ impl Home {
         let path = self.dir().join("account.json");
         match owner {
             Some(owner) => {
-                self.write_private_file("account.json", &serde_json::to_string_pretty(owner)?)
+                self.replace_private_file("account.json", &serde_json::to_string_pretty(owner)?)
             }
             None => match std::fs::remove_file(&path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -601,7 +607,7 @@ impl Home {
     }
 
     pub fn save_grants(&self, grants: &[Grant]) -> anyhow::Result<()> {
-        self.write_private_file("grants.json", &serde_json::to_string_pretty(grants)?)
+        self.replace_private_file("grants.json", &serde_json::to_string_pretty(grants)?)
     }
 
     pub fn revoked(&self) -> anyhow::Result<Revoked> {
@@ -609,25 +615,48 @@ impl Home {
     }
 
     pub fn save_revoked(&self, revoked: &Revoked) -> anyhow::Result<()> {
-        self.write_private_file("revoked.json", &serde_json::to_string_pretty(revoked)?)
+        self.replace_private_file("revoked.json", &serde_json::to_string_pretty(revoked)?)
+    }
+
+    /// A relay response can arrive after a logout or a newer sign-in.
+    pub fn owner_reported(&self, mut reported: Owner) -> anyhow::Result<()> {
+        let _lock = self.lock_account()?;
+        if self.owner()?.as_ref() == Some(&reported) {
+            reported.token = None;
+            self.save_owner(Some(&reported))?;
+        }
+        Ok(())
+    }
+
+    /// Clear local access and collect the program keys to unregister
+    /// before releasing the account lock for the relay calls.
+    pub fn sign_out(&self) -> anyhow::Result<Option<(Owner, Vec<String>)>> {
+        let _lock = self.lock_account()?;
+        let Some(owner) = self.owner()? else {
+            return Ok(None);
+        };
+        let programs = self
+            .grants()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|g| g.kind == Kind::Program)
+            .map(|g| g.key)
+            .collect();
+        self.save_owner(None)?;
+        self.save_grants(&[])?;
+        Ok(Some((owner, programs)))
     }
 }
 
-/// grants.json is read, changed and written back by several channels at
-/// once (a page admitted, a program key made, a key used, a revocation).
-/// One at a time, so that none undoes another's change: a program key the
-/// relay registered must not vanish because an admission that started
-/// earlier wrote back the list it had read. (Another process, `webacp
-/// revoke` or `logout`, is not covered by this.)
-static GRANTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Read grants.json, change it, write it back, holding [`GRANTS`]. Nothing
-/// is written when `change` refuses.
+/// Serialize read-modify-write across channels and CLI processes. A
+/// concurrent sign-in or last-use update must not undo a revocation.
 fn change_grants<T>(
     home: &Home,
     change: impl FnOnce(&mut Vec<Grant>) -> Result<T, Refused>,
 ) -> Result<T, Refused> {
-    let _one = GRANTS.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = home
+        .lock_account()
+        .map_err(|e| format!("Could not lock the permissions: {e:#}"))?;
     let mut grants = home
         .grants()
         .map_err(|e| format!("Could not read the permissions: {e:#}"))?;
@@ -710,6 +739,14 @@ pub async fn admit(
     // not revoked meanwhile.
     let signed = grant.is_some();
     change_grants(home, |grants| {
+        if !home
+            .owner()
+            .ok()
+            .flatten()
+            .is_some_and(|o| o.owner == owner.owner)
+        {
+            return Err("This computer's owner changed meanwhile".into());
+        }
         let revoked = home.revoked().unwrap_or_default();
         if revoked.keys.get(key).is_some_and(|until| *until > now) {
             return Err(
@@ -1321,6 +1358,7 @@ async fn login_with(
         token: Some(token.clone()),
     };
     // A new owner: what the old one allowed goes.
+    let _lock = home.lock_account()?;
     if home.owner()?.is_some_and(|o| o.owner != record.owner) {
         home.save_grants(&[])?;
         home.save_revoked(&Revoked::default())?;

@@ -42,6 +42,31 @@ describe('pairing and devices', () => {
 		return { world, kv, ...p };
 	}
 
+	test('a local deadline ends pairing even when the relay keeps saying pending', async () => {
+		const { hub } = await unpaired();
+		hub.env.now = () => Date.now() + 601_000;
+		await hub.beginPairing();
+		expect(hub.pairing.peek().state).toBe('ended');
+		expect(hub.pairing.peek().note).toContain('expired');
+		expect(hub.pairing.peek().commands).toBeNull();
+	});
+
+	test('a broken relay cannot leave pairing waiting forever', async () => {
+		const { hub } = await unpaired();
+		const { env } = hub;
+		const original = env.fetch;
+		let attempts = 0;
+		env.fetch = async (url, init) => {
+			if (!url.includes('/pair/status')) return original(url, init);
+			attempts++;
+			return new Response(null, { status: 503 });
+		};
+		await hub.beginPairing();
+		expect(attempts).toBe(3);
+		expect(hub.pairing.peek().state).toBe('ended');
+		expect(hub.pairing.peek().note).toContain('503');
+	});
+
 	test('unpaired → code and commands → approved (key checked) → check code → connected', async () => {
 		const { world, hub } = await unpaired();
 		expect(hub.current.peek().indicator.peek()).toBe('unpaired');

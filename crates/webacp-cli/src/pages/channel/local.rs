@@ -231,7 +231,7 @@ impl Channel {
             }
             // Open a file the agent named, inside the shared folders: the
             // page shows pictures and text, downloads the rest.
-            "_webacp/file/read" => self.read_file(params),
+            "_webacp/file/read" => self.read_file(params).await,
             _ => Err((METHOD_NOT_FOUND, format!("Unknown webacp method {method}"))),
         }
     }

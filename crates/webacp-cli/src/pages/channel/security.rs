@@ -435,3 +435,101 @@ async fn secrets_reach_a_page_by_no_way() {
             .is_ok()
     );
 }
+
+#[tokio::test]
+async fn a_local_revoke_is_effective_without_a_relay_or_test_broadcast() {
+    let d = Device::new("local-revoke");
+    let mut page = d.connect(1, "k1").await;
+    let mut other = d.connect(2, "k2").await;
+    crate::device::pairing::revoke(&d.cfg.home, None, &key("k1"))
+        .await
+        .unwrap();
+    page.request("_webacp/info", json!({}));
+    assert!(matches!(
+        control(&mut page).await,
+        Some(proto::Control::Close { .. })
+    ));
+    let id = other.request("_webacp/info", json!({}));
+    assert!(other.answer(id).await.0["result"].is_object());
+}
+
+#[tokio::test]
+async fn oversized_reply_preserves_id_and_encrypted_sequence() {
+    let d = Device::new("large-reply");
+    let mut page = d.connect(1, "k1").await;
+    let path = d.cfg.roots()[0].join("large.txt");
+    std::fs::write(&path, vec![b'\n'; 13_000_000]).unwrap();
+    let id = page.request("_webacp/file/read", json!({"path":path}));
+    let note = page.recv().await;
+    assert_eq!(note["method"], "_webacp/message_dropped");
+    assert_eq!(note["params"]["id"], id);
+    let id = page.request("_webacp/info", json!({}));
+    assert!(page.answer(id).await.0["result"].is_object());
+}
+
+#[tokio::test]
+async fn attachments_share_one_budget_and_an_oversized_call_never_reaches_the_page() {
+    let d = Device::new("combined-attachments");
+    let mut page = d.connect(1, "k1").await;
+    let path = d.cfg.roots()[0].join("image.png");
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(8_000_001)
+        .unwrap();
+    let file = json!({ "type": "string", "x-webacp-file": true });
+    let tool = json!({ "name": "show", "inputSchema": { "type": "object",
+        "properties": { "one": file, "two": file } } });
+    let id = page.request("_webacp/tools/register", json!({ "tools": [tool] }));
+    page.answer(id).await;
+    let _played = started(&d, &mut page, "combined-attachments", "s1").await;
+    let (answer, _cancel) = d
+        .cfg
+        .mcp
+        .agent_calls(1, "show", json!({ "one": path, "two": path }));
+    let error = tokio::time::timeout(Duration::from_secs(5), answer)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert!(error.contains("together exceed"), "{error}");
+    assert!(page.quiet(100).await);
+}
+
+#[tokio::test]
+async fn unreadable_pairings_end_active_access() {
+    let d = Device::new("bad-pairings");
+    let mut page = d.connect(1, "k1").await;
+    std::fs::write(d.cfg.home.dir().join("pairings.json"), "{").unwrap();
+    page.request("_webacp/info", json!({}));
+    assert!(matches!(
+        control(&mut page).await,
+        Some(proto::Control::Close { .. })
+    ));
+}
+
+#[tokio::test]
+async fn overflowing_one_page_discards_its_backlog_and_normal_close_still_drains() {
+    // This test runs on one thread. Fill the queue before yielding to the channel.
+    let d = Device::allowing_plaintext("page-input-limit");
+    let mut page = d.connect_plain(1, "k1", ORIGIN, None);
+    let handle = page.handle.take().unwrap();
+    let request = r#"{"id":1,"method":"_webacp/info"}"#;
+    assert!(handle.send(request));
+    for _ in 0..1024 {
+        if !handle.send("{}") {
+            break;
+        }
+    }
+    assert!(handle.ended());
+    drop(handle);
+    let mut other = d.connect_plain(2, "k2", ORIGIN, None);
+    let id = other.request("_webacp/info", json!({}));
+    drop(other.handle.take());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), page.out.recv())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(other.answer(id).await.0["result"].is_object());
+}

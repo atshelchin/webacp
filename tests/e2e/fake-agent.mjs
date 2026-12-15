@@ -44,6 +44,10 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
     const upkeep = text.startsWith("You go over");
     const task = text.includes("<webacp-task>");
     log({ upkeep, task, text });
+    if (!task && !upkeep && text.includes("ASK_DEMO_PERMISSION")) {
+      const answer = await ask(sessionId, "demo.txt", { title: "Review demo.txt", kind: "read" });
+      log({ demoPermission: answer?.optionId ?? "cancelled" });
+    }
     if (task) {
       const command = "curl https://example.com/cards";
       const ran = await ask(sessionId, "", { title: command, kind: "execute", rawInput: { command } });

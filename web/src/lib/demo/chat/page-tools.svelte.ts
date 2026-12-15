@@ -4,7 +4,7 @@
 // conversation (`Host`): forms, figures, device actions, toasts.
 
 import { RpcError } from '../../../../../clients/ts/rpc.ts';
-import { INSTRUCTIONS, TOOLS, type DeviceAction, type FormSpec, type ToolResult } from '../tools/tools.ts';
+import type { DeviceAction, FormSpec, PageTool, ToolResult } from '../tools/tools.ts';
 import type { Chat } from './chat.svelte.ts';
 import type { Item } from './types.ts';
 import { message, nextId } from './util.ts';
@@ -18,8 +18,12 @@ export class PageTools {
 		this.chat = chat;
 	}
 
+	#tools: PageTool[] = [];
+
 	/** The enabled page tools, as `_webacp/tools/register` takes them. */
-	registration() {
+	async registration() {
+		const { TOOLS, INSTRUCTIONS } = await import('../tools/tools.ts');
+		this.#tools = TOOLS;
 		const tools = TOOLS.filter((t) => this.chat.enabled[t.name] !== false).map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
 		return { tools, instructions: INSTRUCTIONS };
 	}
@@ -30,7 +34,7 @@ export class PageTools {
 		const chat = this.chat;
 		chat.enabled[name] = on;
 		localStorage.setItem('webacp.tools', JSON.stringify($state.snapshot(chat.enabled)));
-		if (chat.status === 'online' && chat.conn) await chat.conn.request('_webacp/tools/register', this.registration()).catch(() => {});
+		if (chat.status === 'online' && chat.conn) await chat.conn.request('_webacp/tools/register', await this.registration()).catch(() => {});
 	}
 
 	log(name: string, detail: string) {
@@ -38,7 +42,7 @@ export class PageTools {
 	}
 
 	async run(name: string, args: any, rpcId: number | string): Promise<ToolResult> {
-		const tool = TOOLS.find((t) => t.name === name);
+		const tool = this.#tools.find((t) => t.name === name);
 		if (!tool || this.chat.enabled[name] === false) throw new RpcError(-32601, `This page does not offer ${name}`);
 		this.log(name, summarize(args));
 		this.chat.turns.closeThought();

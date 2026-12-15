@@ -69,7 +69,7 @@ fn echo_run(running: &Arc<Running>, owner: &str) -> AgentRun {
     running.1.lock().unwrap().insert(pid);
     guard.1 = Some(pid);
     let mut stdin = child.stdin.take().unwrap();
-    let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<String>();
+    let (stdin_tx, mut stdin_rx) = crate::pipe::channel();
     tokio::spawn(async move {
         while let Some(mut line) = stdin_rx.recv().await {
             line.push('\n');
@@ -79,11 +79,11 @@ fn echo_run(running: &Arc<Running>, owner: &str) -> AgentRun {
         }
     });
     let stdout = child.stdout.take().unwrap();
-    let (lines_tx, lines) = mpsc::unbounded_channel();
+    let (lines_tx, lines) = crate::pipe::channel();
     tokio::spawn(async move {
         let mut reader = BufReader::new(stdout).lines();
         while let Ok(Some(line)) = reader.next_line().await {
-            if lines_tx.send(line).is_err() {
+            if !lines_tx.send(line).await {
                 break;
             }
         }
@@ -91,6 +91,7 @@ fn echo_run(running: &Arc<Running>, owner: &str) -> AgentRun {
     let (guard_slot, calls) = crate::agents::mcp::Hub::detached().register(1);
     let ends = Ends {
         stdin: stdin_tx,
+        stop_reader: Default::default(),
         lines,
         child,
         stderr: Arc::new(Mutex::new(VecDeque::new())),

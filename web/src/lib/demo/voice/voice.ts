@@ -15,15 +15,30 @@ export class Mic {
 	#analyser: AnalyserNode | null = null;
 	#buffer = new Uint8Array(1024);
 
-	async open() {
-		if (this.stream) return;
+	#attempt = 0;
+
+	async open(): Promise<boolean> {
+		if (this.stream) return true;
 		if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot use the microphone here (it needs HTTPS).');
-		this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-		this.#context = new AudioContext();
-		const source = this.#context.createMediaStreamSource(this.stream);
-		this.#analyser = this.#context.createAnalyser();
-		this.#analyser.fftSize = 1024;
-		source.connect(this.#analyser);
+		const attempt = ++this.#attempt;
+		const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+		// Permission may arrive after the person closed the recorder or left the page.
+		if (attempt !== this.#attempt) {
+			for (const track of stream.getTracks()) track.stop();
+			return false;
+		}
+		this.stream = stream;
+		try {
+			this.#context = new AudioContext();
+			const source = this.#context.createMediaStreamSource(stream);
+			this.#analyser = this.#context.createAnalyser();
+			this.#analyser.fftSize = 1024;
+			source.connect(this.#analyser);
+			return true;
+		} catch (error) {
+			this.close();
+			throw error;
+		}
 	}
 
 	/** The loudness now, 0–1 (RMS, scaled for speech). */
@@ -36,6 +51,7 @@ export class Mic {
 	}
 
 	close() {
+		this.#attempt++;
 		this.stream?.getTracks().forEach((t) => t.stop());
 		this.#context?.close().catch(() => {});
 		this.stream = null;
@@ -126,11 +142,14 @@ export class Turns {
 	#speaking = 0;
 	#quietSince = 0;
 	heard = false;
-	constructor(
-		readonly threshold = 0.08,
-		// A pause this long ends the turn (people pause ~0.3–0.6 s mid-sentence).
-		readonly silenceMs = 800
-	) {}
+	readonly threshold: number;
+	// A pause this long ends the turn (people pause ~0.3–0.6 s mid-sentence).
+	readonly silenceMs: number;
+
+	constructor(threshold = 0.08, silenceMs = 800) {
+		this.threshold = threshold;
+		this.silenceMs = silenceMs;
+	}
 
 	/** Feed a level; true when they have finished a turn. */
 	feed(level: number, now = Date.now()): boolean {
@@ -281,7 +300,10 @@ export class DeviceVoice {
 	#generation = 0;
 	onchange: (busy: boolean) => void = () => {};
 
-	constructor(public request: DeviceRequest) {}
+	request: DeviceRequest;
+	constructor(request: DeviceRequest) {
+		this.request = request;
+	}
 
 	/** Call from a tap (browsers start audio only after one). */
 	unlock() {
@@ -320,6 +342,12 @@ export class DeviceVoice {
 		this.#at = 0;
 		this.request('_webacp/speech/stop', {}).catch(() => {});
 		this.onchange(false);
+	}
+
+	dispose() {
+		this.stop();
+		this.#context?.close().catch(() => {});
+		this.#context = null;
 	}
 
 	/** `_webacp/speech/*` notifications from the computer. */
@@ -373,7 +401,10 @@ export class Speaker {
 	/** When the computer has speech: it reads instead of the browser. */
 	device: DeviceVoice | null = null;
 
-	constructor(public synth: Synth | null) {}
+	synth: Synth | null;
+	constructor(synth: Synth | null) {
+		this.synth = synth;
+	}
 
 	/** Text of a reply as it arrives, for the computer to cut and speak
 	 * (`final`: the reply is complete). Only with `device`. */

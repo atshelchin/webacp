@@ -250,6 +250,11 @@ impl Channel {
     }
 
     pub(super) async fn on_page_plain(&mut self, mut message: Value) {
+        // Check the current grant before dispatch, including a response to
+        // a permission request already visible when the owner revoked access.
+        if !self.revalidate() {
+            return;
+        }
         let id = message.get("id").cloned();
         let Some(method) = message
             .get("method")
@@ -260,7 +265,7 @@ impl Channel {
             let Some(id) = id else { return };
             if let Some(waiter) = id.as_str().and_then(|key| self.tool_calls.remove(key)) {
                 let outcome = match (message.get("result"), message.get("error")) {
-                    (Some(result), _) => Ok(result.clone()),
+                    (Some(_), _) => Ok(message["result"].take()),
                     (None, Some(error)) => Err(error
                         .get("message")
                         .and_then(Value::as_str)
@@ -284,7 +289,10 @@ impl Channel {
             self.list_page();
         }
         if method == "_webacp/push/test" {
-            let params = message.get("params").cloned().unwrap_or(Value::Null);
+            let params = message
+                .get_mut("params")
+                .map(Value::take)
+                .unwrap_or(Value::Null);
             self.push_test(id, params);
             return;
         }
@@ -304,21 +312,31 @@ impl Channel {
             return;
         }
         if method == "_webacp/speech/transcribe" || method == "_webacp/speech/install" {
-            let params = message.get("params").cloned().unwrap_or(Value::Null);
+            let params = message
+                .get_mut("params")
+                .map(Value::take)
+                .unwrap_or(Value::Null);
             self.speech_job(&method, id, params);
             return;
         }
         if method.starts_with("_webacp/") {
-            let params = message.get("params").cloned().unwrap_or(Value::Null);
+            let params = message
+                .get_mut("params")
+                .map(Value::take)
+                .unwrap_or(Value::Null);
             let outcome = if method.starts_with("_webacp/voice/") {
                 self.voice(&method, &params).await
             } else {
                 self.local(&method, &params).await
             };
+            // Disk I/O may have taken long enough for the grant to change.
+            if method == "_webacp/file/read" && !self.revalidate() {
+                return;
+            }
             if let Some(id) = &id {
-                match &outcome {
-                    Ok(result) => self.reply(id, result.clone()),
-                    Err((code, text)) => self.reply_error(id, *code, text),
+                match outcome {
+                    Ok(result) => self.reply(id, result),
+                    Err((code, text)) => self.reply_error(id, code, &text),
                 }
             }
             for line in std::mem::take(&mut self.after_reply) {

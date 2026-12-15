@@ -109,10 +109,26 @@ fn may_revoke(program: Option<&Grant>, params: &Value) -> Result<(), Refusal> {
 }
 
 impl Channel {
-    /// `_webacp/*` methods, answered by the device.
+    /// End locally even if the relay misses the close. Called on file
+    /// changes, on a timer and before handling a page's requests or answers.
+    pub(super) fn revalidate(&mut self) -> bool {
+        let Err(reason) = self.still_allowed() else {
+            return true;
+        };
+        tracing::info!(channel = self.channel(), "{reason}");
+        self.revoked = true;
+        self.ended = true;
+        let close = proto::Control::Close {
+            channel: self.channel(),
+            reason: Some(reason),
+        };
+        let _ = self.out.send(close.frame());
+        false
+    }
+
     /// Whether this channel's page may still be here: its pairing, or the
     /// owner's permission for its key, not revoked or ended.
-    pub(super) fn still_allowed(&self) -> Result<(), String> {
+    fn still_allowed(&self) -> Result<(), String> {
         let key = self.info.key.as_deref().unwrap_or_default();
         if let Some(program) = &self.program {
             return crate::device::account::program_still_allowed(&self.cfg.home, program);
@@ -122,8 +138,9 @@ impl Channel {
                 .cfg
                 .home
                 .pairings()
-                .map(|p| p.iter().any(|p| p.key == key))
-                .unwrap_or(true);
+                .map_err(|_| "cannot verify the pairing")?
+                .iter()
+                .any(|p| p.key == key && p.origin == self.info.origin);
             return if paired {
                 Ok(())
             } else {
@@ -133,6 +150,9 @@ impl Channel {
         let Some(admitted) = &self.admitted else {
             return Ok(());
         };
+        if admitted.expires <= crate::device::home::now_ms() {
+            return Err("this browser's permission expired".into());
+        }
         let owner = self.cfg.home.owner().ok().flatten();
         if owner.as_ref().map(|o| &o.owner) != Some(&admitted.owner) {
             return Err("this computer no longer belongs to that account".into());

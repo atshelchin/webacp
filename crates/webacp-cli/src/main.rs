@@ -22,6 +22,7 @@ pub mod config;
 mod device;
 mod pages;
 mod paths;
+mod pipe;
 mod rpc;
 mod speech;
 mod ui;

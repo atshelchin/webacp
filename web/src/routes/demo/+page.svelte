@@ -1,32 +1,20 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { Hub } from '#lib/demo/chat/hub.svelte.ts';
 	import Icon from '#lib/demo/ui/Icon.svelte';
-	import Markdown from '#lib/demo/render/Markdown.svelte';
-	import Thought from '#lib/demo/cards/Thought.svelte';
-	import ToolRow from '#lib/demo/cards/ToolRow.svelte';
-	import PermissionCard from '#lib/demo/cards/PermissionCard.svelte';
-	import PlanCard from '#lib/demo/cards/PlanCard.svelte';
 	import Composer from '#lib/demo/ui/Composer.svelte';
 	import Sidebar from '#lib/demo/ui/Sidebar.svelte';
 	import PairingView from '#lib/demo/devices/PairingView.svelte';
-	import ToolsPanel from '#lib/demo/tools/ToolsPanel.svelte';
-	import FormCard from '#lib/demo/cards/FormCard.svelte';
-	import WidgetFrame from '#lib/demo/render/WidgetFrame.svelte';
-	import DeviceCard from '#lib/demo/cards/DeviceCard.svelte';
-	import VoiceBubble from '#lib/demo/voice/VoiceBubble.svelte';
 	import VoiceBar from '#lib/demo/voice/VoiceBar.svelte';
-	import UpdateCard from '#lib/demo/cards/UpdateCard.svelte';
-	import GraphCard from '#lib/demo/render/GraphCard.svelte';
-	import ChartCard from '#lib/demo/render/ChartCard.svelte';
-	import RichText from '#lib/demo/render/RichText.svelte';
-	import ImageViewer from '#lib/demo/files/ImageViewer.svelte';
 	import { installGuide } from '#lib/demo/devices/agent-install.ts';
-	import FileCard from '#lib/demo/files/FileCard.svelte';
-	import FileViewer from '#lib/demo/files/FileViewer.svelte';
 
 	// Several conversations run at once; the page shows one of them.
 	const hub = new Hub();
 	hub.init();
+	onDestroy(() => {
+		hub.dispose();
+		if (import.meta.env.DEV && (window as any).hub === hub) delete (window as any).hub;
+	});
 	const chat = $derived(hub.current);
 	if (import.meta.env.DEV) (window as any).hub = hub; // for poking at it in the console
 	/** The agent the person picked but this computer does not have. */
@@ -64,14 +52,13 @@
 			query.removeEventListener('change', update);
 			viewport?.removeEventListener('resize', fit);
 			viewport?.removeEventListener('scroll', fit);
+			document.documentElement.style.removeProperty('--app-height');
 		};
 	});
 	// The folder, short: its last two parts.
 	const shortCwd = $derived(chat.inAppFolder ? "this app's own folder" : chat.cwd.split('/').filter(Boolean).slice(-2).join('/'));
+	let threadAttempt = $state(0);
 	let toolsOpen = $state(false);
-	let scroller: HTMLElement | undefined = $state();
-	let content: HTMLElement | undefined = $state();
-	let atBottom = $state(true);
 	let composer: ReturnType<typeof Composer> | undefined = $state();
 
 	const paired = $derived(!!chat.device && !chat.adding);
@@ -85,70 +72,15 @@
 		'Turn my launch plan note into a checklist for next week.',
 		'Where am I, and what time is it there?'
 	];
-	let copiedId = $state(0);
-	async function copyMessage(id: number, text: string) {
-		await navigator.clipboard.writeText(text);
-		copiedId = id;
-		setTimeout(() => (copiedId = 0), 1500);
-	}
-	const placed = $derived(chat.placedFigures);
-	/** An image of the conversation, open full screen. */
-	let viewing = $state<{ src: string; alt: string } | null>(null);
-	function openImage(event: MouseEvent) {
-		const img = (event.target as HTMLElement).closest?.('img');
-		if (!img || img.closest('.graph, .diagram, .chart, .widget')) return;
-		event.preventDefault();
-		viewing = { src: img.currentSrc || img.src, alt: img.alt };
-	}
 	const statusText = { connecting: 'Connecting…', online: 'Online', offline: 'Offline', closed: 'Not connected' };
-
-	// Stay at the bottom while the agent writes, unless the reader scrolled up.
-	$effect(() => {
-		if (!content || !scroller) return;
-		const observer = new MutationObserver(() => {
-			if (atBottom) scroller!.scrollTop = scroller!.scrollHeight;
-		});
-		observer.observe(content, { childList: true, subtree: true, characterData: true });
-		return () => observer.disconnect();
-	});
-	// A new message, or another conversation (a notification click), brings
-	// its latest into view.
-	let lastSeen = '';
-	$effect(() => {
-		const last = chat.items.findLast((i) => i.kind === 'user');
-		const key = `${chat.conversation}:${last?.id ?? 0}`;
-		if (key === lastSeen) return;
-		lastSeen = key;
-		if (last || chat.conversation) {
-			atBottom = true;
-			queueMicrotask(() => scroller && (scroller.scrollTop = scroller.scrollHeight));
-		}
-	});
-	function onScroll() {
-		if (!scroller) return;
-		atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
-	}
-	function toBottom() {
-		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
-	}
-
-	// 1–9 answer the waiting permission request (when not typing).
-	function onKey(event: KeyboardEvent) {
-		const waiting = chat.waitingPermissions[0];
-		if (!waiting || event.metaKey || event.ctrlKey || event.altKey) return;
-		const target = event.target as HTMLElement;
-		const typing = (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) && target.value !== '';
-		const n = Number(event.key);
-		if (!typing && n >= 1 && n <= waiting.options.length) {
-			event.preventDefault();
-			chat.answer(waiting, waiting.options[n - 1].optionId);
-		}
-	}
 </script>
 
 <svelte:head><title>webacp demo</title></svelte:head>
-<svelte:window onkeydown={onKey} />
+{#snippet checkNotice()}
+	{#if chat.checkNotice}<div class="banner"><Icon name="check" size={15} /> {chat.checkNotice} <button class="link" onclick={() => (chat.checkNotice = '')}>Dismiss</button></div>{/if}
+{/snippet}
 
+{#key chat.s}
 <div class="app" class:with-sidebar={sidebarOpen} class:with-tools={toolsOpen && paired}>
 	{#if sidebarOpen}<Sidebar {chat} onpick={() => narrow && (sidebarOpen = false)} />{/if}
 
@@ -214,7 +146,7 @@
 		{:else if empty}
 			<div class="center">
 				<div class="hero">
-					{#if chat.checkNotice}<div class="banner"><Icon name="check" size={15} /> {chat.checkNotice} <button class="link" onclick={() => (chat.checkNotice = '')}>Dismiss</button></div>{/if}
+					{@render checkNotice()}
 					{#if parked}
 						<div class="resume">
 							<div>
@@ -228,7 +160,7 @@
 					{#if chat.status === 'offline'}
 						<p class="sub">On it, run <code>webacp up</code>, or <code>webacp service install</code> to keep it shared.</p>
 					{:else}
-						<p class="sub">It works in <code title={chat.cwd}>{shortCwd || '…'}</code> on {chat.info?.name ?? 'your computer'}, and asks before it acts.</p>
+						<p class="sub">It works in <code title={chat.cwd}>{shortCwd || '…'}</code> on {chat.info?.name ?? 'your computer'}. Some actions may run without asking.</p>
 					{/if}
 					{#if !phone}<div class="hero-composer">{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer bind:this={composer} {chat} autofocus />{/if}</div>{/if}
 					<div class="suggestions">
@@ -240,94 +172,39 @@
 			</div>
 			{#if phone}<div class="dock">{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer bind:this={composer} {chat} />{/if}</div>{/if}
 		{:else}
-			<div class="scroller" bind:this={scroller} onscroll={onScroll}>
-				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-				<div class="thread" bind:this={content} onclick={openImage}>
-					{#if chat.checkNotice}<div class="banner"><Icon name="check" size={15} /> {chat.checkNotice} <button class="link" onclick={() => (chat.checkNotice = '')}>Dismiss</button></div>{/if}
-					{#each chat.items as item, i (item.id)}
-						{#if item.kind === 'user'}
-							<div class="user">
-								{#if item.attachments?.length}
-									<div class="attached">
-										{#each item.attachments as a, i (i)}
-											{#if a.src}<img src={a.src} alt={a.name} />
-											{:else if a.pasted}
-												<details class="pasted">
-													<summary><Icon name="pasted" size={14} /><span>{a.name}</span><small>Pasted text · {a.pasted.split('\n').length} lines</small></summary>
-													<pre>{a.pasted}</pre>
-												</details>
-											{:else}<span class="file"><Icon name="file" size={14} />{a.name}</span>{/if}
-										{/each}
-									</div>
-								{/if}
-								{#if item.audio}<VoiceBubble url={item.audio.url} seconds={item.audio.seconds} />{/if}
-								{#if item.text}<div class="bubble">{item.text}</div>{/if}
-								{#if item.segments && item.segments.some((s) => !s.main)}
-									<div class="speaker-segments" aria-label="Other voices" title="Only the main speaker is kept; these stretches were other voices"><span class="ignored">Also heard other voices — left out</span></div>
-								{/if}
-							</div>
-						{:else if item.kind === 'agent'}
-							<div class="agent">
-								<RichText text={item.text} {chat} />
-								<!-- Once per reply: after its last piece (the next item is the person's). -->
-								{#if chat.items[i + 1] ? chat.items[i + 1].kind === 'user' : !chat.busy}
-								<div class="msg-actions">
-									<button onclick={() => copyMessage(item.id, item.text)} aria-label="Copy the reply" title="Copy"><Icon name={copiedId === item.id ? 'check' : 'copy'} size={15} /></button>
-									<button class:on={chat.speakingId === item.id} onclick={() => chat.readAloud(item)} aria-label={chat.speakingId === item.id ? 'Stop reading' : 'Read aloud'} title={chat.speakingId === item.id ? 'Stop reading' : 'Read aloud'}><Icon name={chat.speakingId === item.id ? 'stop' : 'speaker'} size={15} /></button>
-								</div>
-								{/if}
-							</div>
-						{:else if item.kind === 'thought'}
-							<Thought text={item.text} started={item.started} ended={item.ended} />
-						{:else if item.kind === 'tool'}
-							<ToolRow tool={item} />
-						{:else if item.kind === 'permission'}
-							<PermissionCard {item} agent={chat.agentName || 'The agent'} onanswer={(id) => chat.answer(item, id)} />
-						{:else if item.kind === 'plan'}
-							<PlanCard entries={item.entries} />
-						{:else if item.kind === 'notice'}
-							<div class="notice {item.tone}">{item.text}</div>
-						{:else if item.kind === 'form'}
-							<FormCard spec={item.spec} answered={item.values} agent={chat.agentName || 'The agent'} onanswer={(v) => chat.answerForm(item, v)} />
-						{:else if item.kind === 'widget' && item.figure && placed.has(item.figure)}
-							<!-- placed in the agent's message -->
-						{:else if item.kind === 'widget'}
-							<WidgetFrame title={item.title} html={item.html} onreply={(text) => chat.sendFromWidget(item.title, text)} />
-						{:else if item.kind === 'device'}
-							<DeviceCard request={item.request} outcome={item.outcome} agent={chat.agentName || 'The agent'} onfinish={(o, r) => chat.finishDevice(item, o, r)} />
-						{:else if item.kind === 'graph' && !(item.figure && placed.has(item.figure))}
-							<GraphCard spec={item.spec} />
-						{:else if item.kind === 'chart' && !(item.figure && placed.has(item.figure))}
-							<ChartCard spec={item.spec} />
-						{:else if item.kind === 'update'}
-							<UpdateCard {chat} device={item.device} version={item.version} why={item.why} />
-						{:else if item.kind === 'image'}
-							<div class={item.from}><img class="shot" src={item.src} alt="" /></div>
-						{:else if item.kind === 'file'}
-							<FileCard name={item.name} mime={item.mime} size={item.size} text={item.text} link={item.link} />
-						{:else if item.kind === 'viewer'}
-							<FileViewer link={item.link} mime={item.mime} />
-						{/if}
-					{/each}
-					{#if chat.updating}<div class="working"><span class="dots"><i></i><i></i><i></i></span> Updating webacp on {chat.info?.name ?? 'your computer'}…</div>{/if}
-					{#if starting}<div class="working"><span class="dots"><i></i><i></i><i></i></span> Starting {chat.agent?.name ?? 'the agent'}…</div>
-					{:else if chat.busy && !chat.waitingPermissions.length}<div class="working"><span class="dots"><i></i><i></i><i></i></span></div>{/if}
-				</div>
-			</div>
-			{#if !atBottom}<button class="to-bottom" onclick={toBottom} aria-label="Jump to the latest"><Icon name="arrow-down" size={16} /></button>{/if}
+			{#key threadAttempt}
+				{#await import('#lib/demo/render/Thread.svelte')}
+					<div class="center" role="status">Loading conversation…</div>
+				{:then view}
+					<view.default {chat} {starting} {checkNotice} />
+				{:catch}
+					<div class="center" role="alert">
+						<p>Could not load the conversation.</p>
+						<button onclick={() => threadAttempt++}>Retry</button>
+					</div>
+				{/await}
+			{/key}
 			<div class="dock">
 				{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer {chat} />{/if}
-				<p class="fine">Runs on your computer. The agent asks before commands and file changes; you answer here.</p>
+				<p class="fine">Runs on your computer. {#if chat.modes}Current mode <strong>{chat.modes.current}</strong>. {/if}Permissions depend on your agent settings.</p>
 			</div>
 		{/if}
 	</main>
 
-	{#if toolsOpen && paired}<ToolsPanel {chat} onclose={() => (toolsOpen = false)} />{/if}
+	{#if toolsOpen && paired}
+		{#await import('#lib/demo/tools/ToolsPanel.svelte')}
+			<aside class="panel" role="status">Loading tools…</aside>
+		{:then tools}
+			<tools.default {chat} onclose={() => (toolsOpen = false)} />
+		{:catch}
+			<aside class="panel" role="alert">Could not load tools. <button onclick={() => (toolsOpen = false)}>Close</button></aside>
+		{/await}
+	{/if}
 	{#if narrow && (sidebarOpen || (toolsOpen && paired))}
 		<button class="backdrop" aria-label="Close" onclick={() => ((sidebarOpen = false), (toolsOpen = false))}></button>
 	{/if}
 </div>
-{#if viewing}<ImageViewer src={viewing.src} alt={viewing.alt} onclose={() => (viewing = null)} />{/if}
+{/key}
 
 <div class="toasts" aria-live="polite">
 	{#each chat.toasts as toast (toast.id)}<div class="toast"><span class="from">From the agent</span>{toast.text}</div>{/each}
@@ -362,6 +239,10 @@
 		padding: 10px 14px;
 		min-height: 56px;
 		box-sizing: border-box;
+	}
+	.panel {
+		padding: 20px;
+		background: var(--panel);
 	}
 	.spacer {
 		flex: 1;
@@ -568,221 +449,6 @@
 		color: var(--muted);
 		font-size: 13px;
 	}
-	.scroller {
-		flex: 1;
-		overflow-y: auto;
-		padding: 0 20px;
-	}
-	.thread {
-		max-width: 760px;
-		margin: 0 auto;
-		padding: 12px 0 32px;
-		display: flex;
-		flex-direction: column;
-		gap: 14px;
-	}
-	.user {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-end;
-		gap: 6px;
-		margin-top: 10px;
-	}
-	.attached {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: flex-end;
-		gap: 6px;
-		max-width: 75%;
-	}
-	.attached img {
-		max-height: 180px;
-		max-width: 260px;
-		border-radius: 14px;
-		border: 1px solid var(--line);
-		object-fit: cover;
-	}
-	.pasted {
-		border: 1px solid var(--line);
-		border-radius: 12px;
-		background: var(--bg);
-		max-width: 100%;
-	}
-	.pasted summary {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		padding: 8px 12px;
-		cursor: pointer;
-		font-size: 13px;
-		list-style: none;
-	}
-	.pasted summary span {
-		font-weight: 550;
-		max-width: 280px;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.pasted summary small {
-		color: var(--muted);
-		white-space: nowrap;
-	}
-	.pasted pre {
-		margin: 0;
-		padding: 10px 12px;
-		border-top: 1px solid var(--line);
-		max-height: 320px;
-		max-width: 560px;
-		overflow: auto;
-		font-family: var(--mono);
-		font-size: 12px;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-	.attached .file {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		font-size: 13px;
-		padding: 8px 12px;
-		border: 1px solid var(--line);
-		border-radius: 12px;
-		background: var(--bg);
-	}
-	.speaker-segments {
-		display: grid;
-		gap: 4px;
-		max-width: 85%;
-		margin-top: 6px;
-		font-size: 12.5px;
-	}
-	.speaker-segments .ignored {
-		color: var(--faint);
-	}
-	.bubble {
-		max-width: 75%;
-		background: var(--bubble);
-		padding: 10px 16px;
-		border-radius: 20px;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-		line-height: 1.6;
-		font-size: 15.5px;
-	}
-	.agent {
-		font-size: 15.5px;
-	}
-	.msg-actions {
-		display: flex;
-		gap: 2px;
-		margin-top: 6px;
-		opacity: 0;
-		transition: opacity 0.15s;
-	}
-	.agent:hover .msg-actions,
-	.agent:last-child .msg-actions,
-	.msg-actions:has(.on) {
-		opacity: 1;
-	}
-	@media (hover: none) {
-		.msg-actions {
-			opacity: 1;
-		}
-	}
-	.msg-actions button.on {
-		color: var(--accent);
-	}
-	.msg-actions button {
-		all: unset;
-		cursor: pointer;
-		color: var(--muted);
-		padding: 5px;
-		border-radius: 6px;
-		display: flex;
-	}
-	.msg-actions button:hover {
-		background: var(--hover);
-		color: var(--text);
-	}
-	.placed {
-		margin: 18px 0;
-	}
-	.thread :global(img:not(.graph img):not(.diagram img)) {
-		cursor: zoom-in;
-	}
-	.shot {
-		max-width: min(100%, 420px);
-		border-radius: 12px;
-		border: 1px solid var(--line);
-	}
-	.user:has(.shot) {
-		display: flex;
-		justify-content: flex-end;
-	}
-	.notice {
-		font-size: 13.5px;
-		color: var(--muted);
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-	.notice.error {
-		color: var(--bad);
-		background: color-mix(in srgb, var(--bad) 7%, transparent);
-		border-radius: 10px;
-		padding: 10px 14px;
-	}
-	.working {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		color: var(--muted);
-		font-size: 13.5px;
-		min-height: 24px;
-	}
-	.dots {
-		display: inline-flex;
-		gap: 4px;
-	}
-	.dots i {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--muted);
-		animation: blink 1.2s infinite ease-in-out;
-	}
-	.dots i:nth-child(2) {
-		animation-delay: 0.15s;
-	}
-	.dots i:nth-child(3) {
-		animation-delay: 0.3s;
-	}
-	@keyframes blink {
-		0%,
-		80%,
-		100% {
-			opacity: 0.25;
-		}
-		40% {
-			opacity: 1;
-		}
-	}
-	.to-bottom {
-		position: absolute;
-		left: 50%;
-		transform: translateX(-50%);
-		bottom: 150px;
-		width: 34px;
-		height: 34px;
-		border-radius: 50%;
-		padding: 0;
-		display: grid;
-		place-items: center;
-		background: var(--bg);
-		color: var(--text);
-		border: 1px solid var(--line);
-		box-shadow: var(--shadow);
-	}
 	.dock {
 		padding: 0 20px max(10px, env(safe-area-inset-bottom));
 	}
@@ -938,24 +604,11 @@
 			line-height: 1.4;
 			scroll-snap-align: start;
 		}
-		.scroller {
-			padding: 0 14px;
-		}
 		.dock {
 			padding: 0 10px max(8px, env(safe-area-inset-bottom));
 		}
 		.fine {
 			display: none;
-		}
-		.bubble,
-		.attached {
-			max-width: 85%;
-		}
-		.attached img {
-			max-width: 200px;
-		}
-		.to-bottom {
-			bottom: 110px;
 		}
 		.resume {
 			flex-direction: column;

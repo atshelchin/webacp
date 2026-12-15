@@ -30,12 +30,19 @@ const later = (value) => {
 globalThis.indexedDB = {
 	open: () =>
 		later({
+			close() {},
 			transaction: () => ({
-				objectStore: () => ({
-					get: (key) => later(pairings.get(key)),
-					put: (value, key) => later(void pairings.set(key, structuredClone(value))),
-					delete: (key) => later(void pairings.delete(key))
-				})
+				objectStore() {
+					const request = (result) => {
+						setTimeout(() => this.oncomplete?.());
+						return { result };
+					};
+					return {
+						get: (key) => request(pairings.get(key)),
+						put: (value, key) => request(void pairings.set(key, structuredClone(value))),
+						delete: (key) => request(void pairings.delete(key))
+					};
+				}
 			})
 		})
 };
@@ -75,7 +82,7 @@ function chatOn(relay = DEFAULT) {
 	const chat = {
 		relay,
 		s: { pairRun: 0 },
-		connection: {},
+		connection: { disconnect() {} },
 		conversations: { loadHistory() {} },
 		pairing: null,
 		online: {},
@@ -157,6 +164,8 @@ test('the check code: shown once the computer answered, the nonce revealed only 
 	assert.deepEqual(shown, [expected], 'shown while waiting for the person');
 	assert.match(chat.checkNotice, new RegExp(expected));
 	assert.equal(chat.pairState, 'idle');
+	assert.equal(chat.pairSeconds, 0);
+	assert.equal(chat.pairCode, '');
 	assert.equal(chat.connects, 1);
 });
 
@@ -187,3 +196,136 @@ for (const [what, answer] of [
 		assert.equal(chat.checkNotice, undefined, 'no "paired" notice');
 	});
 }
+
+test('a late status response cannot undo cancellation', async () => {
+	reset();
+	const chat = chatOn();
+	const original = fetch;
+	const pending = Promise.withResolvers();
+	const polled = Promise.withResolvers();
+	globalThis.fetch = (url, init) => {
+		if (!url.includes('/pair/status')) return original(url, init);
+		polled.resolve(init.signal);
+		return pending.promise;
+	};
+	try {
+		const attempt = chat.computers.beginPairing(true);
+		const signal = await polled.promise;
+		assert.ok(chat.pairSeconds > 0 && chat.pairSeconds <= 600);
+		// Switching conversations keeps the same shared pairing and cancellation.
+		new Computers(chat).cancelPairing();
+		assert.ok(signal.aborted);
+		assert.equal(chat.pairSeconds, 0);
+		assert.equal(chat.pairCode, '');
+		pending.resolve(new Response(null, { status: 404 }));
+		await attempt;
+		assert.equal(chat.pairState, 'idle');
+		assert.equal(chat.connects, 0);
+	} finally {
+		globalThis.fetch = original;
+	}
+});
+
+test('a short-lived code expires locally before polling and a retry clears the message', async () => {
+	reset();
+	const chat = chatOn();
+	const original = fetch;
+	const shown = [];
+	let seconds = 0;
+	Object.defineProperty(chat, 'pairSeconds', { get: () => seconds, set: (v) => (v && shown.push(v), (seconds = v)) });
+	globalThis.fetch = async (url) => {
+		asked.push(url);
+		return Response.json({ code: 'K7QM-2XPD', expires: Date.now() + 100 });
+	};
+	try {
+		await chat.computers.beginPairing(true);
+		assert.deepEqual(asked, ['https://relay.webacp.dev/v1/pair']);
+		assert.deepEqual(shown, [1]);
+		assert.equal(chat.pairState, 'ended');
+		assert.match(chat.pairNote, /expired/);
+		assert.equal(chat.adding, true);
+		assert.equal(chat.pairSeconds, 0);
+		assert.equal(chat.pairCode, '');
+		assert.equal(chat.pairCheck, '');
+		assert.equal(chat.connects, 0);
+		const retry = chat.computers.beginPairing(true);
+		assert.equal(chat.pairNote, '');
+		chat.computers.cancelPairing();
+		await retry;
+		assert.equal(chat.pairState, 'idle');
+	} finally {
+		globalThis.fetch = original;
+	}
+});
+
+test('background presence refreshes do not overlap or update a discarded device list', async (t) => {
+	reset();
+	const { newPairing } = await import('../../../clients/ts/pairing.ts');
+	const chat = chatOn();
+	const device = await FakeDevice.make();
+	chat.pairing = { ...await newPairing(DEFAULT), current: device.id, devices: [{ id: device.id }] };
+	const other = new Computers(chat);
+	const original = globalThis.fetch;
+	t.after(() => { globalThis.fetch = original; });
+	let release;
+	let checks = 0;
+	const pending = new Promise((resolve) => { release = resolve; });
+	globalThis.fetch = async () => {
+		checks++;
+		await pending;
+		return Response.json({ online: true });
+	};
+	const first = chat.computers.refreshPresence();
+	await other.refreshPresence();
+	chat.s.disposed = true;
+	release();
+	await first;
+	assert.equal(checks, 1);
+	assert.deepEqual(chat.online, {});
+	assert.equal(chat.s.checkingPresence, false);
+});
+
+test('a pairing write waits for the commit and closes the database on abort', async (t) => {
+	const { savePairing } = await import('../../src/lib/pairing.ts');
+	const original = globalThis.indexedDB;
+	t.after(() => { globalThis.indexedDB = original; });
+	const failure = new Error('quota exceeded');
+	let closed = 0;
+	globalThis.indexedDB = {
+		open: () => later({
+			transaction: () => ({
+				error: failure,
+				objectStore() {
+					return { put: () => {
+						const request = later(undefined);
+						setTimeout(() => this.onabort());
+						return request;
+					} };
+				}
+			}),
+			close: () => closed++
+		})
+	};
+	await assert.rejects(savePairing({ relay: DEFAULT }), failure);
+	assert.equal(closed, 1);
+});
+
+test('when wallet access ends, the active account computer is replaced before reconnecting', async () => {
+	reset();
+	const { Wallet } = await import('../../src/lib/demo/chat/wallet.ts');
+	const { newPairing } = await import('../../../clients/ts/pairing.ts');
+	const old = chatOn();
+	const next = chatOn();
+	old.account = { expiresAt: 0 };
+	old.pairing = { ...await newPairing(DEFAULT), current: 'wallet', devices: [{ id: 'wallet', via: 'account' }, { id: 'paired' }] };
+	old.hub = { replaceDevice() {
+		assert.equal(old.device.id, 'wallet');
+		old.s.disposed = true;
+		return next;
+	} };
+	await new Wallet(old).refreshAccount();
+	assert.equal(old.connects, 0);
+	assert.equal(next.connects, 1);
+	assert.equal(next.device.id, 'paired');
+	assert.deepEqual(pairings.get(DEFAULT).devices, [{ id: 'paired' }]);
+});

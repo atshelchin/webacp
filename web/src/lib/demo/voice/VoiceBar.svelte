@@ -3,9 +3,8 @@
 	// and tool rows), and this bar at the bottom listens, sends what was said,
 	// reads the reply aloud as it streams, then listens again. Tap the mic to
 	// send early or to interrupt the voice. The words live in the chat; this
-	// bar only says where things stand. Forms and device requests are answered
-	// in the chat (see the note), and permissions are allowed automatically
-	// meanwhile (chat/permissions.ts).
+	// bar only says where things stand. The person answers permission
+	// requests, forms and device requests in the chat.
 	import Icon from '../ui/Icon.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	import { Mic, Recorder, Turns } from './voice.ts';
@@ -21,6 +20,7 @@
 	let heard = $state(false);
 	let frame = 0;
 
+	const permissionPending = $derived(chat.waitingPermissions.length > 0);
 	// A form, a device request or a widget answer the person must give in the chat.
 	const needsChat = $derived(chat.items.some((i) => (i.kind === 'form' && i.values === undefined && i.rpcId !== undefined) || (i.kind === 'device' && !i.outcome && i.rpcId !== undefined)));
 	// What the agent is doing, as a kind of work, never its command or files.
@@ -41,12 +41,15 @@
 	});
 
 	async function start() {
+		const source = new Mic();
+		mic = source;
 		try {
-			mic = new Mic();
-			await mic.open();
+			if (!(await source.open()) || mic !== source) return;
 			listen();
 			loop();
 		} catch (error) {
+			if (mic !== source) return;
+			releaseMic();
 			problem = error instanceof Error ? error.message : String(error);
 			phase = 'error';
 		}
@@ -69,7 +72,11 @@
 		heard = false;
 		phase = 'listening';
 		try {
-			chat.send('', [], await current.finish());
+			const owner = chat;
+			const source = mic;
+			const recording = await current.finish();
+			if (mic !== source || chat !== owner) return URL.revokeObjectURL(recording.url);
+			owner.send('', [], recording);
 		} catch (error) {
 			problem = error instanceof Error ? error.message : String(error);
 		}
@@ -92,7 +99,7 @@
 	function tapMic() {
 		if (chat.speaking) {
 			chat.speaker.stop();
-		} else if (chat.busy) {
+		} else if (chat.busy && !permissionPending) {
 			// Stop the agent, keep listening.
 			chat.speaker.stop();
 			chat.cancel();
@@ -108,20 +115,23 @@
 		phase = 'muted';
 	}
 
-	function close() {
+	function releaseMic() {
 		cancelAnimationFrame(frame);
 		recorder?.cancel();
+		recorder = null;
 		mic?.close();
+		mic = null;
+	}
+
+	function close() {
+		releaseMic();
 		chat.setVoiceMode(false);
 	}
 
 	$effect(() => {
-		start();
-		return () => {
-			cancelAnimationFrame(frame);
-			recorder?.cancel();
-			mic?.close();
-		};
+		void chat;
+		void start();
+		return releaseMic;
 	});
 
 	const status = $derived.by(() => {
@@ -129,15 +139,21 @@
 		if (phase === 'starting') return 'Starting the microphone…';
 		if (phase === 'muted') return 'Muted';
 		if (chat.speaking) return 'Speaking — talk to interrupt';
-		if (chat.busy) return working || 'Thinking…';
+		if (chat.busy && !permissionPending) return working || 'Thinking…';
 		if (needsChat) return 'Waiting for you in the chat';
 		return heard ? 'Listening — pause or tap to send' : 'Listening…';
 	});
 	const bars = $derived([0.5, 1, 0.7].map((f) => 0.3 + Math.min(level, 1) * 0.7 * f));
 </script>
 
+{#if permissionPending}
+	<div class="permission" role="status">
+		<Icon name="shield" size={16} />
+		Choose an option on the permission card in chat.
+	</div>
+{/if}
 <div class="voice-bar" class:speaking={chat.speaking} class:waiting={phase === 'waiting'}>
-	<button class="mic {phase}" class:heard onclick={tapMic} aria-label={chat.speaking ? 'Interrupt' : 'Send now'} disabled={phase === 'error' || phase === 'starting'}>
+	<button class="mic {phase}" class:heard onclick={tapMic} aria-label={chat.speaking ? 'Interrupt' : chat.busy && !permissionPending ? 'Interrupt the agent' : 'Send now'} disabled={phase === 'error' || phase === 'starting'}>
 		<Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={20} />
 	</button>
 	<div class="state">
@@ -157,6 +173,17 @@
 </div>
 
 <style>
+	.permission {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 12px;
+		margin-bottom: 6px;
+		border-radius: 12px;
+		background: var(--accent-soft);
+		color: var(--text);
+		font-size: 14px;
+	}
 	.voice-bar {
 		display: flex;
 		align-items: center;

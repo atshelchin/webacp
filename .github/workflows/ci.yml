@@ -37,6 +37,22 @@ jobs:
       - run: worker-build --release
         working-directory: crates/webacp-relay
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix web --ignore-scripts
+      - run: cargo build --locked -p webacp-cli
+      - name: Pair and chat with a fake agent in Chrome
+        timeout-minutes: 5
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          (cd crates/webacp-relay && exec ../../web/node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 8787) &
+          relay=$!
+          trap 'kill "$relay" 2>/dev/null || true' EXIT
+          curl --silent --show-error --retry 45 --retry-connrefused --retry-delay 2 http://127.0.0.1:8787/ >/dev/null
+          node web/tests/e2e/minimal.mjs target/debug/webacp
+
   web:
     runs-on: ubuntu-24.04
     defaults:
@@ -51,6 +67,7 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+      - run: node tests/e2e/first-load.mjs
       # preview.webacp.dev: its service worker is bundled with the core it shares with web's (web's esbuild).
       - run: node ../preview/build.mjs
 
@@ -96,7 +113,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # preview.webacp.dev builds, and its scripts and the end-to-end tests parse
-      # (the end-to-end tests themselves need a relay and real agents: tests/e2e/README.md).
-      - run: node preview/build.mjs
-      - run: for f in preview/src/*/*.js tests/e2e/*.mjs; do node --check "$f"; done
+      - run: for f in preview/src/*/*.js tests/e2e/*.mjs web/tests/e2e/*.mjs; do node --check "$f"; done

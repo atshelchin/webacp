@@ -18,6 +18,8 @@
   code, pre { font: 13px ui-monospace, monospace; }
   pre { background: #f4f4f6; padding: .5rem .7rem; border-radius: 6px; white-space: pre-wrap; word-break: break-all; margin: .4rem 0; }
   .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+  input, select, label { min-width: 0; max-width: 100%; box-sizing: border-box; }
+  #chat { overflow-wrap: anywhere; }
   .muted { color: #6e6e73; }
   .check { font: 600 1.4rem ui-monospace, monospace; letter-spacing: .05em; }
   #chat { min-height: 4rem; white-space: pre-wrap; }
@@ -38,6 +40,7 @@
     <button id="pair" class="primary">Pair a computer</button>
     <button id="forget">Forget</button>
   </div>
+  <p class="muted">First setup opens wallet sign-in. Compare both check codes. Only pair trusted pages. They can switch agent permission modes and some actions can run without asking.</p>
   <div id="pairing" class="muted"></div>
 </section>
 
@@ -73,7 +76,12 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 const PUBLIC_RELAY = "wss://relay.webacp.dev";
 
 // ── Encoding helpers. base64url everywhere, without "=" padding (§2.1).
-const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function b64url(bytes) {
+  const view = new Uint8Array(bytes);
+  let raw = "";
+  for (let i = 0; i < view.length; i += 8192) raw += String.fromCharCode(...view.subarray(i, i + 8192));
+  return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 const unb64url = (text) => {
   const base = text.replace(/-/g, "+").replace(/_/g, "/");
   return Uint8Array.from(atob(base + "=".repeat((4 - base.length % 4) % 4)), (c) => c.charCodeAt(0));
@@ -86,7 +94,7 @@ const esc = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeA
 
 function log(direction, message) {
   const text = typeof message === "string" ? message : JSON.stringify(message);
-  $("log").textContent += `${direction} ${text.length > 300 ? text.slice(0, 300) + "…" : text}\n`;
+  $("log").textContent = $("log").textContent.slice(-32000) + `${direction} ${text.length > 300 ? text.slice(0, 300) + "…" : text}\n`;
 }
 
 // ── §2.1 The page's key: Ed25519, NOT extractable, kept in IndexedDB.
@@ -113,7 +121,6 @@ async function pageKey(relay) {
   if (existing) return existing;
   const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
   const pairing = { relay, keys, key: b64url(await crypto.subtle.exportKey("raw", keys.publicKey)) };
-  await savePairing(pairing);
   return pairing;
 }
 
@@ -147,32 +154,56 @@ const validNonce = (n) => typeof n === "string" && /^[A-Za-z0-9_-]{43}$/.test(n)
 // person the command to run on their computer, poll: once the computer
 // answers, fix its key and nonce, reveal ours, show the code; then wait for
 // the person to compare it there and approve.
+let attempt = new AbortController();
+const address = () => $("relay").value.trim().replace(/\/+$/, "");
 $("pair").onclick = async () => {
-  const relay = $("relay").value.trim().replace(/\/$/, "");
+  const signal = reset();
+  $("pair").disabled = true;
+  $("pairing").textContent = "Requesting a pairing code…";
+  try { await pair(address(), signal); }
+  catch (err) { if (!signal.aborted) $("pairing").textContent = err.message; }
+  finally { if (!signal.aborted) $("pair").disabled = false; }
+};
+
+async function pair(relay, signal) {
+  // Validate both arguments before showing a command for a shell.
+  const local = /^wss?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(relay);
+  if (relay.length > 200 || !/^wss?:\/\/(?:[A-Za-z0-9.-]+|\[::1\])(?::\d{1,5})?(?:\/[A-Za-z0-9._~/-]*)?$/.test(relay) ||
+      !URL.canParse(relay) || (!local && relay.startsWith("ws:"))) throw new Error("Use wss:// or ws:// on localhost.");
+  const ask = (url, init) => fetch(url, { ...init, signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
   const pairing = await pageKey(relay);
   const nonce = b64url(crypto.getRandomValues(new Uint8Array(32)));
-  const response = await fetch(`${httpBase(relay)}/v1/pair`, {
+  const response = await ask(`${httpBase(relay)}/v1/pair`, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ key: pairing.key, name: "webacp minimal example", commit: await commitment(pairing.key, nonce) }),
   });
   const body = await response.json();
+  signal.throwIfAborted();
   if (!response.ok) return ($("pairing").textContent = body.error ?? `The relay answered ${response.status}`);
-  const code = esc(body.code);
-  // The public relay's installers live on webacp.dev; any other relay serves its own.
+  const { code } = body;
+  if (typeof code !== "string" || !/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/.test(code)) throw new Error("Invalid pairing code.");
+  const expires = Math.min(Date.now() + 600000, Number.isFinite(body.expires) ? body.expires : Infinity);
   const other = relay === PUBLIC_RELAY ? "" : ` --relay ${relay}`;
-  const site = relay === PUBLIC_RELAY ? "https://webacp.dev" : httpBase(relay);
-  const query = relay === PUBLIC_RELAY ? `pair=${code}` : `pair=${code}&relay=${encodeURIComponent(relay)}`;
-  $("pairing").innerHTML = `<p>On the computer with your agents, run one of:</p>
-    <pre>curl -fsSL "${site}/install.sh?${query}" | sh      # macOS / Linux, installs webacp
+  const site = local ? httpBase(relay) : "https://webacp.dev";
+  const query = !other || local ? `pair=${code}` : `pair=${code}&relay=${encodeURIComponent(relay)}`;
+  $("pairing").textContent = "Run one command on your computer. The code lasts up to ten minutes.";
+  const commands = document.createElement("pre");
+  commands.textContent = `curl -fsSL "${site}/install.sh?${query}" | sh      # macOS / Linux
 irm "${site}/install.ps1?${query}" | iex             # Windows
-webacp pair ${code}${other}                       # already installed</pre>
-    <p>Waiting for your computer…</p>`;
+webacp pair ${code}${other}                       # already installed`;
+  $("pairing").append(commands);
   let check = null; // the computer's key and nonce, fixed before our nonce goes out
   for (;;) {
     await new Promise((r) => setTimeout(r, 2000));
-    const poll = await fetch(`${httpBase(relay)}/v1/pair/status?code=${encodeURIComponent(code)}&key=${pairing.key}`);
+    signal.throwIfAborted();
+    if (Date.now() >= expires) throw new Error("The code expired. Pair again.");
+    const poll = await ask(`${httpBase(relay)}/v1/pair/status?code=${encodeURIComponent(code)}&key=${pairing.key}`);
+    signal.throwIfAborted();
     if (poll.status === 404) return ($("pairing").textContent = "The code expired. Pair again.");
+    if (!poll.ok) throw new Error(`The relay answered ${poll.status}`);
     const status = await poll.json();
+    signal.throwIfAborted();
+    if (Date.now() >= expires) throw new Error("The code expired. Pair again.");
     if (status.status === "rejected") {
       return ($("pairing").textContent = status.reason === "device_outdated"
         ? "That computer's webacp is older than this page's pairing check: run `webacp update` there, then pair again."
@@ -180,14 +211,18 @@ webacp pair ${code}${other}                       # already installed</pre>
     }
     if (status.status === "check") {
       // The device key must be the one its id stands for, and stays the same from now on.
-      if (typeof status.devicePub !== "string" || !validNonce(status.nonce) ||
-          (await deviceIdOf(status.devicePub).catch(() => "")) !== status.device) return ($("pairing").textContent = "The device key does not match its id: not paired.");
+      const valid = typeof status.devicePub === "string" && validNonce(status.nonce) &&
+        (await deviceIdOf(status.devicePub).catch(() => "")) === status.device;
+      signal.throwIfAborted();
+      if (!valid) return $("pairing").textContent = "The device key does not match its id: not paired.";
       if (check && (check.devicePub !== status.devicePub || check.nonce !== status.nonce)) return ($("pairing").textContent = "The relay changed the computer during the check: not paired.");
       if (!check) {
         check = { device: status.device, devicePub: status.devicePub, nonce: status.nonce,
                   code: await checkCode(location.origin, pairing.key, status.devicePub, nonce, status.nonce) };
-        await fetch(`${httpBase(relay)}/v1/pair/reveal`, { method: "POST", headers: { "content-type": "application/json" },
+        const reveal = await ask(`${httpBase(relay)}/v1/pair/reveal`, { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ code: body.code, key: pairing.key, nonce }) });
+        signal.throwIfAborted();
+        if (!reveal.ok) throw new Error("The relay refused the pairing check. Try again.");
         $("pairing").innerHTML = `<p>Your computer shows a check code. Approve there only if it is <span class="check">${check.code}</span></p>`;
       }
       continue;
@@ -199,6 +234,7 @@ webacp pair ${code}${other}                       # already installed</pre>
     if (status.device !== check.device || status.devicePub !== check.devicePub) return ($("pairing").textContent = "The relay approved another computer than the one checked: not saved.");
     Object.assign(pairing, { device: check.device, devicePub: check.devicePub, deviceName: status.deviceName });
     await savePairing(pairing);
+    signal.throwIfAborted();
     $("pairing").innerHTML = `Paired with <b>${esc(status.deviceName ?? status.device)}</b>, check code <span class="check">${check.code}</span>.`;
     $("connect").disabled = false;
     return;
@@ -206,59 +242,94 @@ webacp pair ${code}${other}                       # already installed</pre>
 };
 
 $("forget").onclick = async () => {
-  await forgetPairing($("relay").value.trim().replace(/\/$/, ""));
-  $("pairing").textContent = "Forgotten. (Unpair on the computer too: webacp revoke <origin>.)";
-  $("connect").disabled = true;
+  const signal = reset();
+  await forgetPairing(address());
+  if (!signal.aborted) $("pairing").textContent = "Forgotten here. To revoke access on the computer, run webacp revoke <origin>.";
 };
 
 // ── §2.3 Connecting: a WebSocket whose URL is signed with the page's key,
 // fresh each time ("webacp/connect/v1\n<device>\n<ts>", no trailing newline).
-let ws, pairing, e2e, ready, readyNow, accept, sessionId;
-let nextId = Date.now(); // ids never repeat, not even across connections (§3.7)
-const pending = new Map(); // our requests waiting for an answer
-const permissions = new Map(); // the agent's permission requests waiting for the person
+let ws, pairing, e2e, accept, handshakeTimer, sessionId, epoch = 0;
+let nextId = Date.now();
+const pending = new Map();
+const permissions = new Map();
+
+function reset() {
+  attempt.abort();
+  attempt = new AbortController();
+  ended(1000, "disconnected");
+  $("pair").disabled = false;
+  $("connect").disabled = true;
+  $("chat").textContent = "Start an agent first.";
+  $("log").textContent = $("prompt").value = $("pairing").textContent = "";
+  $("agent").innerHTML = $("cwd").innerHTML = "";
+  $("status").textContent = "not connected";
+  return attempt.signal;
+}
 
 $("connect").onclick = async () => {
-  pairing = await loadPairing($("relay").value.trim().replace(/\/$/, ""));
-  const ts = Date.now();
-  const sig = await sign(pairing.keys.privateKey, `webacp/connect/v1\n${pairing.device}\n${ts}`);
-  ws = new WebSocket(`${pairing.relay}/v1/connect?device=${pairing.device}&key=${pairing.key}&ts=${ts}&sig=${sig}`);
-  hold();
-  $("status").textContent = "connecting…";
-  ws.onmessage = (event) => receive(event.data);
-  ws.onclose = (event) => ended(event.code, event.reason);
+  const { signal } = attempt;
+  $("connect").disabled = true;
+  try {
+    const saved = await loadPairing(address());
+    signal.throwIfAborted();
+    const ts = Date.now();
+    const sig = await sign(saved.keys.privateKey, `webacp/connect/v1\n${saved.device}\n${ts}`);
+    signal.throwIfAborted();
+    pairing = saved;
+    const socket = ws = new WebSocket(`${saved.relay}/v1/connect?device=${saved.device}&key=${saved.key}&ts=${ts}&sig=${sig}`);
+    $("status").textContent = "connecting…";
+    socket.onmessage = (event) => { if (ws === socket) receive(event.data); };
+    socket.onclose = (event) => { if (ws === socket) ended(event.code, event.reason); };
+  } catch (error) {
+    if (!signal.aborted) ended(1000, error.message);
+  }
 };
 
-// Nothing but the handshake may go out before the keys are agreed.
-function hold() { e2e = null; ready = new Promise((r) => (readyNow = r)); }
+function clearSession() {
+  epoch++;
+  clearTimeout(handshakeTimer);
+  accept?.(null);
+  accept = e2e = sessionId = null;
+  sendChain = Promise.resolve();
+  for (const { reject } of pending.values()) reject(new Error("connection closed"));
+  pending.clear();
+  permissions.clear();
+  $("permission").hidden = true;
+  $("permission").innerHTML = "";
+  for (const el of ["agent", "cwd", "start", "prompt", "send", "cancel"]) $(el).disabled = true;
+}
 
 // §2.4 The relay says "_webacp/closed" before closing; treat that as the end
 // (the close event itself may come late, or not at all).
 function ended(code, reason) {
-  if (!ws) return;
-  ws = null;
+  ws?.close();
+  ws = pairing = null;
+  recvChain = Promise.resolve();
+  clearSession();
+  $("connect").disabled = code === 4003;
   $("status").textContent = `closed (${code}${reason ? `: ${reason}` : ""})${code === 4003 ? ": pair again" : ""}`;
-  for (const { reject } of pending.values()) reject(new Error("connection closed"));
-  pending.clear();
-  for (const el of ["agent", "cwd", "start", "prompt", "send", "cancel"]) $(el).disabled = true;
 }
 
 // ── §2.5 End-to-end encryption. After every "online": a fresh X25519 key,
 // signed with the page's Ed25519 key; the device answers with its own,
 // signed with the key we got when pairing. Then each direction has its own
 // AES-256-GCM key, and every message travels as "_webacp/e2e" {n, c}.
-async function handshake() {
-  hold();
+async function handshake(run, pairing) {
   const mine = await crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]);
   const pub = b64url(await crypto.subtle.exportKey("raw", mine.publicKey));
   const sig = await sign(pairing.keys.privateKey, `webacp/e2e-offer/v1\n${pairing.device}\n${pub}`);
+  if (epoch !== run) return;
   const answer = new Promise((resolve) => (accept = resolve));
+  handshakeTimer = setTimeout(() => ended(4095, "encryption handshake timed out"), 10000);
   send({ jsonrpc: "2.0", method: "_webacp/e2e/offer", params: { pub, sig } }, true); // in plaintext
   const theirs = await answer;
+  if (!theirs || epoch !== run) return;
+  clearTimeout(handshakeTimer);
   const deviceKey = await crypto.subtle.importKey("raw", unb64url(pairing.devicePub), { name: "Ed25519" }, false, ["verify"]);
   const signed = enc.encode(`webacp/e2e-accept/v1\n${pairing.device}\n${pub}\n${theirs.pub}`);
   if (!(await crypto.subtle.verify("Ed25519", deviceKey, unb64url(theirs.sig), signed))) {
-    ws.close(); return ended(4005, "the encryption answer is not signed by the device");
+    throw new Error("the encryption answer is not signed by the device");
   }
   const devicePublic = await crypto.subtle.importKey("raw", unb64url(theirs.pub), { name: "X25519" }, false, []);
   const shared = await crypto.subtle.deriveBits({ name: "X25519", public: devicePublic }, mine.privateKey, 256);
@@ -266,11 +337,12 @@ async function handshake() {
   const salt = new Uint8Array([...unb64url(pub), ...unb64url(theirs.pub)]); // page pub ‖ device pub
   const derive = (info, usage) => crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info: enc.encode(info) },
     hkdf, { name: "AES-GCM", length: 256 }, false, [usage]);
-  e2e = { send: await derive("webacp/e2e/v1 page>device", "encrypt"), recv: await derive("webacp/e2e/v1 device>page", "decrypt"),
+  const keys = { send: await derive("webacp/e2e/v1 page>device", "encrypt"), recv: await derive("webacp/e2e/v1 device>page", "decrypt"),
           sendN: 0, recvN: 0, chain: Promise.resolve() };
-  readyNow();
+  if (epoch !== run) return;
+  e2e = keys;
   $("status").textContent = `online, end-to-end encrypted · ${pairing.deviceName ?? pairing.device}`;
-  showInfo();
+  await showInfo();
 }
 
 // Nonce: 4 zero bytes ‖ n as 8 bytes big-endian. AAD: "webacp/e2e/v1".
@@ -279,15 +351,26 @@ const AAD = enc.encode("webacp/e2e/v1");
 
 let sendChain = Promise.resolve();
 function send(message, plain = false) {
-  log("→", message);
   const text = JSON.stringify(message);
+  log("→", text);
   if (plain) return ws?.send(text);
-  // In order, after the keys, each sealed in turn (WebCrypto is async).
-  sendChain = sendChain.then(() => ready).then(async () => {
-    const n = e2e.sendN++;
-    const c = b64url(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce(n), additionalData: AAD }, e2e.send, enc.encode(text)));
-    ws?.send(JSON.stringify({ jsonrpc: "2.0", method: "_webacp/e2e", params: { n, c } }));
-  });
+  const keys = e2e;
+  if (!keys) throw new Error("Not connected");
+  const bytes = enc.encode(text);
+  if (bytes.length > (33554432 - 128) / 4 * 3 - 16) {
+    const error = new Error("Message too large");
+    if (pending.has(message.id)) {
+      pending.get(message.id).reject(error);
+      pending.delete(message.id);
+    } else ended(1009, error.message);
+    return;
+  }
+  sendChain = sendChain.then(async () => {
+    if (keys !== e2e) return;
+    const n = keys.sendN++;
+    const c = b64url(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce(n), additionalData: AAD }, keys.send, bytes));
+    if (keys === e2e) ws.send(JSON.stringify({ jsonrpc: "2.0", method: "_webacp/e2e", params: { n, c } }));
+  }).catch((error) => { if (keys === e2e) ended(4095, error.message); });
 }
 
 function request(method, params = {}) {
@@ -303,23 +386,26 @@ const RELAY_PLAINTEXT = new Set(["_webacp/status", "_webacp/closed", "_webacp/e2
 let recvChain = Promise.resolve();
 function receive(data) {
   // Opened one after the other, so the numbers are checked in order.
+  const socket = ws;
   recvChain = recvChain.then(async () => {
+    if (socket !== ws) return;
     let message = JSON.parse(data);
     if (message.method === "_webacp/e2e") {
       if (!e2e) return;
       const { n, c } = message.params;
       // Out of order, replayed or tampered with: the connection is broken.
-      if (n !== e2e.recvN) { ws.close(); return ended(4005, `frame ${n} out of order`); }
+      if (n !== e2e.recvN) { return ended(4095, `frame ${n} out of order`); }
       try {
         message = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce(n), additionalData: AAD }, e2e.recv, unb64url(c))));
-      } catch { ws.close(); return ended(4005, "a frame did not decrypt"); }
+      } catch { throw new Error("a frame did not decrypt"); }
+      if (socket !== ws) return;
       e2e.recvN++;
     } else if (!RELAY_PLAINTEXT.has(message.method)) {
       return; // anything else in plaintext could have been written by the relay
     }
     log("←", message);
     dispatch(message);
-  }).catch((error) => console.error(error));
+  }).catch((error) => { if (socket === ws) ended(4095, error.message); });
 }
 
 function dispatch(message) {
@@ -328,15 +414,25 @@ function dispatch(message) {
     // §2.3 The relay reports the device: always plaintext. Handshake again on
     // every "online" (the device may have restarted).
     case "_webacp/status":
-      if (params.device === "online") handshake();
-      else { hold(); $("status").textContent = "computer offline: run `webacp up` there"; }
+      clearSession();
+      if (params.device === "online") {
+        const run = epoch;
+        handshake(run, pairing).catch((error) => { if (run === epoch) ended(4095, error.message); });
+      } else $("status").textContent = "computer offline: run webacp up there";
       return;
-    case "_webacp/closed": ws?.close(); return ended(params.code, params.reason);
+    case "_webacp/closed": return ended(params.code, params.reason);
     case "_webacp/e2e/accept": return accept?.(params);
-    case "_webacp/e2e/refused": ws?.close(); return ended(4006, params.reason);
+    case "_webacp/e2e/refused": return ended(4096, params.reason);
+    case "_webacp/message_dropped":
+      pending.get(params.id)?.reject(new Error("Reply too large"));
+      pending.delete(params.id);
+      return;
     case "_webacp/agent_exited": // §4: no open request will be answered now
       for (const { reject } of pending.values()) reject(new Error(`the agent exited (${params.code}): ${(params.stderr ?? []).slice(-3).join(" ")}`));
       pending.clear();
+      sessionId = null;
+      permissions.clear();
+      $("permission").hidden = true;
       $("start").disabled = false; $("prompt").disabled = $("send").disabled = $("cancel").disabled = true;
       return say(`\n[the agent exited (${params.code}); Start runs it again]`);
     case "_webacp/permission_expired": return closePermission(params.id);
@@ -359,6 +455,9 @@ async function showInfo() {
   const info = await request("_webacp/info");
   $("agent").innerHTML = info.agents.map((a) => `<option value="${esc(a.id)}" ${a.available ? "" : "disabled"}>${esc(a.name)}${a.available ? "" : " (not installed)"}</option>`).join("");
   $("cwd").innerHTML = info.roots.map((r) => `<option>${esc(r)}</option>`).join("");
+  const available = info.agents.find((a) => a.available);
+  if (!available || !info.roots.length) return say(" An installed agent and a shared folder are required.");
+  $("agent").value = available.id;
   for (const el of ["agent", "cwd", "start"]) $(el).disabled = false;
 }
 
@@ -366,6 +465,7 @@ async function showInfo() {
 // §3.4 Then a session in a shared folder (mcpServers is required; the device
 // ignores what is in it).
 $("start").onclick = async () => {
+  const run = epoch;
   $("start").disabled = true;
   $("chat").textContent = "Starting the agent…";
   try {
@@ -377,6 +477,7 @@ $("start").onclick = async () => {
     $("prompt").disabled = $("send").disabled = false;
     $("prompt").focus();
   } catch (error) {
+    if (run !== epoch) return;
     $("chat").textContent = `Could not start: ${error.message}`;
     $("start").disabled = false;
   }
@@ -387,7 +488,8 @@ $("start").onclick = async () => {
 $("ask").onsubmit = async (event) => {
   event.preventDefault();
   const text = $("prompt").value.trim();
-  if (!text) return;
+  if (!text || $("send").disabled) return;
+  const run = epoch;
   $("prompt").value = "";
   const you = document.createElement("div");
   you.className = "you"; you.textContent = text;
@@ -397,6 +499,7 @@ $("ask").onsubmit = async (event) => {
     const result = await request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
     say(`\n[${result.stopReason}]`);
   } catch (error) {
+    if (run !== epoch || !sessionId) return;
     say(`\n[error: ${error.message}]`);
   }
   $("send").disabled = false; $("cancel").disabled = true;
@@ -405,17 +508,23 @@ $("ask").onsubmit = async (event) => {
 function update(u) {
   if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") say(u.content.text);
   else if (u.sessionUpdate === "tool_call") say(`\n[tool: ${u.title}]\n`);
-  // Thoughts, plans, tool progress, mode changes…: a real app shows them; we skip.
+  else if (u.sessionUpdate === "current_mode_update") say("\n[mode: " + u.currentModeId + "]\n");
+  // Thoughts, plans and tool progress are omitted here.
 }
 function say(text) { $("chat").classList.remove("muted"); $("chat").append(text); }
 
 // ── §3.5 Permission requests: show the agent's options, answer with the
 // one the person picks. (Do not pick "always" on their behalf.)
 function askPermission(id, params) {
-  permissions.set(id, true);
+  permissions.set(id, params);
+  showPermission();
+}
+function showPermission() {
+  if (!permissions.size) { $("permission").hidden = true; return; }
+  const [id, params] = permissions.entries().next().value;
   const box = $("permission");
   box.hidden = false;
-  box.dataset.id = id;
+  box.dataset.id = String(id);
   box.innerHTML = `<b>The agent asks:</b> ${esc(params.toolCall?.title ?? "permission")}<div class="row" style="margin-top:.4rem"></div>`;
   for (const option of params.options) {
     const button = document.createElement("button");
@@ -431,7 +540,7 @@ function answerPermission(id, outcome) {
 }
 function closePermission(id) {
   permissions.delete(id);
-  if ($("permission").dataset.id === String(id)) $("permission").hidden = true;
+  showPermission();
 }
 
 // Cancel: session/cancel, and (ACP) answer every open permission "cancelled".
@@ -441,16 +550,14 @@ $("cancel").onclick = () => {
 };
 
 // On load: a page already paired with this relay can connect at once.
-loadPairing($("relay").value).then((p) => {
-  if (p?.device) {
-    $("connect").disabled = false;
-    $("pairing").textContent = `Paired with ${p.deviceName ?? p.device}.`;
-  }
-});
-$("relay").onchange = () => loadPairing($("relay").value.trim().replace(/\/$/, "")).then((p) => {
+$("relay").onchange = async () => {
+  const signal = reset();
+  const p = await loadPairing(address());
+  if (signal.aborted) return;
   $("connect").disabled = !p?.device;
   $("pairing").textContent = p?.device ? `Paired with ${p.deviceName ?? p.device}.` : "";
-});
+};
+$("relay").onchange();
 </script>
 </body>
 </html>

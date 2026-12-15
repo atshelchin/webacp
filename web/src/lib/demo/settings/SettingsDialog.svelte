@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Settings, in a window of their own: the computer, its voices, the wallet sign-in, the connection and
 	// notifications, each a section with a title. Actions that cannot be undone are red text, and ask first.
+	import { commandRelay } from '../../../../../clients/ts/install.ts';
 	import { untrack } from 'svelte';
 	import AccountPanel from './AccountPanel.svelte';
 	import Icon from '../ui/Icon.svelte';
@@ -12,6 +13,7 @@
 	let notifyState = $state(notifyPermission());
 	// Edited here, applied with "Use": taken once, when the window opens.
 	let relay = $state(untrack(() => chat.relay));
+	let relayError = $state('');
 	const computer = $derived(chat.info?.name ?? chat.device?.name ?? 'This computer');
 
 	async function turnOn() {
@@ -20,8 +22,13 @@
 	}
 	function useRelay(event: SubmitEvent) {
 		event.preventDefault();
-		chat.relay = relay.trim();
-		chat.init();
+		try {
+			const next = commandRelay(relay.trim());
+			onclose();
+			void chat.hub.useRelay(next);
+		} catch (error) {
+			relayError = (error as Error).message;
+		}
 	}
 	function forget() {
 		if (!confirm(`Forget ${computer}? This browser stops using it until you pair again.`)) return;
@@ -81,6 +88,7 @@
 					<input id="relay" bind:value={relay} spellcheck="false" />
 					<button type="submit" class="ghost" disabled={relay.trim() === chat.relay}>Use</button>
 				</div>
+				{#if relayError}<p role="alert">{relayError}</p>{/if}
 			</form>
 			<div class="line">
 				<div>

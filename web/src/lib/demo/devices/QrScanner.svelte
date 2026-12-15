@@ -6,6 +6,7 @@
 	// reading the code is GenUI's detector (the browser's own, else jsQR with
 	// its version-23 table corrected, with a pass for codes shown in a
 	// terminal and a ladder of attempts for photos).
+	import { onMount } from 'svelte';
 	import { parseInvitation } from '../../../../../clients/ts/invitation.ts';
 	import { type QrDetector, createQrDetector } from '../../../../../genui/src/scan/qr-detect.ts';
 	import Icon from '../ui/Icon.svelte';
@@ -16,6 +17,7 @@
 	let stream: MediaStream | null = null;
 	let frame = 0;
 	let done = false;
+	let photo: AbortController | undefined;
 
 	let detect: Promise<QrDetector> | null = null;
 	const detector = () =>
@@ -31,7 +33,6 @@
 			problem = 'That QR code is not a webacp invitation.';
 			return false;
 		}
-		done = true;
 		stop();
 		onresult(parsed.invite, parsed.relay);
 		return true;
@@ -40,49 +41,67 @@
 	async function start() {
 		try {
 			stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
-			if (!video) return;
+			// Permission can be granted after the scanner has already closed.
+			if (done || !video) return releaseCamera();
 			video.srcObject = stream;
 			await video.play();
+			if (done) return;
 			const run = await detector();
-			let busy = false;
 			const tick = async () => {
 				if (done || !video) return;
-				if (!busy && video.readyState >= 2) {
-					busy = true;
+				if (video.readyState >= 2) {
 					try {
 						found(await run.detect(video, video.videoWidth, video.videoHeight));
 					} catch {
 						/* a frame that could not be read */
 					}
-					busy = false;
 				}
-				frame = requestAnimationFrame(tick);
+				if (!done) frame = requestAnimationFrame(tick);
 			};
-			tick();
+			void tick();
 		} catch (error) {
+			releaseCamera();
+			if (done) return;
 			problem = `The camera is not available (${error instanceof Error ? error.message : error}). Choose a photo of the QR code instead.`;
 		}
 	}
 
 	async function fromPhoto(file: File | undefined) {
-		if (!file) return;
+		if (!file || done) return;
+		photo?.abort();
+		photo = new AbortController();
+		const { signal } = photo;
+		let bitmap: ImageBitmap | undefined;
 		try {
-			const bitmap = await createImageBitmap(file);
-			const text = await (await detector()).readPhoto(bitmap);
-			if (!found(text)) problem ||= 'No QR code found in that picture.';
+			bitmap = await createImageBitmap(file);
+			if (signal.aborted) return;
+			const run = await detector();
+			if (signal.aborted) return;
+			const text = await run.readPhoto(bitmap, { signal });
+			if (!signal.aborted && !found(text)) problem ||= 'No QR code found in that picture.';
 		} catch (error) {
+			if (signal.aborted) return;
 			problem = `Could not read that picture: ${error instanceof Error ? error.message : error}`;
+		} finally {
+			bitmap?.close();
 		}
 	}
 
-	function stop() {
+	function releaseCamera() {
 		cancelAnimationFrame(frame);
 		stream?.getTracks().forEach((t) => t.stop());
+		if (video && video.srcObject) video.srcObject = null;
 		stream = null;
 	}
 
-	$effect(() => {
-		start();
+	function stop() {
+		done = true;
+		photo?.abort();
+		releaseCamera();
+	}
+
+	onMount(() => {
+		void start();
 		return stop;
 	});
 </script>

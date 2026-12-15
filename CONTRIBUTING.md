@@ -42,7 +42,9 @@ cd web && npm install && npm run dev
 cargo run -p webacp-cli -- pair <code> --relay ws://127.0.0.1:8787
 ```
 
-`RUST_LOG=webacp=debug` shows each agent's stderr. `WEBACP_HOME=<dir>` gives a separate identity, which helps when testing several devices on one machine.
+If the relay build cannot run a downloaded wasm-bindgen binary, set `WASM_BINDGEN_BIN` to a working executable matching the version of `wasm-bindgen` in `Cargo.lock`. You can also set `WASM_OPT_BIN` and `ESBUILD_BIN` to local executables.
+
+`RUST_LOG=webacp=debug` reports agent stderr byte counts and voice activity without logging raw lines or transcripts. `WEBACP_HOME=<dir>` gives a separate identity, which helps when testing several devices on one machine.
 
 ## Checks
 
@@ -60,7 +62,7 @@ genui/node_modules/.bin/tsc -p clients/ts && bun test clients/ts                
 shellcheck -s sh scripts/install.sh
 ```
 
-The end-to-end tests use a real relay, a real `webacp` and real agents (they spend a little agent quota), so they do not run in CI. See [tests/e2e/README.md](tests/e2e/README.md). If you change pairing, connections, encryption or sessions, run the matching test and say in the pull request that you ran it.
+The tests under `tests/e2e/` that use real agents spend agent quota and stay outside CI. The minimal browser smoke test uses a fake agent and runs in the relay job. See [tests/e2e/README.md](tests/e2e/README.md). If you change pairing, connections, encryption or sessions, run the matching test and say in the pull request that you ran it.
 
 ## Changing the protocol
 
@@ -90,6 +92,32 @@ The body says why and how it was checked (which test, which agent, which platfor
 - Each pull request that changes behavior adds a line to `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
 - To release: move the Unreleased lines under a new `## [X.Y.Z] - YYYY-MM-DD` heading, bump the versions, commit as `webacp X.Y.Z: …`, and push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds every target, attests the archives' provenance and publishes the GitHub release, using that CHANGELOG section as its notes. Installed copies update themselves from the latest release, and the relay's installers download from the latest release of `GITHUB_REPO` (`crates/webacp-relay/wrangler.toml`).
 - The relay (`relay.webacp.dev`: `cd crates/webacp-relay && npx wrangler deploy`) and the site (`webacp.dev` and `preview.webacp.dev`: `cd web && npm run deploy`) are deployed separately.
+
+## Local browser regression
+
+Install system Chrome. From the repository root, build the demo and run its first-load test with a simulated relay, clipboard and camera.
+
+```sh
+(cd web && npm ci && npm run build && node tests/e2e/first-load.mjs)
+```
+
+The test reports the JavaScript size before pairing and checks mobile layout, delayed camera permission, copy fallback, settings and navigation. For the remaining tests, start the local relay on port 8787 and run the following commands from the repository root.
+
+```sh
+cargo build --locked -p webacp-cli
+node web/tests/e2e/minimal.mjs target/debug/webacp
+```
+
+The smoke test uses a temporary device home and a fake agent. It checks a long encrypted prompt, Forget and revocation by a separate CLI process while the relay notification fails. The full demo test also checks permission shortcuts, two computers, transcript restoration and background upkeep. Start the site in a separate terminal with `cd web && npm run dev -- --host 127.0.0.1` and run the following from the repository root.
+
+```sh
+project=$(mktemp -d)
+DEMO_URL=http://127.0.0.1:5280/demo RELAY=ws://127.0.0.1:8787 \
+  node web/tests/e2e/demo.mjs "$PWD/target/debug/webacp" "$project" "$PWD/tests/e2e/fake-agent.mjs"
+rmdir "$project"
+```
+
+To test production headers, start the built site with `cd web && npx wrangler dev --local --port 5281 --ip 127.0.0.1` and use port 5281 in `DEMO_URL`.
 
 ## License
 

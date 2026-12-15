@@ -12,7 +12,7 @@
 浏览器（任何应用） ⇄ relay（Cloudflare，只转发密文） ⇄ webacp（你的电脑） ⇄ agent
 ```
 
-## 一分钟试用
+## 快速试用
 
 1. 打开 [webacp.dev/demo](https://webacp.dev/demo)，点 **Connect your computer**。
 2. 在装着 agent 的电脑上，把页面给出的那一行粘进终端：
@@ -20,7 +20,8 @@
    curl -fsSL "https://webacp.dev/install.sh?pair=K7QM-2XPD" | sh     # macOS / Linux
    irm "https://webacp.dev/install.ps1?pair=K7QM-2XPD" | iex          # Windows
    ```
-3. 核对终端和页面上的六位校验码一致，回答 y。选一个 agent，开始对话。
+3. 如果电脑还没有所有者，也从未配对，首次在交互式终端运行时会打开钱包登录，以登记这台电脑。配对码有效期为 10 分钟，登录期间若已过期，请在页面重新获取命令。
+4. 核对终端和页面上的六位校验码一致，回答 y。选一个 agent，开始对话。
 
 手机上用：在电脑上运行 `webacp link`，用手机扫二维码，不用再装一遍。
 
@@ -34,15 +35,15 @@
 | 不在你的网络上暴露端口 | 要开端口或 VPN | 公开地址 | 是 | **是** |
 | 跑在你的电脑上、用你的文件 | 是 | 是 | 否 | **是** |
 | 用你自己的 agent 和订阅 | 是 | 是 | 通常不是 | **是** |
-| 每次工具调用在页面上确认 | 否 | 看实现 | 看实现 | **是** |
+| 在页面处理 agent 的授权请求 | 否 | 看实现 | 看实现 | **是** |
 | 别的网页应用能在它上面开发 | 否 | 否 | 否 | **能，协议公开** |
 
 ## 能做什么
 
 - **任何 [ACP](https://agentclientprotocol.com) agent。** Claude Code、Codex、goose、OpenCode、Grok Build、Antigravity、CodeBuddy Code、DeepSeek Harness 自动发现；其他的写进 `config.toml` 即可。
-- **在浏览器里确认。** 每个会话都从 agent 会询问的模式开始，工具调用显示成按钮。
+- **在浏览器里确认。** 页面会显示 agent 发出的授权请求。已配对页面可以切换权限模式，部分模式和已有放行规则允许操作直接执行。请只配对可信页面。
 - **多台电脑、多个 agent 同时跑**；刷新页面或断网后对话接着来（agent 默认等你两小时）。
-- **文件。** agent 做出来的图片、PDF、音视频、网页，在对话里直接打开。密码和钥匙类文件（`.env`、SSH 密钥、云凭证）永远不发。
+- **文件。** agent 做出来的图片、PDF、音视频、网页，在对话里直接打开。文件接口会过滤 `.env`、SSH 密钥等敏感路径。
 - **语音在本机。** 十种语言的语音识别和流式朗读都在你的电脑上跑，不经过任何在线服务。
 - **后台服务、自动更新。** `webacp service install` 之后就不用管了。
 - **自己的 relay 或公共 relay。** 公共的是 `wss://relay.webacp.dev`；也可以在自己的 Cloudflare 账号上[自建一个](docs/SELF-HOSTING.md)。
@@ -61,7 +62,7 @@ webacp 也让**你的网页应用使用用户自己的 agent**：用户带来 ag
 
 ## 安全
 
-能驱动 agent 的网页就能在你电脑上执行命令，所以边界很重要：每个网页应用都要在电脑上按 origin 确认一次，并用校验码防止密钥被掉包；页面不能自己指定命令，不能越出你共享的目录，读不到密钥类文件，也改不了你的 agent 的设置；每个页面都端到端加密，relay 只看到密文。完整的模型和已知界限见 [SECURITY.md](SECURITY.md)，漏洞也请在那里私下报告。
+能驱动 agent 的网页可以借助它在你电脑上执行命令。批准前请核对校验码、页面来源和共享目录。文件接口限制了可访问的路径，agent 自身的执行权限可能更广。页面与设备之间的消息端到端加密。完整的模型和已知界限见 [SECURITY.md](SECURITY.md)，漏洞也请在那里私下报告。
 
 ## 文档
 

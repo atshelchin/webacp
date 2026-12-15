@@ -201,6 +201,18 @@ describe('signed URLs (§2.3, §2.7)', () => {
 });
 
 describe('install commands (§2.2)', () => {
+	test('invalid relay data never reaches a terminal command', async () => {
+		const pairing = await newPairing('wss://relay.example');
+		for (const code of ['K7QM-2XPD extra', '1234', 'ABCD-EFGU', '1234-5678\n']) {
+			await expect(requestPairing(fakeFetch(() => reply(200, { code })).fetch, pairing, 'test')).rejects.toThrow('invalid pairing code');
+			expect(() => installCommands(pairing.relay, code)).toThrow();
+		}
+		for (const relay of ['wss://user@relay.example', 'wss://bad address', 'ws://localhost:99999', 'wss://relay.example?x=1']) {
+			expect(() => installCommands(relay, 'K7QM-2XPD')).toThrow();
+			expect(() => updateCommands(relay)).toThrow();
+		}
+	});
+
 	test('the public relay', () => {
 		expect(installCommands('wss://relay.webacp.dev', 'K7QM-2XPD')).toEqual({
 			unix: 'curl -fsSL "https://webacp.dev/install.sh?pair=K7QM-2XPD" | sh',

@@ -67,6 +67,7 @@ export class HistorySync<E extends SyncEntry = SyncEntry> {
 	#listeners = new Map<string, Set<(state: SyncState<E>) => void>>();
 	#bc: BroadcastChannel | null = null;
 	#options: HistoryOptions<E>;
+	readonly #events = new AbortController();
 
 	constructor(options: HistoryOptions<E> = {}) {
 		this.#options = options;
@@ -88,8 +89,16 @@ export class HistorySync<E extends SyncEntry = SyncEntry> {
 					this.#cache.set(key, merged);
 					this.#notify(key, merged);
 				}
-			});
+			}, { signal: this.#events.signal });
 		}
+	}
+
+	close() {
+		this.#events.abort();
+		this.#bc?.close();
+		this.#bc = null;
+		this.#listeners.clear();
+		this.#cache.clear();
 	}
 
 	/** Listen to one device's list. Calls back immediately with what is in

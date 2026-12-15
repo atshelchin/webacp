@@ -4,7 +4,7 @@
 
 import { RpcError } from '../../../../../clients/ts/rpc.ts';
 import { fileLink, kindOf } from '../../files/link.ts';
-import { withoutLine } from '../render/markdown.ts';
+import { withoutLine } from '../files/path.ts';
 import type { Chat } from './chat.svelte.ts';
 import type { FolderList } from './types.ts';
 import { atLeast, message, nextId } from './util.ts';

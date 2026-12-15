@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// Files a page tool call may carry (base64 makes them a third bigger;
+/// All files together a page tool call may carry (base64 makes them a third bigger;
 /// a relay message is at most 32 MiB).
 const MAX_ATTACHED_FILE: u64 = 16_000_000;
 
@@ -13,6 +13,19 @@ const MAX_PREVIEW: u64 = 2_000_000;
 
 /// One part of a file, read with `offset` (1 MiB; base64 in a relay message).
 const MAX_RANGE: u64 = 1 << 20;
+
+/// The file can grow between checking metadata and reading it.
+fn read_bounded(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(std::io::Error::other("file exceeded the read limit"));
+    }
+    Ok(bytes)
+}
 
 /// Whether a file, by its path, likely holds passwords, keys, logins or what
 /// was typed: `.env` files, SSH, GPG and cloud credentials, tokens of
@@ -179,8 +192,19 @@ impl Channel {
     /// [`MAX_RANGE`] bytes from `offset` (none past the end). Pages play and
     /// seek audio and video, and page through large files, this way
     /// (PROTOCOL.md §3.12).
-    pub(super) fn read_file(&self, params: &Value) -> Result<Value, Refusal> {
+    pub(super) async fn read_file(&mut self, params: &Value) -> Result<Value, Refusal> {
         let (file, meta) = self.shared_file(params)?;
+        let params = params.clone();
+        tokio::task::spawn_blocking(move || Self::read_contents(file, meta, &params))
+            .await
+            .map_err(|_| (INVALID_PARAMS, "file reader stopped".into()))?
+    }
+
+    fn read_contents(
+        file: PathBuf,
+        meta: std::fs::Metadata,
+        params: &Value,
+    ) -> Result<Value, Refusal> {
         let name = file
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -253,7 +277,7 @@ impl Channel {
                 ),
             ));
         }
-        let data = std::fs::read(&file).map_err(cannot)?;
+        let data = read_bounded(&file, limit).map_err(cannot)?;
         if mime.starts_with("text/") || mime == "application/json" {
             out["text"] = json!(String::from_utf8_lossy(&data));
         } else {
@@ -345,7 +369,11 @@ impl Channel {
     /// For each argument whose schema says `"x-webacp-file": true`, read the
     /// file the agent named (as [`Channel::page_file`] allows) and pass
     /// `{path, bytes, base64}` instead.
-    pub(super) fn attach_files(&self, tool: &str, arguments: &mut Value) -> Result<(), String> {
+    pub(super) async fn attach_files(
+        &mut self,
+        tool: &str,
+        arguments: &mut Value,
+    ) -> Result<(), String> {
         let Some(schema) = self
             .tools
             .iter()
@@ -362,6 +390,9 @@ impl Channel {
         let Some(args) = arguments.as_object_mut() else {
             return Ok(());
         };
+        // Check the entire call before reading or encoding the first file.
+        let mut remaining = MAX_ATTACHED_FILE;
+        let mut files = Vec::new();
         for (key, spec) in properties {
             if spec.get("x-webacp-file").and_then(Value::as_bool) != Some(true) {
                 continue;
@@ -370,7 +401,10 @@ impl Channel {
                 continue;
             };
             let (file, meta) = self.page_file(&typed).map_err(|(_, text)| text)?;
-            if meta.len() > MAX_ATTACHED_FILE {
+            if meta.len() > remaining {
+                if remaining < MAX_ATTACHED_FILE {
+                    return Err("attachments together exceed 16 MB".into());
+                }
                 return Err(format!(
                     "{} is {} MB; a page takes files up to {} MB",
                     file.display(),
@@ -378,11 +412,29 @@ impl Channel {
                     MAX_ATTACHED_FILE / 1_000_000
                 ));
             }
-            let data =
-                std::fs::read(&file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-            use base64::Engine as _;
-            args.insert(key.clone(), json!({ "path": file, "bytes": data.len(), "base64": base64::engine::general_purpose::STANDARD.encode(&data) }));
+            remaining -= meta.len();
+            files.push((key.clone(), file, meta.len()));
         }
+        if files.is_empty() {
+            return Ok(());
+        }
+        let attachments = tokio::task::spawn_blocking(move || {
+            use base64::Engine as _;
+            let mut attachments = Vec::new();
+            for (key, file, size) in files {
+                let data = read_bounded(&file, size)
+                    .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+                let encoded = base64::engine::general_purpose::STANDARD.encode(&data);
+                attachments.push((
+                    key,
+                    json!({ "path": file, "bytes": data.len(), "base64": encoded }),
+                ));
+            }
+            Ok::<_, String>(attachments)
+        })
+        .await
+        .map_err(|_| "attachment reader stopped")??;
+        args.extend(attachments);
         Ok(())
     }
 }

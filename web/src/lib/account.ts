@@ -7,6 +7,7 @@
 // site's; the sign-in itself (clients/ts/sub3.ts) and asking the relay
 // (clients/ts/accounts.ts) are the shared browser client's.
 
+import { relayTimeout } from './pairing.ts';
 import { type OwnedDevice, type WebAcpAccount, ownedDevices, revokeAtRelay as revokeAt } from '../../../clients/ts/accounts.ts';
 import { type Sub3Session, Sub3Error, createSub3 } from '../../../clients/ts/sub3.ts';
 
@@ -91,8 +92,9 @@ export class SignInExpired extends Error {}
 
 /** The signed-in wallet's computers (each checked: its key is its id), and
  * its free week or membership. */
-export async function accountDevices(relay: string, account: Account): Promise<{ devices: OwnedDevice[]; account: WebAcpAccount }> {
-	const answer = await ownedDevices(fetch, relay, account.token);
+export async function accountDevices(relay: string, account: Account, signal?: AbortSignal): Promise<{ devices: OwnedDevice[]; account: WebAcpAccount }> {
+	const deadline = relayTimeout(signal);
+	const answer = await ownedDevices((url, init) => fetch(url, { ...init, signal: deadline }), relay, account.token);
 	if (answer.kind === 'ok') return { devices: answer.devices, account: answer.account };
 	if (answer.kind === 'refused' && answer.status === 401) throw new SignInExpired(answer.reason);
 	throw new Error(answer.kind === 'unsupported' ? 'This relay has no wallet sign-in (it is older than 0.4)' : answer.reason);

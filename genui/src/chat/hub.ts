@@ -7,7 +7,7 @@ import type { Json } from '../core/protocol.ts';
 import { runtimeGuide } from '../core/runtime.ts';
 import { batch, computed, effect, signal, type ReadonlySignal, type Signal } from '../signal.ts';
 import { deviceIdOf } from '../../../clients/ts/keys.ts';
-import { PUBLIC_RELAY, newPairing, pairingStatus, presence, requestPairing, type Device, type Pairing } from '../../../clients/ts/pairing.ts';
+import { PUBLIC_RELAY, newPairing, pairingFetch, pairingStatus, presence, requestPairing, type Device, type Pairing } from '../../../clients/ts/pairing.ts';
 import { installCommands } from '../../../clients/ts/install.ts';
 import { type AccountGrant, type OwnedDevice, ownedDevices, revokeAtRelay } from '../../../clients/ts/accounts.ts';
 import { RpcError } from '../../../clients/ts/rpc.ts';
@@ -167,6 +167,7 @@ export class HubImpl implements Hub, HubContext {
 	#restoreTried = false;
 	#openTarget = '';
 	#pairRun = 0;
+	#pairAbort?: AbortController;
 	#started = false;
 	#stopped = false;
 	#stops: (() => void)[] = [];
@@ -343,6 +344,7 @@ export class HubImpl implements Hub, HubContext {
 	stop() {
 		if (this.#stopped) return;
 		this.#stopped = true;
+		this.#pairAbort?.abort();
 		this.#pairRun++;
 		for (const stop of this.#stops) stop();
 		this.#stops = [];
@@ -450,6 +452,9 @@ export class HubImpl implements Hub, HubContext {
 	}
 
 	async beginPairing(options: { adding?: boolean; invite?: string } = {}) {
+		this.#pairAbort?.abort();
+		this.#pairAbort = new AbortController();
+		const ask = pairingFetch(this.env.fetch, this.#pairAbort.signal);
 		const run = ++this.#pairRun;
 		const env = this.env;
 		this.pairing.set({ ...IDLE_PAIRING, state: 'starting', adding: !!options.adding, joining: !!options.invite });
@@ -463,15 +468,20 @@ export class HubImpl implements Hub, HubContext {
 				// This browser's key (the one its sign-in names, when the app has accounts): one key, both ways in.
 				const browser = this.options.account ? await this.options.account.browserKey(this.relay.peek()).catch(() => null) : null;
 				pairing = browser ? { relay: this.relay.peek(), keys: browser.keys, key: browser.key, devices: [] } : await newPairing(this.relay.peek());
+				if (run !== this.#pairRun) return;
 				await this.#savePairing(pairing);
 			}
-			const started = await requestPairing(env.fetch, pairing, this.options.appName, options.invite);
+			if (run !== this.#pairRun) return;
+			const started = await requestPairing(ask, pairing, this.options.appName, options.invite);
 			if (run !== this.#pairRun) return;
 			this.pairing.set({ ...this.pairing.peek(), state: 'waiting', code: started.code, commands: installCommands(this.relay.peek(), started.code), expires: started.expires });
 			while (run === this.#pairRun) {
 				await new Promise<void>((r) => env.setTimeout(() => r(), this.timing.pairPoll));
 				if (run !== this.#pairRun) return;
-				const answer = await pairingStatus(env.fetch, pairing, started).catch(() => ({ status: 'pending' as const }));
+				if (env.now() >= started.expires) return end(this.s.pairExpired);
+				const answer = await pairingStatus(ask, pairing, started);
+				if (run !== this.#pairRun) return;
+				if (env.now() >= started.expires) return end(this.s.pairExpired);
 				if (answer.status === 'pending') continue;
 				if (answer.status === 'check') {
 					// The computer answered: show the six digits while the person compares them there (§2.2).
@@ -488,6 +498,7 @@ export class HubImpl implements Hub, HubContext {
 				const latest = this.#pairing.peek() ?? pairing;
 				const added: Device = { id: answer.device, ...(answer.deviceName ? { name: answer.deviceName } : {}), pub: answer.devicePub };
 				await this.#savePairing({ ...latest, devices: [...latest.devices.filter((d) => d.id !== added.id), added], current: added.id });
+				if (run !== this.#pairRun) return;
 				this.#choose(added.id);
 				this.pairing.set(IDLE_PAIRING);
 				this.checkNotice.set({ device: added.id, ...(added.name ? { name: added.name } : {}), code: answer.checkCode ?? '' });
@@ -503,6 +514,7 @@ export class HubImpl implements Hub, HubContext {
 	}
 
 	cancelPairing() {
+		this.#pairAbort?.abort();
 		this.#pairRun++;
 		this.pairing.set(IDLE_PAIRING);
 	}
@@ -526,6 +538,7 @@ export class HubImpl implements Hub, HubContext {
 	}
 
 	async forgetDevice() {
+		this.#pairAbort?.abort();
 		this.#pairRun++;
 		await this.#dropOthers();
 		await this.#dropDevice(this.device.peek()?.id);

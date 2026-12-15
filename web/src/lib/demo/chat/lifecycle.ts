@@ -116,7 +116,7 @@ export class Lifecycle {
 	async #initialize(agentId: string) {
 		const chat = this.chat;
 		const conn = chat.conn!;
-		await conn.request('_webacp/tools/register', chat.pageTools.registration());
+		await conn.request('_webacp/tools/register', await chat.pageTools.registration());
 		const params = {
 			protocolVersion: 1,
 			clientCapabilities: {},
@@ -293,7 +293,7 @@ export class Lifecycle {
 			}
 		}
 		try {
-			await chat.conn!.request('_webacp/tools/register', chat.pageTools.registration());
+			await chat.conn!.request('_webacp/tools/register', await chat.pageTools.registration());
 			const resumed = await chat.conn!.request('_webacp/resume', { run: parked.run });
 			chat.sessionId = resumed.run.sessions.at(-1);
 			chat.agentId = parked.agent;

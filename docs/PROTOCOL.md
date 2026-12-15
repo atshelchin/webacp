@@ -453,7 +453,7 @@ wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
 ← {"jsonrpc":"2.0","id":2,"result":{"registered":1}}
 ```
 
-- **文件参数**（0.1.7 起）：在某个参数的 schema 里加 `"x-webacp-file": true`，agent 就只需要传文件路径（相对会话目录，或共享目录内的绝对路径）。设备转发给页面之前读出这个文件，把参数换成 `{"path": "...", "bytes": 1234, "base64": "..."}`。文件必须在共享目录内，最大 16 MB，而且不能是存着密码或钥匙的文件（同 `_webacp/file/read`，3.12）；找不到、超出共享目录、是这类文件或太大时，设备直接给 agent 回错误，不转发。agent 搬运不了大段二进制，这样它生成的模型、图片、文档才能交给页面。
+- **文件参数**（0.1.7 起）：在某个参数的 schema 里加 `"x-webacp-file": true`，agent 就只需要传文件路径（相对会话目录，或共享目录内的绝对路径）。设备转发给页面之前读出这个文件，把参数换成 `{"path": "...", "bytes": 1234, "base64": "..."}`。文件必须在共享目录内，一次调用的全部附件合计最多 16 MB（未发布），而且不能是存着密码或钥匙的文件（同 `_webacp/file/read`，3.12）；找不到、超出共享目录、是这类文件或太大时，设备直接给 agent 回错误，不转发。agent 搬运不了大段二进制，这样它生成的模型、图片、文档才能交给页面。
 - **等人回答的工具**（未发布）：在 `inputSchema` 顶层加 `"x-webacp-person": true`。几个页面接在同一个 agent 上时，这样的调用发给每个页面，人在哪一端就在哪一端回答（3.13）。
 - `instructions`（可选，最多 8000 个字符）：告诉 agent 这些工具是干什么的、什么时候该用。它会作为 `webacp` MCP 服务的 `instructions` 交给 agent（Claude Code 会放进系统提示）。演示页用它告诉 agent：可以用 `show_widget` 在对话里画出可交互的界面、用 `ask_user` 弹出表单，等等（`web/src/lib/demo/tools/tools.ts`）。
 
@@ -1159,7 +1159,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/manage` / `manage/*` | 浏览器 → 设备 | 请求 | 管理页面：装 agent、给 agent 登录、设 Key、重启（2.9，0.5 起） |
 | `_webacp/permission_expired` | 设备 → 浏览器 | 通知 | 某个权限请求已由设备代答 `cancelled` |
 | `_webacp/agent_exited` | 设备 → 浏览器 | 通知 | agent 进程退出：`{agent, code, stderr}`（`stderr` 为最后 20 行）。所有未完成的请求都不会再有回答；再发一次 `initialize` 可以重新启动 |
-| `_webacp/message_dropped` | 设备 → 浏览器 | 通知 | agent 的某条消息超过 32 MiB 被丢弃：`{bytes, id}`。`id` 不为空时，就是那个请求的回答丢了 |
+| `_webacp/message_dropped` | 设备 → 浏览器 | 通知 | 设备在加密前判断消息封装后将超过 32 MiB 的传输预算，改发 `{bytes, id}`。`bytes` 是原 JSON 的 UTF-8 字节数。若为响应，`id` 标识原请求。加密通道中的通知也加密，序号连续（未发布） |
 
 其他所有消息都是标准 ACP，原样转发。
 

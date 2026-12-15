@@ -1,5 +1,7 @@
 // Markdown for the agent's replies. Raw HTML in a reply is shown as text
 // (`html: false`): the agent's words never become markup in this page.
+import { withoutLine } from '../files/path.ts';
+export { withoutLine } from '../files/path.ts';
 import MarkdownIt, { type Env, type MarkdownIt as Md } from 'markdown-it';
 import hljs from 'highlight.js/lib/core';
 import bash from 'highlight.js/lib/languages/bash';
@@ -24,9 +26,6 @@ for (const [name, lang] of Object.entries({ bash, css, diff, go, javascript, jso
 const aliases: Record<string, string> = { sh: 'bash', shell: 'bash', zsh: 'bash', js: 'javascript', ts: 'typescript', html: 'xml', svelte: 'xml', md: 'markdown', yml: 'yaml', py: 'python', rs: 'rust' };
 
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-/** A path without the line number an agent may put after it (`src/a.rs:12`, `a.md#L3-L9`). */
-export const withoutLine = (path: string) => path.replace(/#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/, '').replace(/(?<=[^\s:]):\d+(?::\d+)?$/, '');
 
 /** The path a link to a file on the person's computer names (isLocalPath: an absolute path, a Windows path,
  * file://, or a relative one, from the conversation's folder). Opened on the device by the page, not navigated to. */

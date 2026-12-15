@@ -29,6 +29,8 @@ const str = JSON.stringify;
 fs.writeFileSync(
 	path.join(home, 'config.toml'),
 	`apps_dir = ${str(path.join(home, 'apps'))}
+park_minutes = 1
+auto_update = false
 [memory]
 agent = "fake"
 [[agents]]
@@ -94,6 +96,34 @@ try {
 	check(curves >= 2, 'a graph from the agent draws (a curve and an implicit one)', `${curves}`);
 	await page.locator('figure.diagram svg').first().waitFor({ timeout: 20000 }).catch(() => {});
 	check((await page.locator('figure.diagram svg').count()) >= 1, 'and a diagram');
+	await page.getByRole('button', { name: 'This page: notes, agent access, activity' }).click();
+	await page.getByRole('tab', { name: 'Agent access' }).click();
+	await page.getByRole('switch').first().waitFor();
+	check(await page.getByRole('switch').count() > 0, 'the tools panel loads on demand');
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+	// Typing a number, including into an empty composer, must never grant permission.
+	await box.fill('ASK_DEMO_PERMISSION');
+	await box.press('Enter');
+	const permission = page.getByRole('group', { name: 'Permission request' });
+	await permission.waitFor({ timeout: 15000 });
+	await box.press('1');
+	check(await box.inputValue() === '1' && await permission.isVisible(), 'typing a digit does not answer a permission card');
+	await box.fill('');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('dialog', { name: 'Settings' }).waitFor();
+	await page.keyboard.press('1');
+	await page.keyboard.press('Escape');
+	await page.getByRole('dialog').waitFor({ state: 'hidden' });
+	await page.evaluate(() => {
+		document.activeElement?.blur();
+		document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, repeat: true }));
+	});
+	check(await permission.isVisible(), 'modal and repeated keystrokes leave permission pending');
+	await page.keyboard.press('2');
+	await permission.waitFor({ state: 'hidden' });
+	for (let i = 0; i < 50 && !logged().some((e) => e.demoPermission); i++) await sleep(100);
+	check(logged().some((e) => e.demoPermission === 'no'), 'an explicit shortcut sends only the selected response');
 	const refused = await page.evaluate(() => window.__refused);
 	check(refused.length === 0, 'nothing the page does is refused by its policy', str(refused));
 
@@ -109,11 +139,42 @@ try {
 	await page.getByText(words).first().waitFor({ timeout: 20000 }).catch(() => {});
 	check(await page.getByText(words).first().isVisible().catch(() => false), 'after a reload the conversation is still there');
 
-	// Once the page is gone the device keeps its agent 5 minutes for it to come back (RESUME_GRACE), then ends it;
-	// the upkeep goes over the conversation 15 seconds later. About six minutes.
+	// Pair an offline second computer. The old draft and restored history
+	// belong only to the first computer, even after another device switch.
+	const computer = page.getByRole('combobox', { name: 'Computer' });
+	const first = await computer.inputValue();
+	await page.evaluate(() => {
+		window.micStops = 0;
+		navigator.mediaDevices.getUserMedia = () => new Promise((resolve) => {
+			window.grantMic = () => resolve({ getTracks: () => [{ stop: () => window.micStops++ }] });
+		});
+	});
+	await page.getByRole('button', { name: 'Record a voice message' }).click();
+	await page.waitForFunction(() => typeof window.grantMic === 'function');
+	await box.fill('unsent draft on the first device');
+	await page.getByRole('button', { name: 'Add a computer' }).click();
+	const otherCode = (await page.locator('.waiting strong').textContent({ timeout: 15000 })).trim();
+	await page.evaluate(() => window.grantMic());
+	await page.waitForFunction(() => window.micStops > 0);
+	check(await page.evaluate(() => window.micStops === 1), 'late microphone access stops after leaving the composer');
+	const otherHome = path.join(home, 'other');
+	fs.mkdirSync(otherHome);
+	const other = spawnSync(bin, ['pair', otherCode, '--relay', RELAY, '--yes'], {
+		env: { ...env, WEBACP_HOME: otherHome }, encoding: 'utf8', input: ''
+	});
+	check(other.status === 0, 'a second computer pairs', other.stderr.slice(-300));
+	await computer.locator('option').nth(1).waitFor({ state: 'attached', timeout: 15000 });
+	check(await computer.inputValue() !== first && !await page.getByText(words).first().isVisible() && await box.inputValue() === '',
+		'the second computer starts with no old draft or transcript');
+	await computer.selectOption(first);
+	await page.getByText(words).first().waitFor({ timeout: 20000 });
+	check(await box.inputValue() === '' && await computer.inputValue() === first, 'switching back restores the right transcript');
+
+	// Once the page is gone the device keeps its agent one minute (park_minutes above), then ends it;
+	// the upkeep goes over the conversation 15 seconds later.
 	await page.close();
 	const asked = () => logged().filter((e) => e.file);
-	for (let i = 0; i < 420 && asked().length < 5; i++) await sleep(1000);
+	for (let i = 0; i < 150 && asked().length < 5; i++) await sleep(1000);
 	const upkeep = logged().find((e) => e.upkeep)?.text ?? '';
 	check(upkeep.includes('2. Goals (goals/README.md says how)') && upkeep.includes('memory/, goals/, proposals/ only'), 'the upkeep does the demo\'s goal loop', upkeep.slice(-400));
 	const answers = Object.fromEntries(asked().map((e) => [e.file, e.allowed]));

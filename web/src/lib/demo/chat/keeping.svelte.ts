@@ -26,9 +26,24 @@ export class Keeping {
 		});
 	}
 
+	#disposed = false;
+
+	flush() {
+		if (this.#disposed) return;
+		this.#disposed = true;
+		if (this.#saveTimer !== undefined) {
+			clearTimeout(this.#saveTimer);
+			this.#save();
+		}
+	}
+
 	scheduleSave() {
+		if (this.#disposed) return;
 		clearTimeout(this.#saveTimer);
-		this.#saveTimer = setTimeout(() => this.#save(), 600);
+		this.#saveTimer = setTimeout(() => {
+			this.#saveTimer = undefined;
+			this.#save();
+		}, 600);
 	}
 
 	#save() {
@@ -36,11 +51,19 @@ export class Keeping {
 		const device = chat.device?.id;
 		if (!device || !chat.sessionId || !chat.items.length || chat.replay) return;
 		saveTranscript(device, chat.sessionId, { items: $state.snapshot(chat.items) as unknown[], figures: chat.figures, saved: Date.now() });
+		// A background conversation may finish later. Never let it take over this tab's pointer.
+		if (chat.hub.current !== chat) return;
 		const current = { sessionId: chat.sessionId, agent: chat.agentId, cwd: chat.cwd, record: chat.history.find((h) => h.sessionId === chat.sessionId)?.record };
 		// This tab's pointer, restored on refresh; the global key is only a
 		// fallback for a brand-new tab that has no pointer of its own.
-		sessionStorage.setItem(`webacp.current.${device}`, JSON.stringify(current));
-		localStorage.setItem(`webacp.last.${device}`, JSON.stringify(current));
+		try {
+			const json = JSON.stringify(current);
+			sessionStorage.setItem(`webacp.current.${device}`, json);
+			localStorage.setItem(`webacp.last.${device}`, json);
+		} catch (error) {
+			// A full storage quota must not prevent closing the socket on navigation.
+			console.warn('Could not remember the current conversation', error);
+		}
 	}
 
 	/** A kept transcript, with what can no longer be answered closed. */
@@ -78,8 +101,9 @@ export class Keeping {
 		const last = current?.sessionId ? current : loadJson<Restored | null>(`webacp.last.${device}`, null);
 		if (!last?.sessionId) return;
 		if (!current?.sessionId) sessionStorage.setItem(pointer, JSON.stringify(last));
+		const conn = chat.conn;
 		const kept = await this.transcript(last.sessionId);
-		if (!kept || chat.items.length) return;
+		if (!kept || chat.items.length || chat.conn !== conn || chat.device?.id !== device) return;
 		chat.items = kept.items;
 		chat.figures = kept.figures;
 		if (loaded.agents.some((a) => a.id === last.agent && a.available)) chat.agentId = last.agent;

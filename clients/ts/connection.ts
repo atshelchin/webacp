@@ -40,6 +40,7 @@ export interface ConnectionOptions {
 // Ids never repeat within a page load, nor (in practice) across loads: after
 // `_webacp/resume`, answers to requests of an earlier connection may arrive (§3.7).
 let nextId = Date.now();
+const utf8 = new TextEncoder();
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void };
 
@@ -127,9 +128,17 @@ export class WebAcpConnection {
 	}
 
 	#send(message: unknown, onError?: (error: Error) => void) {
-		const text = JSON.stringify(message);
-		if (text.length > MAX_MESSAGE) {
-			onError?.(new RpcError(-32600, 'The message is too large to send'));
+		let text: string;
+		try {
+			text = JSON.stringify(message);
+			// UTF-8 takes at most three bytes per UTF-16 unit. Avoid allocating
+			// a second buffer for the common case.
+			if (text.length > MAX_MESSAGE || (text.length > MAX_MESSAGE / 3 && utf8.encode(text).length > MAX_MESSAGE)) {
+				throw new RpcError(-32600, 'The message is too large to send');
+			}
+		} catch (error) {
+			if (onError) onError(error instanceof Error ? error : new Error(errorText(error)));
+			else this.#end(1009, 'Cannot encode an outgoing message');
 			return;
 		}
 		// In order, after the keys, each sealed in turn; never in the clear. Keys replaced while
@@ -146,11 +155,15 @@ export class WebAcpConnection {
 					}
 					const frame = await session.seal(text);
 					if (this.#session !== session) continue;
-					if (!this.#closed && this.#ws.readyState === 1) this.#ws.send(frame);
+					if (this.#closed) return;
+					if (this.#ws.readyState !== 1) throw new Error('Socket is not open');
+					this.#ws.send(frame);
 					return;
 				}
 			})
-			.catch(() => {});
+			// A failed seal or write may have consumed a nonce. Never reuse it
+			// or continue after a gap. Reject all pending RPCs on this socket.
+			.catch(() => this.#end(1006, 'Could not send the encrypted message'));
 	}
 
 	/** The handshake's own messages: plaintext, never held back (§2.5). */
@@ -201,6 +214,9 @@ export class WebAcpConnection {
 	#end(code: number, reason: string) {
 		if (this.#closed) return;
 		this.#closed = true;
+		this.#release?.();
+		this.#release = null;
+		this.#session = this.#recvSession = null;
 		for (const pending of this.#pending.values()) pending.reject(new RpcError(-32000, `Connection closed (${code}${reason ? `: ${reason}` : ''})`));
 		this.#pending.clear();
 		this.#accept = null;

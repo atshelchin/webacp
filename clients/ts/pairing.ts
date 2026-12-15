@@ -9,6 +9,14 @@ import { checkCode, commitment, deviceIdOf, newNonce, newPageKey, validNonce } f
 
 export const PUBLIC_RELAY = 'wss://relay.webacp.dev';
 
+/** Only the canonical code returned by the relay may enter a terminal command. */
+export function pairingCode(value: unknown): string {
+	if (typeof value !== 'string' || !/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/.test(value)) {
+		throw new Error('The relay returned an invalid pairing code');
+	}
+	return value;
+}
+
 export interface Device {
 	id: string;
 	/** The computer's name, as the device gave it. */
@@ -74,6 +82,26 @@ export function rejectionText(reason: RejectReason | undefined): string {
 
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** A single pairing attempt. Only status reads are retried, at the caller's normal polling interval. */
+export function pairingFetch(fetch: Fetch, signal: AbortSignal): Fetch {
+	let failures = 0;
+	return async (url, init) => {
+		signal.throwIfAborted();
+		const timeout = AbortSignal.timeout(15_000);
+		try {
+			const response = await fetch(url, { ...init, signal: AbortSignal.any([signal, timeout]) });
+			if (response.status < 500 && response.status !== 429) {
+				failures = 0;
+				return response;
+			}
+			throw new Error(`The relay answered ${response.status}`);
+		} catch (error) {
+			if (signal.aborted || init?.method === 'POST' || ++failures >= 3) throw error;
+			return Response.json({ status: 'pending' });
+		}
+	};
+}
+
 /** `wss://host/` → `https://host`. */
 export const httpBase = (relay: string) => relay.replace(/\/+$/, '').replace(/^ws/, 'http');
 
@@ -110,7 +138,7 @@ export async function requestPairing(fetch: Fetch, pairing: Pairing, name: strin
 	if (!response.ok || typeof body?.code !== 'string') {
 		throw new Error(typeof body?.error === 'string' ? body.error : `The relay answered ${response.status}`);
 	}
-	return { code: body.code as string, expires: typeof body.expires === 'number' ? body.expires : Date.now() + 600_000, origin, nonce };
+	return { code: pairingCode(body.code), expires: Math.min(Date.now() + 600_000, Number.isFinite(body.expires) ? body.expires : Infinity), origin, nonce };
 }
 
 const REASONS: RejectReason[] = ['device_outdated', 'page_outdated'];

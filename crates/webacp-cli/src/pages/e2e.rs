@@ -24,6 +24,9 @@ use x25519_dalek::{PublicKey, StaticSecret};
 use crate::device::home::Identity;
 
 const AAD: &[u8] = b"webacp/e2e/v1";
+/// Same conservative budget as clients/ts/rpc.ts. 128 bytes cover both JSON
+/// framing and the relay prefix, 16 bytes are the GCM authentication tag.
+pub const MAX_PLAINTEXT: usize = (webacp_proto::MAX_MESSAGE - 128) / 4 * 3 - 16;
 pub const METHOD: &str = "_webacp/e2e";
 pub const OFFER: &str = "_webacp/e2e/offer";
 pub const ACCEPT: &str = "_webacp/e2e/accept";

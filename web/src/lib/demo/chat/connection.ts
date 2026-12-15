@@ -10,7 +10,6 @@ import { RpcError } from '../../../../../clients/ts/rpc.ts';
 import { usable } from '../../account.ts';
 import { relayFor } from '../../pairing.ts';
 import { connectionReader } from '../../files/link.ts';
-import { COACH_SETUP, SETUP_VERSION } from '../coach/coach.ts';
 import type { Chat } from './chat.svelte.ts';
 import type { DeviceInfo } from './types.ts';
 import { atLeast, message, nextId, sleep } from './util.ts';
@@ -33,6 +32,9 @@ export class Connection {
 	}
 
 	// ---- Staying connected ---------------------------------------------------
+	readonly #events = new AbortController();
+	#attempt = 0;
+	#reader?: ReturnType<typeof connectionReader>;
 	#retry = 0;
 	#retryTimer: ReturnType<typeof setTimeout> | undefined;
 	/** The session going on when the connection dropped: taken back on reconnect. */
@@ -55,14 +57,36 @@ export class Connection {
 
 	watchNetwork() {
 		const now = () => this.chat.status === 'closed' && this.chat.reconnecting && this.reconnect();
-		window.addEventListener('online', now);
-		document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && now());
+		const { signal } = this.#events;
+		window.addEventListener('online', now, { signal });
+		document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && now(), { signal });
+	}
+
+	disconnect() {
+		this.#attempt++;
+		clearTimeout(this.#retryTimer);
+		this.chat.reconnecting = false;
+		this.chat.conn?.close();
+		this.chat.conn = null;
+		this.chat.status = 'closed';
+		const page = window as typeof window & { webacpFiles?: ReturnType<typeof connectionReader> };
+		if (this.#reader && page.webacpFiles === this.#reader) delete page.webacpFiles;
+		this.#reader = undefined;
+	}
+
+	dispose() {
+		this.#events.abort();
+		this.disconnect();
 	}
 
 	/** A fresh channel to the current device (one channel runs one agent). */
 	async connect(keep = false) {
 		const chat = this.chat;
-		chat.conn?.close();
+		if (this.#events.signal.aborted) return;
+		const reconnecting = keep && chat.reconnecting;
+		this.disconnect();
+		const attempt = this.#attempt;
+		chat.reconnecting = reconnecting;
 		if (keep) {
 			if (chat.sessionId) this.#lost = chat.sessionId;
 			chat.phase = 'idle';
@@ -94,9 +118,12 @@ export class Connection {
 		}
 		const devicePub = target.pub;
 		const grant = account ? { grant: account.grant, label: browserLabel() } : {};
+		const url = await connectUrl(relayFor(current, target), target.id, account?.token);
+		// A device switch or navigation can finish while WebCrypto is signing.
+		if (attempt !== this.#attempt || target.id !== chat.device?.id || current.key !== chat.pairing?.key) return;
 		const mine: WebAcp = new WebAcp({
 			// Through the device's own relay when a join link named one (computers.svelte.ts join).
-			url: await connectUrl(relayFor(current, target), target.id, account?.token),
+			url,
 			// End to end, as every computer requires.
 			e2e: { signingKey: current.keys.privateKey, device: target.id, devicePub, ...grant },
 			onStatus: (next, detail) => {
@@ -108,7 +135,7 @@ export class Connection {
 					this.#retry = 0;
 					chat.reconnecting = false;
 				}
-				if (next === 'online') this.#loadInfo(); // again after a device restart: it may be a newer version
+				if (next === 'online') this.#loadInfo(mine); // again after a device restart: it may be a newer version
 				if (next === 'closed') {
 					chat.phase = 'idle';
 					chat.busy = false;
@@ -126,7 +153,6 @@ export class Connection {
 					}
 					if (detail?.code === 4003) {
 						// This device no longer knows this page: drop it.
-						chat.lifecycle.resetSession();
 						chat.pairNote = `${target.name ?? target.id}: ${detail.reason}`;
 						chat.pairState = 'ended';
 						chat.computers.dropDevice(target.id);
@@ -137,6 +163,7 @@ export class Connection {
 				}
 			},
 			onRequest: (method, params, id) => {
+				if (chat.conn !== mine) return Promise.reject(new RpcError(-32000, 'Connection closed'));
 				if (method === 'session/request_permission') return chat.permissions.request(params, id);
 				if (method === '_webacp/tools/call') return chat.pageTools.run(params.name, params.arguments, id);
 				return Promise.reject(new RpcError(-32601, `${method} is not handled by this page`));
@@ -144,6 +171,7 @@ export class Connection {
 			onNotification: (method, params) => {
 				if (chat.conn !== mine) return;
 				if (method === 'session/update') chat.turns.onUpdate(params.update);
+				else if (method === '_webacp/answered') chat.permissions.expire(params.id, params.from ? 'Answered on another page' : 'Cancelled');
 				else if (method === '_webacp/permission_expired') chat.permissions.expire(params.id);
 				else if (method === '_webacp/tools/cancel') chat.pageTools.cancelCall(params.id);
 				else if (method === '_webacp/speech/progress') chat.speechInstalls = { ...chat.speechInstalls, ...chat.speech.installsFrom([{ done: params.done ?? 0, total: params.total ?? 0, lang: params.lang ?? '' }]) };
@@ -159,7 +187,8 @@ export class Connection {
 		});
 		chat.conn = mine;
 		// The file viewer, when it is inside this page, reads through this connection (lib/files/link.ts).
-		(window as any).webacpFiles = connectionReader(target.id, (method, params) => mine.request(method, params));
+		this.#reader = connectionReader(target.id, (method, params) => mine.request(method, params));
+		(window as any).webacpFiles = this.#reader;
 	}
 
 	async waitOnline() {
@@ -170,10 +199,19 @@ export class Connection {
 		if (this.chat.status !== 'online') throw new Error('The device is offline: run `webacp up` on it');
 	}
 
-	async #loadInfo() {
+	async #loadInfo(conn: WebAcp) {
 		const chat = this.chat;
+		const current = () => chat.conn === conn && chat.status === 'online';
 		try {
-			const loaded = await chat.conn!.request<DeviceInfo>('_webacp/info');
+			const id = chat.device?.id ?? '';
+			// Fetch the optional guides alongside the device info. A missing
+			// chunk must not block folder selection or opening a saved chat.
+			const guides = coached.has(id) ? null : import('../coach/coach.ts').catch((error) => {
+				console.warn('Could not load the workspace guides', error);
+				return null;
+			});
+			const loaded = await conn.request<DeviceInfo>('_webacp/info');
+			if (!current()) return;
 			chat.info = loaded;
 			// webacp restarted on the computer (an update, a reboot): the agent is gone.
 			if (chat.phase === 'ready' && !(loaded as any).running) {
@@ -194,7 +232,6 @@ export class Connection {
 			// A computer getting speech (by itself after an update, or for another page): show how far it is.
 			chat.speech.watchSpeech();
 			// An older device that can update itself: now, while nothing runs.
-			const id = chat.device?.id ?? '';
 			if (!atLeast(loaded.version, LATEST) && atLeast(loaded.version, SELF_UPDATE) && chat.phase === 'idle' && !chat.s.updateTried.has(id)) {
 				chat.s.updateTried.add(id);
 				this.#selfUpdate(LATEST, true);
@@ -203,22 +240,27 @@ export class Connection {
 			if (chat.phase === 'idle') chat.config.cachedOptions();
 			// The coaching this demo brings to its folder (coach/coach.ts), before a session starts there: once per
 			// computer and page load. Older devices have it built in.
-			if (atLeast(loaded.version, SETUP_VERSION) && !coached.has(id)) {
+			const setup = await guides;
+			if (!current()) return;
+			if (setup && atLeast(loaded.version, setup.SETUP_VERSION) && !coached.has(id)) {
 				coached.add(id);
-				await chat.conn!.request('_webacp/workspace/setup', COACH_SETUP).catch(() => coached.delete(id));
+				await conn.request('_webacp/workspace/setup', setup.COACH_SETUP).catch(() => coached.delete(id));
+				if (!current()) return;
 			}
 			const kept = localStorage.getItem(`webacp.cwd.${chat.device?.id ?? ''}`);
 			// Nothing chosen yet on this device: work in the app's own folder,
 			// where what the person asks to keep belongs (0.2+ devices).
 			if (!chat.cwd && !kept && 'workspace' in loaded) {
 				try {
-					const made = await chat.conn!.request<{ path: string }>('_webacp/workspace');
+					const made = await conn.request<{ path: string }>('_webacp/workspace');
+					if (!current()) return;
 					loaded.workspace = made.path;
 					chat.cwd = made.path;
 				} catch {
 					// An app that cannot have a folder: the shared folders below.
 				}
 			}
+			if (!current()) return;
 			const usable = (path: string) => loaded.roots.some((r) => path.startsWith(r)) || (!!loaded.workspace && path.startsWith(loaded.workspace));
 			if (!chat.cwd && kept && usable(kept)) chat.cwd = kept;
 			if (!chat.cwd || !usable(chat.cwd)) chat.cwd = loaded.roots[0] ?? '';
@@ -228,10 +270,11 @@ export class Connection {
 				if (this.openTarget) await chat.conversations.loadRecorded();
 				else chat.conversations.loadRecorded();
 			}
+			if (!current()) return;
 			if (this.openTarget) await this.#openFromUrl();
 			else chat.prepare();
 		} catch (error) {
-			chat.notice(message(error), 'error');
+			if (current()) chat.notice(message(error), 'error');
 		}
 	}
 
@@ -281,7 +324,7 @@ export class Connection {
 			const result = await chat.conn!.request('_webacp/update');
 			if (!result.updated) return atLeast(before, min);
 			// The device restarts into the new version; wait for it to come back.
-			for (let i = 0; i < 240; i++) {
+			for (let i = 0; i < 240 && !this.#events.signal.aborted; i++) {
 				await sleep(250);
 				if (chat.status === 'online' && chat.info && chat.info.version !== before) return atLeast(chat.info.version, min);
 			}

@@ -109,14 +109,23 @@ pub async fn run(
             .max_frame_size(Some(proto::MAX_MESSAGE * 2));
         let url = signed_url(&link);
         match tokio_tungstenite::connect_async_with_config(url.as_str(), Some(config), true).await {
-            Ok((ws, _)) => match serve(ws, &mut ready, &mut out, &mut channels).await {
-                Ok(()) => tracing::warn!("the relay closed the connection"),
-                Err(error) => tracing::warn!("lost the relay: {error}"),
-            },
+            Ok((ws, _)) => {
+                let since = tokio::time::Instant::now();
+                match serve(ws, &mut ready, &mut out, &mut channels).await {
+                    Ok(()) => tracing::warn!("the relay closed the connection"),
+                    Err(error) => tracing::warn!("lost the relay: {error}"),
+                }
+                if since.elapsed() >= PING_EVERY {
+                    backoff = Duration::from_secs(1);
+                }
+            }
             Err(error) => tracing::warn!("cannot reach the relay at {}: {error}", link.relay),
         }
-        tracing::info!("reconnecting in {} s", backoff.as_secs());
-        tokio::time::sleep(backoff).await;
+        let mut random = [0u8; 1];
+        let _ = getrandom::fill(&mut random);
+        let delay = backoff.mul_f64(0.8 + f64::from(random[0]) / 1275.0);
+        tracing::info!("reconnecting in {} ms", delay.as_millis());
+        tokio::time::sleep(delay).await;
         backoff = (backoff * 2).min(MAX_BACKOFF);
     }
 }
@@ -245,20 +254,25 @@ fn on_frame(
         return;
     };
     if channel != proto::CONTROL {
-        match channels.get(&channel) {
-            Some(handle) if !handle.ended() => handle.send(payload),
-            // Unknown, or ended on this device: its handle goes, and every
-            // frame on it after that is refused.
-            _ => {
-                channels.remove(&channel);
-                // The relay thinks this browser is here; tell it otherwise.
-                let close = Control::Close {
-                    channel,
-                    reason: Some("unknown channel".into()),
-                };
-                uplink.push(close.frame());
+        let reason = match channels.get(&channel) {
+            Some(handle) if !handle.ended() => {
+                if handle.send(payload) {
+                    return;
+                }
+                tracing::warn!(channel, "page input queue full or closed");
+                "page input queue full or closed"
             }
-        }
+            _ => "unknown channel",
+        };
+        // Never continue a stream after dropping an encrypted frame.
+        channels.remove(&channel);
+        uplink.push(
+            Control::Close {
+                channel,
+                reason: Some(reason.into()),
+            }
+            .frame(),
+        );
         return;
     }
     let open = |channels: &mut HashMap<u32, ChannelHandle>, info: ChannelInfo| {

@@ -137,13 +137,19 @@ impl Pages {
 }
 
 pub struct ChannelHandle {
-    tx: mpsc::UnboundedSender<String>,
+    tx: crate::pipe::Sender,
 }
 
 impl ChannelHandle {
     /// Pass one payload from the page.
-    pub fn send(&self, payload: &str) {
-        let _ = self.tx.send(payload.to_string());
+    pub fn send(&self, payload: &str) -> bool {
+        if self.tx.try_send(payload.to_string()) {
+            return true;
+        }
+        // The relay drops this handle on overflow. Do not dispatch more
+        // queued requests after the page was told its connection ended.
+        self.tx.abort();
+        false
     }
 
     /// The channel ended on this device (its encryption broke, its page was
@@ -156,7 +162,7 @@ impl ChannelHandle {
     #[cfg(all(test, unix))]
     pub fn of_ended() -> ChannelHandle {
         ChannelHandle {
-            tx: mpsc::unbounded_channel().0,
+            tx: crate::pipe::channel().0,
         }
     }
 }
@@ -170,7 +176,7 @@ pub fn spawn(
     program: Option<Grant>,
     out: mpsc::UnboundedSender<String>,
 ) -> ChannelHandle {
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, rx) = crate::pipe::channel();
     tokio::spawn(async move {
         let channel = info.channel;
         let origin = channel_origin(&info, program.as_ref());
@@ -330,7 +336,7 @@ impl Channel {
 
     async fn run_loop(
         &mut self,
-        mut from_page: mpsc::UnboundedReceiver<String>,
+        mut from_page: crate::pipe::Receiver,
         mut cancels: mpsc::UnboundedReceiver<String>,
         mut late: mpsc::UnboundedReceiver<(Value, Result<Value, Refusal>)>,
         mut revoked: tokio::sync::broadcast::Receiver<()>,
@@ -339,19 +345,14 @@ impl Channel {
     ) {
         let far = Duration::from_secs(100 * 365 * 24 * 3600);
         let mut expiry = tokio::time::interval(Duration::from_secs(10));
+        expiry.reset();
         loop {
             let due = self
                 .changed_due
                 .unwrap_or_else(|| tokio::time::Instant::now() + far);
             tokio::select! {
                 Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) = revoked.recv() => {
-                    if let Some(reason) = self.still_allowed().err() {
-                        tracing::info!(channel = self.channel(), "{reason}");
-                        self.revoked = true;
-                        let close = proto::Control::Close { channel: self.channel(), reason: Some(reason) };
-                        let _ = self.out.send(close.frame());
-                        return;
-                    }
+                    if !self.revalidate() { return; }
                     // Its key encrypted on another channel meanwhile: from
                     // now on nothing in the clear here either.
                     if !self.encrypted_once
@@ -379,7 +380,10 @@ impl Channel {
                     }
                 } => match event {
                     Some(ToTerminal::Line(line)) => self.run_said(line),
-                    Some(ToTerminal::Call(call)) => self.call_tool(call),
+                    Some(ToTerminal::Call(call)) => {
+                        self.call_tool(call).await;
+                        if self.ended { return; }
+                    }
                     None => {
                         // The run ended, or let this page go.
                         self.run = None;
@@ -398,7 +402,6 @@ impl Channel {
                         continue;
                     }
                     if method == crate::speech::call::WORDS {
-                        tracing::debug!(channel = self.channel(), "a call's words: {params}");
                         let effects = self.call.as_mut().map(|c| c.words(&params)).unwrap_or_default();
                         self.call_effects(effects);
                         continue;
@@ -426,53 +429,59 @@ impl Channel {
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {}
                 },
                 _ = tokio::time::sleep_until(due), if self.changed_due.is_some() => self.tell_changes(),
-                // A program key ends by itself (it expires) with no file
-                // changing to ring `revoked`: look again now and then. Its run
-                // does not wait for it, as when a page's permission is revoked.
-                _ = expiry.tick(), if self.program.is_some() => {
-                    if let Err(reason) = self.still_allowed() {
-                        tracing::info!(channel = self.channel(), "{reason}");
-                        self.revoked = true;
-                        let close = proto::Control::Close { channel: self.channel(), reason: Some(reason) };
-                        let _ = self.out.send(close.frame());
-                        return;
-                    }
+                // Recheck even without a file event (expiry, missed writes or a
+                // relay which never confirmed a revocation).
+                _ = expiry.tick() => {
+                    if !self.revalidate() { return; }
                 }
             }
         }
     }
 
-    fn send_to_page(&mut self, message: &str) {
-        let sealed;
-        let message = match &mut self.e2e {
-            Some(session) => {
-                sealed = session.seal(message);
-                sealed.as_str()
+    /// Preflight before seal consumes a sequence number. Reserve space for
+    /// the GCM tag, the longest sequence number and the relay prefix.
+    fn fits(&self, bytes: usize) -> bool {
+        bytes
+            <= if self.e2e.is_some() {
+                e2e::MAX_PLAINTEXT
+            } else {
+                proto::MAX_PAYLOAD
             }
-            None => message,
-        };
-        if message.len() > proto::MAX_PAYLOAD {
-            // The relay would close the device's whole connection.
+    }
+
+    fn send_to_page(&mut self, message: &str) {
+        let notice;
+        let mut text = message;
+        if !self.fits(message.len()) {
             tracing::warn!(
                 channel = self.channel(),
                 bytes = message.len(),
                 "dropped a message too large for the relay"
             );
-            let id = serde_json::from_str::<Value>(message)
+            // Skip the potentially large result instead of allocating it again.
+            #[derive(serde::Deserialize)]
+            struct Header {
+                id: Option<Value>,
+            }
+            let id = serde_json::from_str::<Header>(message)
                 .ok()
-                .and_then(|m| m.get("id").cloned());
-            let notice = json!({ "jsonrpc": "2.0", "method": "_webacp/message_dropped",
-                                 "params": { "bytes": message.len(), "id": id } });
-            let _ = self
-                .out
-                .send(proto::encode(self.channel(), &notice.to_string()));
-            return;
+                .and_then(|h| h.id)
+                .filter(|v| v.is_number() || v.as_str().is_some_and(|id| id.len() <= 4096));
+            notice = json!({ "jsonrpc": "2.0", "method": "_webacp/message_dropped",
+                "params": { "bytes": message.len(), "id": id } })
+            .to_string();
+            text = &notice;
         }
-        let _ = self.out.send(proto::encode(self.channel(), message));
+        let sealed;
+        if let Some(session) = &mut self.e2e {
+            sealed = session.seal(text);
+            text = &sealed;
+        }
+        let _ = self.out.send(proto::encode(self.channel(), text));
     }
 
     fn reply(&mut self, id: &Value, result: Value) {
-        self.send_to_page(&json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string());
+        self.send_to_page(&crate::rpc::result(id, result).to_string());
     }
 
     fn reply_error(&mut self, id: &Value, code: i64, message: &str) {
@@ -701,20 +710,29 @@ impl Channel {
         Ok(json!({ "path": path, "created": created }))
     }
 
-    fn call_tool(&mut self, mut call: ToolCall) {
+    async fn call_tool(&mut self, mut call: ToolCall) {
         // Arguments the page marked as files carry a path from the agent;
         // the page gets the file itself (agents cannot move big binaries).
-        if let Err(error) = self.attach_files(&call.name, &mut call.arguments) {
+        if let Err(error) = self.attach_files(&call.name, &mut call.arguments).await {
             let _ = call.reply.send(Err(error));
+            return;
+        }
+        if !self.revalidate() {
+            let _ = call.reply.send(Err("page access ended".into()));
             return;
         }
         self.next_id += 1;
         let id = format!("webacp:{}", self.next_id);
-        self.send_to_page(
-            &json!({ "jsonrpc": "2.0", "id": id, "method": "_webacp/tools/call",
-                     "params": { "name": call.name, "arguments": call.arguments } })
-            .to_string(),
-        );
+        let message = json!({ "jsonrpc": "2.0", "id": id, "method": "_webacp/tools/call",
+            "params": { "name": call.name, "arguments": call.arguments } })
+        .to_string();
+        if !self.fits(message.len()) {
+            let _ = call
+                .reply
+                .send(Err("page tool arguments exceed the message limit".into()));
+            return;
+        }
+        self.send_to_page(&message);
         self.tool_calls.insert(id.clone(), call.reply);
         let cancels = self.cancels_tx.clone();
         let cancelled = call.cancelled;

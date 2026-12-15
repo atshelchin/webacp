@@ -219,14 +219,11 @@ impl Call {
         }
         let heard = self.ear.hear(&pcm, self.floor(playing.is_some()));
         if !heard.is_empty() {
-            let what: Vec<String> = heard
-                .iter()
-                .map(|h| match h {
-                    Heard::Turn { audio } => format!("Turn({} samples)", audio.len()),
-                    h => format!("{h:?}"),
-                })
-                .collect();
-            tracing::debug!(frames = self.ear.frames(), "a call heard {what:?}");
+            tracing::debug!(
+                frames = self.ear.frames(),
+                events = heard.len(),
+                "voice activity"
+            );
         }
         Ok(self.apply(heard))
     }

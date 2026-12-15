@@ -22,7 +22,9 @@ export const NO_REPLY = Symbol('no reply');
 
 /** The relay's limit is 32 MiB per frame and end-to-end encryption costs a
  * third (base64): the largest message a page sends (§2.5, §7). */
-export const MAX_MESSAGE = 24 * 1024 * 1024;
+// Keep in sync with pages/e2e.rs. Reserve 128 bytes for both envelopes
+// and 16 bytes for the authentication tag before base64url encoding.
+export const MAX_MESSAGE = ((32 * 1024 * 1024 - 128) / 4) * 3 - 16;
 
 /** End-to-end encryption failed, as the page decided (§2.5). Not 4005: that
  * is the relay's "upgrade required" (§2.8), and the two must stay apart. */

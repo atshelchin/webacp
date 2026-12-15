@@ -2,13 +2,14 @@
 // computer (a code, or an invitation from `webacp link`), their online
 // status, switching between them and dropping one.
 
-import { approvedDevice, rejectionText } from '../../../../../clients/ts/pairing.ts';
+import { approvedDevice, pairingFetch, rejectionText } from '../../../../../clients/ts/pairing.ts';
 import { loadAccount } from '../../account.ts';
 import { type Device, type Pairing, forgetPairing, loadPairing, pairingStatus, presence, relayFor, savePairing, startPairing } from '../../pairing.ts';
 import type { Chat } from './chat.svelte.ts';
-import { sleep, message } from './util.ts';
+import { message } from './util.ts';
 
 const APP_NAME = 'webacp demo';
+const EXPIRED = 'The code expired. Get a new code or scan a fresh QR code.';
 
 export class Computers {
 	readonly chat: Chat;
@@ -32,6 +33,8 @@ export class Computers {
 	 * page's relay carries the sign-in and every other computer's traffic. */
 	async init() {
 		const chat = this.chat;
+		this.cancelPairing();
+		const run = chat.s.pairRun;
 		const join = new URLSearchParams(location.hash.slice(1));
 		const invite = join.get('join');
 		const open = join.get('c') ?? '';
@@ -42,26 +45,34 @@ export class Computers {
 			history.replaceState(null, '', location.pathname + location.search + keep);
 			relay = join.get('relay') ?? undefined;
 		}
-		chat.relayAsk = null;
 		chat.connection.openTarget = open;
-		localStorage.setItem('webacp.relay', chat.relay);
-		chat.conn?.close();
-		chat.conn = null;
+		chat.connection.disconnect();
 		chat.info = null;
-		chat.status = 'closed';
-		chat.pairCode = '';
-		chat.pairState = 'idle';
-		chat.adding = false;
+		chat.pairing = null;
+		chat.account = null;
 		chat.offerResume = true;
-		chat.pairing = (await loadPairing(chat.relay)) ?? null;
+		let stored: Pairing | undefined;
+		try {
+			localStorage.setItem('webacp.relay', chat.relay);
+			stored = await loadPairing(chat.relay);
+		} catch (error) {
+			if (run !== chat.s.pairRun) return;
+			chat.pairNote = 'Could not load this browser’s pairings. Check site storage and reload the page.';
+			console.warn('Could not load pairings', error);
+			return;
+		}
+		if (run !== chat.s.pairRun) return;
+		chat.pairing = stored ?? null;
 		chat.account = loadAccount(chat.relay);
 		chat.accountNote = '';
 		chat.upgrade = '';
-		await chat.refreshAccount();
+		await chat.refreshAccount(true);
+		if (run !== chat.s.pairRun) return;
 		if (chat.pairing && !chat.pairing.current) chat.pairing.current = chat.pairing.devices[0]?.id;
 		chat.conversations.loadHistory();
 		if (chat.device) await chat.connect();
-		this.refreshPresence();
+		if (run !== chat.s.pairRun) return;
+		void this.refreshPresence(false);
 		if (invite) void this.join(invite, relay);
 	}
 
@@ -73,12 +84,8 @@ export class Computers {
 		const bare = (r: string) => r.replace(/\/+$/, '');
 		const other = relay && /^wss?:\/\/[^/]/.test(relay) && bare(relay) !== bare(chat.relay) ? bare(relay) : undefined;
 		if (!other) return this.beginPairing(!!chat.device, invite);
-		chat.s.pairRun++;
+		this.cancelPairing();
 		chat.adding = !!chat.device;
-		chat.joining = false;
-		chat.pairCode = '';
-		chat.pairNote = '';
-		chat.pairState = 'idle';
 		chat.relayAsk = { invite, relay: other };
 	}
 
@@ -90,116 +97,158 @@ export class Computers {
 		await this.beginPairing(!!this.chat.device, ask.invite, ask.relay);
 	}
 
-	async refreshPresence() {
-		if (!this.chat.pairing) return;
-		const current = this.snapshot();
-		for (const d of current.devices) if (d.via !== 'account') this.chat.online[d.id] = await presence(relayFor(current, d), d.id);
-		await this.chat.refreshAccount();
+	async refreshPresence(refreshWallet = true) {
+		const { chat } = this;
+		const { pairing, s } = chat;
+		if (!pairing || s.disposed || s.checkingPresence) return;
+		s.checkingPresence = true;
+		try {
+			const current = this.snapshot();
+			for (const d of current.devices) {
+				if (d.via === 'account') continue;
+				const online = await presence(relayFor(current, d), d.id, s.signal);
+				if (s.disposed || pairing !== chat.pairing) return;
+				chat.online[d.id] = online;
+			}
+			if (refreshWallet) await chat.refreshAccount();
+		} finally {
+			s.checkingPresence = false;
+		}
 	}
 
 	/** `through`: another relay than the page's, for this device only (`join`). */
 	async beginPairing(adding = false, invite?: string, through?: string) {
 		const chat = this.chat;
-		const run = ++chat.s.pairRun;
+		this.cancelPairing();
+		const run = chat.s.pairRun;
+		const controller = new AbortController();
+		chat.s.pairAbort = controller;
+		const ask = pairingFetch(fetch, controller.signal);
 		chat.adding = adding;
 		chat.joining = !!invite;
 		chat.pairState = 'starting';
-		chat.pairCheck = '';
-		chat.pairNote = '';
-		chat.relayAsk = null;
+		const end = (note: string) => {
+			if (run !== chat.s.pairRun) return;
+			this.cancelPairing();
+			chat.adding = adding;
+			chat.pairState = 'ended';
+			chat.pairNote = note;
+		};
 		try {
 			// The same key pairs every device of this page.
-			const started = await startPairing(chat.relay, APP_NAME, chat.pairing ? this.snapshot() : undefined, invite, through);
+			const started = await startPairing(chat.relay, APP_NAME, chat.pairing ? this.snapshot() : undefined, invite, through, ask);
 			if (run !== chat.s.pairRun) return;
 			chat.pairCode = started.code;
 			chat.pairState = 'waiting';
+			// Use the relay's deadline, including after a suspended tab wakes.
+			// Expire the command even when a status request is still in flight.
+			let timer: ReturnType<typeof setTimeout>;
+			let poll: ReturnType<typeof setTimeout>;
+			let wake: (() => void) | undefined;
+			const tick = () => {
+				const left = started.expires - Date.now();
+				if (left <= 0) return end(EXPIRED);
+				chat.pairSeconds = Math.ceil(left / 1000);
+				timer = setTimeout(tick, left % 1000 || 1000);
+			};
+			controller.signal.addEventListener('abort', () => {
+				clearTimeout(timer);
+				clearTimeout(poll);
+				wake?.();
+			}, { once: true });
+			tick();
 			while (run === chat.s.pairRun) {
-				await sleep(2000);
+				await new Promise<void>((resolve) => {
+					wake = resolve;
+					poll = setTimeout(resolve, 2000);
+				});
 				if (run !== chat.s.pairRun) return;
-				const answer = await pairingStatus(started.via, started.request);
+				if (Date.now() >= started.expires) return end(EXPIRED);
+				const answer = await pairingStatus(started.via, started.request, ask);
+				if (run !== chat.s.pairRun) return;
+				if (Date.now() >= started.expires) return end(EXPIRED);
 				if (answer.status === 'pending') continue;
 				if (answer.status === 'check') {
 					// Shown while the person compares it on the computer and approves there.
 					chat.pairCheck = answer.checkCode;
 					continue;
 				}
-				chat.pairCode = '';
-				chat.pairCheck = '';
 				if (answer.status === 'approved') {
 					// Only with the computer's own key: else nothing could be encrypted or checked (thrown, shown below).
 					const added: Device = { ...(await approvedDevice(answer)), ...(through ? { relay: through } : {}) };
+					if (run !== chat.s.pairRun) return;
 					const devices = started.pairing.devices.filter((d) => d.id !== added.id).concat(added);
-					chat.pairing = { ...started.pairing, devices, current: added.id };
-					await savePairing(this.snapshot());
-					chat.pairState = 'idle';
-					chat.adding = false;
-					chat.joining = false;
-					chat.items = [];
-					chat.checkNotice = `Paired with ${added.name ?? added.id}, check code ${answer.checkCode ?? ''}. Everything between this page and it is encrypted end to end.`;
-					chat.conversations.loadHistory();
-					await chat.connect();
-					this.refreshPresence();
+					const paired = { ...started.pairing, devices, current: added.id };
+					controller.abort();
+					await savePairing(paired);
+					if (run !== chat.s.pairRun) return;
+					this.#clearPairing();
+					const next = chat.device ? chat.hub.replaceDevice() : chat;
+					next.pairing = paired;
+					next.checkNotice = `Paired with ${added.name ?? added.id}, check code ${answer.checkCode ?? ''}. Everything between this page and it is encrypted end to end.`;
+					next.conversations.loadHistory();
+					await next.connect();
+					if (!next.s.disposed) void next.computers.refreshPresence();
 				} else {
-					chat.pairState = 'ended';
-					chat.joining = false;
-					chat.pairNote = answer.status === 'rejected' ? rejectionText(answer.reason) : 'The code expired. Try again.';
+					end(answer.status === 'rejected' ? rejectionText(answer.reason) : EXPIRED);
 				}
 				return;
 			}
 		} catch (error) {
-			if (run === chat.s.pairRun) {
-				chat.pairState = 'ended';
-				chat.joining = false;
-				chat.pairCheck = '';
-				chat.pairNote = message(error);
-			}
+			end(message(error));
 		}
 	}
 
 	cancelPairing() {
+		this.chat.s.pairRun++;
+		this.#clearPairing();
+	}
+
+	#clearPairing() {
 		const chat = this.chat;
-		chat.s.pairRun++;
+		chat.s.pairAbort?.abort();
+		chat.s.pairAbort = undefined;
 		chat.relayAsk = null;
 		chat.adding = false;
 		chat.joining = false;
+		chat.pairNote = '';
+		chat.pairSeconds = 0;
 		chat.pairCode = '';
 		chat.pairCheck = '';
 		chat.pairState = 'idle';
 	}
 
-	async dropCurrentDevice() {
-		const chat = this.chat;
-		chat.s.pairRun++;
-		chat.conn?.close();
-		chat.conn = null;
-		chat.info = null;
-		chat.lifecycle.resetSession();
-		chat.status = 'closed';
-		await this.dropDevice(chat.pairing?.current);
-	}
-
 	async dropDevice(id: string | undefined) {
 		const chat = this.chat;
-		if (!chat.pairing) return;
-		chat.pairing.devices = chat.pairing.devices.filter((d) => d.id !== id);
-		if (chat.pairing.devices.length === 0) {
-			await forgetPairing(chat.relay);
-			chat.pairing = null;
+		if (!chat.pairing || chat.s.disposed || chat.pairing.current !== id) return;
+		const pairing = this.snapshot();
+		pairing.devices = pairing.devices.filter((d) => d.id !== id);
+		pairing.current = pairing.devices[0]?.id;
+		const note = chat.pairNote;
+		const next = chat.hub.replaceDevice();
+		if (note) {
+			next.pairNote = note;
+			next.pairState = 'ended';
+		}
+		if (!pairing.devices.length) {
+			await forgetPairing(next.relay);
 			return;
 		}
-		chat.pairing.current = chat.pairing.devices[0].id;
-		await savePairing(this.snapshot());
-		chat.conversations.loadHistory();
-		await chat.connect();
+		await this.#activate(next, pairing);
 	}
 
 	async useDevice(id: string) {
 		const chat = this.chat;
-		if (!chat.pairing || id === chat.pairing.current) return;
-		chat.info = null;
-		chat.pairing.current = id;
-		await savePairing(this.snapshot());
-		chat.conversations.loadHistory();
-		await chat.connect();
+		if (!chat.pairing || chat.s.disposed || id === chat.pairing.current || !chat.pairing.devices.some((d) => d.id === id)) return;
+		const pairing = this.snapshot();
+		pairing.current = id;
+		await this.#activate(chat.hub.replaceDevice(), pairing);
+	}
+
+	async #activate(next: Chat, pairing: Pairing) {
+		next.pairing = pairing;
+		next.conversations.loadHistory();
+		await savePairing(pairing);
+		if (!next.s.disposed) await next.connect();
 	}
 }

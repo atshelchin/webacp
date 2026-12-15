@@ -166,7 +166,7 @@ describe('round trips through jsQR', () => {
 		expect(seen.size).toBe(8);
 	});
 
-	test('300 random UTF-8 texts (ASCII, CJK, emoji, mixed) at random levels', () => {
+	describe('300 random UTF-8 texts (ASCII, CJK, emoji, mixed) at random levels', () => {
 		const r = rng(42);
 		const alphabets = [
 			'abcdefghijklmnopqrstuvwxyz ABCXYZ0123456789-_/:.?=&%#',
@@ -174,20 +174,31 @@ describe('round trips through jsQR', () => {
 			'😀🎉🚀🌈🔥👍🏽❤️‍🔥',
 			'aé漢字🙂 \n\t"\'<>{}',
 		];
-		for (let i = 0; i < 300; i++) {
-			const abc = [...alphabets[i % alphabets.length]];
+		// Keep the same seeded cases even when running only one batch.
+		const encoder = new TextEncoder();
+		const symbols = alphabets.map((alphabet) => [...alphabet].map((c) => ({ c, bytes: encoder.encode(c).length })));
+		const cases = Array.from({ length: 300 }, (_, i) => {
+			const abc = symbols[i % symbols.length]!;
 			const len = Math.floor(r() ** 2 * (i % 10 === 0 ? 700 : 120));
 			const ecc = LEVELS[Math.floor(r() * 4)];
 			let text = '';
+			let remaining = byteCapacity(40, ecc);
 			for (let k = 0; k < len; k++) {
-				const next = text + abc[Math.floor(r() * abc.length)];
-				if (new TextEncoder().encode(next).length > byteCapacity(40, ecc)) break;
-				text = next;
+				const { c, bytes } = abc[Math.floor(r() * abc.length)]!;
+				if (bytes > remaining) break;
+				remaining -= bytes;
+				text += c;
 			}
-			const q = encodeQr(text, { ecc });
-			expect(q.ecc).toBe(ecc);
-			const out = decode(q);
-			expect(out.data).toBe(text);
+			return { text, ecc };
+		});
+		for (let start = 0; start < cases.length; start += 100) {
+			test(`cases ${start + 1}–${start + 100}`, () => {
+				for (const { text, ecc } of cases.slice(start, start + 100)) {
+					const q = encodeQr(text, { ecc });
+					expect(q.ecc).toBe(ecc);
+					expect(decode(q).data).toBe(text);
+				}
+			});
 		}
 	});
 

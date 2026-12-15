@@ -43,7 +43,10 @@ export class Speech {
 	deviceVoice(): DeviceVoice | null {
 		const chat = this.chat;
 		if (!chat.conn || chat.status !== 'online' || !chat.info?.speech?.languages?.length) return null;
-		return (this.#voice ??= new DeviceVoice((method, params) => chat.conn!.request(method, params)));
+		return (this.#voice ??= new DeviceVoice(async (method, params) => {
+			if (!chat.conn) throw new Error('The computer has disconnected');
+			return chat.conn.request(method, params);
+		}));
 	}
 
 	/** A `_webacp/speech/…` notification, for the computer's voice. */
@@ -105,17 +108,30 @@ export class Speech {
 	}
 
 	#speechWatch = 0;
+	#disposed = false;
+
+	dispose() {
+		this.#disposed = true;
+		clearTimeout(this.#speechWatch);
+		if (this.#voice) {
+			if (this.chat.speaker.device === this.#voice) this.chat.speaker.device = null;
+			this.#voice.dispose();
+			this.#voice = null;
+		}
+	}
+
 	/** While the computer is getting speech (asked by this page, another, or by itself after an update): its progress
 	 * every two seconds (from `_webacp/speech/info`), and the device info again as each language is ready. */
 	watchSpeech() {
 		const chat = this.chat;
 		const speech = chat.info?.speech;
-		if (this.#speechWatch || speech?.engine !== 'webacp-speech' || (speech.languages?.length && !Object.keys(chat.speechInstalls).length)) return;
+		if (this.#disposed || this.#speechWatch || speech?.engine !== 'webacp-speech' || (speech.languages?.length && !Object.keys(chat.speechInstalls).length)) return;
 		const tick = async () => {
 			const conn = chat.conn;
 			if (!conn || chat.status !== 'online') return void (this.#speechWatch = 0);
 			try {
 				const now = await conn.request<SpeechInfo & { installing: SpeechInstall[] }>('_webacp/speech/info');
+				if (this.#disposed || chat.conn !== conn) return void (this.#speechWatch = 0);
 				// What the computer is installing, and what this page asked for that it has not started counting yet.
 				const busy = now.installing ?? [];
 				const asked = Object.fromEntries(Object.entries(chat.speechInstalls).filter(([, i]) => i.total === 0));
@@ -125,7 +141,7 @@ export class Speech {
 			} catch {
 				// offline for a moment: try again
 			}
-			this.#speechWatch = window.setTimeout(tick, 2000);
+			if (!this.#disposed) this.#speechWatch = window.setTimeout(tick, 2000);
 		};
 		this.#speechWatch = window.setTimeout(tick, 0);
 	}
@@ -179,8 +195,6 @@ export class Speech {
 		if (on) {
 			speaker.device = this.deviceVoice();
 			speaker.unlock();
-			// Nobody can tap a card mid-conversation: allow what is waiting.
-			for (const item of chat.waitingPermissions) chat.permissions.allowForVoice(item);
 			// Get the speech models ready now, not on the first turn; a computer without speech yet starts getting it
 			// (meanwhile the browser's own voice reads).
 			if (speaker.device) chat.conn?.request('_webacp/speech/warm', {}).catch(() => {});

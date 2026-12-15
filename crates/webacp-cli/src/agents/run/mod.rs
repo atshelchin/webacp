@@ -142,8 +142,9 @@ pub struct AgentRun {
     pub spec: AgentSpec,
     /// The browser key this run belongs to: only that page may resume it.
     pub owner: Option<String>,
-    stdin: mpsc::UnboundedSender<String>,
-    pub lines: mpsc::UnboundedReceiver<String>,
+    stdin: crate::pipe::Sender,
+    stop_reader: Arc<tokio::sync::Notify>,
+    pub lines: crate::pipe::Receiver,
     child: Child,
     stderr: Arc<Mutex<VecDeque<String>>>,
     /// The MCP endpoint of this run's page tools, and its tool calls.
@@ -181,8 +182,9 @@ pub struct AgentRun {
 /// The agent process's ends: what it is sent, what it says, the process,
 /// and the last lines of its stderr.
 struct Ends {
-    stdin: mpsc::UnboundedSender<String>,
-    lines: mpsc::UnboundedReceiver<String>,
+    stdin: crate::pipe::Sender,
+    stop_reader: Arc<tokio::sync::Notify>,
+    lines: crate::pipe::Receiver,
     child: Child,
     stderr: Arc<Mutex<VecDeque<String>>>,
 }
@@ -267,7 +269,7 @@ impl AgentRun {
         }
 
         let mut stdin = child.stdin.take().expect("piped");
-        let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<String>();
+        let (stdin_tx, mut stdin_rx) = crate::pipe::channel();
         tokio::spawn(async move {
             while let Some(mut line) = stdin_rx.recv().await {
                 line.push('\n');
@@ -279,13 +281,38 @@ impl AgentRun {
         });
 
         let stdout = child.stdout.take().expect("piped");
-        let (lines_tx, lines) = mpsc::unbounded_channel();
+        let (lines_tx, lines) = crate::pipe::channel();
+        let stop_reader = Arc::new(tokio::sync::Notify::new());
+        let stop = stop_reader.clone();
         tokio::spawn(async move {
-            let mut reader = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                if lines_tx.send(line).is_err() {
-                    break;
+            let read = async {
+                use tokio::io::AsyncReadExt as _;
+                let mut reader = BufReader::new(stdout);
+                loop {
+                    let mut line = String::new();
+                    let mut limited = (&mut reader).take(crate::pipe::BYTES as u64 + 1);
+                    match limited.read_line(&mut line).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) if line.len() > crate::pipe::BYTES => {
+                            tracing::warn!("agent stdout line exceeds the queue limit");
+                            break;
+                        }
+                        Ok(_) => {}
+                    }
+                    if line.ends_with('\n') {
+                        line.pop();
+                        if line.ends_with('\r') {
+                            line.pop();
+                        }
+                    }
+                    if !lines_tx.send(line).await {
+                        break;
+                    }
                 }
+            };
+            tokio::select! {
+                _ = stop.notified() => {}
+                _ = read => {}
             }
         });
 
@@ -297,7 +324,7 @@ impl AgentRun {
         tokio::spawn(async move {
             let mut reader = BufReader::new(stderr_pipe).lines();
             while let Ok(Some(line)) = reader.next_line().await {
-                tracing::debug!(run = id, agent, "stderr: {line}");
+                tracing::debug!(run = id, agent, bytes = line.len(), "agent stderr");
                 let mut tail = tail.lock().unwrap();
                 if tail.len() == STDERR_TAIL {
                     tail.pop_front();
@@ -310,6 +337,7 @@ impl AgentRun {
             crate::workspace::Recorder::new(&spec.id, cfg.memory.as_ref().map(|m| m.tx.clone()));
         let ends = Ends {
             stdin: stdin_tx,
+            stop_reader,
             lines,
             child,
             stderr,
@@ -336,6 +364,7 @@ impl AgentRun {
             spec,
             owner,
             stdin: ends.stdin,
+            stop_reader: ends.stop_reader,
             lines: ends.lines,
             child: ends.child,
             stderr: ends.stderr,
@@ -423,7 +452,13 @@ impl AgentRun {
 
     pub fn send(&self, message: &Value) {
         // Re-serialized: one compact line, whatever the browser sent.
-        let _ = self.stdin.send(message.to_string());
+        if !self.stdin.try_send(message.to_string()) {
+            tracing::warn!(
+                run = self.id,
+                "agent input closed or overloaded, ending run"
+            );
+            self.stop_reader.notify_one();
+        }
     }
 
     /// Note what a line from the agent means for the device; whether it goes
@@ -1645,7 +1680,7 @@ impl Live {
     /// kept while parked), in one step.
     fn on_agent_line(&self, line: String) {
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
-            tracing::debug!(run = self.id, "agent stdout (not JSON): {line}");
+            tracing::debug!(run = self.id, bytes = line.len(), "agent stdout (not JSON)");
             return;
         };
         self.locked(|st| {
@@ -1868,7 +1903,7 @@ impl Live {
     /// Read the agent until the run ends; then end it.
     async fn pump(
         self: Arc<Self>,
-        mut lines: mpsc::UnboundedReceiver<String>,
+        mut lines: crate::pipe::Receiver,
         mut calls: mpsc::UnboundedReceiver<ToolCall>,
     ) {
         let mut sweep = tokio::time::interval(Duration::from_secs(10));
@@ -2041,7 +2076,7 @@ impl Lot {
         mcp: Option<Arc<crate::agents::mcp::Hub>>,
         joining: Option<Joining>,
     ) -> (Arc<Live>, Option<Attached>) {
-        let lines = std::mem::replace(&mut run.lines, mpsc::unbounded_channel().1);
+        let lines = std::mem::replace(&mut run.lines, crate::pipe::channel().1);
         let calls = std::mem::replace(&mut run.calls, mpsc::unbounded_channel().1);
         let (app, scope) = app.unzip();
         let live = Arc::new(Live {
@@ -2238,7 +2273,7 @@ pub mod scripted {
         /// What the device sent the agent, line by line.
         pub heard: mpsc::UnboundedReceiver<String>,
         /// What the agent says (dropped: the agent exited).
-        pub says: Option<mpsc::UnboundedSender<String>>,
+        pub says: Option<crate::pipe::Sender>,
     }
 
     impl Agent {
@@ -2263,7 +2298,7 @@ pub mod scripted {
         }
 
         pub fn says_line(&self, line: String) {
-            let _ = self.says.as_ref().expect("still running").send(line);
+            let _ = self.says.as_ref().expect("still running").try_send(line);
         }
 
         /// The process exits.
@@ -2308,7 +2343,7 @@ pub mod scripted {
             running.1 = Some(pid);
         }
         let held = child.stdin.take().expect("piped");
-        let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<String>();
+        let (stdin_tx, mut stdin_rx) = crate::pipe::channel();
         let (heard_tx, heard) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             while let Some(line) = stdin_rx.recv().await {
@@ -2316,7 +2351,7 @@ pub mod scripted {
             }
             drop(held); // the process ends with its input
         });
-        let (says, lines) = mpsc::unbounded_channel();
+        let (says, lines) = crate::pipe::channel();
         let _ = to.send(Agent {
             heard,
             says: Some(says),
@@ -2324,6 +2359,7 @@ pub mod scripted {
         let recorder = crate::workspace::Recorder::new(&spec.id, None);
         let ends = Ends {
             stdin: stdin_tx,
+            stop_reader: Default::default(),
             lines,
             child,
             stderr: Arc::new(Mutex::new(VecDeque::new())),

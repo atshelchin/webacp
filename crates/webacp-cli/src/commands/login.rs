@@ -17,7 +17,7 @@ pub async fn login(home: &Home, relay: &str) -> anyhow::Result<()> {
         .filter(|g| g.kind == account::Kind::Program)
         .map(|g| g.key)
         .collect();
-    let (mut owner, token) = account::login(home, &sub3).await?;
+    let (owner, token) = account::login(home, &sub3).await?;
     // A new owner: what the old one allowed went (`account::login`), and
     // the old owner's program keys go from the relay too.
     if before.is_some_and(|b| b != owner.owner) {
@@ -36,8 +36,7 @@ pub async fn login(home: &Home, relay: &str) -> anyhow::Result<()> {
     let identity = home.identity()?;
     match account::tell_relay(relay, &identity, &hostname(), Some((&owner.owner, &token))).await {
         Ok(answer) => {
-            owner.token = None;
-            home.save_owner(Some(&owner))?;
+            home.owner_reported(owner)?;
             if let Some(ends) = answer["account"]["trialEnds"].as_u64()
                 && answer["account"]["member"] != true
             {
@@ -67,21 +66,10 @@ pub async fn login(home: &Home, relay: &str) -> anyhow::Result<()> {
 /// refused from now on (pairings stay).
 pub async fn logout(home: &Home, relay: &str) -> anyhow::Result<()> {
     let p = ui::Paint::err();
-    let Some(owner) = home.owner()? else {
+    let Some((owner, programs)) = home.sign_out()? else {
         eprintln!("  This computer is not signed in.");
         return Ok(());
     };
-    // The program keys the owner made go with the owner: here first, then
-    // their registrations at the relay.
-    let programs: Vec<String> = home
-        .grants()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|g| g.kind == account::Kind::Program)
-        .map(|g| g.key)
-        .collect();
-    home.save_owner(None)?;
-    home.save_grants(&[])?;
     if let Err(e) = account::tell_relay(relay, &home.identity()?, &hostname(), None).await {
         eprintln!(
             "  {} The relay was not told ({e:#}); this computer refuses those browsers anyway.",
@@ -144,7 +132,7 @@ pub async fn first_login(home: &Home, relay: &str) -> anyhow::Result<()> {
     let p = ui::Paint::err();
     eprintln!();
     eprintln!("  {}", p.bold("First, sign in with your wallet."));
-    eprintln!("    {}", p.dim("Web apps you sign in to with the same wallet can then use this computer; nothing else can."));
+    eprintln!("    {}", p.dim("Web apps signed in with the same wallet can use this computer. You can also pair trusted pages."));
     eprintln!();
     login(home, relay).await
 }
