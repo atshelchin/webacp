@@ -226,13 +226,7 @@ fn work_dir(root: &Path) -> anyhow::Result<PathBuf> {
     let mut name = [0u8; 16];
     getrandom::fill(&mut name).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
     let work = root.join(format!("update-{}", webacp_proto::auth::b64(&name)));
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        builder.mode(0o700);
-    }
-    builder
+    crate::device::home::private_dir_builder()
         .create(&work)
         .with_context(|| format!("creating {}", work.display()))?;
     Ok(work)
@@ -395,6 +389,7 @@ mod tests {
         assert!(newer("0.1.10", "0.1.9"));
     }
 
+    #[cfg(unix)]
     fn scratch(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("webacp-update-test-{name}-{}", std::process::id()));
@@ -423,8 +418,11 @@ mod tests {
             let mode = std::fs::symlink_metadata(dir).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o700, "{}", dir.display());
         }
-        // In the user's own folders, not the shared temporary folder.
-        assert!(!update_root().unwrap().starts_with(std::env::temp_dir()));
+        // In the user's own data folder, not the shared temporary folder
+        // (another test may point WEBACP_HOME into the temporary folder, so
+        // that is not what is compared).
+        let data = crate::device::home::Home::locate().unwrap().data_dir();
+        assert_eq!(update_root().unwrap(), data.join("updates"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

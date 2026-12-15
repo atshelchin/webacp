@@ -102,17 +102,19 @@ fn wav_seconds(audio: &[u8]) -> Option<f64> {
     (byte_rate > 0).then(|| (audio.len() - 44) as f64 / byte_rate as f64)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// A recording is what the person said: other users of the computer
     /// must not read it, nor choose where it goes.
-    #[cfg(unix)]
     #[test]
     fn voice_messages_are_kept_where_only_this_user_can_read_them() {
         use std::os::unix::fs::PermissionsExt as _;
-        assert!(!scratch_root().unwrap().starts_with(std::env::temp_dir()));
+        // The user's own data folder (another test may point WEBACP_HOME
+        // into the temporary folder, so that is not what is compared).
+        let data = crate::device::home::Home::locate().unwrap().data_dir();
+        assert_eq!(scratch_root().unwrap(), data);
         let root = std::env::temp_dir().join(format!("webacp-voice-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let mode = |dir: &Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
