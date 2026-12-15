@@ -99,7 +99,7 @@ The reverse flow: on a computer that already has webacp, the person runs `webacp
    → {"code":"K7QM-2XPD","expires":…}
    ```
    An expired or used invite returns 404.
-4. The device polls `GET /v1/invite/status?id=<invite ID>` every 2 seconds; once it has the pairing code, it asks the person to confirm as usual (defaulting to "yes"), and the page polls `/v1/pair/status` as usual.
+4. The device polls `GET /v1/invite/status?id=<invite ID>` every 2 seconds; once it has the pairing code, it asks the person to confirm as usual (defaulting to "no": anyone who saw the QR code could have used it; the origin is shown as the page claims it), and the page polls `/v1/pair/status` as usual.
 
 An invite is valid for 10 minutes and can be used once. The check code (above) applies too: both sides show it and the person compares.
 

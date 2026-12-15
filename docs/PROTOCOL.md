@@ -99,7 +99,7 @@ SHA-256("webacp/pair-check/v1\n" + 你的公钥 + "\n" + devicePub)
    → {"code":"K7QM-2XPD","expires":…}
    ```
    邀请过期或已经用过时返回 404。
-4. 设备每 2 秒查询 `GET /v1/invite/status?id=<邀请 ID>`，拿到配对码后照常让用户确认（默认选"是"），页面照常轮询 `/v1/pair/status`。
+4. 设备每 2 秒查询 `GET /v1/invite/status?id=<邀请 ID>`，拿到配对码后照常让用户确认（默认选"否"：看到过二维码的人都可能用了它；来源按页面自称的显示），页面照常轮询 `/v1/pair/status`。
 
 邀请 10 分钟内有效，只能用一次。校验码（上面）同样适用：两边都显示，用户核对。
 

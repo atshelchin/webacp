@@ -871,11 +871,16 @@ pub fn record(cfg: &Config, origin: &str, action: &str, agent: &str) {
 
 /// The pages allowed to manage this computer.
 pub fn manager_origins(cfg: &Config) -> Vec<String> {
-    let configured = cfg
-        .home
-        .config()
-        .map(|c| c.manage_origins)
-        .unwrap_or_default();
+    managers(
+        cfg.home
+            .config()
+            .map(|c| c.manage_origins)
+            .unwrap_or_default(),
+    )
+}
+
+/// The pages allowed to manage this computer, given `manage_origins`.
+pub fn managers(configured: Vec<String>) -> Vec<String> {
     if configured.is_empty() {
         vec![CONSOLE.to_string()]
     } else {

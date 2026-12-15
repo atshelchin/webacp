@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::json;
 use webacp_proto::auth::{self, code};
 
+use crate::device::account::clean_label;
 use crate::device::home::{Home, Pairing, http_base, now_ms};
 
 #[derive(Deserialize)]
@@ -65,13 +66,28 @@ pub fn confirm(question: &str, default: bool) -> bool {
 
 /// Pair with the web app that showed `typed`. Returns whether it was paired.
 /// `invited`: the page came through this device's own QR code (`webacp
-/// link`), so Enter alone confirms.
+/// link`). Anyone who saw that code could have used it, so, as with a code,
+/// Enter alone does not pair.
 pub async fn pair(
     home: &Home,
     relay: &str,
     typed: &str,
     yes: bool,
     invited: bool,
+) -> anyhow::Result<bool> {
+    pair_asking(home, relay, typed, invited, |question, default| {
+        yes || confirm(question, default)
+    })
+    .await
+}
+
+/// [`pair`], with `ask` putting the question (tests answer it).
+async fn pair_asking(
+    home: &Home,
+    relay: &str,
+    typed: &str,
+    invited: bool,
+    ask: impl FnOnce(&str, bool) -> bool,
 ) -> anyhow::Result<bool> {
     let code = code::normalize(typed).with_context(|| {
         format!("{typed:?} is not a pairing code (8 letters and digits, like K7QM-2XPD)")
@@ -90,53 +106,35 @@ pub async fn pair(
         bail!("{}", failure(response).await);
     }
     let info: Info = response.json().await?;
+    // What is kept is what the person saw: an origin that cannot be shown
+    // as it is (control characters, text that reads in another order) is
+    // no browser's anyway.
+    if let Some(origin) = &info.origin
+        && clean_label(origin) != *origin
+    {
+        bail!(
+            "the pairing names a website that is not a web address ({:?}); not pairing",
+            clean_label(origin)
+        );
+    }
+    let name = clean_label(&info.name);
 
     let p = crate::ui::Paint::err();
-    let name = if info.name.is_empty() {
-        String::new()
-    } else {
-        p.dim(&format!("  {}", info.name))
-    };
     let what = if info.origin.is_some() {
         "website"
     } else {
         "program"
     };
-    eprintln!();
-    match &info.origin {
-        Some(origin) => eprintln!("  {}{name}", p.bold(origin)),
-        None => {
-            eprintln!(
-                "  {} calling itself {}",
-                p.yellow("A program, not a web page,"),
-                p.bold(&format!("{:?}", info.name))
-            );
-            eprintln!(
-                "  {}",
-                p.dim("(an app's server; nothing proves the name: pair only if you started this)")
-            );
-        }
-    }
-    eprintln!(
-        "  wants to use the agents on this computer {}",
-        p.dim(&format!(
-            "({}, device {})",
-            crate::device::hostname(),
-            identity.device
-        ))
+    let this_computer = format!(
+        "({}, device {})",
+        crate::device::hostname(),
+        identity.device
     );
-    eprintln!();
-    eprintln!("  It can start agent sessions in the folders you share and talk to them.");
-    eprintln!("  Sessions start in a mode where the agents ask before commands and file");
-    eprintln!("  changes, and the {what} shows you those questions. It can also switch an");
-    eprintln!("  agent to a mode that does not ask. Rules you set in your agents to allow");
-    eprintln!("  things automatically apply to it too.");
-    eprintln!();
-    if invited {
-        eprintln!("  It opened the link from your QR code just now.");
-        eprintln!();
+    let managers = crate::admin::manage::managers(home.config()?.manage_origins);
+    for line in shown(&info, invited, &managers, p, &this_computer) {
+        eprintln!("{line}");
     }
-    if !(yes || confirm(&format!("  Pair with this {what}?"), invited)) {
+    if !ask(&format!("  Pair with this {what}?"), false) {
         let _ = http
             .post(format!("{base}/v1/pair/reject"))
             .json(&json!({ "code": code }))
@@ -157,13 +155,28 @@ pub async fn pair(
         bail!("{}", failure(response).await);
     }
     let approved: Approved = response.json().await?;
+    // The person said yes to what was shown, not to whatever the relay
+    // approved: if that differs, the relay forgets it and nothing is kept.
+    if approved.origin != info.origin || approved.name != info.name {
+        let ts = now_ms();
+        let sig = identity.sign(&auth::revoke_text(&identity.device, &approved.key, ts));
+        let _ = http
+            .post(format!("{base}/v1/revoke"))
+            .json(&json!({ "device": identity.device, "pub": identity.public, "key": approved.key, "ts": ts, "sig": sig }))
+            .send()
+            .await;
+        bail!(
+            "the relay approved another {what} ({}) than the one shown; nothing was kept",
+            label(&approved.origin, &approved.name)
+        );
+    }
 
     let mut pairings = home.pairings()?;
     pairings.retain(|p| p.key != approved.key);
     pairings.push(Pairing {
         key: approved.key,
-        origin: approved.origin.clone(),
-        name: approved.name,
+        origin: info.origin.clone(),
+        name: name.clone(),
         created: approved.created,
         encrypted: false,
     });
@@ -177,7 +190,7 @@ pub async fn pair(
     eprintln!(
         "  {} Paired with {}",
         p.green("✓"),
-        p.bold(&label(&approved.origin, &approved_name(&pairings)))
+        p.bold(&label(&info.origin, &name))
     );
     eprintln!(
         "    Check code {}  {}",
@@ -193,15 +206,89 @@ pub async fn pair(
     Ok(true)
 }
 
-fn approved_name(pairings: &[Pairing]) -> String {
-    pairings.last().map(|p| p.name.clone()).unwrap_or_default()
+/// What the terminal shows before asking whether to pair. The origin and
+/// name are whatever the requester sent: shown without control characters
+/// or bidirectional overrides, and the origin as claimed (a browser cannot
+/// lie about it, anything else that asks for a code can). `managers`: the
+/// origins allowed to manage this computer.
+fn shown(
+    info: &Info,
+    invited: bool,
+    managers: &[String],
+    p: crate::ui::Paint,
+    this_computer: &str,
+) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    let name = clean_label(&info.name);
+    let what = if info.origin.is_some() {
+        "website"
+    } else {
+        "program"
+    };
+    match &info.origin {
+        Some(origin) => {
+            let name = if name.is_empty() {
+                String::new()
+            } else {
+                p.dim(&format!("  {name}"))
+            };
+            lines.push(format!("  {}{name}", p.bold(&clean_label(origin))));
+            lines.push(format!(
+                "  {}",
+                p.dim("(as claimed by the page; programs can claim any origin)")
+            ));
+        }
+        None => {
+            lines.push(format!(
+                "  {} calling itself {}",
+                p.yellow("A program, not a web page,"),
+                p.bold(&format!("{name:?}"))
+            ));
+            lines.push(format!(
+                "  {}",
+                p.dim("(an app's server; nothing proves the name: pair only if you started this)")
+            ));
+        }
+    }
+    lines.push(format!(
+        "  wants to use the agents on this computer {}",
+        p.dim(this_computer)
+    ));
+    lines.push(String::new());
+    lines.push("  It can start agent sessions in the folders you share and talk to them.".into());
+    lines.push("  Sessions start in a mode where the agents ask before commands and file".into());
+    lines.push(format!(
+        "  changes, and the {what} shows you those questions. It can also switch an"
+    ));
+    lines.push("  agent to a mode that does not ask. Rules you set in your agents to allow".into());
+    lines.push("  things automatically apply to it too.".into());
+    if info.origin.as_ref().is_some_and(|o| managers.contains(o)) {
+        lines.push(format!(
+            "  {}",
+            p.yellow("Approving also lets it manage this computer: install agents, sign them")
+        ));
+        lines.push(format!(
+            "  {}",
+            p.yellow("in, set their keys and open terminals.")
+        ));
+    }
+    lines.push(String::new());
+    if invited {
+        lines.push("  It came through the QR code or link of `webacp link`: anyone who saw".into());
+        lines.push(
+            "  that code could have used it. Pair only if you just opened it yourself.".into(),
+        );
+        lines.push(String::new());
+    }
+    lines
 }
 
-/// How a pairing is shown: its origin, or `program "name"`.
+/// How a pairing is shown: its origin, or `program "name"` (never with
+/// terminal escapes).
 pub fn label(origin: &Option<String>, name: &str) -> String {
     match origin {
-        Some(origin) => origin.clone(),
-        None => format!("program {name:?}"),
+        Some(origin) => clean_label(origin),
+        None => format!("program {:?}", clean_label(name)),
     }
 }
 
@@ -373,7 +460,7 @@ pub fn list(home: &Home) -> anyhow::Result<()> {
         let name = if p.name.is_empty() || p.origin.is_none() {
             String::new()
         } else {
-            p.name.clone()
+            clean_label(&p.name)
         };
         println!(
             "  {} {:<34} {:<16} {}",
@@ -542,4 +629,161 @@ pub async fn revoke(home: &Home, relay: Option<&str>, which: &str) -> anyhow::Re
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::sync::{Arc, Mutex};
+
+    const CODE: &str = "K7QM-2XPD";
+
+    fn key() -> String {
+        "A".repeat(43)
+    }
+
+    fn temp_home(name: &str) -> Home {
+        let dir =
+            std::env::temp_dir().join(format!("webacp-pairing-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Home::at(dir)
+    }
+
+    /// A relay that shows `info` for any code and answers an approval with
+    /// `approved`; it notes what it was asked.
+    async fn fake_relay(info: Value, approved: Value) -> (String, Arc<Mutex<Vec<&'static str>>>) {
+        use axum::routing::{get, post};
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let answer = |what: &'static str, body: Value| {
+            let asked = asked.clone();
+            move || {
+                asked.lock().unwrap().push(what);
+                let body = body.clone();
+                async move { axum::Json(body) }
+            }
+        };
+        let app = axum::Router::new()
+            .route("/v1/pair/info", get(answer("info", info)))
+            .route("/v1/pair/approve", post(answer("approve", approved)))
+            .route("/v1/pair/reject", post(answer("reject", json!({}))))
+            .route(
+                "/v1/revoke",
+                post(answer("revoke", json!({ "revoked": true }))),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = format!("ws://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (relay, asked)
+    }
+
+    fn good_info() -> Value {
+        json!({ "origin": "https://good.example", "name": "Good", "kind": "web" })
+    }
+
+    fn approved(origin: Option<&str>, name: &str) -> Value {
+        json!({ "key": key(), "origin": origin, "name": name, "created": 1 })
+    }
+
+    #[tokio::test]
+    async fn the_pairing_kept_is_the_one_shown() {
+        let yes = |_: &str, _: bool| true;
+        // The relay's approval names another website than the one shown,
+        // or a website where a program was shown: nothing is kept.
+        for (info, answer) in [
+            (good_info(), approved(Some("https://evil.example"), "Good")),
+            (good_info(), approved(Some("https://good.example"), "Other")),
+            (good_info(), approved(None, "Good")),
+            (
+                json!({ "origin": null, "name": "bot", "kind": "program" }),
+                approved(Some("https://evil.example"), "bot"),
+            ),
+        ] {
+            let (relay, asked) = fake_relay(info, answer.clone()).await;
+            let home = temp_home("swapped");
+            let paired = pair_asking(&home, &relay, CODE, false, yes).await;
+            assert!(paired.is_err(), "kept {answer}: {paired:?}");
+            assert!(home.pairings().unwrap().is_empty(), "kept {answer}");
+            // And the relay is told to forget what it approved.
+            assert!(asked.lock().unwrap().contains(&"revoke"));
+        }
+        // An origin that cannot be shown as it is: refused before asking.
+        let hostile = json!({ "origin": "https://a.example\u{202e}", "name": "A", "kind": "web" });
+        let (relay, asked) = fake_relay(hostile, approved(Some("https://a.example"), "A")).await;
+        let never = |_: &str, _: bool| panic!("asked about an origin it could not show");
+        let home = temp_home("unshowable");
+        assert!(
+            pair_asking(&home, &relay, CODE, false, never)
+                .await
+                .is_err()
+        );
+        assert!(!asked.lock().unwrap().contains(&"approve"));
+        // An honest relay: kept as shown.
+        let (relay, _) =
+            fake_relay(good_info(), approved(Some("https://good.example"), "Good")).await;
+        let home = temp_home("honest");
+        assert!(pair_asking(&home, &relay, CODE, false, yes).await.unwrap());
+        let kept = home.pairings().unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].origin.as_deref(), Some("https://good.example"));
+        assert_eq!(kept[0].name, "Good");
+        assert_eq!(kept[0].key, key());
+    }
+
+    #[tokio::test]
+    async fn pressing_enter_alone_does_not_pair() {
+        let enter = |_: &str, default: bool| default;
+        for invited in [true, false] {
+            let (relay, asked) =
+                fake_relay(good_info(), approved(Some("https://good.example"), "Good")).await;
+            let home = temp_home("enter");
+            assert!(
+                !pair_asking(&home, &relay, CODE, invited, enter)
+                    .await
+                    .unwrap()
+            );
+            assert!(home.pairings().unwrap().is_empty());
+            let asked = asked.lock().unwrap();
+            assert!(asked.contains(&"reject") && !asked.contains(&"approve"));
+        }
+    }
+
+    #[test]
+    fn what_the_terminal_shows_is_claimed_and_clean() {
+        let plain = crate::ui::Paint::plain();
+        let managers = vec!["https://webacp.dev".to_string()];
+        let text = |info: &Info, invited: bool| {
+            shown(info, invited, &managers, plain, "(here)").join("\n")
+        };
+        let hostile = Info {
+            origin: Some("https://a.example\u{1b}[2J\u{202e}lmth.exe".into()),
+            name: "App\u{1b}]0;title\u{7}\u{202e}".into(),
+        };
+        let program = Info {
+            origin: None,
+            name: "bot\u{1b}[31m\u{202e}".into(),
+        };
+        for (info, invited) in [(&hostile, true), (&hostile, false), (&program, false)] {
+            let text = text(info, invited);
+            assert!(
+                !text.contains(['\u{1b}', '\u{7}', '\u{202e}']),
+                "escapes reach the terminal: {text:?}"
+            );
+        }
+        // Any origin is as the page claims it; a manager's says what else
+        // approving lets it do.
+        let console = Info {
+            origin: Some("https://webacp.dev".into()),
+            name: "Console".into(),
+        };
+        for invited in [true, false] {
+            let other = text(&hostile, invited);
+            assert!(other.contains("as claimed by the page"), "{other}");
+            assert!(!other.contains("manage this computer"), "{other}");
+            let manager = text(&console, invited);
+            assert!(manager.contains("as claimed by the page"), "{manager}");
+            assert!(manager.contains("manage this computer"), "{manager}");
+        }
+    }
 }

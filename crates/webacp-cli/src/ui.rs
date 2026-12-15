@@ -24,6 +24,12 @@ impl Paint {
         }
     }
 
+    /// No colors (tests).
+    #[cfg(test)]
+    pub fn plain() -> Paint {
+        Paint { on: false }
+    }
+
     /// Whether colors are on.
     pub fn enabled(self) -> bool {
         self.on
