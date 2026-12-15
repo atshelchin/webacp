@@ -161,6 +161,10 @@ describe('the person\'s words', () => {
 			['second message', []],
 		]);
 		expect(readPrompt([text('[Voice message, transcribed on this computer: «three plus four»]\n(The recording is at /tmp/v.wav if you need to listen again; answer what they said, in the language they spoke.)'), text(VOICE_PREAMBLE)])).toEqual([{ kind: 'user', text: 'three plus four', attachments: [], voice: true }]);
+		// WebACP 0.10: the label, then the words; and a recording in which nothing was heard.
+		expect(readPrompt([text('[Voice message, transcribed on this computer] three plus four\nand five')])).toEqual([{ kind: 'user', text: 'three plus four\nand five', attachments: [], voice: true }]);
+		expect(readPrompt([text('[The person sent a voice message; no speech was heard in it.]')])).toEqual([{ kind: 'user', text: '', attachments: [], voice: true }]);
+		expect(readPrompt([text('He wrote "[Voice message, transcribed on this computer] x" in a note')])).toEqual([{ kind: 'user', text: 'He wrote "[Voice message, transcribed on this computer] x" in a note', attachments: [], voice: false }]);
 		expect(readPrompt([{ type: 'audio', data: 'x' }])).toEqual([{ kind: 'user', text: '', attachments: [], voice: true }]);
 		expect(readPrompt('junk')).toEqual([]);
 		expect(readPrompt([null, 7, { type: 'text', text: 9 }])).toEqual([]);

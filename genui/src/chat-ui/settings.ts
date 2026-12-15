@@ -220,19 +220,28 @@ export function openSettings(ctx: Ctx): void {
 		void paintBrowsers();
 	});
 
+	/** What loads apart from this dialog and has a place in it. */
+	const parts: Promise<unknown>[] = [];
+
 	// keys for programs (./programs.ts, a chunk of its own): absent when the app turned them off
 	let programsSection: HTMLElement | null = null;
 	if (ctx.app.chat?.programKeys !== false) {
 		const section_ = section(s.programsTitle);
 		programsSection = section_;
 		section_.hidden = true;
-		import('./programs.ts').then(
-			(p) => {
-				if (scope.disposed) return;
-				section_.append(p.programsSummary(ctx, scope));
-				section_.hidden = false;
-			},
-			() => section_.remove(),
+		// Its view and its engine are chunks of their own. The dialog waits for them (below): a
+		// section that appeared after the dialog pushed everything under it down by some 70 px, under
+		// a pointer already on its way to "Advanced". With the engine loaded first, the summary fills
+		// itself in before the next frame.
+		parts.push(
+			Promise.all([import('./programs.ts'), hub.programKeys().catch(() => null)]).then(
+				([p]) => {
+					if (scope.disposed) return;
+					section_.append(p.programsSummary(ctx, scope));
+					section_.hidden = false;
+				},
+				() => section_.remove(),
+			),
 		);
 	}
 
@@ -311,5 +320,14 @@ export function openSettings(ctx: Ctx): void {
 		...(programsSection ? [programsSection] : []),
 		advanced,
 	);
-	m.show();
+	// Shown complete: once the parts that load apart are in, or after a short while without them
+	// (a slow network: they then appear when they come, as before).
+	const late = new Promise((resolve) => setTimeout(resolve, 400));
+	// Out of the page until then: what finds the dialog in the page finds it open.
+	m.dialog.remove();
+	void Promise.race([Promise.allSettled(parts), late]).then(() => {
+		if (scope.disposed) return;
+		document.body.append(m.dialog);
+		m.show();
+	});
 }

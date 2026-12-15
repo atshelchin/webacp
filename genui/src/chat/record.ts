@@ -25,7 +25,9 @@ const INJECTED_TAGS = ['genui-guide', 'genui-current-document', 'genui-handover'
 const OPEN_TAG = new RegExp(`<(${INJECTED_TAGS.join('|')})(?:\\s[^<>]{0,500})?>`, 'i');
 const STRAY_CLOSE = new RegExp(`</(?:${INJECTED_TAGS.join('|')})>`, 'gi');
 const VOICE_NOTE = /\[Voice message, transcribed on this computer: «([\s\S]*?)»\]\s*(?:\(The recording is at [^\n]*?\))?/;
-const VOICE_UNHEARD = /\[The person sent a voice message(?:,| instead of typing)[^\]]*\]/;
+/** As WebACP 0.10 writes it (speech is the device's again): the label, then the words to the end of the block. */
+const VOICE_NOTE_10 = /^\s*\[Voice message, transcribed on this computer\][ \t]*([\s\S]*)$/;
+const VOICE_UNHEARD = /\[The person sent a voice message(?:,|;| instead of typing)[^\]]*\]/;
 
 /** `text` without the injected blocks (closed ones whole; an unclosed opening tag only
  * loses the tag, so a garbled block never swallows what follows it; stray closing tags
@@ -144,7 +146,7 @@ export function readPrompt(blocks: unknown): PromptPart[] {
 			const next = events[i + 1];
 			if (next && b.text.trim() === (next.label ?? next.name)) continue;
 			const raw = str(b.text, 1_000_000);
-			const voice = VOICE_NOTE.exec(raw);
+			const voice = VOICE_NOTE.exec(raw) ?? VOICE_NOTE_10.exec(raw);
 			if (voice || VOICE_UNHEARD.test(raw)) {
 				flush();
 				const u = current();
