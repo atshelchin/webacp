@@ -50,6 +50,15 @@ Web 和 GenUI 的语音授权策略独立。`952cbc5` 改的是 Web。GenUI 保�
 | 合成结束不代表声音播完 | `speaking tracks audible PCM` 让最后一段在合成结束后继续播放。播放状态跟随播放器，打断后立即清除。模拟时钟不能证明扬声器的物理输出 |
 | 同一次按下与抬起应落在同一控件上 | `views-run.ts` 采样音量变化时的 DOM 身份。`voice-run.ts` 以真实按住和释放验证取消、重试、退出并打字、焦点、16 kHz 单声道 WAV 和轨道释放。在中英文及窄屏测试状态文字、输入电平、静音和挂断 |
 
+### 长回复朗读
+
+以下以 `5a94c28` 为对照，在 `genui/` 运行 `bun test tests/voice-align.test.ts tests/voice-speaker.test.ts` 和 `bun tests/voice-read-run.ts`。计数限定在所测步骤，Chrome 使用静音的合成音轨。
+
+- `a tap near the end` 在同一段落放 256 句、256 个文本节点，点最后一句。原先每句都重找节点，访问 65,536 次。现在同一段落查一次，访问 256 次。Chrome 的 `tap the first Chinese character` 在暂停时点“招呼。你”的“你”，旧版从上一句恢复，现在只念目标词，保持暂停。调整倍速后当前音轨也应按 1.25 倍速继续。
+- `jumping into a long list` 载入 5,000 条已切句且带语言标签的内容，跳到最后一句，浏览器语音的分词调用从 5,000 次降到 1 次。首次从 DOM 提取句子另计。逐词进度直接使用当前播放位置。`once the gist is full` 模拟摘要已满又绘制 100 次，播放列表读取视图从 102 次降到 1 次。点读和失效的高亮范围仍可重新解析视图。
+- `pause while waiting` 在流式回复首句就绪前暂停。后续句子继续排队，直到主动播放。`resuming from a word` 在第三个词暂停再继续，进度不重复上报开头两个词。`a late view cannot restart` 先直接停止播放器再挂载迟到的消息，旧版重新进入加载状态，现应保持空闲。
+- `a tool before the view arrives` 检查首段尚未挂载时工具分隔的两段话都能进入列表。`only skipped blocks` 检查只有代码的回复不会留下空播放器。
+
 ## 长记录回放
 
 `only a turn boundary after the last tool update stops an unfinished call` 检查最后一次工具更新前后的提示、轮次结束和迟到更新。过期规则另由 `a record still being written: its last call keeps running; an old one is stopped; garbage is skipped` 验证。原先每个未结束调用都复制并扫描后续记录。改为只在有未结束调用时从末尾往前检查，所有调用共用一个只向前移动的游标。每次跳过的记录都已确定不是轮次边界，该判断总成本由最坏 O(行数 × 调用数) 降为 O(行数 + 调用数)。

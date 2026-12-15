@@ -85,6 +85,9 @@ export class ReadAlong {
 			this.state.set(s);
 			// Reading ended (or was stopped): not on a list being refilled while idle.
 			if (s.status === 'idle' && was !== 'idle') {
+				// The hub can stop the speaker directly while the reply still awaits its view.
+				if (this.#feed) this.#clearTimer(this.#feed);
+				this.#feed = null;
 				this.progress.set(null);
 				o.speakingId.set(0);
 				const said = this.#said;
@@ -117,14 +120,19 @@ export class ReadAlong {
 		if (this.#feed?.item === item) this.#pull();
 	}
 
+	/** Wait before feeding: even an empty list (only code or figures) can then end. */
+	#open(budget = Infinity) {
+		this.speaker.load([], true);
+		this.#budget = budget;
+		this.speaker.play(0);
+	}
+
 	/** Reads one reply from its start (a tap: unlock the speaker first). `final`: its text is complete. */
 	start(item: number, text: string, final = true) {
-		this.stop();
+		this.#open();
 		this.#feed = { item, text, final, end: final, stream: false, mode: this.#sources.has(item) ? 'dom' : 'markdown', fed: 0, sentences: null, timer: null };
-		this.speaker.load([], true);
 		this.#o.speakingId.set(item);
 		this.#pull();
-		if (this.speaker.state.status === 'idle') this.speaker.play(0);
 	}
 
 	/**
@@ -156,48 +164,31 @@ export class ReadAlong {
 	stream(item: number, text: string, end: boolean, budget = Infinity) {
 		let f = this.#feed;
 		if (!f?.stream || f.item !== item) {
-			if (!item || (!text.trim() && !end)) {
-				if (end) this.#endTurn();
-				return;
-			}
+			if (!end && (!item || !text.trim())) return;
 			if (f?.stream) {
-				// The previous text of this turn is complete (a tool call came between).
+				// A tool call between items completes the previous text. Item zero ends the turn.
 				f.final = true;
+				f.end = !item;
 				this.#pull();
-			} else {
-				this.stop();
-				this.#budget = budget;
-				this.speaker.load([], true);
-				this.speaker.play(0);
 			}
+			if (!item) return;
+			if (!f?.stream) this.#open(budget);
 			f = this.#feed = { item, text, final: false, end: false, stream: true, mode: this.#sources.has(item) ? 'dom' : 'pending', fed: 0, sentences: null, timer: null };
 			this.#o.speakingId.set(item);
 		}
 		f.text = text;
 		f.final = end;
 		f.end = end;
-		if (f.mode === 'pending') {
-			if (end) f.mode = 'markdown';
-			else if (!f.timer) {
-				const feed = f;
-				f.timer = (this.#o.setTimeout ?? setTimeout)(() => {
-					feed.timer = null;
-					if (this.#feed !== feed || feed.mode !== 'pending') return;
-					feed.mode = 'markdown';
-					this.#pull();
-				}, VIEW_WAIT_MS);
-			}
+		if (f.mode === 'pending' && !end && !f.timer && this.#budget > 0) {
+			const feed = f;
+			f.timer = (this.#o.setTimeout ?? setTimeout)(() => {
+				feed.timer = null;
+				if (this.#feed !== feed || feed.mode !== 'pending') return;
+				feed.mode = 'markdown';
+				this.#pull();
+			}, VIEW_WAIT_MS);
 		}
 		this.#pull();
-	}
-
-	#endTurn() {
-		const f = this.#feed;
-		if (f?.stream) {
-			f.final = f.end = true;
-			if (f.mode === 'pending') f.mode = 'markdown';
-			this.#pull();
-		}
 	}
 
 	#clearTimer(f: Feed) {
@@ -207,10 +198,15 @@ export class ReadAlong {
 
 	#pull() {
 		const f = this.#feed;
-		if (!f || f.mode === 'pending') return;
+		if (!f) return;
+		if (f.mode === 'pending') {
+			if (!f.final) return;
+			this.#clearTimer(f);
+			f.mode = 'markdown';
+		}
 		let fresh: SpeechSegment[] = [];
-		let complete = false;
-		if (f.mode === 'dom') {
+		let complete = f.final;
+		if (this.#budget > 0 && f.mode === 'dom') {
 			const source = this.#sources.get(f.item);
 			if (!source) return;
 			const all = source.segments();
@@ -219,11 +215,10 @@ export class ReadAlong {
 			const ready = complete ? all.length : Math.max(f.fed, all.length - 1);
 			fresh = all.slice(f.fed, ready);
 			f.fed = Math.max(f.fed, ready);
-		} else {
+		} else if (this.#budget > 0) {
 			f.sentences ??= new Sentences();
 			fresh = f.sentences.take(f.text, f.final).map((text, i) => ({ text, item: f.item, index: f.fed + i }));
 			f.fed += fresh.length;
-			complete = f.final;
 		}
 		const take: SpeechSegment[] = [];
 		for (const s of fresh) {
@@ -231,15 +226,11 @@ export class ReadAlong {
 			this.#budget -= s.text.length;
 			take.push(s);
 		}
-		const before = this.speaker.segments.length;
 		if (take.length) this.speaker.append(take, true);
 		if (complete && f.end) {
-			this.#clearTimer(f);
 			this.#feed = null;
-			this.#budget = Infinity;
 			this.speaker.close();
 		}
-		if (take.length && this.speaker.state.status === 'idle') this.speaker.play(before);
 	}
 
 	// ---- controls ------------------------------------------------------------------------
@@ -269,16 +260,13 @@ export class ReadAlong {
 	}
 	/** Plays sentence `index` of reply `item` (a tap on it). */
 	playFrom(item: number, index: number) {
-		const at = this.#at(item, index);
+		const at = this.speaker.position(item, index);
 		if (at >= 0) this.speaker.play(at);
 	}
 	/** Says one word of reply `item` alone (a learner's tap); reading pauses there. */
 	word(item: number, index: number, unit: number) {
-		const at = this.#at(item, index);
+		const at = this.speaker.position(item, index);
 		if (at >= 0) void this.speaker.word(at, unit);
-	}
-	#at(item: number, index: number) {
-		return this.speaker.segments.findIndex((s) => s.item === item && s.index === index);
 	}
 	/**
 	 * What has been read aloud so far (docs/voice-interruption.md §4.2): the
@@ -294,10 +282,6 @@ export class ReadAlong {
 	}
 
 	stop() {
-		const f = this.#feed;
-		if (f) this.#clearTimer(f);
-		this.#feed = null;
-		this.#budget = Infinity;
 		this.speaker.stop();
 	}
 

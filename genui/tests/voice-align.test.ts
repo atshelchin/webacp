@@ -5,10 +5,24 @@ import { describe, expect, test } from 'bun:test';
 import { alignUnits, readWords, timingsFromWords } from '../src/chat/align.ts';
 import { estimateSeconds, languageFor, languagesIn, proportionalTimings, speechTimings, splitSentences, syllables, unitShapes, wordUnits } from '../src/chat/speech-text.ts';
 import { encodeWav } from '../src/chat/voice.ts';
+import { hitTest } from '../src/chat-ui/read-along.ts';
 
 const pieces = (text: string, spans: { start: number; end: number }[]) => spans.map((s) => text.slice(s.start, s.end));
 
 describe('sentences and units', () => {
+	test('a tap near the end of a rich paragraph checks each text node only once', () => {
+		const nodes = Array.from({ length: 256 }, () => ({} as Text));
+		let reads = 0;
+		const pieces = nodes.map((node, i) => ({ at: i * 3, get node() { reads++; return node; } }));
+		const run = { pieces, text: '今天。'.repeat(nodes.length) };
+		const segments = nodes.map((_, index) => ({ run, start: index * 3, end: index * 3 + 3, seg: { text: '今天。', lang: 'zh-CN', index } }));
+		const last = nodes.at(-1)!;
+		expect(hitTest(segments, last, 1)).toEqual({ index: 255, unit: 0 });
+		expect(reads).toBeLessThanOrEqual(nodes.length);
+		expect(hitTest(segments, last, 0)).toEqual({ index: 255, unit: 0 });
+		expect(hitTest(segments, last, 3)).toEqual({ index: 255, unit: -1 });
+	});
+
 	test('English: sentences, abbreviations, words', () => {
 		const text = 'Hello there, Mr. Smith. It costs 3.5 dollars!  Is that right?';
 		expect(pieces(text, splitSentences(text, 'en-US'))).toEqual(['Hello there, Mr. Smith.', 'It costs 3.5 dollars!', 'Is that right?']);

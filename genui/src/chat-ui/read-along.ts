@@ -144,11 +144,20 @@ export function runRange(run: Run, from: number, to: number): Range | null {
 
 /** Where a tap landed: the sentence and (if on one) the word. */
 export function hitTest(segments: readonly DomSegment[], node: Node, offset: number): { index: number; unit: number } | null {
-	for (const s of segments) {
-		const piece = s.run.pieces.find((p) => p.node === node);
-		if (!piece) continue;
-		const at = piece.at + offset;
+	let run: Run | undefined;
+	let at = -1;
+	for (let i = 0; i < segments.length; i++) {
+		const s = segments[i]!;
+		if (s.run !== run) {
+			// Sentences in one paragraph share its text nodes. Locate the caret once.
+			if (at >= 0) break;
+			run = s.run;
+			const piece = run.pieces.find((p) => p.node === node);
+			if (piece) at = piece.at + offset;
+		}
 		if (at < s.start || at > s.end) continue;
+		// Adjacent sentences (e.g. Chinese): the shared caret starts the next one.
+		if (at === s.end && segments[i + 1]?.run === run && segments[i + 1]?.start === at) continue;
 		const rel = at - s.start;
 		const units: Span[] = wordUnits(s.seg.text, s.seg.lang);
 		return { index: s.seg.index!, unit: units.findIndex((u) => rel >= u.start && rel < u.end) };
@@ -229,6 +238,7 @@ class Controller {
 	painted(handle: Handle) {
 		handle.version++;
 		if (this.#active === handle) {
+			this.#observer?.takeRecords(); // this paint already accounts for these DOM changes
 			this.#ctx.hub.readAlong.changed(handle.id);
 			this.#schedule();
 		}
@@ -336,7 +346,9 @@ class Controller {
 		const a = this.#active;
 		const p = this.#ctx.hub.readAlong.progress.peek();
 		if (!a || !p || p.segment.item !== a.id || p.segment.index === undefined) return this.#clear();
-		let seg = this.segments(a)[p.segment.index];
+		// A later block may still be growing. Keep the spoken sentence while its nodes survive.
+		let seg = a.cache?.list[p.segment.index];
+		if (!seg || seg.seg.text !== p.segment.text) seg = this.segments(a)[p.segment.index];
 		let sentence = seg ? runRange(seg.run, seg.start, seg.end) : null;
 		if (seg && !sentence) {
 			// Stale nodes: segment the shown DOM again (never throw on an old range).
@@ -434,7 +446,7 @@ class Controller {
 
 function firstIn(segments: readonly DomSegment[], el: Element | null): { index: number; unit: number } | null {
 	if (!el) return null;
-	const s = segments.find((x) => x.run.pieces.some((p) => el.contains(p.node)));
+	const s = segments.find((x, i) => x.run !== segments[i - 1]?.run && x.run.pieces.some((p) => el.contains(p.node)));
 	return s ? { index: s.seg.index!, unit: -1 } : null;
 }
 

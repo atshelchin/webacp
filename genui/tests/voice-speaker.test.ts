@@ -3,7 +3,7 @@
 // that fires none (estimated, then a remote failure falls back to a local voice),
 // the computer's clips with and without word timings; the controls; and the
 // page-wide read-along (src/chat/read-along.ts) feeding a streaming reply.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { ReadAlong, pageLanguage } from '../src/chat/read-along.ts';
 import type { AudioOut, PlayOptions } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
@@ -79,6 +79,24 @@ afterEach(() => {
 });
 
 describe('browser speech', () => {
+	test('resuming from a word reports only what is spoken again', async () => {
+		const said = mockSynth((u) => u.onstart?.());
+		const speaker = new Speaker(browserAudioOut(() => 'en-US'), clock());
+		const events: SpeechProgress[] = [];
+		speaker.onprogress = (p) => void events.push(p);
+		speaker.say('One two three four.');
+		await until(() => said.length === 1);
+		said[0]!.onboundary?.({ name: 'word', charIndex: 8 });
+		speaker.pause();
+		events.length = 0;
+		speaker.resume();
+		await until(() => said.length === 2);
+		expect(said[1]!.text).toBe('three four.');
+		said[1]!.onboundary?.({ name: 'word', charIndex: 0 });
+		expect(events.filter((p) => p.unit >= 0).map((p) => p.unit)).toEqual([2]);
+		speaker.stop();
+	});
+
 	test('stop while voices load or before a local fallback silences only the cancelled speech', async () => {
 		const said = mockSynth((u) => {
 			if (u.text === 'New sentence.' && u.voice?.name.startsWith('Google')) {
@@ -202,6 +220,22 @@ function fakeOut(o: { align?: AudioOut['align'] } = {}) {
 const b64 = (s: string) => btoa(s);
 
 describe('the computer’s clips', () => {
+	test('jumping into a long list only segments the sentence being read', () => {
+		const f = fakeOut();
+		const speaker = new Speaker(f.out, clock());
+		const segments = Array.from({ length: 5000 }, (_, index) => ({ lang: 'en-US', text: `We read the next few words of the message number ${index}.` }));
+		const segment = spyOn(Intl.Segmenter.prototype, 'segment');
+		try {
+			speaker.load(segments);
+			speaker.play(4999);
+			expect(f.log.at(-1)).toBe(`speak ${segments[4999]!.text}`);
+			expect(segment).toHaveBeenCalledTimes(1);
+		} finally {
+			segment.mockRestore();
+			speaker.stop();
+		}
+	});
+
 	test('a failure after stop does not report a speech error or speak the cancelled sentence', async () => {
 		const f = fakeOut();
 		const speaker = new Speaker(f.out, clock());
@@ -311,6 +345,8 @@ describe('the computer’s clips', () => {
 		speaker.pause();
 		expect(speaker.state.status).toBe('paused');
 		expect(f.log.at(-1)).toBe('pause');
+		speaker.setRate(1.25);
+		expect(f.log.at(-1)).toBe('rate 1.25');
 		speaker.resume();
 		expect(f.log.at(-1)).toBe('resume');
 		expect(speaker.state.status).toBe('playing');
@@ -350,6 +386,23 @@ describe('the computer’s clips', () => {
 		expect(ats).toEqual([0, 1, 0]); // the player's "k of n" moved with the reading (then reset)
 	});
 
+	test('pause while waiting for a streaming sentence holds it until play, including after close', async () => {
+		const { ra, speaker, f, speakingId } = readAlong();
+		ra.stream(4, 'One.', false);
+		expect(speaker.state.status).toBe('waiting');
+		ra.toggle();
+		expect(speaker.state.status).toBe('paused');
+		ra.register(4, { painted: () => 'One. Two.', segments: () => ['One.', 'Two.'].map((text, index) => ({ text, index, item: 4 })) });
+		ra.stream(4, 'One. Two.', true);
+		expect(speaker.state).toMatchObject({ status: 'paused', count: 2 });
+		expect(f.playing).toBe(false);
+		ra.toggle();
+		await until(() => f.playing);
+		expect(ra.progress.peek()?.segment.text).toBe('One.');
+		ra.stop();
+		expect(speakingId.peek()).toBe(0);
+	});
+
 	test('a word tapped while paused moves the cursor to its sentence (reported)', async () => {
 		const f = fakeOut();
 		const speaker = new Speaker(f.out, clock());
@@ -377,6 +430,45 @@ function readAlong() {
 }
 
 describe('read-along', () => {
+	test('a reply with only skipped blocks does not leave an empty player', () => {
+		const { ra, speakingId } = readAlong();
+		const code = '    print(42)';
+		ra.register(5, { painted: () => code, segments: () => [] });
+		ra.start(5, code);
+		expect(speakingId.peek()).toBe(0);
+	});
+
+	test('a late view cannot restart a voice reply stopped directly on the speaker', () => {
+		const { ra, speaker } = readAlong();
+		ra.stream(5, 'One. Two.', false);
+		speaker.stop();
+		ra.register(5, { painted: () => 'One. Two.', segments: () => [{ text: 'One.' }, { text: 'Two.' }] });
+		expect(speaker.state).toMatchObject({ status: 'idle', count: 0 });
+	});
+
+	test('a tool before the view arrives keeps the sentence before it in the playlist', () => {
+		const { ra, speaker } = readAlong();
+		ra.stream(5, 'Before.', false);
+		ra.stream(6, 'After.', true);
+		expect(speaker.segments.map((s) => s.text)).toEqual(['Before.', 'After.']);
+		ra.stop();
+	});
+
+	test('once the gist is full, streaming the rest does not read the view again', () => {
+		const { ra, speaker } = readAlong();
+		let reads = 0;
+		ra.register(5, { painted: () => 'One. Two.', segments: () => {
+			reads++;
+			return [{ text: 'One.' }, { text: 'Two.' }];
+		} });
+		ra.stream(5, 'One. Two.', false, 4);
+		for (let i = 0; i < 100; i++) ra.changed(5);
+		ra.stream(5, 'One. Two.', true);
+		expect(speaker.segments.map((s) => s.text)).toEqual(['One.']);
+		expect(reads).toBe(1);
+		ra.stop();
+	});
+
 	test('a tap reads what the view shows, sentence by sentence; the item is marked; stop clears it', async () => {
 		const { f, speaker, speakingId, ra } = readAlong();
 		const shown = ['Hello there.', 'How are you?'];

@@ -381,13 +381,22 @@ interface Clip {
 	tried: boolean;
 }
 
-interface Entry {
-	seg: SpeechSegment;
-	lang: string;
-	units: Span[];
-	shapes: UnitShape[];
+/** A long reply can have thousands of sentences. Only split the ones played or aligned. */
+class Entry {
 	clip?: Promise<Clip | null>;
 	clipFor?: Synth;
+	#units?: Span[];
+	#shapes?: UnitShape[];
+
+	constructor(readonly seg: SpeechSegment, readonly lang: string) {}
+
+	get units() {
+		return (this.#units ??= wordUnits(this.seg.text, this.lang));
+	}
+
+	get shapes() {
+		return (this.#shapes ??= unitShapes(this.seg.text, this.units, this.lang));
+	}
 }
 
 /** The sentence being said now: how its time is known, and which unit is current. */
@@ -485,6 +494,11 @@ export class Speaker {
 		return this.#list.map((e) => e.seg);
 	}
 
+	/** Playlist position of a sentence in a reply. */
+	position(item: number, index: number) {
+		return this.#list.findIndex(({ seg }) => seg.item === item && seg.index === index);
+	}
+
 	/** Queues one sentence and plays (the voice conversation's and the tests' simple path). */
 	say(text: string) {
 		if (!text.trim()) return;
@@ -507,7 +521,7 @@ export class Speaker {
 	/** No more sentences will come: ends when the list is said. */
 	close() {
 		this.#open = false;
-		if (this.#status === 'waiting') this.#finish();
+		if (this.#status === 'waiting' || (this.#status === 'paused' && this.#at === this.#list.length)) this.#finish();
 	}
 
 	/** Replaces the list (nothing plays until `play`). */
@@ -530,7 +544,7 @@ export class Speaker {
 
 	pause() {
 		const run = this.#run;
-		if (this.#status !== 'playing' && this.#status !== 'loading') return;
+		if (!this.busy) return;
 		if (run?.clip && run.clock && this.out.pause) {
 			this.out.pause();
 			run.stopTick?.();
@@ -540,7 +554,7 @@ export class Speaker {
 		}
 		// Speech cannot pause reliably (Chrome's remote voices, Android): stop, and later say it again from the current word.
 		this.#halt();
-		if (run) this.#resumeUnit = Math.max(0, run.unit);
+		this.#resumeUnit = Math.max(0, run?.unit ?? 0);
 		this.#set('paused');
 	}
 
@@ -589,11 +603,9 @@ export class Speaker {
 		if (!(rate > 0) || rate === this.rate) return;
 		this.rate = rate;
 		const run = this.#run;
-		if (run && this.#status === 'playing') {
-			if (run.clip) this.out.setRate?.(rate);
-			// Speech restarts at the current word in the new speed.
-			else this.#begin(this.#at, Math.max(0, run.unit));
-		}
+		if (run?.clip) this.out.setRate?.(rate);
+		// Speech restarts at the current word in the new speed.
+		else if (run && this.#status === 'playing') this.#begin(this.#at, Math.max(0, run.unit));
 		this.#emitState();
 	}
 
@@ -640,9 +652,7 @@ export class Speaker {
 	// ---- inside ------------------------------------------------------------------------
 
 	#entry(seg: SpeechSegment): Entry {
-		const lang = seg.lang ?? languageFor(seg.text, this.language());
-		const units = wordUnits(seg.text, lang);
-		return { seg, lang, units, shapes: unitShapes(seg.text, units, lang) };
+		return new Entry(seg, seg.lang ?? languageFor(seg.text, this.language()));
 	}
 
 	/** Ends what plays now (its promise settles; the old run is ignored from here on). */
@@ -777,7 +787,7 @@ export class Speaker {
 				const at = run.offset + charIndex;
 				let unit = e.units.findIndex((u) => u.end > at);
 				if (unit < 0) unit = e.units.length - 1;
-				this.#setUnit(run, Math.max(unit, first), 'boundary');
+				this.#setUnit(run, Math.max(unit, first), 'boundary', first);
 			},
 		});
 		// Learn this voice's pace from a sentence said whole without word events.
@@ -807,23 +817,20 @@ export class Speaker {
 			} else if (!run.boundary && run.estimate && run.t0) {
 				const elapsed = (this.#now() - run.t0) / 1000;
 				const u = unitAt(run.estimate, elapsed * this.rate);
-				if (u >= 0 && (!run.expect || elapsed > BOUNDARY_GRACE_S)) this.#setUnit(run, u + first, 'estimate');
+				if (u >= 0 && (!run.expect || elapsed > BOUNDARY_GRACE_S)) this.#setUnit(run, u + first, 'estimate', first);
 			}
 			run.stopTick = this.#frame(step);
 		};
 		step();
 	}
 
-	#setUnit(run: Run, unit: number, source: SpeechProgress['source']) {
+	#setUnit(run: Run, unit: number, source: SpeechProgress['source'], first = 0) {
 		if (unit === run.unit || unit < 0 || unit >= run.entry.units.length) return;
-		// Units passed within one frame still start and end, in order.
-		const from = unit > run.unit ? Math.max(run.unit, -1) : -1;
 		if (run.unit >= 0) this.#progress(run, run.unit, 'end', source);
-		if (unit > run.unit) {
-			for (let u = from + 1; u < unit; u++) {
-				this.#progress(run, u, 'start', source);
-				this.#progress(run, u, 'end', source);
-			}
+		// Units passed within one frame still start and end, excluding words before a resume.
+		for (let u = Math.max(run.unit + 1, first); u < unit; u++) {
+			this.#progress(run, u, 'start', source);
+			this.#progress(run, u, 'end', source);
 		}
 		run.unit = unit;
 		this.#progress(run, unit, 'start', source);
@@ -831,7 +838,7 @@ export class Speaker {
 
 	#progress(run: Run, unit: number, edge: 'start' | 'end', source: SpeechProgress['source']) {
 		const u = run.entry.units[unit];
-		this.onprogress({ at: this.#list.indexOf(run.entry), segment: run.entry.seg, unit: u ? unit : -1, start: u?.start ?? -1, end: u?.end ?? -1, edge, source });
+		this.onprogress({ at: this.#at, segment: run.entry.seg, unit: u ? unit : -1, start: u?.start ?? -1, end: u?.end ?? -1, edge, source });
 	}
 
 	#set(status: SpeakerStatus) {

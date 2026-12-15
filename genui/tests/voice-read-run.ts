@@ -239,8 +239,25 @@ await runChatPage({
 		assert(s.backwards === 0, `went backwards ${s.backwards}×`);
 		const segments = await T<string[]>('T.hub.speaker.segments.map((x) => x.text)');
 		assert(!segments.some((x) => x.includes('浓缩')), 'the code block was read');
-		await press(page, '.c-ra-close');
 		return `${s.hits}/${s.scored} on the word; sentences: ${segments.slice(0, 3).join(' | ')}…`;
+	});
+	await check('paused: tap the first Chinese character after punctuation; speed also changes while paused', async () => {
+		await press(page, '.c-ra-play');
+		await page.waitFor('T.look().status === "paused"', 'paused');
+		const point = await T<{ x: number; y: number }>(`T.wordBox('[data-item-id="${zh}"] .c-agent-text p', '你')`);
+		// The left half of 你 in 招呼。你 maps to the caret just after the full stop.
+		await pressAt(page, { x: point.x - 4, y: point.y });
+		const tapped = await T<Look>('T.look()');
+		assert(tapped.status === 'paused' && tapped.word?.startsWith('你') && tapped.unit === 0, `tap: ${JSON.stringify(tapped)}`);
+		await press(page, '.c-ra-play');
+		await page.waitFor('T.look().status === "playing" && T.look().unit >= 0', 'playing the tapped sentence');
+		await press(page, '.c-ra-play');
+		await press(page, '.c-ra-speed');
+		const held = await T<Look>('T.look()');
+		assert(held.paused && held.rate === 1.25, `expected paused clip at 1.25×, got ${held.rate}×`);
+		await press(page, '.c-ra-play');
+		await page.waitFor('T.look().status === "playing" && T.look().rate === 1.25', 'continued at the chosen speed');
+		await press(page, '.c-ra-close');
 	});
 
 	// ---- follow-along -------------------------------------------------------------------------------
