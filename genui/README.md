@@ -11,7 +11,7 @@
 
 > **位置**：GenUI 自 2026-12-15 起在 WebACP 仓库里维护，是它的一个顶层目录（`genui/`），有自己的 Bun 工具链和测试；之前是一个没有提交记录的独立目录，所以这里没有更早的版本历史。本文里的路径都相对于 `genui/`。
 >
-> **`docs/webacp/` 里的补丁**是 GenUI 需要、但还没有进入本仓库设备代码（`crates/`）的改动。它们不随这次迁入合并：每一份将各自成为一个分支，分开审。2026-12-15 对 0.10.4（`fa06a11`）的核对：`tasks-push-on-0.10.4`、`voice-call-on-0.10.3`、`parakeet-front-end-on-0.10.3` 能直接应用；`terminals-on-0.9.0`、`program-keys-on-0.9.0`、`program-keys-device-only` 不能，需要先移植。
+> **`docs/webacp/` 里的补丁**是 GenUI 需要、但还没有进入本仓库设备代码（`crates/`）的改动。它们不随这次迁入合并：每一份将各自成为一个分支，分开审。2026-12-15 对 0.10.4（`fa06a11`）的核对：`tasks-push-on-0.10.4`、`voice-call-on-0.10.3`、`parakeet-front-end-on-0.10.3` 能直接应用；`program-keys-on-0.9.0`、`program-keys-device-only` 不能，需要先移植。多终端那一份已经移植并应用在这个分支（`terminals`）上，说明见 `docs/webacp/README.md`。
 
 ## 目录
 
