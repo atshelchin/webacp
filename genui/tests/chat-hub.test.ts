@@ -561,6 +561,27 @@ describe('the app folder, notifications, account', () => {
 		expect(state.prompts).toHaveLength(turns);
 	});
 
+	test('streaming cannot keep postponing a pending notification while away', async () => {
+		const grace = 8713;
+		const { c, hub, env } = await ready({ page: { timing: { notifyGrace: grace } } });
+		await hub.enableNotifications();
+		hub.focused.set(false);
+		const timer = hub.env.setTimeout;
+		const pending: (() => void)[] = [];
+		hub.env.setTimeout = (fn, ms) => ms === grace ? (pending.push(fn), undefined) : timer(fn, ms);
+		try {
+			c.thread.push({ kind: 'permission', title: 'Confirm', options: [], rpcId: 'p', expiresAt: Date.now() + 5000 });
+			for (let i = 0; i < 100; i++) c.thread.append('agent', 'word ');
+			expect(pending).toHaveLength(1);
+			pending[0]!();
+			expect(env.notes.map(n => n.body)).toEqual(['Confirm']);
+			c.thread.set([]);
+			expect(env.notes[0]!.closed).toBe(true);
+		} finally {
+			hub.env.setTimeout = timer;
+		}
+	});
+
 	test('"a conversation needs you": after the grace, only while away, with a tag; closed when answered', async () => {
 		const { c, env, hub } = await ready();
 		await hub.enableNotifications();

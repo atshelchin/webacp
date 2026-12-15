@@ -276,11 +276,7 @@ export class ConversationImpl implements Conversation {
 			return idle && hub.offerResume.get() && !this.items.get().length && !this.restored.get() ? (hub.info.get()?.parked[0] ?? null) : null;
 		});
 		this.updating = hub.updating;
-		this.waitingItem = computed(() =>
-			this.items
-				.get()
-				.find((i): i is WaitingItem => (i.kind === 'permission' && !i.answer) || (i.kind === 'form' && i.values === undefined) || (i.kind === 'device' && !i.outcome)),
-		);
+		this.waitingItem = this.thread.waitingItem;
 		this.indicator = computed<Indicator>(() => {
 			if (!hub.hasDevice.get()) return 'unpaired';
 			if (hub.updating.get()) return 'updating';

@@ -1,13 +1,18 @@
 // A conversation's items as one signal of immutable items: a change replaces
 // the item object and the array, so views diff by id and identity.
-import { signal } from '../signal.ts';
-import type { Item, ThoughtItem } from './types.ts';
+import { batch, signal } from '../signal.ts';
+import type { Item, ThoughtItem, ToolItem, WaitingItem } from './types.ts';
 import { newId } from './util.ts';
 
 type Without<T, K extends keyof any> = T extends unknown ? Omit<T, K> : never;
 export type NewItem = Without<Item, 'id'>;
 
+const isCard = (i: Item): i is WaitingItem => i.kind === 'permission' || i.kind === 'form' || i.kind === 'device';
+
 export class Thread {
+	readonly waitingItem = signal<WaitingItem | undefined>(undefined);
+	readonly needsChat = signal(false);
+	readonly lastTool = signal<ToolItem | undefined>(undefined);
 	readonly items = signal<readonly Item[]>([]);
 	/** Called after every change (the conversation saves its transcript). */
 	onChange: () => void = () => {};
@@ -18,15 +23,40 @@ export class Thread {
 		return this.items.peek();
 	}
 
-	#thoughtChecked = false;
+	#thought?: ThoughtItem;
 
 	set(items: readonly Item[]) {
 		this.#publish(items);
 	}
 
-	#publish(items: readonly Item[], changed?: Item) {
-		if (!changed || (changed.kind === 'thought' && changed.ended === undefined)) this.#thoughtChecked = false;
-		this.items.set(items);
+	#publish(items: readonly Item[], next?: Item, old?: Item) {
+		// Publish the list and its derived state together. Streaming text must
+		// not restart the notification grace period for an unchanged card.
+		batch(() => {
+			this.items.set(items);
+			if (!next || isCard(next) || (old && old.kind !== next.kind)) {
+				let first: WaitingItem | undefined, tool: ToolItem | undefined;
+				let needsChat = false;
+				this.#thought = undefined;
+				for (const i of items) {
+					switch (i.kind) {
+						case 'tool': tool = i; break;
+						case 'thought': this.#thought = i; break;
+						case 'permission': if (!i.answer) first ??= i; break;
+						case 'device':
+						case 'form':
+							if (i.kind === 'device' ? !i.outcome : i.values === undefined) {
+								first ??= i;
+								needsChat = true;
+							}
+					}
+				}
+				this.waitingItem.set(first);
+				this.needsChat.set(needsChat);
+				this.lastTool.set(tool);
+			} else if (next.kind === 'tool' && (!old || old === this.lastTool.peek())) this.lastTool.set(next);
+			else if (next.kind === 'thought' && (!old || old === this.#thought)) this.#thought = next;
+		});
 		this.onChange();
 	}
 
@@ -46,7 +76,7 @@ export class Thread {
 		const next = { ...list[at], ...changes } as T;
 		const copy = list.slice();
 		copy[at] = next;
-		this.#publish(copy, next);
+		this.#publish(copy, next, list[at]);
 		return next;
 	}
 
@@ -91,9 +121,7 @@ export class Thread {
 
 	/** A thought ends when anything else follows. */
 	closeThought() {
-		if (this.#thoughtChecked) return;
-		const last = this.findLast('thought');
-		this.#thoughtChecked = true;
+		const last = this.#thought;
 		if (last && last.ended === undefined) this.update<ThoughtItem>(last.id, () => ({ ended: this.now() }));
 	}
 }

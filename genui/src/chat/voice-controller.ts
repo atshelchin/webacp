@@ -5,6 +5,7 @@
 // (docs/voice-interruption.md).
 import { computed, effect, signal, type ReadonlySignal } from '../signal.ts';
 import type { ConversationImpl } from './conversation.ts';
+import { unfinished } from './record.ts';
 import { fill } from './strings.ts';
 import type { CallPlayer, MicLike, Recording, RecorderLike, Voice, VoiceConversationState, VoiceMessageState } from './types.ts';
 import { message } from './util.ts';
@@ -98,13 +99,11 @@ export class VoiceController implements Voice {
 		this.#c = c;
 		this.conversing = computed(() => c.hub.voiceActive.get() === c);
 		this.working = computed(() => {
-			const items = c.items.get();
-			let tool: (typeof items)[number] | undefined;
-			for (let i = items.length - 1; i >= 0 && !tool; i--) if (items[i]!.kind === 'tool') tool = items[i];
-			if (tool?.kind !== 'tool' || tool.status === 'completed' || tool.status === 'failed' || !c.busy.get()) return '';
+			const tool = c.thread.lastTool.get();
+			if (!tool || !unfinished(tool.status) || !c.busy.get()) return '';
 			return WORK[tool.toolKind ?? ''] ?? 'other';
 		});
-		this.needsChat = computed(() => c.items.get().some((i) => (i.kind === 'form' && i.values === undefined) || (i.kind === 'device' && !i.outcome)));
+		this.needsChat = c.thread.needsChat;
 	}
 
 	get #env() {

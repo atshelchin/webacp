@@ -5,7 +5,7 @@ import { effect } from '../src/signal.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { Thread } from '../src/chat/thread.ts';
 import { registerGuide } from '../src/core/guides.ts';
-import type { FormItem, Item, PermissionItem, ToolItem } from '../src/chat/types.ts';
+import type { DeviceItem, FormItem, Item, PermissionItem, ToolItem } from '../src/chat/types.ts';
 import { until } from './chat-kit.ts';
 import { chatFixture } from './chat-fixture.ts';
 
@@ -32,6 +32,32 @@ const doc = (id: string, extra: Record<string, unknown> = {}) => ({
 const tool = (name: string, args: unknown) => `!tool ${name} ${JSON.stringify(args)}`;
 
 describe('items', () => {
+	test('every published list agrees with its first waiting card, chat requirement and latest tool', () => {
+		const thread = new Thread(() => 0);
+		const stop = effect(() => {
+			const rows = thread.items.get();
+			const needsChat = (i: Item) => (i.kind === 'form' && i.values === undefined) || (i.kind === 'device' && !i.outcome);
+			expect(thread.waitingItem.get()).toBe(rows.find(i => needsChat(i) || (i.kind === 'permission' && !i.answer)));
+			expect(thread.needsChat.get()).toBe(rows.some(needsChat));
+			expect(thread.lastTool.get()).toBe(last(rows, 'tool'));
+		});
+		const permission = thread.push({ kind: 'permission', rpcId: 'p', title: 'Run', options: [], expiresAt: 1 });
+		const form = thread.push({ kind: 'form', documentId: 'q' });
+		const device = thread.push({ kind: 'device', request: { action: 'scan' } });
+		const first = thread.push({ kind: 'tool', callId: '1', title: 'Read', content: [], status: 'pending' });
+		thread.push({ kind: 'tool', callId: '2', title: 'Write', content: [], status: 'pending' });
+		thread.append('agent', 'A');
+		thread.append('agent', 'B');
+		thread.update<ToolItem>(first.id, () => ({ status: 'completed' }));
+		thread.update<PermissionItem>(permission.id, () => ({ answer: 'yes' }));
+		thread.set([...thread.list].reverse());
+		thread.update<DeviceItem>(device.id, () => ({ outcome: 'cancelled' }));
+		thread.update<FormItem>(form.id, () => ({ values: null }));
+		thread.replaceWhere(i => i.kind === 'form' ? form : undefined);
+		thread.set([]);
+		stop();
+	});
+
 	test('a turn settles all abandoned tools together, keeping finished calls and the previous snapshot intact', async () => {
 		const { c } = await ready();
 		for (let i = 0; i < 40; i++) c.thread.push({ kind: 'tool', callId: String(i), title: 'Read', content: [], status: i ? 'pending' : 'completed' });
@@ -84,6 +110,16 @@ describe('items', () => {
 		expect(withAgent[0]![1]).not.toBe(withAgent.at(-1)![1]);
 		expect(withAgent[0]![0]).toBe(withAgent.at(-1)![0]);
 		expect(c.textOf(withAgent.at(-1)![1]!.id)).toBe('abcdefghijklmnopqrstuvwxyz');
+	});
+
+	test('a cancelled last tool does not keep the voice call in working mode', async () => {
+		const { c } = await ready();
+		c.busy.set(true);
+		const tool = c.thread.push({ kind: 'tool', callId: '1', title: 'Run', toolKind: 'execute', status: 'pending', content: [] });
+		expect(c.voice.working.peek()).toBe('execute');
+		c.thread.update<ToolItem>(tool.id, () => ({ status: 'cancelled' }));
+		expect(c.voice.working.peek()).toBe('');
+		c.busy.set(false);
 	});
 
 	test('a closed thought stays closed at time zero, with one search between bulk replacements', () => {

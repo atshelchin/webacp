@@ -4,6 +4,7 @@
 // microphone; failures end the recording with a notice.
 import { describe, expect, test } from 'bun:test';
 import { resolveObjectURL } from 'node:buffer';
+import { Thread } from '../src/chat/thread.ts';
 import { LEVEL_STEP, METER_MS, VoiceController } from '../src/chat/voice-controller.ts';
 import {
 	BARGE_CONFIRM_MS,
@@ -82,7 +83,7 @@ function setup(openMic: () => Promise<MicLike>) {
 	const c: any = {
 		env,
 		hub,
-		items: signal([]),
+		thread: new Thread(Date.now),
 		busy: signal(false),
 		s: { microphone: 'Microphone: {error}', recordingFailed: 'Recording failed: {error}', deviceOffline: 'offline' },
 		notice: (text: string) => void notices.push(text),
@@ -416,7 +417,7 @@ function talkSetup(levels: (i: number) => number, voicings?: (i: number) => numb
 			openMic: async () => mic,
 		},
 		hub,
-		items: signal<any[]>([]),
+		thread: new Thread(Date.now),
 		busy: signal(false),
 		s: { microphone: 'Microphone: {error}', recordingFailed: 'Recording failed: {error}' },
 		notice() {},
@@ -616,7 +617,7 @@ describe('natural interruption: the conversation', () => {
 	test('the agent working with a tool (silent): talking does not stop it, the words go out to wait for the turn', async () => {
 		const t = talkSetup((i) => (i >= 20 && i < 40 ? 0.5 : 0));
 		t.c.busy.set(true);
-		t.c.items.set([{ kind: 'tool', status: 'in_progress', toolKind: 'execute' }]);
+		t.c.thread.push({ kind: 'tool', status: 'in_progress', toolKind: 'execute', callId: 'a', title: 'Run', content: [] });
 		await t.voice.converse(true);
 		t.run(40 + Math.ceil(END_SILENCE_MS / FRAME) + 25);
 		await settle();
@@ -960,7 +961,7 @@ describe('Silero VAD decides when it runs (docs/voice-interruption.md §4.1)', (
 		const c: any = {
 			env: { now: () => now, frame: (fn: () => void) => (frames.add(fn), () => void frames.delete(fn)), openMic: async () => mic },
 			hub,
-			items: signal([]),
+			thread: new Thread(Date.now),
 			busy: signal(false),
 			s: {},
 			notice() {},
@@ -1081,7 +1082,7 @@ function callSetup() {
 			callPlayer: async () => player,
 		},
 		hub,
-		items: signal([]),
+		thread: new Thread(Date.now),
 		busy: signal(false),
 		s: {},
 		callsOnDevice: true,
