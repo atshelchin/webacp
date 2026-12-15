@@ -1011,3 +1011,28 @@ pub fn spawn_auto_install(speech: Arc<Speech>, auto: bool) {
         }
     });
 }
+
+/// A test plays the speech program, as `run::scripted` plays agents.
+#[cfg(test)]
+impl Speech {
+    /// Language `lang` counts as installed here (its models' marks, none of
+    /// their files), and the caller is the speech program: what webacp asks
+    /// of it, line by line. It answers with [`Speech::program_says`].
+    pub async fn played(&self, lang: &str) -> mpsc::UnboundedReceiver<String> {
+        let language = &self.catalog.languages[lang];
+        for id in [&language.stt, &language.tts] {
+            std::fs::create_dir_all(self.layout.model_dir(id)).unwrap();
+            self.layout
+                .mark_installed(id, &self.catalog.models[id])
+                .unwrap();
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        *self.worker.lock().await = Some(tx);
+        rx
+    }
+
+    /// The speech program says `event`.
+    pub fn program_says(&self, event: Event) {
+        self.dispatch(event);
+    }
+}

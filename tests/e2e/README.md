@@ -57,6 +57,12 @@ node --experimental-strip-types tests/e2e/account.mjs target/debug/webacp /tmp/w
 node --experimental-strip-types tests/e2e/manage.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
 ```
 
+```sh
+# several pages on one agent (docs/PROTOCOL.md §3.13): attach, the queue on the device, what stays with the page that
+# asked, stopping, an agent kept for its app (a fake agent: no quota)
+node tests/e2e/terminals.mjs target/debug/webacp /tmp/webacp-e2e
+```
+
 Each test makes its own `WEBACP_HOME` folders and removes them; `sessions.mjs` imports the demo's own `e2e.ts`, so it checks the page code that ships.
 
 The goal loop is the demo's since 0.8 (DESIGN.md §13): its tests are the demo's (`web/tests/e2e/demo.mjs`, and

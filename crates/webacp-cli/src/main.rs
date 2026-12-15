@@ -1129,7 +1129,7 @@ async fn up(home: Home, relay: String, roots: Vec<PathBuf>, service: bool) -> an
         mcp,
         max_agents,
         running: Arc::new(run::Running::new()),
-        lot: Arc::new(run::Lot::default()),
+        lot: Arc::new(run::Lot::new(config.park_minutes, config.max_parked)),
         status: status::Status::default(),
         require_e2e: config.require_e2e,
         auto_update: config.auto_update.unwrap_or(true),
