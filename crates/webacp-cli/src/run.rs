@@ -2239,7 +2239,10 @@ pub mod scripted {
     }
 }
 
+// Many tests here start a fake agent as a child process and are Unix only; where they are left
+// out (Windows), what only they use would be dead code to the lints.
 #[cfg(test)]
+#[cfg_attr(not(unix), allow(dead_code, unused_imports))]
 mod tests {
     use super::*;
 
