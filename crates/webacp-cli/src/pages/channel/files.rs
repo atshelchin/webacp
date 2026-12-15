@@ -14,6 +14,20 @@ const MAX_PREVIEW: u64 = 2_000_000;
 /// One part of a file, read with `offset` (1 MiB; base64 in a relay message).
 const MAX_RANGE: u64 = 1 << 20;
 
+// Move the potentially multi-MiB strings into the reply. Passing a String
+// through json! serializes it by reference into another allocation.
+fn text_content(data: Vec<u8>) -> Value {
+    Value::String(
+        String::from_utf8(data)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+    )
+}
+
+fn base64_content(data: &[u8]) -> Value {
+    use base64::Engine as _;
+    Value::String(base64::engine::general_purpose::STANDARD.encode(data))
+}
+
 /// The file can grow between checking metadata and reading it.
 fn read_bounded(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
@@ -224,7 +238,6 @@ impl Channel {
         };
         let mut out =
             json!({ "path": file, "name": name, "mime": mime, "size": size, "modified": modified });
-        use base64::Engine as _;
         if let Some(offset) = params.get("offset") {
             let offset = offset
                 .as_u64()
@@ -253,7 +266,7 @@ impl Channel {
                 data.truncate(got);
             }
             out["offset"] = json!(offset);
-            out["base64"] = json!(base64::engine::general_purpose::STANDARD.encode(&data));
+            out["base64"] = base64_content(&data);
             return Ok(out);
         }
         let preview = params
@@ -278,9 +291,9 @@ impl Channel {
         }
         let data = read_bounded(&file, limit).map_err(cannot)?;
         if mime.starts_with("text/") || mime == "application/json" {
-            out["text"] = json!(String::from_utf8_lossy(&data));
+            out["text"] = text_content(data);
         } else {
-            out["base64"] = json!(base64::engine::general_purpose::STANDARD.encode(&data));
+            out["base64"] = base64_content(&data);
         }
         Ok(out)
     }
@@ -418,16 +431,13 @@ impl Channel {
             return Ok(());
         }
         let attachments = tokio::task::spawn_blocking(move || {
-            use base64::Engine as _;
             let mut attachments = Vec::new();
             for (key, file, size) in files {
                 let data = read_bounded(&file, size)
                     .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-                let encoded = base64::engine::general_purpose::STANDARD.encode(&data);
-                attachments.push((
-                    key,
-                    json!({ "path": file, "bytes": data.len(), "base64": encoded }),
-                ));
+                let mut attachment = json!({ "path": file, "bytes": data.len() });
+                attachment["base64"] = base64_content(&data);
+                attachments.push((key, attachment));
             }
             Ok::<_, String>(attachments)
         })
@@ -441,6 +451,15 @@ impl Channel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_content_reuses_valid_utf8_and_replaces_invalid_bytes() {
+        let bytes = "书签".repeat(128 * 1024).into_bytes();
+        let ptr = bytes.as_ptr();
+        let text = text_content(bytes);
+        assert_eq!(text.as_str().unwrap().as_ptr(), ptr);
+        assert_eq!(text_content(b"one\xfftwo".to_vec()), "one\u{fffd}two");
+    }
 
     #[test]
     fn file_types_by_extension() {

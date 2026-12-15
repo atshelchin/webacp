@@ -302,7 +302,8 @@ pub fn write(dir: &Path, params: &Value) -> Result<Value, String> {
     let changed = || Ok(json!({ "path": path, "written": false, "reason": "changed" }));
     // Keep the same lock from check through rename, even for unconditional
     // writes. The channel runs this on a blocking worker.
-    let _writing = lock_writes(dir);
+    static WRITES: super::FolderLocks = super::FolderLocks::new();
+    let _writing = WRITES.lock(dir);
     #[cfg(unix)]
     let _folder = lock_folder(dir).map_err(failed)?;
     let target = dir.join(&relative);
@@ -320,20 +321,6 @@ pub fn write(dir: &Path, params: &Value) -> Result<Value, String> {
         reply["written"] = Value::Bool(true);
     }
     Ok(reply)
-}
-
-/// Always serialize writes for the same resolved app folder, including
-/// when a directory lock is unavailable. Bound the table independently
-/// of how many workspaces the device visits.
-fn lock_writes(dir: &Path) -> std::sync::MutexGuard<'static, ()> {
-    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-    use std::sync::Mutex;
-    static WRITES: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
-    let mut hash = DefaultHasher::new();
-    dir.hash(&mut hash);
-    WRITES[hash.finish() as usize % WRITES.len()]
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
 }
 
 /// Lock the stable directory across processes where supported. No lock

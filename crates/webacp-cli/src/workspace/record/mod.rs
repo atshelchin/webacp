@@ -392,10 +392,8 @@ fn read_page(file: impl std::io::Read, offset: usize, limit: usize) -> Value {
     // file: a path can have been replaced, or rewritten at the same length.
     // Skip bytes in blocks without allocating or decoding the earlier rows.
     let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
-    for _ in 0..offset {
-        if reader.skip_until(b'\n').unwrap_or(0) == 0 {
-            return json!({ "entries": [], "next": null });
-        }
+    if skip_lines(&mut reader, offset) < offset {
+        return json!({ "entries": [], "next": null });
     }
     let mut entries = Vec::new();
     let mut bytes = 0;
@@ -414,6 +412,16 @@ fn read_page(file: impl std::io::Read, offset: usize, limit: usize) -> Value {
     let mut page = json!({ "next": next });
     page["entries"] = Value::Array(entries);
     page
+}
+
+/// Count only physical lines, never errors. A permanent read error can
+/// otherwise keep an iterator over lines returning Err forever.
+fn skip_lines(reader: &mut impl std::io::BufRead, limit: usize) -> usize {
+    let mut count = 0;
+    while count < limit && reader.skip_until(b'\n').unwrap_or(0) != 0 {
+        count += 1;
+    }
+    count
 }
 
 /// Records the conversations of one agent run held in an app folder:
@@ -457,6 +465,16 @@ struct Pending {
     t: u64,
     kind: String,
     text: String,
+}
+
+impl Pending {
+    // A page attaching now sees exactly the message later written to disk.
+    fn message(&self, session: &str) -> Value {
+        json!({ "jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": session,
+            "update": { "sessionUpdate": self.kind, "content": { "type": "text", "text": self.text } },
+        } })
+    }
 }
 
 impl Recorder {
@@ -520,12 +538,10 @@ impl Recorder {
     /// (or thought) chunks not written yet, joined as the record will hold
     /// them. Everything said before is in one or the other.
     pub fn catch_up(&self, session: &str) -> (Option<usize>, Option<Value>) {
-        let tail = self.pending.get(session).map(|pending| {
-            json!({ "jsonrpc": "2.0", "method": "session/update", "params": {
-                "sessionId": session,
-                "update": { "sessionUpdate": pending.kind, "content": { "type": "text", "text": pending.text } },
-            } })
-        });
+        let tail = self
+            .pending
+            .get(session)
+            .map(|pending| pending.message(session));
         let Some(folder) = self
             .folder
             .as_ref()
@@ -535,7 +551,12 @@ impl Recorder {
         };
         // As `read` counts them.
         let lines = std::fs::File::open(folder.join(session_file(session)))
-            .map(|file| std::io::BufReader::new(file).lines().count())
+            .map(|file| {
+                skip_lines(
+                    &mut std::io::BufReader::with_capacity(64 * 1024, file),
+                    usize::MAX,
+                )
+            })
             .unwrap_or(0);
         (Some(lines), tail)
     }
@@ -710,31 +731,42 @@ impl Recorder {
         let Some(pending) = self.pending.remove(session) else {
             return;
         };
-        let message = json!({ "jsonrpc": "2.0", "method": "session/update", "params": {
-            "sessionId": session,
-            "update": { "sessionUpdate": pending.kind, "content": { "type": "text", "text": pending.text } },
-        } });
-        self.append(
-            session,
-            json!({ "t": pending.t, "from": "agent", "agent": self.agent, "msg": message }),
-        );
+        self.append(session, pending.t, "agent", &pending.message(session));
     }
 
     fn write(&self, session: &str, from: &str, message: &Value) {
-        self.append(
-            session,
-            json!({ "t": now_ms(), "from": from, "agent": self.agent, "msg": message }),
-        );
+        self.append(session, now_ms(), from, message);
     }
 
-    fn append(&self, session: &str, record: Value) {
+    fn append(&self, session: &str, t: u64, from: &str, msg: &Value) {
         let Some(folder) = &self.folder else { return };
+        #[derive(serde::Serialize)]
+        struct Record<'a> {
+            agent: &'a str,
+            from: &'a str,
+            msg: &'a Value,
+            t: u64,
+        }
+        // Formatting a Value directly into a File issues many small writes.
+        // Two runs of the same session must never interleave JSON fragments.
+        let record = Record {
+            agent: &self.agent,
+            from,
+            msg,
+            t,
+        };
         let path = folder.join(session_file(session));
         let written = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&path)
-            .and_then(|mut file| writeln!(file, "{record}"));
+            .and_then(|mut file| {
+                let mut line = serde_json::to_vec(&record)?;
+                line.push(b'\n');
+                static APPENDS: super::FolderLocks = super::FolderLocks::new();
+                let _writing = APPENDS.lock(folder);
+                file.write_all(&line)
+            });
         if let Err(error) = written {
             tracing::warn!(file = %path.display(), "could not record the conversation: {error}");
         }

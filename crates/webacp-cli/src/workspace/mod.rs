@@ -30,6 +30,26 @@ pub mod tasks;
 
 pub use record::{Recorder, list, read, rename};
 
+/// Bounded per-folder locks. Keep record appends independent of workspace
+/// writes, which may be waiting on a cross-process directory lock. Never
+/// nest locks from the same table: unrelated folders can share a slot.
+struct FolderLocks([std::sync::Mutex<()>; 64]);
+
+impl FolderLocks {
+    const fn new() -> Self {
+        Self([const { std::sync::Mutex::new(()) }; 64])
+    }
+
+    fn lock(&self, dir: &Path) -> std::sync::MutexGuard<'_, ()> {
+        use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+        let mut hash = DefaultHasher::new();
+        dir.hash(&mut hash);
+        self.0[hash.finish() as usize % self.0.len()]
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+    }
+}
+
 /// Where the app folders go unless `apps_dir` says otherwise.
 pub fn default_apps_dir() -> Option<PathBuf> {
     crate::device::home::home_dir().map(|home| home.join("webacp-apps"))

@@ -164,19 +164,17 @@ async fn distill(
         return Ok(None);
     };
     let from = entry["distilled"].as_u64().unwrap_or(0) as usize;
-    let file = conversations.join(
-        entry["file"]
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| record::session_file(session)),
-    );
-    let total = std::fs::read_to_string(&file)
-        .map(|t| t.lines().count())
-        .unwrap_or(0);
+    let handoff::SessionTurns {
+        file,
+        lines: Some(total),
+        mut turns,
+    } = handoff::session_turns(&conversations, &entry, from)
+    else {
+        return Ok(None);
+    };
     if total <= from {
         return Ok(None);
     }
-    let mut turns = handoff::session_turns(&conversations, &entry, from);
     if !turns.iter().any(|t| !t.prompt.is_empty()) {
         record::mark(&conversations, session, |e| e["distilled"] = json!(total));
         return Ok(None);

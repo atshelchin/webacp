@@ -12,7 +12,7 @@
 //!   again when needed), giving back the memory the models hold.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead as _, Write as _};
+use std::io::BufRead as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -38,8 +38,11 @@ const MIN_PIECE: usize = RATE as usize / 25;
 const IDLE: Duration = Duration::from_secs(600);
 
 fn emit(event: &Event) {
+    write_event(&mut std::io::stdout().lock(), event);
+}
+
+fn write_event(out: &mut impl std::io::Write, event: &Event) {
     let line = serde_json::to_string(event).expect("events serialize");
-    let mut out = std::io::stdout().lock();
     // webacp gone: nothing to do but leave.
     if writeln!(out, "{line}").and_then(|_| out.flush()).is_err() {
         std::process::exit(0);
@@ -68,8 +71,26 @@ struct Speech {
     streams: HashMap<String, Stream>,
     /// Streams in the order their text came, for fairness.
     order: VecDeque<String>,
-    /// Bumped by `stop`; a piece made under an older value is not sent.
-    generation: HashMap<String, u64>,
+}
+
+impl Speech {
+    // Only the single synthesis thread can mark a stream busy. If the
+    // reader stopped it and reused its name, the new stream is still idle
+    // until this sentence returns. No need to retain stopped names.
+    fn active(&mut self, name: &str) -> Option<&mut Stream> {
+        self.streams.get_mut(name).filter(|s| s.busy)
+    }
+
+    fn remove(&mut self, name: &str) {
+        self.streams.remove(name);
+        self.order.retain(|n| n != name);
+    }
+
+    fn schedule(&mut self, name: String) {
+        if !self.order.contains(&name) {
+            self.order.push_back(name);
+        }
+    }
 }
 
 struct Shared {
@@ -82,6 +103,17 @@ struct Shared {
 }
 
 impl Shared {
+    fn new(models: PathBuf) -> Self {
+        Self {
+            speech: Mutex::new(Speech::default()),
+            wake: Condvar::new(),
+            catalog: Catalog::builtin(),
+            models,
+            last: AtomicU64::new(0),
+            start: Instant::now(),
+        }
+    }
+
     fn touch(&self) {
         self.last
             .store(self.start.elapsed().as_secs(), Ordering::Relaxed);
@@ -89,14 +121,7 @@ impl Shared {
 }
 
 pub fn run(models: PathBuf) -> Result<(), String> {
-    let shared = Arc::new(Shared {
-        speech: Mutex::new(Speech::default()),
-        wake: Condvar::new(),
-        catalog: Catalog::builtin(),
-        models,
-        last: AtomicU64::new(0),
-        start: Instant::now(),
-    });
+    let shared = Arc::new(Shared::new(models));
     emit(&Event::Ready {
         version: env!("CARGO_PKG_VERSION").to_string(),
     });
@@ -188,7 +213,7 @@ pub fn run(models: PathBuf) -> Result<(), String> {
                             voice: format!("{m}:"),
                         });
                     }
-                    speech.order.push_back(WARM.into());
+                    speech.schedule(WARM.into());
                     shared.wake.notify_one();
                 }
             }
@@ -262,7 +287,7 @@ fn say(
     }
     let idle = s.queue.is_empty() && !s.busy;
     if s.finished && idle {
-        speech.streams.remove(&stream);
+        speech.remove(&stream);
         drop(speech);
         emit(&Event::Done {
             stream,
@@ -270,9 +295,7 @@ fn say(
         });
         return;
     }
-    if !speech.order.contains(&stream) {
-        speech.order.push_back(stream);
-    }
+    speech.schedule(stream);
     shared.wake.notify_one();
 }
 
@@ -292,9 +315,7 @@ fn stop(shared: &Shared, which: &str) {
         Vec::new()
     };
     for name in &names {
-        *speech.generation.entry(name.clone()).or_default() += 1;
-        speech.streams.remove(name);
-        speech.order.retain(|s| s != name);
+        speech.remove(name);
     }
     drop(speech);
     for name in names {
@@ -309,7 +330,7 @@ fn synthesis(shared: Arc<Shared>) {
     let mut voices: HashMap<String, Box<dyn Synthesizer>> = HashMap::new();
     loop {
         // The next sentence, from the stream that has waited longest.
-        let (name, sentence, generation) = {
+        let (name, sentence) = {
             let mut speech = shared.speech.lock().unwrap();
             loop {
                 let found = speech
@@ -318,14 +339,13 @@ fn synthesis(shared: Arc<Shared>) {
                     .position(|n| speech.streams.get(n).is_some_and(|s| !s.queue.is_empty()));
                 if let Some(i) = found {
                     let name = speech.order[i].clone();
-                    let generation = speech.generation.get(&name).copied().unwrap_or(0);
                     let s = speech.streams.get_mut(&name).unwrap();
                     let sentence = s.queue.pop_front().unwrap();
                     s.busy = true;
                     // Round-robin: this stream goes to the back.
                     speech.order.remove(i);
                     speech.order.push_back(name.clone());
-                    break (name, sentence, generation);
+                    break (name, sentence);
                 }
                 speech = shared.wake.wait(speech).unwrap();
             }
@@ -346,107 +366,96 @@ fn synthesis(shared: Arc<Shared>) {
                     voices.insert(model_id.clone(), s);
                 }
                 Err(e) => {
-                    if name != WARM {
-                        emit(&Event::Error {
-                            stream: Some(name.clone()),
-                            id: None,
-                            message: e,
-                        });
-                    }
-                    finish_sentence(&shared, &name, true);
+                    finish_sentence(&shared, &name, true, Some(e));
                     continue;
                 }
             }
         }
         if name == WARM || sentence.text.is_empty() {
-            finish_sentence(&shared, &name, false);
+            finish_sentence(&shared, &name, false, None);
             continue;
         }
         let synth = voices.get_mut(&model_id).unwrap();
         let mut resampler = Resampler::new(synth.rate(), RATE);
         let mut pending: Vec<f32> = Vec::new();
         let mut first = true;
-        let live = |shared: &Shared| {
-            shared
-                .speech
-                .lock()
-                .unwrap()
-                .generation
-                .get(&name)
-                .copied()
-                .unwrap_or(0)
-                == generation
-        };
-        let mut send = |samples: &[f32], last: bool, first: &mut bool| -> bool {
-            if !live(&shared) {
+        let mut send = |samples: &[f32], last: bool| -> bool {
+            if shared.speech.lock().unwrap().active(&name).is_none() {
                 return false;
             }
             pending.extend_from_slice(samples);
-            while pending.len() >= MIN_PIECE || (last && !pending.is_empty()) {
-                let n = pending.len().min(PIECE);
-                let chunk: Vec<f32> = pending.drain(..n).collect();
+            let mut sent = 0;
+            while pending.len() - sent >= MIN_PIECE || (last && sent < pending.len()) {
+                let end = (sent + PIECE).min(pending.len());
+                let pcm = audio::pcm16_base64(&pending[sent..end]);
+                // Serialize with stop's Done, without holding the speech
+                // mutex while writing to the pipe.
+                let mut out = std::io::stdout().lock();
                 let seq = {
                     let mut speech = shared.speech.lock().unwrap();
-                    match speech.streams.get_mut(&name) {
-                        Some(s) => {
-                            s.seq += 1;
-                            s.seq - 1
-                        }
-                        None => return false,
-                    }
+                    let Some(s) = speech.active(&name) else {
+                        return false;
+                    };
+                    s.seq += 1;
+                    s.seq - 1
                 };
-                emit(&Event::Audio {
-                    stream: name.clone(),
-                    seq,
-                    rate: RATE,
-                    pcm: audio::pcm16_base64(&chunk),
-                    text: std::mem::take(first).then(|| sentence.text.clone()),
-                });
+                write_event(
+                    &mut out,
+                    &Event::Audio {
+                        stream: name.clone(),
+                        seq,
+                        rate: RATE,
+                        pcm,
+                        text: std::mem::take(&mut first).then(|| sentence.text.clone()),
+                    },
+                );
+                sent = end;
             }
+            pending.drain(..sent);
             true
         };
         let result = synth.speak(&sentence.text, &sentence.lang, voice_id, &mut |chunk| {
-            let converted = resampler.process(chunk);
-            send(&converted, false, &mut first)
+            send(&resampler.process(chunk), false)
         });
-        let tail = resampler.flush();
-        let ok = send(&tail, true, &mut first);
-        if let Err(e) = result {
-            emit(&Event::Error {
-                stream: Some(name.clone()),
-                id: None,
-                message: e,
-            });
-        }
-        let _ = ok;
-        finish_sentence(&shared, &name, false);
+        send(&resampler.flush(), true);
+        finish_sentence(&shared, &name, false, result.err());
     }
 }
 
 /// A sentence of `name` is done: when that was all and no more is coming, the stream is.
-fn finish_sentence(shared: &Shared, name: &str, failed: bool) {
+fn finish_sentence(shared: &Shared, name: &str, failed: bool, error: Option<String>) {
+    let mut out = std::io::stdout().lock();
     let mut speech = shared.speech.lock().unwrap();
-    let Some(s) = speech.streams.get_mut(name) else {
+    let Some(s) = speech.active(name) else {
         return;
     };
     s.busy = false;
-    if failed {
-        s.queue.clear();
-        s.finished = true;
+    let done = failed || ((name == WARM || s.finished) && s.queue.is_empty());
+    if done {
+        speech.remove(name);
     }
-    if name == WARM && s.queue.is_empty() {
-        speech.streams.remove(name);
-        speech.order.retain(|n| n != name);
+    drop(speech);
+    if name == WARM {
         return;
     }
-    if s.finished && s.queue.is_empty() {
-        speech.streams.remove(name);
-        speech.order.retain(|n| n != name);
-        drop(speech);
-        emit(&Event::Done {
-            stream: name.to_string(),
-            stopped: failed,
-        });
+    if let Some(message) = error {
+        write_event(
+            &mut out,
+            &Event::Error {
+                stream: Some(name.into()),
+                id: None,
+                message,
+            },
+        );
+    }
+    if done {
+        write_event(
+            &mut out,
+            &Event::Done {
+                stream: name.to_string(),
+                stopped: failed,
+            },
+        );
     }
 }
 
@@ -508,5 +517,30 @@ fn recognition(shared: Arc<Shared>, rx: mpsc::Receiver<Request>) {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_failure_cannot_cancel_a_replacement_stream() {
+        let shared = Shared::new(PathBuf::new());
+        // The reader has stopped the old stream and queued another with
+        // the same name while the single synthesis thread opens a model.
+        say(
+            &shared,
+            "s".into(),
+            "Read this next.",
+            "en".into(),
+            shared.catalog.languages["en"].voice.clone(),
+            false,
+            &Default::default(),
+        );
+        finish_sentence(&shared, "s", true, Some("cancelled".into()));
+        let speech = shared.speech.lock().unwrap();
+        assert_eq!(speech.streams["s"].queue[0].text, "Read this next.");
+        assert_eq!(speech.order.len(), 1);
     }
 }

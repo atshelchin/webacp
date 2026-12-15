@@ -106,9 +106,6 @@ pub fn pcm16_base64(samples: &[f32]) -> String {
 
 /// Whole-buffer conversion.
 pub fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
-    if from == to {
-        return samples.to_vec();
-    }
     let mut r = Resampler::new(from, to);
     let mut out = r.process(samples);
     out.extend(r.flush());
@@ -121,7 +118,27 @@ const PHASES: usize = 512;
 /// Windowed-sinc sample-rate converter that keeps its history between
 /// calls, so a stream converted chunk by chunk is the same as converted
 /// whole.
-pub struct Resampler {
+pub struct Resampler(Option<Sinc>);
+
+impl Resampler {
+    pub fn new(from: u32, to: u32) -> Self {
+        // Native-rate speech must not be filtered or held back for lookahead.
+        Self((from != to).then(|| Sinc::new(from, to)))
+    }
+
+    pub fn process(&mut self, input: &[f32]) -> Vec<f32> {
+        match &mut self.0 {
+            Some(filter) => filter.process(input),
+            None => input.to_vec(),
+        }
+    }
+
+    pub fn flush(&mut self) -> Vec<f32> {
+        self.0.as_mut().map(Sinc::flush).unwrap_or_default()
+    }
+}
+
+struct Sinc {
     step: f64,
     table: Vec<f32>,
     buf: Vec<f32>,
@@ -132,8 +149,8 @@ pub struct Resampler {
     emitted: u64,
 }
 
-impl Resampler {
-    pub fn new(from: u32, to: u32) -> Resampler {
+impl Sinc {
+    fn new(from: u32, to: u32) -> Self {
         let step = from as f64 / to as f64;
         let cutoff = (1.0 / step).min(1.0) * 0.94;
         let mut table = vec![0f32; (PHASES + 1) * 2 * HALF];
@@ -158,7 +175,7 @@ impl Resampler {
             }
         }
         // Start with HALF−1 zeros of history so the first output sits on the first input.
-        Resampler {
+        Self {
             step,
             table,
             buf: vec![0.0; HALF - 1],
@@ -182,7 +199,7 @@ impl Resampler {
         out
     }
 
-    pub fn process(&mut self, input: &[f32]) -> Vec<f32> {
+    fn process(&mut self, input: &[f32]) -> Vec<f32> {
         self.buf.extend_from_slice(input);
         self.received += input.len() as u64;
         let out = self.produce(self.buf.len());
@@ -196,7 +213,7 @@ impl Resampler {
     }
 
     /// The rest, up to the end of the input (`ceil(input × to / from)` samples in all).
-    pub fn flush(&mut self) -> Vec<f32> {
+    fn flush(&mut self) -> Vec<f32> {
         self.buf.extend(std::iter::repeat_n(0.0, HALF + 1));
         let mut out = self.produce(self.buf.len());
         let expected = (self.received as f64 / self.step).ceil() as u64;
@@ -228,6 +245,18 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0, f32::max);
         assert!(err < 0.02, "max error {err}");
+    }
+
+    #[test]
+    fn native_speech_passes_through_a_frame_at_a_time() {
+        let rate = crate::worker::RATE;
+        let frame = tone(rate, 440., 0.04);
+        let mut stream = Resampler::new(rate, rate);
+        let first = stream.process(&frame);
+        assert_eq!(first.len(), frame.len(), "send the first 40 ms immediately");
+        assert_eq!(first, frame);
+        assert_eq!(stream.process(&frame), frame);
+        assert!(stream.flush().is_empty());
     }
 
     #[test]

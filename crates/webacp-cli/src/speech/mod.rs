@@ -531,9 +531,18 @@ impl Speech {
         model: String,
         lang: Option<String>,
     ) -> Result<(String, Option<String>), String> {
+        // A send can fail, or the caller can leave while we wait. In both
+        // cases the worker may never send an event to clear this entry.
+        struct Pending<'a>(&'a Speech, u64);
+        impl Drop for Pending<'_> {
+            fn drop(&mut self) {
+                self.0.waiting.lock().unwrap().remove(&self.1);
+            }
+        }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.waiting.lock().unwrap().insert(id, tx);
+        let _pending = Pending(self, id);
         self.send(&Request::Transcribe {
             id,
             wav: wav.to_string(),
@@ -543,10 +552,7 @@ impl Speech {
         .await?;
         match tokio::time::timeout(Duration::from_secs(120), rx).await {
             Ok(Ok(result)) => result,
-            _ => {
-                self.waiting.lock().unwrap().remove(&id);
-                Err("speech recognition took too long".into())
-            }
+            _ => Err("speech recognition took too long".into()),
         }
     }
 
@@ -1053,5 +1059,67 @@ impl Speech {
     /// The speech program says `event`.
     pub fn program_says(&self, event: Event) {
         self.dispatch(event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scripted() -> (Arc<Speech>, mpsc::UnboundedReceiver<String>) {
+        let speech = Speech::new(
+            Path::new(""),
+            SpeechConfig {
+                lang: Some("en".into()),
+                ..Default::default()
+            },
+        );
+        let (tx, rx) = mpsc::unbounded_channel();
+        *speech.worker.try_lock().unwrap() = Some(tx);
+        (speech, rx)
+    }
+
+    #[tokio::test]
+    async fn cancelled_recognition_releases_its_waiter() {
+        let (speech, mut rx) = scripted();
+        tokio::select! {
+            request = rx.recv() => assert!(request.is_some()),
+            result = speech.recognize("wav", "test".into(), None) => panic!("{result:?}"),
+        }
+        assert!(speech.waiting.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn empty_or_failed_second_recognition_preserves_the_first_words() {
+        let languages = ["en".into(), "zh".into()];
+        for fail in [false, true] {
+            let (speech, mut rx) = scripted();
+            let result = speech.transcribe_with("wav", None, &languages);
+            tokio::pin!(result);
+            for second in [false, true] {
+                let line = tokio::select! {
+                    request = rx.recv() => request.unwrap(),
+                    early = &mut result => panic!("unexpected result {early:?}"),
+                };
+                let Request::Transcribe { id, .. } = serde_json::from_str(&line).unwrap() else {
+                    panic!("expected transcription");
+                };
+                speech.program_says(if second && fail {
+                    Event::Error {
+                        id: Some(id),
+                        stream: None,
+                        message: "failed".into(),
+                    }
+                } else {
+                    Event::Transcript {
+                        id,
+                        text: if second { " " } else { "hello" }.into(),
+                        lang: Some("en".into()),
+                    }
+                });
+            }
+            assert_eq!(result.await, Ok(("hello".into(), Some("en".into()))));
+            assert!(speech.waiting.lock().unwrap().is_empty());
+        }
     }
 }

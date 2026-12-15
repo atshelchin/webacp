@@ -48,20 +48,27 @@ pub enum Step {
     },
 }
 
-/// The turns of one recorded session, from record line `from` on.
-pub fn turns(record: &Path, from: usize) -> Vec<Turn> {
-    let Ok(file) = std::fs::File::open(record) else {
-        return Vec::new();
-    };
-    let mut turns: Vec<Turn> = Vec::new();
+/// Handoff can use the turns before a read error. Memory upkeep needs an
+/// accurate line count from the very same pass before moving its cursor.
+fn read_turns(
+    mut record: impl std::io::BufRead,
+    from: usize,
+    turns: &mut Vec<Turn>,
+) -> std::io::Result<usize> {
     // Tool calls by id: (turn, step) to update.
     let mut tools: std::collections::HashMap<String, (usize, usize)> =
         std::collections::HashMap::new();
-    for line in std::io::BufReader::new(file)
-        .lines()
-        .map_while(Result::ok)
-        .skip(from)
-    {
+    let mut lines = 0;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if record.read_line(&mut line)? == 0 {
+            return Ok(lines);
+        }
+        lines += 1;
+        if lines <= from {
+            continue;
+        }
         let Ok(entry) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -105,13 +112,12 @@ pub fn turns(record: &Path, from: usize) -> Vec<Turn> {
                     status: String::new(),
                 });
                 tools.insert(id, (at, turns[at].steps.len() - 1));
-                apply_tool(&mut turns, &tools, u);
+                apply_tool(turns, &tools, u);
             }
-            "tool_call_update" => apply_tool(&mut turns, &tools, u),
+            "tool_call_update" => apply_tool(turns, &tools, u),
             _ => {}
         }
     }
-    turns
 }
 
 fn apply_tool(
@@ -354,22 +360,39 @@ fn find_file(dir: &Path, suffix: &str, depth: usize) -> Option<PathBuf> {
     None
 }
 
+pub struct SessionTurns {
+    pub file: PathBuf,
+    pub lines: Option<usize>,
+    pub turns: Vec<Turn>,
+}
+
 /// The turns of one recorded session, complete where the agent's own
 /// session file has more than its ACP messages carried.
-pub fn session_turns(conversations: &Path, entry: &Value, from: usize) -> Vec<Turn> {
+pub fn session_turns(conversations: &Path, entry: &Value, from: usize) -> SessionTurns {
     let session = entry["sessionId"].as_str().unwrap_or_default();
     let file = entry["file"]
         .as_str()
         .map(str::to_owned)
         .unwrap_or_else(|| super::record::session_file(session));
-    let mut turns = turns(&conversations.join(file), from);
-    if entry["agent"] == "codex"
+    let file = conversations.join(file);
+    let mut turns = Vec::new();
+    let lines = std::fs::File::open(&file)
+        .and_then(|f| {
+            read_turns(
+                std::io::BufReader::with_capacity(64 * 1024, f),
+                from,
+                &mut turns,
+            )
+        })
+        .ok();
+    let prompted = turns.iter().filter(|t| t.prompted()).count();
+    if prompted > 0
+        && entry["agent"] == "codex"
         && let Some(native) = codex_native(session)
     {
         // Codex's turns line up with the prompts, in order; the record may
         // start later (`from`), so match from the end.
-        let prompted = turns.iter().filter(|t| t.prompted()).count();
-        if native.len() >= prompted && prompted > 0 {
+        if native.len() >= prompted {
             let skip = native.len() - prompted;
             let mut native = native.into_iter().skip(skip);
             for turn in turns.iter_mut().filter(|t| t.prompted()) {
@@ -379,7 +402,7 @@ pub fn session_turns(conversations: &Path, entry: &Value, from: usize) -> Vec<Tu
             }
         }
     }
-    turns
+    SessionTurns { file, lines, turns }
 }
 
 /// The turns as text for an agent, within [`BUDGET`]: the first turn and
@@ -460,7 +483,7 @@ fn render_turn(turn: &Turn) -> String {
 pub fn handoff_text(conversations: &Path, segments: &[Value]) -> Option<String> {
     let turns: Vec<Turn> = segments
         .iter()
-        .flat_map(|entry| session_turns(conversations, entry, 0))
+        .flat_map(|entry| session_turns(conversations, entry, 0).turns)
         .collect();
     if turns.is_empty() {
         return None;
@@ -509,6 +532,30 @@ mod tests {
     }
 
     #[test]
+    fn memory_counts_the_lines_it_read_and_never_advances_past_invalid_utf8() {
+        let prompt = line(
+            "page",
+            json!({"method":"session/prompt", "params":{"prompt":[{"type":"text","text":"next"}]}}),
+        );
+        let data = format!("{prompt}\r\n\nbad JSON\n{prompt}");
+        let mut turns = Vec::new();
+        assert_eq!(read_turns(data.as_bytes(), 1, &mut turns).unwrap(), 4);
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].prompt, "next");
+
+        // A handoff can still use the valid prefix. Even a malformed
+        // byte before the cursor prevents publishing a new line count.
+        let mut bytes = data.into_bytes();
+        bytes.extend_from_slice(b"\n\xff\n");
+        for from in [1, 5] {
+            turns.clear();
+            let err = read_turns(&bytes[..], from, &mut turns).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+            assert_eq!(turns.len(), usize::from(from == 1));
+        }
+    }
+
+    #[test]
     fn a_record_becomes_turns_with_tool_input_and_output() {
         let dir = std::env::temp_dir().join(format!("webacp-handoff-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -549,7 +596,7 @@ mod tests {
             ),
         ];
         std::fs::write(&record, lines.join("\n")).unwrap();
-        let turns = turns(&record, 0);
+        let turns = session_turns(&dir, &json!({"sessionId":"s"}), 0).turns;
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].prompt, "Track my books");
         let Step::Ran {

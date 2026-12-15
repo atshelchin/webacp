@@ -12,6 +12,7 @@
 | `952cbc5` | 入站队列同时限制字节数和条数。溢出只丢弃受影响页面的积压，普通关闭仍排空 | 状态 `limits_bytes_and_count_and_releases_space_on_receive`，通道 `overflowing_one_page_discards_its_backlog_and_normal_close_still_drains` |
 | `f62c15c` | 出站消息写入连接前仍计入该页积压。慢页脱离后其他页面仍按序收到消息 | 状态 `a_page_the_connection_cannot_keep_up_with_is_let_go`，使用模拟写端 |
 | `952cbc5` | 一次工具调用共用附件额度。过大的回复仍能关联原请求，后续加密序号有效 | 通道 `attachments_share_one_budget_and_an_oversized_call_never_reaches_the_page`、`oversized_reply_preserves_id_and_encrypted_sequence` |
+| `5a94c28` 的文件读取边界 | 有效 UTF-8 文本直接复用读取缓冲区，无效字节仍替换为 U+FFFD。分块、下载和附件复用 Base64 编码逻辑 | 样本 `text_content_reuses_valid_utf8_and_replaces_invalid_bytes` 核对缓冲区地址，通道 `an_attached_page_reads_files_as_the_page_that_started_the_agent` 核对分块内容。未测整条链路的内存峰值 |
 | `014e9dd`、`d375c8f` | 默认拒绝明文，密文损坏时关闭通道。页面不能借初始化参数修改代理配置 | 通道 `a_page_in_the_clear_is_refused_by_default`、`a_broken_encrypted_frame_ends_the_channel_on_the_device`、`initialize_meta_from_the_page_does_not_reach_the_agent` |
 | `3428365`、`d375c8f` | 严格路径检查拒绝两种分隔符中的 `..`。链接按实际去向校验，文件读取和工具附件都要过滤敏感路径 | 状态 `inside_by_where_it_leads`、`links_are_followed`，通道 `secrets_reach_a_page_by_no_way` |
 | `f4ae1eb` 的目录边界 | 会话目录列表停在共享根。选择新共享目录时才显示上级和共享状态，`lock_roots` 禁止此操作。两种列表的隐藏项规则不同 | Unix 状态 `only_the_share_picker_can_browse_above_the_shared_root` |
@@ -20,6 +21,9 @@
 | `bd9e6c6` | 撤销最后一页时结束代理，不能挂起。还有其他页面时，仅撤回被撤销页的请求 | 通道 `a_revoked_page_alone_on_its_agent_ends_it`、`a_revoked_page_takes_back_what_it_asked_and_the_others_go_on` |
 | `d441e29` | 初始化仅在同一密钥显式传入 `endParked: true` 时结束挂起的会话。预热产生的空会话不进历史 | 通道 `initialize_ends_parked_sessions_only_on_their_owners_explicit_request`，状态 `a_conversation_goes_on_in_another_session` |
 | `cfe227a` | 项目目录中的会话也要记录，保留实际工作目录 | 状态 `records_a_conversation_and_skips_the_replay` 验证目录字段。`tests/e2e/app-setup.mjs` 验证项目目录场景 |
+| `563786a` 的多标签边界 | 两个运行同时向同一会话追加记录时，JSON 与换行不能互相穿插 | 状态 `concurrent_appends_keep_one_complete_message_per_line`，两个写入者共 64 条。锁只覆盖同一设备进程和同一路径，未模拟磁盘写满 |
+| `bd9e6c6` | 页面接入时按物理行计算进度，包含无效编码和未换行的末行。永久读取错误不能导致无限重试 | 样本 `catch_up_counts_physical_lines_and_stops_on_a_read_error` |
+| `455a994` | 记忆整理在同一次读取中提取对话和统计行数。读取错误不能推进进度，交接仍可用此前的有效内容 | 样本 `memory_counts_the_lines_it_read_and_never_advances_past_invalid_utf8`。保留一行的缓冲及解析出的对话，未保证并发修改时的文件快照 |
 | `c7f77b7` | MCP 工具结果的 structuredContent 必须是对象。移除无效字段时仍保留文本 | 样本 `structured_content_that_is_not_an_object_is_dropped`、`structured_content_reaches_the_text` |
 | `acadad1`、`8b1037a` | 代理从选定目录启动。项目会话的首次提示也要说明应用数据位置，避免写进共享目录 | 状态 `a_session_elsewhere_is_told_where_the_app_data_goes`。`tests/e2e/app-data.mjs` 检查落点，未直接检查 CodeBuddy 的进程工作目录 |
 | `fda1917` | 语音会话标题取用户的话，跳过朗读说明和转写前缀 | 样本 `titles_are_what_was_said` |
@@ -85,8 +89,9 @@ Apple M2 Pro、Rust 1.100.0。每轮预热一次后取五次中位数，表中�
 | `4650df2` | Parakeet 的滤波器与 librosa 参考表一致，SenseVoice 仍用 Kaldi 参数 | 样本 `parakeets_filters_are_librosas`、`sensevoice_keeps_kaldis_front_end` |
 | `ad55ed6` | 同一标签下旧连接的关闭事件可能迟到。只保留 OPEN 连接，确保新连接可见 | 状态 `a_closing_socket_cannot_hide_its_replacement` 模拟连接顺序，未复现 Worker 的真实关闭时序 |
 | `b90f85e`、`d3d87ba` | 录音放在用户数据目录。临时目录权限收紧到 0700，拒绝链接 | Unix 状态 `voice_messages_are_kept_where_only_this_user_can_read_them`。和更新测试一样，允许用户数据目录本身位于系统临时目录下 |
-| `a32b664`、`f322e0f` | 长停顿保留整段音频。未指定语言也要识别，第二个识别器失败时应保留首份有效结果 | 样本 `a_long_pause_is_sent_whole`。`tests/e2e/speech.mjs` 的 `heard without being told the language` 需模型。缺第二份为空或报错时的直接断言 |
-| `070eb23`、`98ad1ac` | 语音列表按显示宽度对齐，合成音频达到 40 ms 即可发送 | 缺中日韩文字对齐断言。`tests/e2e/speech.mjs` 检查首句完成后 1.5 秒内出声，未验证 40 ms 发送门限 |
+| `5a158ac`、`9b52fb5` | 停止朗读后复用同名流，原任务迟到的失败不能清空新队列。取消转写应释放等待项 | 状态 `a_late_failure_cannot_cancel_a_replacement_stream`、`cancelled_recognition_releases_its_waiter`。朗读依赖单个合成线程串行取句 |
+| `a32b664`、`f322e0f` | 长停顿保留整段音频。未指定语言时，第二个识别器为空或报错仍保留首份有效转写 | 样本 `a_long_pause_is_sent_whole`、模拟程序 `empty_or_failed_second_recognition_preserves_the_first_words`。真实识别需模型 |
+| `070eb23`、`98ad1ac` | 语音列表按显示宽度对齐。原生 24 kHz 首帧的 40 ms 音频应立即交出全部 960 个采样点 | 样本 `native_speech_passes_through_a_frame_at_a_time` 检查重采样器，未测真实出声延时。仍缺中日韩文字对齐断言 |
 | `9b52fb5`、`0635f3f` | 语音包需支持 HTTP/1.1 断点续传，Linux 构建环境需满足 ONNX Runtime 要求 | 缺代理断流回归。发布矩阵改用 Ubuntu 24.04，不能据此推断旧系统兼容性 |
 | `8e5fd31` | Python 助手异常时曾回退系统发音 | 旧链路已由 `7bc1c34` 删除。`9b52fb5` 引入独立 Rust 语音程序，旧回退结论不适用 |
 

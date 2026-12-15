@@ -45,6 +45,57 @@ fn temp(name: &str) -> PathBuf {
 }
 
 #[test]
+fn concurrent_appends_keep_one_complete_message_per_line() {
+    let dir = temp("concurrent-appends");
+    std::fs::create_dir(&dir).unwrap();
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for agent in ["one", "two"] {
+            let mut rec = Recorder::new(agent, None);
+            rec.folder = Some(dir.clone());
+            let start = &start;
+            scope.spawn(move || {
+                for i in 0..32 {
+                    start.wait();
+                    rec.write(
+                        "s",
+                        "agent",
+                        &json!({"agent":agent,"n":i,"text":"line\nnext"}),
+                    );
+                }
+            });
+        }
+    });
+    let data = std::fs::read_to_string(dir.join(session_file("s"))).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(data.ends_with('\n'));
+    let mut seen = HashSet::new();
+    for line in data.lines() {
+        let row: Value = serde_json::from_str(line).expect("one JSON object per line");
+        assert_eq!(row["agent"], row["msg"]["agent"]);
+        assert_eq!(row["msg"]["text"], "line\nnext");
+        assert!(seen.insert((row["agent"].to_string(), row["msg"]["n"].as_u64().unwrap())));
+    }
+    assert_eq!(seen.len(), 64);
+}
+
+#[test]
+fn catch_up_counts_physical_lines_and_stops_on_a_read_error() {
+    use std::io::Read as _;
+    struct Fails(bool);
+    impl std::io::Read for Fails {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            assert!(!self.0, "retried after a permanent error");
+            self.0 = true;
+            Err(std::io::Error::other("read failed"))
+        }
+    }
+    assert_eq!(skip_lines(&mut &b"\xff\n\r\nlast"[..], usize::MAX), 3);
+    let mut reader = std::io::BufReader::new(b"1\n2\n".chain(Fails(false)));
+    assert_eq!(skip_lines(&mut reader, usize::MAX), 2);
+}
+
+#[test]
 fn a_distant_page_skips_the_prefix_in_large_blocks() {
     struct Source<'a> {
         data: &'a [u8],
@@ -434,7 +485,12 @@ fn context_is_recorded_but_is_not_the_title_nor_the_persons_words() {
         "{earlier}"
     );
     assert!(!earlier.contains("<person>\n<app-guide>"), "{earlier}");
-    let turns = super::super::handoff::turns(&dir.join(".webacp/conversations/s1.jsonl"), 0);
+    let turns = super::super::handoff::session_turns(
+        &dir.join(".webacp/conversations"),
+        &json!({"sessionId":"s1"}),
+        0,
+    )
+    .turns;
     assert_eq!(
         turns.iter().map(|t| t.prompt.as_str()).collect::<Vec<_>>(),
         ["", "Plan my week"],
