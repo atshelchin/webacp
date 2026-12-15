@@ -1,0 +1,74 @@
+name: Bug report
+description: Something in webacp, the relay or the site does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For a security problem, use SECURITY.md instead of this form.
+        Remove anything private (paths, tokens, account addresses) from what you paste.
+  - type: input
+    id: version
+    attributes:
+      label: webacp version
+      description: The output of `webacp --version`.
+      placeholder: webacp 0.10.4
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15.5 (Apple Silicon), Ubuntu 24.04, Windows 11 …
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      options:
+        - Claude Code
+        - Codex
+        - goose
+        - OpenCode
+        - Grok Build
+        - Antigravity
+        - CodeBuddy Code
+        - DeepSeek Harness
+        - A custom agent from config.toml
+        - Not agent-specific
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and page
+      description: Which browser, and which page (webacp.dev demo, console, file viewer, or your own app).
+      placeholder: Safari 18 on iPhone, webacp.dev/demo
+  - type: dropdown
+    id: relay
+    attributes:
+      label: Relay
+      options:
+        - Public (relay.webacp.dev)
+        - Self-hosted
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        1. …
+        2. …
+        Expected: …
+        Got: …
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant part of `webacp logs` (or the terminal running `webacp up`). `RUST_LOG=webacp=debug` adds each agent's stderr.
+      render: text

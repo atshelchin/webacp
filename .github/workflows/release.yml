@@ -8,6 +8,11 @@
 # Linux gets glibc builds and Intel Macs none. Its prebuilt library needs
 # glibc 2.38 and GCC 13's libstdc++ (Ubuntu 24.04, Debian 13, Fedora 39 or
 # newer), so it is built on Ubuntu 24.04.
+# Every archive gets a build provenance attestation, so anyone can check it
+# was built here from the tagged commit:
+#   gh attestation verify webacp-<target>.tar.gz --repo atshelchin/webacp
+# The release notes are the tag's section of CHANGELOG.md (## [X.Y.Z]),
+# or GitHub's generated notes when there is none.
 name: release
 
 on:
@@ -16,6 +21,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build:
@@ -98,14 +105,38 @@ jobs:
     needs: [build, speech]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            webacp-*.tar.gz
+            webacp-*.zip
+      - name: release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            /^## \[/ { if (on) exit; on = (index($0, "## [" v "]") == 1); next }
+            /^\[[^]]*\]: / { if (on) exit }
+            on
+          ' src/CHANGELOG.md > notes.md
+          if grep -q '[^[:space:]]' notes.md; then
+            echo "notes=--notes-file=notes.md" >> "$GITHUB_ENV"
+          else
+            echo "notes=--generate-notes" >> "$GITHUB_ENV"
+          fi
       - env:
           GH_TOKEN: ${{ github.token }}
         run: >
           gh release create "${{ github.ref_name }}"
           --repo "${{ github.repository }}"
           --title "${{ github.ref_name }}"
-          --generate-notes
+          "$notes"
           webacp-*

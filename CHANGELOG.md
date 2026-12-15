@@ -1,0 +1,319 @@
+# Changelog
+
+What changed in each release of webacp (the `webacp` command, the relay and the webacp.dev site). The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/) loosely while the major version is 0. Protocol details are in `docs/PROTOCOL.md`; design decisions in `docs/DESIGN.md`.
+
+## [Unreleased]
+
+These device changes came in with GenUI (`genui/`) on 2026-12-15. They are merged but not yet released, and are marked unreleased in the protocol.
+
+### Added
+- Scheduled tasks: an app registers tasks (`_webacp/tasks`, `tasks/put`, `tasks/remove`, `tasks/run`, `tasks/seen`). When a task is due, the computer starts an agent in the app's folder, even with no page open. Unattended runs may change only files in the app's folder, and every run is recorded as a conversation (PROTOCOL §3.14).
+- Push from the computer: the result of a task reaches a page that was closed (PROTOCOL §3.15).
+- Program keys: someone signed in to an app can make a key in the page so that a program of theirs (with no browser) connects to their computer as that app and account (PROTOCOL §2.10).
+- Several terminals on one agent: pages of the same app share one agent process, so a conversation goes on from a computer to a phone. Pages can attach to a running agent, see whose turn it is, queue prompts on the device and answer requests from any page (PROTOCOL §3.13).
+- Voice calls: the page sends a stream of sound, and the computer listens, decides when the person has finished and answers aloud (PROTOCOL §3.8.1).
+- GenUI, a page runtime built on the protocol, is now maintained in this repository under `genui/`.
+
+### Fixed
+- The first run of Claude Code, Codex or CodeBuddy Code no longer fails when two runs start at once (a page's session beside the memory upkeep, or two conversations). The agent is installed once before it starts, instead of two `npx` runs unpacking the same package into one folder and breaking each other.
+- Parakeet's audio features are now computed the same way sherpa-onnx computes them.
+
+### Security
+- Unattended task runs refuse any path that goes up (`..`) by checking the path's text, on Windows too. Before this fix, `data/../notes.md` passed the check on Windows, although the path still had to resolve inside the app's folder.
+
+## [0.10.4] - 2026-12-15
+
+### Added
+- Files that the agent names in a reply open from the conversation.
+
+## [0.10.3] - 2026-12-13
+
+### Fixed
+- A reply read aloud a second time sounds the same as the first time.
+- The MOSS voice no longer keeps talking after the end of the text.
+
+## [0.10.2] - 2026-12-12
+
+### Changed
+- Speech installs show their progress (the page checks every two seconds while one is running), including installs the service started by itself.
+- Languages install side by side: each model is downloaded once, and other languages can be installed meanwhile.
+- The computer's first two languages are installed automatically.
+
+## [0.10.1] - 2026-12-12
+
+### Added
+- Voice settings in their own window: the voice for each language, a sample to listen to, and installs with progress.
+
+### Changed
+- The browser no longer downloads speech models. With speech on the computer the page uses it; without, the browser's own voice reads replies and voice messages go to the agent as recordings.
+- The background service installs speech for the computer's language unless `[speech] auto = false`.
+- The reply to a voice message is read aloud while it is being written.
+- Conversation titles come from what the person said.
+
+## [0.10.0] - 2026-12-12
+
+### Added
+- Speech on the computer: a separate `webacp-speech` program (ONNX Runtime on the CPU) that webacp starts, installs languages for and streams voices from, one sentence at a time.
+- Recognition with Parakeet TDT v3 (European languages) and SenseVoice (Chinese, Cantonese, Japanese, Korean).
+- Voices: Pocket TTS (English, German, Spanish, Portuguese), Supertonic 3 (French for now, Russian, Japanese, Korean), MOSS-TTS-Nano (Mandarin) and canto-tts-nano (Cantonese). Models are served from models.webacp.dev with their licenses.
+- `webacp speech` to list, add and remove languages and pick voices.
+- Web pages and widgets are shown on a separate origin, preview.webacp.dev, so every page of webacp.dev runs only its own scripts.
+
+### Changed
+- A sentence in another installed language is read in that language's voice.
+- Linux speech builds need glibc 2.38 (Ubuntu 24.04, Debian 13, Fedora 39 or newer). There is no speech build for Intel Macs.
+
+## [0.9.0] - 2026-12-10
+
+### Added
+- `_webacp/file/read` reads parts of any file, up to 1 MiB at a time (`offset`, `length`), and reports when the file has changed.
+- The file viewer at webacp.dev/f/ shows pictures, audio and video (seekable), PDFs and text through the encrypted connection. A viewer link opens only in browsers that are paired with that computer or signed in with the same wallet.
+
+### Security
+- Files that hold passwords or keys (`.env`, SSH and GPG keys, cloud credentials, private keys, `.git/`, webacp's own settings) are never sent, even from a shared folder.
+- Nothing in a file runs on the site: HTML and SVG are shown as text, and every answer is sandboxed.
+- Every page has security headers, and the home page, the viewer and the console run only the site's own scripts.
+
+## [0.8.0] - 2026-12-10
+
+### Added
+- `_webacp/workspace/write`: an app writes a text file in its own folder.
+
+### Removed
+- The built-in goal loop. Apps now bring their own rules and upkeep through `_webacp/workspace/setup`, and the demo brings the goal loop that way.
+- `_webacp/goals`, `_webacp/proposals` and `_webacp/proposals/answer`.
+
+## [0.7.0] - 2026-12-10
+
+### Added
+- From the console, Check (does the agent start?) and Try it (one short message) for every agent, and how each agent is signed in.
+
+### Changed
+- The demo and the console are pages of webacp.dev again.
+
+### Removed
+- Speech left the core: webacp no longer reads aloud, transcribes or downloads speech models. A recording that the page could not transcribe is saved for the agent. (Speech came back as a separate program in 0.10.0.)
+
+## [0.6.0] - 2026-12-10
+
+### Added
+- A terminal on the computer (its own shell), opened from the console.
+- Sign-in for OpenCode (with OpenAI's device code) and goose (with Claude Code's sign-in) from the console.
+
+### Changed
+- The console moved to webacp.dev/console, and webacp.dev is the site allowed to manage a computer by default.
+
+### Removed
+- Cursor is no longer a built-in agent.
+
+## [0.5.1] - 2026-12-10
+
+### Fixed
+- A login started from the console no longer opens a browser on the computer.
+
+## [0.5.0] - 2026-12-10
+
+### Added
+- Manage your computers from the console: install agents, sign them in, set their API keys (which stay on the computer) and restart webacp. Only the console's origin may do this (`manage_origins`), and the connection is end-to-end encrypted.
+- Agents in `config.toml` may declare how they are installed, signed in, checked and given keys.
+
+### Security
+- Every management action is logged in `manage.log` and announced on the desktop.
+
+## [0.4.0] - 2026-12-10
+
+### Added
+- `webacp login` / `logout` with a wallet (sub3). A page signed in with the same wallet finds the computer and connects without a pairing code, but only with the owner's signature for that site and that browser key (valid 30 days), which the computer checks.
+- The browsers let in this way are listed (`webacp apps`) and can be revoked (`webacp revoke`). A desktop notice appears for each new one.
+- A computer that is signed in is free for 7 days and then needs a webacp/pro membership. Computers that only pair are unchanged.
+
+## [0.3.13] - 2026-12-10
+
+### Added
+- `_webacp/workspace/setup`: an app supplies its own rules, starting files and upkeep for its folder.
+- `_webacp/workspace/files` lists what is in the app's folder.
+- Every session of an app is recorded in its folder, so a conversation can be opened on another device and continued by another agent.
+
+### Changed
+- Starting webacp no longer installs the speech environment, and speaker separation is off unless `[speech] diarization = true`.
+
+### Fixed
+- `install.ps1`: a missing scheduled task no longer ends the script before pairing.
+
+## [0.3.12] - 2026-12-09
+
+### Changed
+- Plain English is read with an American voice, and mixed Chinese and English with a bilingual one.
+
+## [0.3.11] - 2026-12-09
+
+### Fixed
+- Speech is never silent: if a local voice fails, the system voice reads instead, and the speech helper survives errors.
+
+## [0.3.10] - 2026-12-09
+
+### Added
+- MeloTTS voices for Chinese and English.
+- Voice mode keeps listening after sending, and the person can talk over the agent to interrupt it.
+
+## [0.3.9] - 2026-12-09
+
+### Changed
+- Local speech uses all CPU cores.
+
+## [0.3.8] - 2026-12-09
+
+### Changed
+- Local speech gets its own private Python environment, so nothing needs to be installed with pip by hand.
+
+## [0.3.7] - 2026-12-09
+
+### Added
+- Local speech with sherpa-onnx: voices, transcription (SenseVoice) and speaker separation, with models downloaded on first use.
+- A page can read a file the agent names inside the shared folders. The demo shows pictures and text and offers other files for download.
+- Agents can name conversations, and the page sends a notice when a conversation needs the person.
+- One conversation per browser tab, with one shared list between tabs.
+- Guidance for installing an agent that the computer does not have.
+- `max_agents = 0` removes the limit on running agents.
+
+### Fixed
+- Relay sockets, and folders jumping place in the picker.
+
+## [0.3.6] - 2026-12-08
+
+### Added
+- Several conversations at once, made ready before the person writes.
+
+## [0.3.5] - 2026-12-08
+
+### Changed
+- Every session of an app knows where the app's data goes.
+
+## [0.3.4] - 2026-12-08
+
+### Changed
+- webacp installs agents published on npm by itself and keeps them up to date, so sessions start at once instead of waiting for `npx`.
+
+## [0.3.3] - 2026-12-07
+
+### Added
+- CodeBuddy Code and DeepSeek Harness as built-in agents.
+
+### Changed
+- An agent starts in the folder the page will work in.
+
+## [0.3.2] - 2026-12-07
+
+### Added
+- The goal loop profiles each goal's problem (its kind, feedback cycle, who does what) before planning it.
+
+## [0.3.1] - 2026-12-07
+
+### Changed
+- The goal loop's guide grows by proposals from real use, and approvals are unambiguous: what the person states is written down at once, and anything else is a proposal.
+
+## [0.3.0] - 2026-12-07
+
+### Added
+- The goal loop: goals, business documents, evidence and proposals, shown in the demo.
+
+## [0.2.0] - 2026-12-07
+
+### Added
+- App folders: each web app's own data folder on the computer.
+- Conversations are handed across agents, so switching agents keeps the conversation.
+- Each app keeps its own memory.
+
+## [0.1.7] - 2026-12-07
+
+### Added
+- A page tool argument marked `"x-webacp-file": true` takes a file path from the agent, and the computer hands the page the file (inside the shared folders, up to 16 MB).
+- 3D models made with forma, shown in the page.
+
+## [0.1.6] - 2026-12-07
+
+### Fixed
+- Agents are found even when the login shell is slow to start: it gets more time and a second try, with the usual install locations as a fallback.
+
+## [0.1.5] - 2026-12-07
+
+### Fixed
+- Updates go through the proxy set in the login shell, so they no longer stall silently where GitHub is reachable only through a proxy. An update times out after ten minutes and is retried later.
+
+## [0.1.4] - 2026-12-07
+
+### Added
+- A folder tree in the folder picker, and a design kit for widgets.
+- Charts, diagrams and graphs with sliders, written in the message.
+- Conversations are kept across reloads.
+
+### Changed
+- Faster voice: the computer transcribes voice messages with a resident local model, and synthesizers stay loaded.
+- Switching conversations shows the saved copy at once.
+
+## [0.1.3] - 2026-12-07
+
+### Fixed
+- The launchd service restarts reliably on macOS.
+
+## [0.1.2] - 2026-12-07
+
+### Added
+- webacp updates itself (checksum verified) from GitHub releases, and `webacp update` updates it now.
+- Pages can browse, create and share folders (`lock_roots` turns this off).
+- `webacp link` shows a QR code that an app scans to pair.
+- The page reconnects by itself and gets its agent back.
+
+## [0.1.1] - 2026-12-07
+
+### Added
+- Voice messages and replies read aloud.
+- Messages queue while the agent works, and earlier prompts can be recalled.
+- Agents can act in the page through page tools.
+- Pairing by QR code, and choosing the model and effort.
+
+### Changed
+- The demo became a full chat interface designed for phones first.
+
+## [0.1.0] - 2026-12-07
+
+### Added
+- First release: the `webacp` command, the relay on Cloudflare (Worker and Durable Objects) and the demo. Pairing, signed connections, revocation, end-to-end encryption and a background service.
+- The installers are served from webacp.dev: `curl -fsSL "https://webacp.dev/install.sh?pair=<code>" | sh` and `install.ps1` for Windows.
+
+[Unreleased]: https://github.com/atshelchin/webacp/compare/v0.10.4...HEAD
+[0.10.4]: https://github.com/atshelchin/webacp/compare/v0.10.3...v0.10.4
+[0.10.3]: https://github.com/atshelchin/webacp/compare/v0.10.2...v0.10.3
+[0.10.2]: https://github.com/atshelchin/webacp/compare/v0.10.1...v0.10.2
+[0.10.1]: https://github.com/atshelchin/webacp/compare/v0.10.0...v0.10.1
+[0.10.0]: https://github.com/atshelchin/webacp/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/atshelchin/webacp/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/atshelchin/webacp/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/atshelchin/webacp/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/atshelchin/webacp/compare/v0.5.1...v0.6.0
+[0.5.1]: https://github.com/atshelchin/webacp/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/atshelchin/webacp/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/atshelchin/webacp/compare/v0.3.13...v0.4.0
+[0.3.13]: https://github.com/atshelchin/webacp/compare/v0.3.12...v0.3.13
+[0.3.12]: https://github.com/atshelchin/webacp/compare/v0.3.11...v0.3.12
+[0.3.11]: https://github.com/atshelchin/webacp/compare/v0.3.10...v0.3.11
+[0.3.10]: https://github.com/atshelchin/webacp/compare/v0.3.9...v0.3.10
+[0.3.9]: https://github.com/atshelchin/webacp/compare/v0.3.8...v0.3.9
+[0.3.8]: https://github.com/atshelchin/webacp/compare/v0.3.7...v0.3.8
+[0.3.7]: https://github.com/atshelchin/webacp/compare/v0.3.6...v0.3.7
+[0.3.6]: https://github.com/atshelchin/webacp/compare/v0.3.5...v0.3.6
+[0.3.5]: https://github.com/atshelchin/webacp/compare/v0.3.4...v0.3.5
+[0.3.4]: https://github.com/atshelchin/webacp/compare/v0.3.3...v0.3.4
+[0.3.3]: https://github.com/atshelchin/webacp/compare/v0.3.2...v0.3.3
+[0.3.2]: https://github.com/atshelchin/webacp/compare/v0.3.1...v0.3.2
+[0.3.1]: https://github.com/atshelchin/webacp/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/atshelchin/webacp/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/atshelchin/webacp/compare/v0.1.7...v0.2.0
+[0.1.7]: https://github.com/atshelchin/webacp/compare/v0.1.6...v0.1.7
+[0.1.6]: https://github.com/atshelchin/webacp/compare/v0.1.5...v0.1.6
+[0.1.5]: https://github.com/atshelchin/webacp/compare/v0.1.4...v0.1.5
+[0.1.4]: https://github.com/atshelchin/webacp/compare/v0.1.3...v0.1.4
+[0.1.3]: https://github.com/atshelchin/webacp/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/atshelchin/webacp/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/atshelchin/webacp/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/atshelchin/webacp/releases/tag/v0.1.0

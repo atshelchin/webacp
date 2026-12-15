@@ -1,0 +1,43 @@
+name: Feature request
+description: Something webacp should do that it does not.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Not sure yet? Start a thread in Discussions first.
+        webacp's core is local agents from the web, across agents (docs/DESIGN.md §13). Features that only an app needs usually belong in the app.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: How it could work. For a protocol change, the method or field you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways you considered, including what you do now.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - webacp command (computer)
+        - Relay
+        - Protocol
+        - webacp.dev site (demo, console, viewer)
+        - Speech
+        - GenUI
+        - Installers
+        - Docs
+    validations:
+      required: true
