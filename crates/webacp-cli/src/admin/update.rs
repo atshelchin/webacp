@@ -163,25 +163,34 @@ pub async fn install(version: &str) -> anyhow::Result<()> {
     let sums =
         String::from_utf8_lossy(&download(&format!("{base}/{archive}.sha256")).await?).into_owned();
     let expected = sums.split_whitespace().next().unwrap_or("").to_lowercase();
-    let actual = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
+    let actual = hex_sha256(&bytes);
     if expected != actual {
         bail!("the download does not match its checksum");
     }
 
-    let work = std::env::temp_dir().join(format!("webacp-update-{}", std::process::id()));
+    let work = work_dir(&update_root()?)?;
+    let unpacked = unpack(&work, &archive, &bytes, &actual);
     let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work)?;
-    let file = work.join(&archive);
-    std::fs::write(&file, &bytes)?;
+    replace(&unpacked?, &exe)
+}
+
+/// Unpack the checked `archive` in `work` (a folder only this user can
+/// reach): the file `tar` reads is checked again after it was written.
+/// Returns the new binary.
+fn unpack(work: &Path, archive: &str, bytes: &[u8], sha256: &str) -> anyhow::Result<Vec<u8>> {
+    let file = work.join(archive);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    std::io::Write::write_all(&mut options.open(&file)?, bytes)?;
+    if hex_sha256(&std::fs::read(&file)?) != sha256 {
+        bail!("the download changed after it was checked");
+    }
     // `tar` reads both formats (bsdtar on macOS and Windows 10+).
     let status = std::process::Command::new("tar")
         .arg("-xf")
         .arg(&file)
         .arg("-C")
-        .arg(&work)
+        .arg(work)
         .status()
         .context("running tar")?;
     if !status.success() {
@@ -192,9 +201,41 @@ pub async fn install(version: &str) -> anyhow::Result<()> {
     } else {
         "webacp"
     });
-    replace(&fresh, &exe)?;
-    let _ = std::fs::remove_dir_all(&work);
-    Ok(())
+    std::fs::read(&fresh).with_context(|| format!("{archive} has no webacp in it"))
+}
+
+fn hex_sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Where updates are unpacked: the user's own data folder, never the
+/// temporary folder every user of the computer shares.
+fn update_root() -> anyhow::Result<PathBuf> {
+    Ok(crate::device::home::Home::locate()?
+        .data_dir()
+        .join("updates"))
+}
+
+/// A new folder in `root` with a random name, private from the moment it
+/// exists (Unix 0700); never one that was there already.
+fn work_dir(root: &Path) -> anyhow::Result<PathBuf> {
+    crate::device::home::private_dir(root)?;
+    let mut name = [0u8; 16];
+    getrandom::fill(&mut name).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
+    let work = root.join(format!("update-{}", webacp_proto::auth::b64(&name)));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&work)
+        .with_context(|| format!("creating {}", work.display()))?;
+    Ok(work)
 }
 
 /// A release file: with the system's curl when it has one (it goes through
@@ -242,10 +283,34 @@ async fn download(url: &str) -> anyhow::Result<Vec<u8>> {
         .to_vec())
 }
 
-/// Put `fresh` where `exe` is, safely for a running binary.
-fn replace(fresh: &Path, exe: &Path) -> anyhow::Result<()> {
+/// Put the binary `fresh` where `exe` is, safely for a running binary.
+fn replace(fresh: &[u8], exe: &Path) -> anyhow::Result<()> {
     let staged = exe.with_extension("new");
-    std::fs::copy(fresh, &staged).with_context(|| format!("writing {}", staged.display()))?;
+    // A new file, never one already there written through (a link put
+    // there points elsewhere; an update that stopped half way left one).
+    match std::fs::remove_file(&staged) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).with_context(|| format!("removing {}", staged.display()));
+        }
+        _ => {}
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o700);
+    }
+    let written = options.open(&staged).and_then(|mut file| {
+        std::io::Write::write_all(&mut file, fresh)?;
+        file.sync_all()
+    });
+    written.with_context(|| format!("writing {}", staged.display()))?;
+    // What goes in place is what was checked, read back after the write.
+    if hex_sha256(&std::fs::read(&staged)?) != hex_sha256(fresh) {
+        let _ = std::fs::remove_file(&staged);
+        bail!("{} changed while it was written", staged.display());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -328,5 +393,86 @@ mod tests {
         assert!(!newer("0.1.1", "0.1.1"));
         assert!(!newer("0.1.0", "0.1.1"));
         assert!(newer("0.1.10", "0.1.9"));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("webacp-update-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Another user of the computer must not be able to guess, reach or
+    /// swap what an update unpacks.
+    #[cfg(unix)]
+    #[test]
+    fn the_unpacking_folder_is_private_and_unpredictable() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = scratch("work");
+        let a = work_dir(&root).unwrap();
+        let b = work_dir(&root).unwrap();
+        assert_ne!(a, b, "a name another user can predict");
+        for dir in [&a, &b] {
+            assert!(
+                dir.starts_with(&root),
+                "{} is not in {}",
+                dir.display(),
+                root.display()
+            );
+            let mode = std::fs::symlink_metadata(dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{}", dir.display());
+        }
+        // In the user's own folders, not the shared temporary folder.
+        assert!(!update_root().unwrap().starts_with(std::env::temp_dir()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_release_archive_is_unpacked_in_the_private_folder() {
+        let dir = scratch("unpack");
+        std::fs::write(dir.join("webacp"), "the binary").unwrap();
+        let made = std::process::Command::new("tar")
+            .args(["-czf", "a.tar.gz", "webacp"])
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let bytes = std::fs::read(dir.join("a.tar.gz")).unwrap();
+        let work = work_dir(&dir.join("updates")).unwrap();
+        let sum = hex_sha256(&bytes);
+        assert_eq!(
+            unpack(&work, "a.tar.gz", &bytes, &sum).unwrap(),
+            b"the binary"
+        );
+        // A checksum that is not the bytes': nothing is unpacked.
+        let other = work_dir(&dir.join("updates")).unwrap();
+        assert!(unpack(&other, "a.tar.gz", &bytes, &"0".repeat(64)).is_err());
+        assert!(!other.join("webacp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Whatever sits where the new binary is staged (a link to another
+    /// file) is neither written through nor moved into place.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_planted_at_the_staging_name_is_not_followed() {
+        let dir = scratch("replace");
+        let exe = dir.join("webacp");
+        std::fs::write(&exe, "old").unwrap();
+        let victim = dir.join("victim");
+        std::fs::write(&victim, "victim").unwrap();
+        std::os::unix::fs::symlink(&victim, exe.with_extension("new")).unwrap();
+        replace(b"new", &exe).unwrap();
+        assert!(
+            !std::fs::symlink_metadata(&exe)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "victim");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
