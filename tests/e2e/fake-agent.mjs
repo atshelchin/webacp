@@ -48,6 +48,8 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
       if (wrote?.optionId === "yes") fs.writeFileSync(path.join(folders.get(sessionId), "data/today.md"), "12 cards\n");
       const own = await ask(sessionId, ".webacp/tasks.json");
       log({ answers: [ran, wrote, own].map((outcome) => outcome?.optionId ?? "cancelled") });
+      // "SLOW" in the task: it takes a while, for a test to look at it while it runs.
+      if (text.includes("SLOW")) await new Promise((r) => setTimeout(r, 4000));
       const said = "## 12 cards due; list is in data/today.md\n\nI could not fetch new cards: the network was refused.";
       send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: said } } } });
       return send({ id: m.id, result: { stopReason: "end_turn" } });

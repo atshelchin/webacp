@@ -715,7 +715,7 @@ docs/                          本文的两篇参考
 
 ### 13.6 定时任务与推送（未发布的设备补丁）
 
-页面一侧在 `genui/`（5.7）；设备一侧在 `tasks-push` 分支的 `crates/webacp-cli`（基于 0.10.4，未发布），说明、合约和它自己的测试结果见 `docs/webacp/tasks-push.md`，协议正文在仓库的 `docs/PROTOCOL.md` §3.13、§3.14。relay 不需要改动。页面用到的：
+页面一侧在 `genui/`（5.7）；设备一侧在 `tasks-push` 分支的 `crates/webacp-cli`（基于 0.10.4，未发布），说明、合约和它自己的测试结果见 `docs/webacp/tasks-push.md`，协议正文在仓库的 `docs/PROTOCOL.md` §3.14、§3.15。relay 不需要改动。页面用到的：
 
 | 用途 | 方法 / 字段 |
 | --- | --- |

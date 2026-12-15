@@ -1,5 +1,11 @@
 # 多终端补丁：移植到 0.9.0 之后
 
+> **在 `terminals` 分支上（基础 `82d6da5`，即 v0.10.4 `fa06a11` 加上 `genui/` 那一个提交）：这份改动已经直接改在 `crates/` 和 `docs/` 里，没有提交，等你审。**
+>
+> - 补丁文件 `terminals-on-0.9.0.patch` 已从这个分支删掉，它的内容就是这个分支的改动。要看原文件：`git show 82d6da5:genui/docs/webacp/terminals-on-0.9.0.patch`。
+> - 第 0–8 节是 0.9.0 那一版的记录，原样保留（其中的"怎么应用""怎么扔掉"、SHA-256、测试数字都指那个补丁文件和 `e404a0f`）。
+> - 移植到 0.10.4 的经过、和 0.10 的语音怎么一起工作、检查结果，在第 9 节。
+
 给 WebACP 的作者看，由你决定这些东西要不要进核心。这里有：补丁加了什么，删了什么，为了适配 0.8 和 0.9 改了什么，安全检查，测试结果，和 GenUI 页面的差异，以及每一部分对照 DESIGN §13 的取舍。
 
 ## 0. 这份补丁是什么、基于哪个提交
@@ -375,3 +381,129 @@ agent 收不了的音频，0.7 起由设备存成文件，内容块换成一段�
   - Windows；
   - `_webacp/update` 的新拒绝条件（只做了代码审查）；
   - 在 `a22fbb4`（v0.9.0 标签）上的构建（只跑了 `git apply --check`）。
+
+## 9. 移植到 0.10.4（`82d6da5`）
+
+### 9.1 怎么做的
+
+- 在 `e404a0f` 上开临时分支，`git apply --index` 补丁并提交，再回到 `terminals`（`82d6da5`）`git cherry-pick -n` 这个提交：真正的三方合并。临时分支和临时提交做完已删除。
+- `e404a0f` 到 `fa06a11` 之间，`crates/webacp-cli/src` 里和补丁碰到同一个文件的只有 4 个：`channel.rs`、`home.rs`、`main.rs`、`workspace/record.rs`。
+- `run.rs`、`mcp.rs`、`workspace/handoff.rs`、`workspace/memory.rs`、`workspace/mod.rs`、`testdata/single-page-trace.txt` 和补丁在 `e404a0f` 上的结果逐字节相同。
+- 逐行核对过：0.10.x 在 `channel.rs` 里改的每一行都原样在合并结果里；合并结果比"补丁 + 0.10.x"多出来的非测试代码只有 `features()` 一个函数（9.5）。
+- 版本号没改，没写更新日志；文档里新东西仍标"未发布"，"0.8.0 及以前是 5 分钟"改成了"0.10.4 及以前"。
+
+### 9.2 冲突（3 个文件，5 处）
+
+| # | 位置 | 两边各改了什么 | 怎么合的 |
+|---|---|---|---|
+| 1 | `channel.rs`，`_webacp/info` | 补丁加 `limits.parkSeconds/maxParked/terminals/queued`、`features`，保留 0.7 的 `speech: {engine: null}`；0.10 把 `speech` 改成 `{engine: "webacp-speech", languages}` | `limits`、`features` 用补丁的，`speech` 用 0.10 的 |
+| 2 | `channel.rs`，`_webacp/*` 方法表 | 补丁把 `resume` 改成同步、加 `attach`、`queue/remove`、`queue/send_now`，保留 0.7 的 `speech/warm → {warming: false}`；0.10 加 `speech/warm`、`info`、`say`、`stop` | `resume`、`attach`、`queue/*` 用补丁的，四个语音方法用 0.10 的，0.7 那条 `warm` 不要 |
+| 3 | `record.rs`，`prompt_title` 前面 | 0.10 加了 `said()`（括号里的页面说明不算话，语音消息取它的文字）；补丁改了 `prompt_title` 的注释 | 两边都留 |
+| 4 | `record.rs`，`prompt_title` 函数体 | 0.10：第一个 `said()` 有结果的文本块；补丁：跳过标作上下文的块，跳过后面还有文字的"一整段 `<名字>…</名字>`" | 合成一条规则：先去掉标作上下文的块，再对每块取 `said()`，没说话的块不算；剩下的里面跳过后面还有文字的单元素块。"是不是单元素块"按原文判断（和补丁一样），标题取 `said()` 的结果 |
+| 5 | `docs/PROTOCOL.md` §3.8 | 0.10 重写了整节；补丁在旧的一节末尾加了一条"几个页面时别的页面看到的是那段说明" | 整节用 0.10 的，补丁那一条按 0.10 重写成节末的一段（9.3 的决定） |
+
+自动合并、但逐处看过的：
+
+- `channel.rs` 的 `spawn`：页面离开时先离开 run（被吊销走 `revoke`），再 `speech.forget`，再关状态。顺序和 0.10.4 一样。
+- `voice_messages`：0.10 把它改成 `async`、先在电脑上识别；补丁把"agent 收不收音频"改成从共享的 run 里读（`with_run`）。锁在 `await` 之前就放开了。
+- `on_page_plain`：0.10 的 `speech/transcribe`、`speech/install` 走后台任务，位置在 `on_page_message` 的门（−32005、−32004，第 4.1 节）之后，和相邻方法一样。
+- `main.rs`：`Lot::new(config.park_minutes, config.max_parked)` 和 0.10 的 `speech`、`up(…, service)` 并存。
+- `home.rs`：`park_minutes`、`max_parked` 和 0.10 的 `[speech]` 并存。
+- 测试夹具的 `Config` 加了 `speech`：每个测试自己的目录，什么语言都没装。
+
+### 9.3 0.10.x 加的东西，几个页面接在一个 agent 上时怎么办
+
+原则和补丁一样：只有改变"别的页面显示什么"的东西才镜像；单个页面的收发不变；没有请求的页面什么都收不到。0.10.x 里按连接算的东西都查过，结论是**全部保持按连接算，设备代码不需要为此改动**；改的是测试和文档。
+
+| 0.10.x 的东西 | 几个页面时 | 理由 |
+|---|---|---|
+| `_webacp/speech/say`、`stop`，`_webacp/speech/audio`、`done`、`error` | 只有发 `say` 的那条连接收到声音；`stream` 的名字每条连接各一套；`stop` 只停自己的 | 朗读是页面发起的（页面把回复的文字交给设备），`speech.rs` 本来就按频道号分流。谁读出来由页面定，设备不转发、不去重 |
+| `_webacp/speech/progress` | 只发给发 `install` 的页面 | 别的页面在 `_webacp/speech/info` 的 `installing` 里看得到（0.10 本来就是这样设计的） |
+| `_webacp/speech/info`、`warm`、`transcribe` | 各答各的 | 和 run 无关 |
+| 语音消息在电脑上识别（`audio` 块换成 `[Voice message, transcribed on this computer] …`） | 别的页面在 `turn_started.prompt`、`_webacp/queue` 里看到的是换好的文字，和 agent、记录里的一样，不带录音 | 和 0.9.0 那一版对"那段说明"的做法相同 |
+| `_webacp/voice/transcript` | 只发给发这段录音的页面 | 这条通知不带是哪一轮、谁发的。GenUI 页面收到后是把文字填进"自己最近一条还没有文字的语音消息"（`conversation.ts` 的 `#voiceTranscript`），发给别的页面会填错。别的页面要的文字已经在 `turn_started.prompt` 里 |
+| 页面离开时停掉它的朗读（`Speech::forget`） | 断开、被吊销时停；`_webacp/stop`、`_webacp/detached` 只是离开 agent，不停 | 和 0.10.4 一样：朗读属于连接，不属于 run |
+| `_webacp/file/read` 的 `~/`（0.10.4） | 接上的页面和启动 agent 的页面答得一样 | 逐个请求、按连接处理，和 0.9 的分段读一样 |
+| 标题里的 `said()` | 标题存在设备上，本来就是所有浏览器一份 | 见 9.2 第 4 条 |
+
+要你定的（现在选的都是保守的那个）：
+
+1. **同一条回复，两台设备会不会各读一遍。** 现在设备不管：谁发 `say` 谁听。建议页面只在自己发起的那一轮读（`mine: true`，或单独用着 agent）。另一种做法是设备拒绝非驱动方的 `say`，但 `say` 和 run 无关（页面可以读任何文字），所以没做。
+2. **`_webacp/voice/transcript` 要不要镜像。** 0.4 的补丁镜像过。要镜像的话得带上 `from` 和是哪一轮，页面也得改；现在不镜像。
+3. **识别期间这条连接是停住的。** 0.10.4 在这条连接的任务里等识别结果（一段录音最长等 120 秒，两种识别模型都装了时可能识别两次）。共享 run 时，agent 的输出照常送到其他页面，但这个页面自己的（包括轮到它执行的页面工具调用）要等识别完；期间积压超过 64 MB 会被 `detached`。几个页面同时发时，先后按识别完的时间算。要改就得把识别挪到后台任务里，这会改变 0.10.4 单页面的时序，所以没动。
+4. **`_webacp/stop`、`detached` 之后朗读不停。** 和 0.10.4 一致；如果你认为"离开 agent"也该停朗读，是一行改动。
+
+### 9.4 和 0.9.0 那一版在行为上的差别
+
+只有 0.10.x 带来的这些，没有别的：
+
+1. `_webacp/info.speech` 是 0.10 的 `{"engine":"webacp-speech","languages":[…]}`，不再是 `{"engine":null}`。
+2. `_webacp/speech/warm` 是 0.10 的（真的预热），另有 0.10 的 `info`、`say`、`stop`、`transcribe`、`install`。
+3. 电脑上装了识别、录音是 WAV 时，别的页面在 `turn_started.prompt` 里看到的是识别出的文字，不是"存成了文件"的那段说明；发录音的页面另外收到 `_webacp/voice/transcript`。没装时和 0.9.0 那一版一样。
+4. 标题：括号里的页面说明不当标题，语音消息取它的文字（9.2 第 4 条）。标作上下文的块、开头的单元素块照旧跳过。
+5. `_webacp/file/read` 认 `~/`。
+6. `features` 由函数给出（9.5），值仍是 `["terminals"]`；测试从"等于 `["terminals"]`"改成"包含 `terminals`、不含 `speak-words`"，方便以后加别的。
+
+第 2 节说"`_webacp/voice/transcript` 这个通知也不存在了"，在 0.10 上不再成立：通知回来了，只是不镜像。第 4.9 节的"语音说明里有本机临时文件路径"只在没装识别时还适用。
+
+### 9.5 `features` 和章节号
+
+- `features`：`channel.rs` 里的 `fn features() -> Vec<&'static str>`（在 `mode_allowed` 前面），现在只有 `"terminals"`。`tasks-push` 分支（没合并）在同一个文件里有 `fn features(tasks: bool)`，给 `"tasks"`、`"push"`；合并时把两个函数并成一个即可。这个分支不依赖它。
+- 章节号：补丁用的 PROTOCOL §3.13、DESIGN §15 在 `82d6da5` 上都空着（0.10.x 加的是 DESIGN §18，重写的是 PROTOCOL §3.8；DESIGN 从 14 直接到 16），所以没有改号。`tasks-push` 分支也用了 PROTOCOL §3.13、§3.14 和 DESIGN §19：两个分支都合并时 PROTOCOL §3.13 会撞，要有一个改号。
+
+### 9.6 单页面收发记录
+
+- `testdata/single-page-trace.txt` 没有重新生成，就是补丁里那一份（SHA-256 `c5346a71cae99fd9493a16a9993b9d84231207c6a381f9167959ab9bfa4a2ed3`，39 行）。
+- 在 `82d6da5` + 移植上用 `WEBACP_TRACE_OUT` 重新录了一份，和 0.9.0 那份 `diff` 结果是空的：**一行都没变**。0.10.x 没有改这段流程里的任何东西（它改的 `_webacp/info`、语音方法、`~/` 不在这段记录里）。
+- 这段记录不包括语音方法。那一部分靠 9.1 的逐行核对（0.10.x 的行原样都在）和 9.7 的端到端检查。
+
+### 9.7 检查
+
+全部在工作树里跑，`WEBACP_HOME` 指向临时目录，`target/` 在工作树里。
+
+| 树 | `cargo fmt --check` | `cargo clippy --all-targets --locked -- -D warnings` | `cargo test --locked` |
+|---|---|---|---|
+| `82d6da5` 原样（基线） | 干净 | 0 警告 | webacp-cli 57 通过，webacp-proto 10 通过 |
+| `82d6da5` + 移植 | 干净 | 0 警告 | webacp-cli **105 通过，0 失败**，webacp-proto 10 通过 |
+
+- 最后连续跑了 3 遍 `cargo test --locked`，每遍都是 105 + 10，没有见到不稳定的测试。
+- 基线的 67 个测试在移植后全部存在、全部通过（按测试名逐个比对）。
+- 新增 48 个：补丁原有的 46 个，加这次新写的 2 个：
+  - `what_a_page_has_read_aloud_only_that_page_hears`：两个页面接在一个 agent 上，A 朗读，B 只收到 agent 的话；两边用同一个 `stream` 名字互不相干；A `stop`、A 离开都只停 A 的。
+  - `a_voice_message_heard_here_is_told_to_the_page_that_sent_it`：装了识别时，agent 等文字；`_webacp/voice/transcript` 只到 A；B 的 `turn_started.prompt`、记录、标题都是识别出的文字。
+- 改了 3 个已有测试：`the_info_says_what_the_device_can_do`（9.4 第 1、6 条）、`an_attached_page_reads_files_as_the_page_that_started_the_agent`（加 `~/`）、`titles_come_from_the_persons_words`（加 `said()` 和上下文标记的组合）。
+- 这两个新测试里，语音程序由测试扮演（`speech.rs` 里 `#[cfg(test)]` 的 `Speech::played`、`program_says`，和 `run::scripted` 扮演 agent 是一个办法）：不启动 `webacp-speech`，不装模型。
+
+端到端（补丁本身没有 `tests/e2e/` 下的测试；这些是这次另外做的，脚本不在树里）：
+
+- 本地 relay（预先构建好的 worker，`wrangler dev --port 8798`），真的 `target/debug/webacp up`，agent 是 `tests/e2e/fake-agent.mjs`（真的子进程，流式回复）；`config.toml` 里 `[speech] auto = false`、`[memory] enabled = false`、`auto_update = false`、`park_minutes = 1`。
+- 两个浏览器密钥配同一个 origin，一个配别的 origin，共 48 项检查，跑了 5 遍，每遍全过：
+  - 单个页面：除了 `session/update` 和回答，什么通知都没有；标作上下文的块不当标题。
+  - 第二个浏览器 `attach`，别的应用 `attach` 得 −32002；读得到之前的记录。
+  - 一端在跑时另一端发：排队、`_webacp/queue`、两轮的 `turn_started`（`mine` 各自正确）、两条回答各回各的、agent 按顺序一次一条。
+  - `conversations/changed`；`speech/say`（没装，−32002）、`speech/info`、`file/read`（相对路径和 `~/`）都只答请求的页面。
+  - 语音消息（没装识别）：另一端看到说明，没有录音。
+  - `_webacp/stop` 在还有别的页面时只是离开；最后一个页面走后 agent 等续接（`info.parked` 只有启动它的密钥看得到），同应用的页面都能再 `attach`；都 `stop` 后进程结束；`webacp up` 收到 SIGINT 后没有留下 agent 进程；日志里没有 panic。
+- `tests/e2e/files.mjs`（端口改成 8798、加了上面那几行配置的副本）：17 项全过。
+
+上面那份两个页面的脚本后来整理成了 `tests/e2e/terminals.mjs`（参数和其他端到端测试一样，relay 地址读 `WEBACP_E2E_RELAY`），随这个分支提交；整理后又对本地 relay 跑了两遍，48 项全过。它没有覆盖“几个页面里一个回答了问题”和页面工具的镜像，这两样只有单元测试。
+
+### 9.8 没有验证的
+
+- 真实的 agent（Claude Code、Codex 等）、真实的 GenUI 页面和浏览器、公共 relay。
+- 真的语音程序和模型：几个页面时真的朗读出声、真的识别，没有跑过（单元测试里语音程序是扮演的，端到端里没装语言）。`tests/e2e/speech.mjs` 需要装好的模型，没跑。
+- `tests/e2e/` 里其他脚本（`sessions`、`workspaces`、`app-data` 需要真实 agent；`pairing`、`app-setup`、`manage`、`account` 没跑）。
+- Windows（多终端测试都是 `cfg(unix)`）。
+- `_webacp/update` 的拒绝条件、`manage/restart`：和第 5 节一样，只做了代码审查。
+- 和 `tasks-push`、`program-keys` 分支合并后的结果。
+
+### 9.9 GenUI 页面要知道的
+
+这次移植没有逼页面改协议：方法名、参数、错误码都和 0.9.0 那一版一样，`features` 里仍有 `"terminals"`。第 6 节的表仍然适用，下面是 0.10 带来的补充（页面没有改，只列出来）：
+
+| # | 事情 | 在哪一侧 |
+|---|---|---|
+| 13 | `src/chat/record.ts` 的 `VOICE_NOTE` 认的是 0.4–0.6 的格式（`[Voice message, transcribed on this computer: «…»]`）。0.10 的格式是 `[Voice message, transcribed on this computer] …`（没听到话时是 `[The person sent a voice message; no speech was heard in it.]`，`VOICE_UNHEARD` 也不认）。装了识别的电脑上，另一个浏览器发的语音消息在 `turn_started.prompt`、排队预览和记录里会带着这个前缀显示。替代第 6 节第 8 条。 | 页面：两种格式都认（设备的 `record::said` 是参照） |
+| 14 | `_webacp/voice/transcript` 只发给发录音的页面（9.3）。页面的 `#voiceTranscript` 正是按"自己的那条"处理的，不用改；别的浏览器的文字从 `turn_started.prompt` 取（见上一条）。 | 不用改 |
+| 15 | 朗读（`_webacp/speech/say`）由页面决定谁读。页面应当只读自己发起的那一轮（`turn_started.mine`），照着显示的那一端不读。页面现在是不是这样，没有核对。 | 页面：核对 |
+| 16 | `LATEST = '0.9.0'`，设备报 `0.10.4`。页面只按 `features` 判断，不影响。 | 不用改 |

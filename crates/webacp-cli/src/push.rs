@@ -1,4 +1,4 @@
-//! Web Push from the device (`docs/PROTOCOL.md` §3.14, `docs/DESIGN.md`
+//! Web Push from the device (`docs/PROTOCOL.md` §3.15, `docs/DESIGN.md`
 //! §19): a message for a browser that is not looking, sent straight to its
 //! push service, without the relay.
 //!

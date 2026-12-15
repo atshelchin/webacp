@@ -67,9 +67,21 @@ node --experimental-strip-types tests/e2e/manage.mjs target/debug/webacp /tmp/we
 ```
 
 ```sh
-# scheduled tasks and push subscriptions over a real channel (docs/PROTOCOL.md §3.13, §3.14): put, run now, what the
+# scheduled tasks and push subscriptions over a real channel (docs/PROTOCOL.md §3.14, §3.15): put, run now, what the
 # device refused, the record, another app's page, a task whose time comes (a fake agent: no quota; nothing is pushed)
 node tests/e2e/tasks.mjs target/debug/webacp /tmp/webacp-e2e
+```
+
+```sh
+# several pages on one agent (docs/PROTOCOL.md §3.13): attach, the queue on the device, what stays with the page that
+# asked, stopping, an agent kept for its app (a fake agent: no quota)
+node tests/e2e/terminals.mjs target/debug/webacp /tmp/webacp-e2e
+```
+
+```sh
+# tasks beside several pages on one agent (§3.13, §3.14): who is told while a task runs and when it ends, nobody
+# attaches to the task's own run, the conversations watcher hears of it, a page that left the agent is still told
+node tests/e2e/tasks-terminals.mjs target/debug/webacp /tmp/webacp-e2e
 ```
 
 Each test makes its own `WEBACP_HOME` folders and removes them; `sessions.mjs` imports the demo's own `e2e.ts`, so it checks the page code that ships.

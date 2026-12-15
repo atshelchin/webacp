@@ -1,4 +1,4 @@
-// Scheduled tasks and push subscriptions over a real channel (docs/PROTOCOL.md §3.13, §3.14): an app puts a task, runs
+// Scheduled tasks and push subscriptions over a real channel (docs/PROTOCOL.md §3.14, §3.15): an app puts a task, runs
 // it now, and is told how it went; the run is recorded as a conversation of the app; another app sees none of it; a
 // `once` task runs by itself. A fake agent (fake-agent.mjs): no quota spent. No push is sent: the test subscribes
 // nothing (a subscription's endpoint is a real push service).
@@ -82,7 +82,7 @@ try {
   const page = await open(first);
   const other = await open(second);
   let r = await page.request("_webacp/info");
-  check(str(r?.result?.features) === str(["tasks", "push"]), "the device says it does tasks and push", str(r?.result?.features));
+  check(r?.result?.features?.includes("tasks") && r.result.features.includes("push"), "the device says it does tasks and push", str(r?.result?.features));
   r = await page.request("_webacp/tasks");
   check(str(r?.result?.tasks) === "[]" && r.result.limits?.tasks === 16 && r.result.limits?.minInterval === 15 && Object.keys(r.result.limits).length === 2, "no tasks yet, and the limits", str(r));
   check(Math.abs(r?.result?.now - Date.now()) < 5000 && r.result.utcOffset === -new Date().getTimezoneOffset(), "with the computer's time and offset", str(r?.result));
@@ -134,8 +134,8 @@ try {
   r = await page.request("_webacp/conversations/read", { sessionId: last?.sessionId });
   const entries = r?.result?.entries ?? [];
   const asked = entries[0]?.msg?.params?.prompt;
-  check(entries[0]?.from === "page" && asked?.length === 1 && asked[0].type === "text" && asked[0].text === prompt && Object.keys(asked[0]).length === 2, "recorded with the task's prompt as what was asked", str(entries[0]));
-  check(!str(entries).includes("<webacp-task>") && str(entries).includes("12 cards due") && entries.at(-1)?.msg?.result?.stopReason === "end_turn", "the device's own words are not in the record; the agent's are", str(entries).slice(0, 300));
+  check(entries[0]?.from === "page" && asked?.length === 2 && asked[0].text?.startsWith("<webacp-task>") && asked[0]._meta?.webacp?.context === true && asked[1].type === "text" && asked[1].text === prompt && Object.keys(asked[1]).length === 2, "recorded: the device's words marked as context, then the task's prompt as what was asked", str(entries[0]));
+  check(recorded?.title === "Daily review" && !str(entries).includes("<webacp-context>") && str(entries).includes("12 cards due") && entries.at(-1)?.msg?.result?.stopReason === "end_turn", "the folder's rules are not in the record; the agent's words are", str(entries).slice(0, 300));
 
   r = await page.request("_webacp/tasks/seen", { ids: ["daily-review"] });
   const listed = (await page.request("_webacp/tasks"))?.result?.tasks ?? [];

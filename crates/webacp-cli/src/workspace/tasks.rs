@@ -1,4 +1,4 @@
-//! Scheduled tasks (`docs/PROTOCOL.md` §3.13, `docs/DESIGN.md` §19): an app
+//! Scheduled tasks (`docs/PROTOCOL.md` §3.14, `docs/DESIGN.md` §19): an app
 //! registers a prompt and when to run it; the device runs it on time by
 //! starting an agent in the app's folder, whether or not a page is
 //! connected, records the run as a conversation of the app, and tells how
@@ -1228,8 +1228,17 @@ async fn attempt(
             }
         }
     };
+    // Pages that watch the app's conversations hear of this one as of any
+    // other (`_webacp/conversations/changed`).
+    let changed = |session: &str, what: &'static str| {
+        let _ = cfg.lot.changes.send(crate::run::Change {
+            app: job.app.name.clone(),
+            session: session.to_string(),
+            what,
+        });
+    };
     let turn = tokio::select! {
-        turn = tokio::time::timeout(RUN_LIMIT, drive(&mut driver, dir, rules, task)) => Some(turn),
+        turn = tokio::time::timeout(RUN_LIMIT, drive(&mut driver, dir, rules, task, &changed)) => Some(turn),
         _ = cancel.notified() => None,
         _ = revoked => None,
     };
@@ -1238,6 +1247,10 @@ async fn attempt(
     let summary = summary(driver.last_message());
     let refused = std::mem::take(&mut driver.refused);
     driver.run.shutdown().await;
+    // However it ended, what there is of it is in the record now.
+    if let Some(session) = &session {
+        changed(session, "turn");
+    }
     let (status, summary) = match turn? {
         Ok(Ok(stop)) if stop == "end_turn" && refused.is_empty() => ("done", summary),
         Ok(Ok(stop)) if stop == "end_turn" => ("needs_you", summary),
@@ -1267,6 +1280,7 @@ async fn drive(
     dir: &Path,
     rules: String,
     task: &Task,
+    changed: &(dyn Fn(&str, &'static str) + Sync),
 ) -> Result<String, String> {
     driver.initialize("webacp-tasks").await?;
     let opened = driver.open(dir, Some(rules), true).await?;
@@ -1277,20 +1291,21 @@ async fn drive(
     driver.must_ask(&session, &opened).await?;
     record::mark(&dir.join(".webacp/conversations"), &session, |entry| {
         entry["task"] = json!(task.id);
-        entry["title"] = json!(task.title);
+        // Its title is the task's, until someone names it (`rename`).
+        if entry["titleBy"].is_null() {
+            entry["title"] = json!(task.title);
+        }
     });
-    let ended = driver
-        .prompt(
-            &session,
-            &task.prompt,
-            Some(device_block(&task.title, driver.contained)),
-        )
-        .await?;
+    let block = device_block(&task.title, driver.contained);
+    let turn = driver.say(&session, &task.prompt, Some(block));
+    changed(&session, "prompt");
+    let ended = driver.heard(turn).await?;
     Ok(ended["stopReason"].as_str().unwrap_or_default().to_string())
 }
 
 /// What the device tells the agent in front of a task's prompt (after the
-/// folder's rules; not recorded). It says of the rest only what holds for
+/// folder's rules), recorded with it as context, not as what the person
+/// said (`Driver::say`). It says of the rest only what holds for
 /// this agent: started `contained`, it lacks the means; otherwise the device
 /// refuses what it is asked, and the agent is told to keep to that where it
 /// would not ask.
@@ -2583,7 +2598,9 @@ mod tests {
                     )
                     .unwrap();
                     // WEBACP_TEST_AGENT_MODE: the mode it says a new session is in.
-                    let mut result = json!({ "sessionId": "fake-session-1" });
+                    // WEBACP_TEST_AGENT_SESSION: the end of its session's id.
+                    let name = std::env::var("WEBACP_TEST_AGENT_SESSION").unwrap_or("1".into());
+                    let mut result = json!({ "sessionId": format!("fake-session-{name}") });
                     if let Ok(mode) = std::env::var("WEBACP_TEST_AGENT_MODE") {
                         result["modes"] = json!({ "currentModeId": mode, "availableModes": [] });
                     }
@@ -2605,7 +2622,11 @@ mod tests {
                         .iter()
                         .map(|b| b["text"].as_str().unwrap_or_default().to_string())
                         .collect();
-                    std::fs::write(&log, json!({ "blocks": blocks }).to_string()).unwrap();
+                    std::fs::write(
+                        &log,
+                        json!({ "blocks": blocks, "prompt": m["params"]["prompt"] }).to_string(),
+                    )
+                    .unwrap();
                     let update = |update: Value| json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": session, "update": update } });
                     if blocks.last().is_some_and(|b| b.contains("HANG")) {
                         // A run that never ends (until its task is removed).
@@ -2800,7 +2821,18 @@ mod tests {
             Some("careful"),
             &[auto[0], ("WEBACP_TEST_AGENT_SETS_MODE", "1")],
         );
-        let agents = vec![silent, fake, stubborn, careful];
+        // The same agent as a page starts it: its session has another id.
+        let paged = AgentSpec {
+            id: "paged".into(),
+            env: fake
+                .env
+                .iter()
+                .cloned()
+                .chain([("WEBACP_TEST_AGENT_SESSION".to_string(), "page".to_string())])
+                .collect(),
+            ..fake.clone()
+        };
+        let agents = vec![silent, fake, stubborn, careful, paged];
         let (push, outbox) = crate::push::Push::fake(&[]);
         let mut tasks = Tasks::with_zone(&tasks, Box::new(fixed(0)));
         tasks.again = Duration::from_millis(100);
@@ -3453,14 +3485,27 @@ mod tests {
         let read = super::super::read(&dir, &json!({ "sessionId": "fake-session-1" })).unwrap();
         let entries = read["entries"].as_array().unwrap();
         assert_eq!(entries[0]["from"], "page");
+        // What was asked: the device's words about the run, marked as
+        // context (not what a person said), then the task's prompt. The
+        // folder's rules are not recorded, as in any session.
         assert_eq!(
             entries[0]["msg"]["params"]["prompt"],
-            json!([{ "type": "text", "text": "Prepare today's review list." }])
+            json!([
+                { "type": "text", "text": blocks[1], "_meta": { "webacp": { "context": true } } },
+                { "type": "text", "text": "Prepare today's review list." },
+            ])
+        );
+        // The agent got the same words without the mark.
+        assert_eq!(
+            heard["prompt"][1],
+            json!({ "type": "text", "text": blocks[1] })
         );
         let record = read.to_string();
-        assert!(
-            !record.contains("<webacp-task>") && !record.contains("<webacp-context>"),
-            "the device's words are not the person's"
+        assert_eq!(record.matches("<webacp-task>").count(), 1);
+        assert!(!record.contains("<webacp-context>"));
+        assert_eq!(
+            entry["title"], "Daily review",
+            "titled by the task, not by the device's words"
         );
         assert!(record.contains("12 cards due") && record.contains("the network was refused."));
         assert_eq!(
@@ -3766,7 +3811,7 @@ mod tests {
             };
             PageChannel {
                 channel,
-                handle: crate::channel::spawn(cfg.clone(), info, tx),
+                handle: crate::channel::spawn(cfg.clone(), info, None, tx),
                 out,
                 next: 0,
                 notified: Vec::new(),
@@ -3796,6 +3841,21 @@ mod tests {
                 if message["id"] == json!(id) {
                     return message;
                 }
+                self.notified.push(message);
+            }
+        }
+
+        /// The next notification `method` that `wanted` takes.
+        async fn notice(&mut self, method: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+            loop {
+                let at = self
+                    .notified
+                    .iter()
+                    .position(|m| m["method"] == method && wanted(&m["params"]));
+                if let Some(at) = at {
+                    return self.notified.remove(at)["params"].clone();
+                }
+                let message = self.message().await;
                 self.notified.push(message);
             }
         }
@@ -3832,7 +3892,10 @@ mod tests {
         assert_eq!(refused["error"]["code"], crate::channel::ACCOUNT_REFUSED);
 
         let info = page.ask("_webacp/info", json!({})).await;
-        assert_eq!(info["result"]["features"], json!(["tasks", "push"]));
+        assert_eq!(
+            info["result"]["features"],
+            json!(["terminals", "tasks", "push"])
+        );
         assert_eq!(
             other.ask("_webacp/tasks", Value::Null).await["result"]["tasks"],
             json!([])
@@ -3945,9 +4008,11 @@ mod tests {
                 json!({ "sessionId": last["sessionId"] }),
             )
             .await;
+        let asked = &read["result"]["entries"][0]["msg"]["params"]["prompt"];
+        assert_eq!(asked[0]["_meta"], json!({ "webacp": { "context": true } }));
         assert_eq!(
-            read["result"]["entries"][0]["msg"]["params"]["prompt"][0]["text"],
-            "Prepare today's review list."
+            asked[1],
+            json!({ "type": "text", "text": "Prepare today's review list." })
         );
         assert_eq!(
             other.ask("_webacp/conversations", json!({})).await["result"]["conversations"],
@@ -4019,5 +4084,240 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert!(cfg.pages.browsers("a.example").is_empty());
+    }
+
+    /// Tasks beside several pages on one agent (`crate::run::Live`): who is
+    /// told, what a task's run is not, and whom a push reaches.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_task_runs_beside_pages_that_share_an_agent() {
+        let device = device("beside", TasksConfig::default()).await;
+        let cfg = &device.cfg;
+        spawn(cfg.clone());
+        let origin = "https://a.example";
+        // The desk's page starts an agent and a session; the phone's page
+        // attaches to it; a third page only watches the app's conversations.
+        let mut desk = PageChannel::open(cfg, 1, origin, "key-desk");
+        let folder = desk.ask("_webacp/workspace", json!({})).await["result"]["path"].clone();
+        let started = desk
+            .ask(
+                "initialize",
+                json!({ "protocolVersion": 1, "clientCapabilities": {}, "_meta": { "webacp": { "agent": "paged" } } }),
+            )
+            .await;
+        assert_eq!(started["result"]["protocolVersion"], 1);
+        let session = desk
+            .ask("session/new", json!({ "cwd": folder, "mcpServers": [] }))
+            .await;
+        assert_eq!(session["result"]["sessionId"], "fake-session-page");
+        let mut phone = PageChannel::open(cfg, 2, origin, "key-phone");
+        let attached = phone
+            .ask(
+                "_webacp/attach",
+                json!({ "sessionId": "fake-session-page", "label": "phone" }),
+            )
+            .await;
+        assert_eq!(attached["result"]["terminal"], 2, "{attached}");
+        let mut watcher = PageChannel::open(cfg, 3, origin, "key-desk");
+        watcher
+            .ask("_webacp/conversations", json!({ "watch": true }))
+            .await;
+        assert_eq!(
+            cfg.pages.browsers("a.example"),
+            HashSet::from(["key-desk".to_string(), "key-phone".to_string()])
+        );
+        // Both browsers take pushes.
+        let (at_desk, at_phone) = (Browser::new(1), Browser::new(2));
+        let endpoint = |name: &str| format!("https://fcm.googleapis.com/fcm/send/{name}");
+        for (key, browser, name) in [
+            ("key-desk", &at_desk, "desk"),
+            ("key-phone", &at_phone, "phone"),
+        ] {
+            cfg.push
+                .subscribe(
+                    &cfg.home,
+                    "a.example",
+                    key,
+                    &browser.subscription(&endpoint(name)),
+                )
+                .unwrap();
+        }
+        let (pushed_tx, mut pushed) = tokio::sync::mpsc::unbounded_channel();
+        *device.outbox.told.lock().unwrap() = Some(pushed_tx);
+
+        // A task that runs on. Each page of the app is told: the one that
+        // started the agent, the one attached to it, the one on no agent.
+        let mut hang = task_params("hang", json!({ "kind": "interval", "minutes": 60 }));
+        hang["prompt"] = json!("HANG");
+        desk.ask("_webacp/tasks/put", hang).await;
+        desk.ask("_webacp/tasks/run", json!({ "id": "hang" })).await;
+        for page in [&mut desk, &mut phone, &mut watcher] {
+            page.changed(|p| p["id"] == "hang" && p["task"]["running"] == true)
+                .await;
+        }
+        for _ in 0..600 {
+            if device.log.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(device.log.exists(), "the task's agent was prompted");
+        // The page that watches the conversations hears of the task's.
+        let heard = watcher
+            .notice("_webacp/conversations/changed", |p| {
+                p["sessions"]
+                    .as_array()
+                    .is_some_and(|all| all.iter().any(|s| s["sessionId"] == "fake-session-1"))
+            })
+            .await;
+        assert_eq!(
+            heard["sessions"],
+            json!([{ "sessionId": "fake-session-1", "what": ["prompt"] }])
+        );
+        // The task's run is the device's own: no page attaches to it (nobody
+        // but the device answers it), and it is no page's running or parked
+        // agent. It does count among the running agents.
+        let refused = watcher
+            .ask("_webacp/attach", json!({ "sessionId": "fake-session-1" }))
+            .await;
+        assert_eq!(refused["error"]["code"], AGENT_UNAVAILABLE, "{refused}");
+        let info = watcher.ask("_webacp/info", json!({})).await["result"].clone();
+        assert_eq!(
+            (info["running"].clone(), info["parked"].clone()),
+            (Value::Null, json!([]))
+        );
+        assert_eq!(info["limits"]["runningAgents"], 2);
+        let nothing = watcher.ask("_webacp/resume", json!({})).await;
+        assert_eq!(nothing["error"]["code"], AGENT_UNAVAILABLE);
+        assert_eq!(cfg.lot.len(), 0, "nor a parked one");
+        let listed = watcher.ask("_webacp/conversations", json!({})).await;
+        let entry = &listed["result"]["conversations"][0];
+        assert_eq!(
+            (entry["sessionId"].clone(), entry["task"].clone()),
+            (json!("fake-session-1"), json!("hang")),
+            "its conversation is read like any other meanwhile"
+        );
+        // The page's own agent is attached to as ever.
+        let joined = watcher
+            .ask(
+                "_webacp/attach",
+                json!({ "sessionId": "fake-session-page" }),
+            )
+            .await;
+        assert_eq!(joined["result"]["terminal"], 3, "{joined}");
+        desk.ask("_webacp/tasks/remove", json!({ "id": "hang" }))
+            .await;
+        for page in [&mut desk, &mut phone, &mut watcher] {
+            page.changed(|p| p["id"] == "hang" && p["removed"] == true)
+                .await;
+        }
+        for _ in 0..600 {
+            if cfg.tasks.running().is_none() && cfg.running.count() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!((cfg.tasks.running(), cfg.running.count()), (None, 1));
+
+        // A task that ends: every page is told how; no push, both browsers
+        // have a page here; the watcher hears that the conversation went on.
+        let _ = std::fs::remove_file(&device.log);
+        desk.ask(
+            "_webacp/tasks/put",
+            task_params("daily-review", json!({ "kind": "interval", "minutes": 60 })),
+        )
+        .await;
+        let run = async |desk: &mut PageChannel| {
+            let started = desk
+                .ask("_webacp/tasks/run", json!({ "id": "daily-review" }))
+                .await;
+            assert_eq!(started["result"], json!({ "started": true }), "{started}");
+        };
+        let ended = |p: &Value| {
+            p["id"] == "daily-review"
+                && p["task"]["running"] == false
+                && !p["task"]["last"].is_null()
+        };
+        run(&mut desk).await;
+        for page in [&mut desk, &mut phone, &mut watcher] {
+            let told = page.changed(ended).await;
+            assert_eq!(told["task"]["last"]["status"], "needs_you");
+        }
+        watcher
+            .notice("_webacp/conversations/changed", |p| {
+                p["sessions"].as_array().is_some_and(|all| {
+                    all.iter().any(|s| {
+                        s["sessionId"] == "fake-session-1"
+                            && s["what"]
+                                .as_array()
+                                .is_some_and(|what| what.contains(&json!("turn")))
+                    })
+                })
+            })
+            .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(device.outbox.sent.lock().unwrap().is_empty());
+
+        // The person names the task's conversation: the name stays theirs,
+        // and it is still the task's conversation.
+        let named = watcher
+            .ask(
+                "_webacp/conversations/rename",
+                json!({ "sessionId": "fake-session-1", "title": "Mine" }),
+            )
+            .await;
+        assert_eq!(named["result"]["titleBy"], "person", "{named}");
+        let entry_of = async |page: &mut PageChannel| {
+            let listed = page.ask("_webacp/conversations", json!({})).await;
+            listed["result"]["conversations"][0].clone()
+        };
+        let entry = entry_of(&mut watcher).await;
+        assert_eq!(
+            (
+                entry["title"].clone(),
+                entry["titleBy"].clone(),
+                entry["task"].clone()
+            ),
+            (json!("Mine"), json!("person"), json!("daily-review"))
+        );
+
+        // The phone's page leaves the agent and stays connected: it is told
+        // of the next run as before, and still gets no push.
+        let left = phone.ask("_webacp/stop", json!({})).await;
+        assert_eq!(left["result"], json!({ "stopped": true, "ended": false }));
+        phone.notified.clear();
+        run(&mut desk).await;
+        phone.changed(ended).await;
+        desk.changed(ended).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(device.outbox.sent.lock().unwrap().is_empty());
+        // (The stand-in agent gives every run the same session: the run went
+        // into the conversation the person named, and the name stayed.)
+        assert_eq!(entry_of(&mut watcher).await["title"], "Mine");
+
+        // The phone's page closes: its browser gets the next result as a push.
+        drop(phone);
+        for _ in 0..200 {
+            if cfg.pages.browsers("a.example").len() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            cfg.pages.browsers("a.example"),
+            HashSet::from(["key-desk".to_string()])
+        );
+        desk.notified.clear();
+        run(&mut desk).await;
+        desk.changed(ended).await;
+        tokio::time::timeout(Duration::from_secs(10), pushed.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let sent = device.outbox.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].endpoint, endpoint("phone"));
+        assert_eq!(at_phone.read(&sent[0].body)["task"], "daily-review");
     }
 }

@@ -233,6 +233,16 @@ try {
   check(r?.result?.program?.origin === ORIGIN && r.result.program.name === "nightly build" && r.result.manage === false, "`_webacp/info` names the key; no managing", str(r?.result));
   r = await program.request("_webacp/workspace");
   check(r?.result?.path === pageFolder && pageFolder?.endsWith("books.example"), "it is the page's app: the same folder", str(r));
+  // With the other unreleased features: a program is its app for tasks and for attaching to its agents, and has no
+  // browser to push to.
+  r = await program.request("_webacp/tasks");
+  check(Array.isArray(r?.result?.tasks), "it sees its app's scheduled tasks", str(r));
+  r = await program.request("_webacp/push/subscribe", { endpoint: "https://fcm.googleapis.com/fcm/send/x" });
+  check(r?.error?.code === -32001, "it cannot subscribe to pushes: it has no browser", str(r));
+  r = await program.request("_webacp/push/test");
+  check(r?.error?.code === -32001, "nor test one", str(r));
+  r = await program.request("_webacp/attach", { sessionId: "no-such-session" });
+  check(r?.error?.code === -32002, "it may attach as a page of its app may (here: no such agent)", str(r));
   r = await program.request("_webacp/manage");
   check(r?.error?.code === -32001, "manage methods are refused", str(r));
   r = await program.request("_webacp/account/keys/add", { name: "x", grant });

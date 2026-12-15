@@ -176,10 +176,15 @@ async fn distill(
     if total <= from {
         return Ok(None);
     }
-    let turns = handoff::session_turns(&conversations, &entry, from);
+    let mut turns = handoff::session_turns(&conversations, &entry, from);
     if !turns.iter().any(|t| !t.prompt.is_empty()) {
         record::mark(&conversations, session, |e| e["distilled"] = json!(total));
         return Ok(None);
+    }
+    // What the app put in as context (its own instructions) is not what the
+    // conversation taught about the person.
+    for turn in &mut turns {
+        turn.context.clear();
     }
     let conversation = handoff::render(
         &turns,
@@ -491,21 +496,44 @@ impl Driver {
         })
     }
 
-    /// One turn: `text`, with `device` in front of it for the agent only
-    /// (not recorded); the answer that ends the turn.
+    /// One turn: `text`, with `device` in front of it; the answer that ends
+    /// the turn.
     pub(super) async fn prompt(
         &mut self,
         session: &str,
         text: &str,
         device: Option<String>,
     ) -> Result<Value, String> {
+        let id = self.say(session, text, device);
+        self.heard(id).await
+    }
+
+    /// Send the prompt of a turn (recorded, where the session is); the id
+    /// to wait for with [`Driver::heard`]. `device`: the device's own words
+    /// in front of `text`, marked as a page marks the context it adds
+    /// (`_meta.webacp.context`): they are in the record, never taken for
+    /// what the person said (titles, the memory, a handover), and reach the
+    /// agent without the mark.
+    pub(super) fn say(&mut self, session: &str, text: &str, device: Option<String>) -> u64 {
         self.said.clear();
         (self.last, self.before) = (0, 0);
         self.next += 1;
         let id = self.next;
+        let mut blocks = vec![json!({ "type": "text", "text": text })];
+        if let Some(device) = device {
+            blocks.insert(
+                0,
+                json!({ "type": "text", "text": device, "_meta": { "webacp": { "context": true } } }),
+            );
+        }
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
-            "params": { "sessionId": session, "prompt": [{ "type": "text", "text": text }] } });
-        self.run.send_prompt(&message, device);
+            "params": { "sessionId": session, "prompt": blocks } });
+        self.run.send_from_page(&message);
+        id
+    }
+
+    /// Work until the turn [`Driver::say`] started ends: the agent's answer.
+    pub(super) async fn heard(&mut self, id: u64) -> Result<Value, String> {
         self.answer(id, "session/prompt").await
     }
 
