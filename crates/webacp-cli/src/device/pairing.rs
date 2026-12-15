@@ -6,18 +6,35 @@ use std::io::{BufRead as _, Write as _};
 use anyhow::{Context as _, bail};
 use serde::Deserialize;
 use serde_json::json;
-use webacp_proto::auth::{self, code};
+use webacp_proto::auth::{self, check, code};
 
 use crate::device::account::clean_label;
 use crate::device::home::{Home, Pairing, http_base, now_ms};
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Info {
     /// None: a program (an app's server), not a web page.
     origin: Option<String>,
     #[serde(default)]
     name: String,
+    /// The page's key and its commitment to a nonce (the pairing check,
+    /// `docs/PROTOCOL.md` §2.2); none from a page or relay of 0.10.4 or
+    /// earlier.
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    commit: Option<String>,
+    /// The page's nonce, once it revealed it.
+    #[serde(default)]
+    nonce: Option<String>,
 }
+
+/// How often the device looks whether the page revealed its nonce.
+const REVEAL_POLL: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
+/// How long it waits for that, at most (a pairing code lives ten minutes).
+const REVEAL_WAIT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 1 } else { 600 });
 
 #[derive(Deserialize)]
 struct Approved {
@@ -96,16 +113,9 @@ async fn pair_asking(
     let identity = home.identity()?;
     let http = client();
 
-    let response = http
-        .get(format!("{base}/v1/pair/info"))
-        .query(&[("code", code.as_str())])
-        .send()
+    let info = pairing_info(&http, &base, &code)
         .await
-        .with_context(|| format!("cannot reach the relay at {base}"))?;
-    if !response.status().is_success() {
-        bail!("{}", failure(response).await);
-    }
-    let info: Info = response.json().await?;
+        .with_context(|| format!("cannot reach the relay at {base}"))??;
     // What is kept is what the person saw: an origin that cannot be shown
     // as it is (control characters, text that reads in another order) is
     // no browser's anyway.
@@ -118,6 +128,30 @@ async fn pair_asking(
         );
     }
     let name = clean_label(&info.name);
+    let reject = |reason: Option<&'static str>| {
+        let http = &http;
+        let (base, code) = (&base, &code);
+        async move {
+            let _ = http
+                .post(format!("{base}/v1/pair/reject"))
+                .json(&json!({ "code": code, "reason": reason }))
+                .send()
+                .await;
+        }
+    };
+    // The page's key and commitment, fixed before this device says
+    // anything: the check code depends on a nonce the page chose before it
+    // saw this device's (§2.2).
+    let (Some(key), Some(commit)) = (
+        info.key.clone().filter(|k| auth::valid_key(k)),
+        info.commit.clone().filter(|c| check::valid_nonce(c)),
+    ) else {
+        reject(Some("page_outdated")).await;
+        bail!(
+            "this page pairs with the old check code, which the relay could fake: this webacp no longer pairs with it.\n  Ask whoever runs {} to update its pairing (webacp PROTOCOL §2.2), or update the relay at {base} if it is your own.",
+            label(&info.origin, &name)
+        );
+    };
 
     let p = crate::ui::Paint::err();
     let what = if info.origin.is_some() {
@@ -134,12 +168,59 @@ async fn pair_asking(
     for line in shown(&info, invited, &managers, p, &this_computer) {
         eprintln!("{line}");
     }
-    if !ask(&format!("  Pair with this {what}?"), false) {
-        let _ = http
-            .post(format!("{base}/v1/pair/reject"))
-            .json(&json!({ "code": code }))
-            .send()
-            .await;
+
+    // This device's nonce, in the clear, with its key; then the page's,
+    // which must open the commitment read above.
+    let mut nonce = [0u8; check::NONCE_BYTES];
+    getrandom::fill(&mut nonce).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
+    let device_nonce = auth::b64(&nonce);
+    let ts = now_ms();
+    let sig = identity.sign(&check::nonce_text(
+        &code,
+        &identity.device,
+        &device_nonce,
+        ts,
+    ));
+    let response = http
+        .post(format!("{base}/v1/pair/nonce"))
+        .json(&json!({ "code": code, "device": identity.device, "pub": identity.public, "name": crate::device::hostname(), "nonce": device_nonce, "ts": ts, "sig": sig }))
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        bail!("{}", failure(response).await);
+    }
+    eprintln!(
+        "  {}",
+        p.dim(&format!("Waiting for the {what} to show its check code…"))
+    );
+    let page_nonce = revealed(&http, &base, &code).await?;
+    if !check::opens(&commit, &key, &page_nonce) {
+        reject(None).await;
+        bail!(
+            "the {what}'s check does not match what it committed to: something between it and this computer changed it. Not paired."
+        );
+    }
+    let check_code = check::code(
+        info.origin.as_deref(),
+        &key,
+        &identity.public,
+        &page_nonce,
+        &device_nonce,
+    );
+    eprintln!();
+    eprintln!("  Check code  {}", p.bold(&p.green(&check_code)));
+    eprintln!(
+        "  {}",
+        p.dim(&format!(
+            "The {what} shows six digits too. Pair only if they are the same: if they differ, someone in between is pretending to be one side."
+        ))
+    );
+    eprintln!();
+    if !ask(
+        &format!("  Does the {what} show {check_code}? Pair with it?"),
+        false,
+    ) {
+        reject(None).await;
         eprintln!("Not paired.");
         return Ok(false);
     }
@@ -157,7 +238,7 @@ async fn pair_asking(
     let approved: Approved = response.json().await?;
     // The person said yes to what was shown, not to whatever the relay
     // approved: if that differs, the relay forgets it and nothing is kept.
-    if approved.origin != info.origin || approved.name != info.name {
+    if approved.key != key || approved.origin != info.origin || approved.name != info.name {
         let ts = now_ms();
         let sig = identity.sign(&auth::revoke_text(&identity.device, &approved.key, ts));
         let _ = http
@@ -192,18 +273,49 @@ async fn pair_asking(
         p.green("✓"),
         p.bold(&label(&info.origin, &name))
     );
-    eprintln!(
-        "    Check code {}  {}",
-        p.bold(&p.green(&auth::pairing_check_code(
-            &pairings.last().expect("just added").key,
-            &identity.public
-        ))),
-        p.dim(&format!(
-            "the {what} shows the same six digits; if not, run `webacp revoke`"
-        ))
-    );
     eprintln!();
     Ok(true)
+}
+
+/// `GET /v1/pair/info`: the pairing as the relay has it (outer error: the
+/// relay cannot be reached).
+async fn pairing_info(
+    http: &reqwest::Client,
+    base: &str,
+    code: &str,
+) -> reqwest::Result<anyhow::Result<Info>> {
+    let response = http
+        .get(format!("{base}/v1/pair/info"))
+        .query(&[("code", code)])
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        return Ok(Err(failure(response).await));
+    }
+    Ok(response.json::<Info>().await.map_err(Into::into))
+}
+
+/// The page's nonce, once it revealed it (it does as soon as it sees this
+/// device's).
+async fn revealed(http: &reqwest::Client, base: &str, code: &str) -> anyhow::Result<String> {
+    let deadline = std::time::Instant::now() + REVEAL_WAIT;
+    loop {
+        match pairing_info(http, base, code).await {
+            Ok(Ok(info)) => {
+                if let Some(nonce) = info.nonce {
+                    return Ok(nonce);
+                }
+            }
+            Ok(Err(gone)) => {
+                bail!("the pairing ended before the page showed its check code ({gone})")
+            }
+            Err(_) => {} // the network: try again
+        }
+        if std::time::Instant::now() > deadline {
+            bail!("the page did not show its check code in time; nothing was paired");
+        }
+        tokio::time::sleep(REVEAL_POLL).await;
+    }
 }
 
 /// What the terminal shows before asking whether to pair. The origin and
@@ -651,21 +763,66 @@ mod tests {
         Home::at(dir)
     }
 
-    /// A relay that shows `info` for any code and answers an approval with
-    /// `approved`; it notes what it was asked.
-    async fn fake_relay(info: Value, approved: Value) -> (String, Arc<Mutex<Vec<&'static str>>>) {
+    fn page_nonce() -> String {
+        auth::b64(&[5u8; 32])
+    }
+
+    /// What the fake relay saw: the requests in order, and the device's
+    /// answer to the check.
+    #[derive(Default)]
+    struct Seen {
+        asked: Vec<&'static str>,
+        answer: Option<Value>,
+    }
+
+    /// A relay that shows `info` for any code, plays a page that committed
+    /// to [`page_nonce`] (and reveals `reveal` once the device answered),
+    /// and answers an approval with `approved`; it notes what it was asked.
+    async fn fake_relay_revealing(
+        info: Value,
+        reveal: Option<String>,
+        approved: Value,
+    ) -> (String, Arc<Mutex<Seen>>) {
         use axum::routing::{get, post};
-        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let mut info = info;
+        if info.get("key").is_none() {
+            info["key"] = json!(key());
+            info["commit"] = json!(check::commitment(&key(), &page_nonce()));
+        }
         let answer = |what: &'static str, body: Value| {
-            let asked = asked.clone();
+            let seen = seen.clone();
             move || {
-                asked.lock().unwrap().push(what);
+                seen.lock().unwrap().asked.push(what);
                 let body = body.clone();
                 async move { axum::Json(body) }
             }
         };
+        let shown = {
+            let seen = seen.clone();
+            move || {
+                let mut seen = seen.lock().unwrap();
+                seen.asked.push("info");
+                let mut info = info.clone();
+                // The page reveals only after the device answered.
+                if seen.answer.is_some() {
+                    info["nonce"] = json!(reveal);
+                }
+                async move { axum::Json(info) }
+            }
+        };
+        let answered = {
+            let seen = seen.clone();
+            move |axum::Json(body): axum::Json<Value>| {
+                let mut seen = seen.lock().unwrap();
+                seen.asked.push("nonce");
+                seen.answer = Some(body);
+                async move { axum::Json(json!({ "ok": true })) }
+            }
+        };
         let app = axum::Router::new()
-            .route("/v1/pair/info", get(answer("info", info)))
+            .route("/v1/pair/info", get(shown))
+            .route("/v1/pair/nonce", post(answered))
             .route("/v1/pair/approve", post(answer("approve", approved)))
             .route("/v1/pair/reject", post(answer("reject", json!({}))))
             .route(
@@ -675,7 +832,16 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let relay = format!("ws://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await });
-        (relay, asked)
+        (relay, seen)
+    }
+
+    /// [`fake_relay_revealing`] with an honest page.
+    async fn fake_relay(info: Value, approved: Value) -> (String, Arc<Mutex<Seen>>) {
+        fake_relay_revealing(info, Some(page_nonce()), approved).await
+    }
+
+    fn asked(seen: &Arc<Mutex<Seen>>) -> Vec<&'static str> {
+        seen.lock().unwrap().asked.clone()
     }
 
     fn good_info() -> Value {
@@ -690,27 +856,31 @@ mod tests {
     async fn the_pairing_kept_is_the_one_shown() {
         let yes = |_: &str, _: bool| true;
         // The relay's approval names another website than the one shown,
-        // or a website where a program was shown: nothing is kept.
+        // or a website where a program was shown, or another key: nothing
+        // is kept.
+        let mut other_key = approved(Some("https://good.example"), "Good");
+        other_key["key"] = json!("B".repeat(43));
         for (info, answer) in [
             (good_info(), approved(Some("https://evil.example"), "Good")),
             (good_info(), approved(Some("https://good.example"), "Other")),
             (good_info(), approved(None, "Good")),
+            (good_info(), other_key),
             (
                 json!({ "origin": null, "name": "bot", "kind": "program" }),
                 approved(Some("https://evil.example"), "bot"),
             ),
         ] {
-            let (relay, asked) = fake_relay(info, answer.clone()).await;
+            let (relay, seen) = fake_relay(info, answer.clone()).await;
             let home = temp_home("swapped");
             let paired = pair_asking(&home, &relay, CODE, false, yes).await;
             assert!(paired.is_err(), "kept {answer}: {paired:?}");
             assert!(home.pairings().unwrap().is_empty(), "kept {answer}");
             // And the relay is told to forget what it approved.
-            assert!(asked.lock().unwrap().contains(&"revoke"));
+            assert!(asked(&seen).contains(&"revoke"));
         }
         // An origin that cannot be shown as it is: refused before asking.
         let hostile = json!({ "origin": "https://a.example\u{202e}", "name": "A", "kind": "web" });
-        let (relay, asked) = fake_relay(hostile, approved(Some("https://a.example"), "A")).await;
+        let (relay, seen) = fake_relay(hostile, approved(Some("https://a.example"), "A")).await;
         let never = |_: &str, _: bool| panic!("asked about an origin it could not show");
         let home = temp_home("unshowable");
         assert!(
@@ -718,7 +888,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(!asked.lock().unwrap().contains(&"approve"));
+        assert!(!asked(&seen).contains(&"approve"));
         // An honest relay: kept as shown.
         let (relay, _) =
             fake_relay(good_info(), approved(Some("https://good.example"), "Good")).await;
@@ -731,11 +901,102 @@ mod tests {
         assert_eq!(kept[0].key, key());
     }
 
+    /// The person is asked with the code the page computes: over the
+    /// origin, both keys and both nonces, the device's sent (signed) before
+    /// the page's was revealed.
+    #[tokio::test]
+    async fn the_question_shows_the_code_the_page_computes() {
+        let (relay, seen) =
+            fake_relay(good_info(), approved(Some("https://good.example"), "Good")).await;
+        let home = temp_home("code");
+        let question = Arc::new(Mutex::new(String::new()));
+        let asked_with = question.clone();
+        let ask = move |q: &str, _: bool| {
+            *asked_with.lock().unwrap() = q.to_string();
+            true
+        };
+        assert!(pair_asking(&home, &relay, CODE, false, ask).await.unwrap());
+        let order = asked(&seen);
+        let at = |what| order.iter().position(|a| *a == what).unwrap();
+        assert!(at("nonce") < at("approve"), "{order:?}");
+        let answer = seen.lock().unwrap().answer.clone().unwrap();
+        let identity = home.identity().unwrap();
+        assert_eq!(answer["pub"], identity.public);
+        assert_eq!(answer["device"], identity.device);
+        let device_nonce = answer["nonce"].as_str().unwrap();
+        assert!(check::valid_nonce(device_nonce));
+        let code = code::normalize(CODE).unwrap();
+        assert!(auth::verify_device(
+            &identity.device,
+            &identity.public,
+            &check::nonce_text(
+                &code,
+                &identity.device,
+                device_nonce,
+                answer["ts"].as_u64().unwrap()
+            ),
+            answer["sig"].as_str().unwrap(),
+        ));
+        // The page's side: it knows its nonce, its key, its origin, and the
+        // device's key and nonce from its status.
+        let page = check::code(
+            Some("https://good.example"),
+            &key(),
+            &identity.public,
+            &page_nonce(),
+            device_nonce,
+        );
+        let question = question.lock().unwrap().clone();
+        assert!(question.contains(&page), "{question:?} lacks {page}");
+    }
+
+    /// A relay that reveals a nonce the page did not commit to (it played
+    /// the page with a key of its own and now wants a code of its choosing),
+    /// or a page that never reveals: not paired, never asked.
+    #[tokio::test]
+    async fn a_nonce_that_does_not_open_the_commitment_is_refused() {
+        let never = |_: &str, _: bool| panic!("asked although the check failed");
+        for reveal in [Some(auth::b64(&[6u8; 32])), Some("short".into()), None] {
+            let (relay, seen) = fake_relay_revealing(
+                good_info(),
+                reveal.clone(),
+                approved(Some("https://good.example"), "Good"),
+            )
+            .await;
+            let home = temp_home("mitm");
+            let paired = pair_asking(&home, &relay, CODE, false, never).await;
+            assert!(paired.is_err(), "{reveal:?}");
+            assert!(!asked(&seen).contains(&"approve"), "{reveal:?}");
+            assert!(home.pairings().unwrap().is_empty());
+        }
+    }
+
+    /// A page (or relay) of 0.10.4 or earlier sends no commitment: refused
+    /// with that reason, before this device says anything.
+    #[tokio::test]
+    async fn a_page_without_the_check_is_refused_with_a_reason() {
+        let old =
+            json!({ "origin": "https://old.example", "name": "Old", "kind": "web", "key": key() });
+        let (relay, seen) = fake_relay(old, approved(Some("https://old.example"), "Old")).await;
+        let home = temp_home("old-page");
+        let never = |_: &str, _: bool| panic!("asked about an old page");
+        let error = pair_asking(&home, &relay, CODE, false, never)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("old check code"), "{error}");
+        let order = asked(&seen);
+        assert!(
+            order.contains(&"reject") && !order.contains(&"nonce"),
+            "{order:?}"
+        );
+    }
+
     #[tokio::test]
     async fn pressing_enter_alone_does_not_pair() {
         let enter = |_: &str, default: bool| default;
         for invited in [true, false] {
-            let (relay, asked) =
+            let (relay, seen) =
                 fake_relay(good_info(), approved(Some("https://good.example"), "Good")).await;
             let home = temp_home("enter");
             assert!(
@@ -744,7 +1005,7 @@ mod tests {
                     .unwrap()
             );
             assert!(home.pairings().unwrap().is_empty());
-            let asked = asked.lock().unwrap();
+            let asked = asked(&seen);
             assert!(asked.contains(&"reject") && !asked.contains(&"approve"));
         }
     }
@@ -759,10 +1020,12 @@ mod tests {
         let hostile = Info {
             origin: Some("https://a.example\u{1b}[2J\u{202e}lmth.exe".into()),
             name: "App\u{1b}]0;title\u{7}\u{202e}".into(),
+            ..Info::default()
         };
         let program = Info {
             origin: None,
             name: "bot\u{1b}[31m\u{202e}".into(),
+            ..Info::default()
         };
         for (info, invited) in [(&hostile, true), (&hostile, false), (&program, false)] {
             let text = text(info, invited);
@@ -776,6 +1039,7 @@ mod tests {
         let console = Info {
             origin: Some("https://webacp.dev".into()),
             name: "Console".into(),
+            ..Info::default()
         };
         for invited in [true, false] {
             let other = text(&hostile, invited);

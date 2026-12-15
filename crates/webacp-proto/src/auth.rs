@@ -15,6 +15,7 @@
 //! | device approves a pairing | device | `webacp/approve/v1`, code, device, ts |
 //! | device revokes an app | device | `webacp/revoke/v1`, device, browser key, ts |
 //! | device invites a page (QR code) | device | `webacp/invite/v1`, device, ts |
+//! | device answers a pairing with its nonce | device | `webacp/pair-nonce/v2`, code, device, nonce, ts |
 //! | page offers end-to-end keys | browser | `webacp/e2e-offer/v1`, device, page's ephemeral key |
 //! | device accepts them | device | `webacp/e2e-accept/v1`, device, page's key, device's ephemeral key |
 
@@ -107,13 +108,94 @@ pub fn e2e_accept_text(device: &str, page_ephemeral: &str, device_ephemeral: &st
     text("e2e-accept", &[device, page_ephemeral, device_ephemeral])
 }
 
-/// The six-digit code both sides show after pairing, `123 456`: the first
-/// 32 bits of SHA-256 over the browser key and the device key, mod 10⁶.
-/// If they match, nobody (not even the relay) swapped a key in between.
-pub fn pairing_check_code(browser_key: &str, device_public_key: &str) -> String {
-    let digest = Sha256::digest(text("pair-check", &[browser_key, device_public_key]).as_bytes());
-    let n = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) % 1_000_000;
-    format!("{:03} {:03}", n / 1000, n % 1000)
+/// The pairing check (`docs/PROTOCOL.md` §2.2): six digits both sides show
+/// before the person approves, made so that a relay in the middle gets one
+/// guess at them, not as many as it can compute.
+///
+/// Commit, then reveal (the numeric comparison of Bluetooth LE Secure
+/// Connections, ZRTP's short authentication string):
+///
+/// 1. The page draws a secret nonce `Np` and sends only its
+///    [`check::commitment`] with `POST /v1/pair`.
+/// 2. The device reads the page's key and commitment, draws its own nonce
+///    `Nd` and sends it in the clear with its public key.
+/// 3. Only then does the page reveal `Np`; the device checks it against
+///    the commitment ([`check::opens`]).
+/// 4. Both show [`check::code`] over the origin, both keys and both nonces.
+///
+/// A relay that swaps keys must commit to a nonce of its own towards the
+/// device before it sees `Nd`, and give the page a nonce of its own before
+/// the page reveals `Np`: whatever it chooses, the two codes are equal with
+/// probability 10⁻⁶ per pairing, and the person sees them differ.
+/// (Version 1, SHA-256 over the two keys alone, let a relay search keys
+/// until the codes matched.)
+pub mod check {
+    use super::{Sha256, unb64};
+    use sha2::Digest as _;
+
+    /// Bytes of each nonce (base64url, 43 characters).
+    pub const NONCE_BYTES: usize = 32;
+
+    fn text(purpose: &str, fields: &[&str]) -> String {
+        let mut text = format!("webacp/{purpose}/v2");
+        for field in fields {
+            text.push('\n');
+            text.push_str(field);
+        }
+        text
+    }
+
+    /// Whether `nonce` is 32 bytes, base64url without padding.
+    pub fn valid_nonce(nonce: &str) -> bool {
+        nonce.len() == 43 && unb64(nonce).is_some_and(|n| n.len() == NONCE_BYTES)
+    }
+
+    /// The page's commitment to its nonce: base64url of
+    /// SHA-256(`webacp/pair-commit/v2\n<page key>\n<page nonce>`).
+    pub fn commitment(page_key: &str, page_nonce: &str) -> String {
+        super::b64(&Sha256::digest(
+            text("pair-commit", &[page_key, page_nonce]).as_bytes(),
+        ))
+    }
+
+    /// Whether `page_nonce` is the one `commitment` was made for.
+    pub fn opens(commitment: &str, page_key: &str, page_nonce: &str) -> bool {
+        valid_nonce(page_nonce) && self::commitment(page_key, page_nonce) == commitment
+    }
+
+    /// The six digits, `123 456`: the first 4 bytes of
+    /// SHA-256(`webacp/pair-check/v2\n<origin>\n<page key>\n<device public
+    /// key>\n<page nonce>\n<device nonce>`) as a big-endian number, mod
+    /// 10⁶, in two groups of three. `origin`: the page's, as the relay
+    /// recorded it; none (an empty line) for a program.
+    pub fn code(
+        origin: Option<&str>,
+        page_key: &str,
+        device_public_key: &str,
+        page_nonce: &str,
+        device_nonce: &str,
+    ) -> String {
+        let digest = Sha256::digest(
+            text(
+                "pair-check",
+                &[
+                    origin.unwrap_or_default(),
+                    page_key,
+                    device_public_key,
+                    page_nonce,
+                    device_nonce,
+                ],
+            )
+            .as_bytes(),
+        );
+        let n = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) % 1_000_000;
+        format!("{:03} {:03}", n / 1000, n % 1000)
+    }
+
+    /// What the device signs when it answers a pairing with its nonce.
+    pub fn nonce_text(code: &str, device: &str, nonce: &str, ts: u64) -> String {
+        text("pair-nonce", &[code, device, nonce, &ts.to_string()])
+    }
 }
 
 /// Whether `ts` (Unix ms) is within [`MAX_SKEW_MS`] of `now`.
@@ -240,20 +322,99 @@ mod tests {
 
     #[test]
     fn check_codes() {
-        let a = pairing_check_code("key-a", "dev-1");
+        let (np, nd) = (b64(&[1u8; 32]), b64(&[2u8; 32]));
+        let (key, dev) = ("A".repeat(43), "B".repeat(43));
+        let origin = Some("https://app.example");
+        let a = check::code(origin, &key, &dev, &np, &nd);
         assert_eq!(a.len(), 7);
-        assert_eq!(a, pairing_check_code("key-a", "dev-1"));
-        assert_ne!(a, pairing_check_code("key-b", "dev-1"));
-        // Fixed vectors, shared with the page's JavaScript (docs/PROTOCOL.md).
+        assert_eq!(a, check::code(origin, &key, &dev, &np, &nd));
+        // Every input counts: origin, both keys, both nonces.
+        for other in [
+            check::code(None, &key, &dev, &np, &nd),
+            check::code(Some("https://evil.example"), &key, &dev, &np, &nd),
+            check::code(origin, &dev, &key, &np, &nd),
+            check::code(origin, &key, &key, &np, &nd),
+            check::code(origin, &key, &dev, &nd, &np),
+            check::code(origin, &key, &dev, &np, &np),
+        ] {
+            assert_ne!(a, other);
+        }
+        // Fixed vectors, shared with the page's JavaScript (docs/PROTOCOL.md §2.2).
+        assert_eq!(np, "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE");
+        assert_eq!(nd, "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI");
         assert_eq!(
-            pairing_check_code(&"A".repeat(43), &"B".repeat(43)),
-            "580 944"
+            check::commitment(&key, &np),
+            "ZHkJNo1_r4wGY8pUxqVkyWFQVQvapFpJ4yHxTP1_7p8"
         );
+        assert_eq!(a, "550 485");
+        assert_eq!(check::code(None, &key, &dev, &np, &nd), "562 546");
         let zero_key = unb64(&"A".repeat(43)).unwrap();
         assert_eq!(
             device_id(&zero_key.try_into().unwrap()),
             "mzuhvlpymk6xo3epygfy5h4o"
         );
+    }
+
+    #[test]
+    fn a_commitment_opens_only_with_its_nonce() {
+        let key = "A".repeat(43);
+        let np = b64(&[1u8; 32]);
+        let commit = check::commitment(&key, &np);
+        assert_eq!(commit.len(), 43);
+        assert!(check::opens(&commit, &key, &np));
+        assert!(
+            !check::opens(&commit, &key, &b64(&[3u8; 32])),
+            "another nonce"
+        );
+        assert!(!check::opens(&commit, &"B".repeat(43), &np), "another key");
+        assert!(!check::opens(&commit, &key, "short"), "not a nonce");
+        assert!(check::valid_nonce(&np));
+        assert!(!check::valid_nonce(&b64(&[1u8; 31])));
+        assert!(!check::valid_nonce("not base64url!"));
+    }
+
+    /// The attack the commitment closes: a relay that swaps both keys
+    /// (its own towards each side) and tries again as often as it likes.
+    /// With the old code it searched its keys until the two sides' codes
+    /// matched (1.6 to 114 s measured). Now its nonce towards the device is
+    /// fixed by a commitment before it sees the device's, and its key and
+    /// nonce towards the page are given before the page reveals its own: it
+    /// knows the device's code, but each attempt is one guess at the page's,
+    /// a fresh random six-digit number.
+    #[test]
+    fn a_relay_in_the_middle_gets_one_guess_per_pairing() {
+        // A deterministic stand-in for random bytes (SHA-256 of a counter).
+        let mut counter = 0u64;
+        let mut random = move || -> String {
+            counter += 1;
+            b64(&Sha256::digest(counter.to_be_bytes()))
+        };
+        let origin = Some("https://app.example");
+        let (page_key, device_pub) = (random(), random());
+        let attempts = 100_000;
+        let mut matched = 0u32;
+        for _ in 0..attempts {
+            // The page commits; the relay sees only the commitment.
+            let np = random();
+            // Towards the device the relay plays a page with its own key,
+            // and must commit before the device answers.
+            let (fake_key, fake_np) = (random(), random());
+            let fake_commit = check::commitment(&fake_key, &fake_np);
+            // The device answers the commitment it saw with a fresh nonce.
+            let nd = random();
+            // The device's code is now fixed, and the relay can compute it...
+            assert!(check::opens(&fake_commit, &fake_key, &fake_np));
+            let device_code = check::code(origin, &fake_key, &device_pub, &fake_np, &nd);
+            // ...but towards the page it plays a device whose key and nonce
+            // the page holds before it reveals `np`.
+            let (fake_pub, fake_nd) = (random(), random());
+            let page_code = check::code(origin, &page_key, &fake_pub, &np, &fake_nd);
+            if page_code == device_code {
+                matched += 1;
+            }
+        }
+        // 0.1 matches are expected in 100 000 attempts (10⁻⁶ each).
+        assert!(matched <= 2, "{matched} of {attempts} attempts matched");
     }
 
     #[test]
