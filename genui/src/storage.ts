@@ -6,7 +6,6 @@
 // store "documents", the old shell's last document.)
 
 export type StoreName = 'pairings';
-const STORES: StoreName[] = ['pairings'];
 
 /** Values go in by structured clone (a CryptoKeyPair survives it, spec §2.1). */
 export interface KvBackend {
@@ -31,26 +30,35 @@ export function memoryBackend(): KvBackend {
 	};
 }
 
-export function indexedDbBackend(name: string, factory: IDBFactory): KvBackend {
+/** One version-1 database, retrying open after a transient failure. All requests
+ * in an operation see one snapshot. Publish results only once the transaction commits. */
+export function database<S extends string>(name: string, factory: IDBFactory, stores: S[]) {
 	let opened: Promise<IDBDatabase> | null = null;
 	const db = () =>
-		(opened ??= new Promise((resolve, reject) => {
+		(opened ??= new Promise<IDBDatabase>((resolve, reject) => {
 			const request = factory.open(name, 1);
 			request.onupgradeneeded = () => {
-				for (const store of STORES) if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store);
+				for (const store of stores) if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store);
 			};
 			request.onsuccess = () => resolve(request.result);
 			request.onerror = () => reject(request.error);
 			request.onblocked = () => reject(new Error('IndexedDB is blocked'));
+		}).catch((error) => {
+			opened = null;
+			throw error;
 		}));
-	const run = async (store: StoreName, mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest) => {
+	return async <T>(store: S, mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest<T>) => {
 		const tx = (await db()).transaction(store, mode);
-		return new Promise<unknown>((resolve, reject) => {
+		return new Promise<T>((resolve, reject) => {
 			const request = op(tx.objectStore(store));
 			tx.oncomplete = () => resolve(request.result);
 			tx.onerror = tx.onabort = () => reject(tx.error ?? request.error);
 		});
 	};
+}
+
+export function indexedDbBackend(name: string, factory: IDBFactory): KvBackend {
+	const run = database<StoreName>(name, factory, ['pairings']);
 	return {
 		get: (store, key) => run(store, 'readonly', (s) => s.get(key)),
 		set: async (store, key, value) => void (await run(store, 'readwrite', (s) => s.put(value, key))),

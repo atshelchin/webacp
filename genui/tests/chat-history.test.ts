@@ -1,7 +1,7 @@
 // The conversation list (merge, tabs in sync, tombstones, titles, search,
 // groups) and kept transcripts (save, sanitize, restore, reopen paths: kept
 // copy, device record, agent replay with blocks rebuilt).
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import '../src/chat/strings-zh.ts';
 import { effect } from '../src/signal.ts';
 import { memoryBackend } from '../src/storage.ts';
@@ -116,6 +116,77 @@ describe('merge', () => {
 });
 
 describe('transcripts', () => {
+	test('reset between batches discards partial rows and releases the restored voice recording', async () => {
+		const { c, hub: { env } } = await ready();
+		const items = Array(5001).fill({ kind: 'agent', text: 'old' });
+		items[0] = { kind: 'user', audio: { data: 'UklGRg==' } };
+		env.transcripts.get = async () => ({ v: 1, saved: 1, items, documents: [] });
+		const timer = env.setTimeout;
+		let resume: (() => void) | undefined;
+		env.setTimeout = (fn, ms) => ms === 0 ? (resume = fn) : timer(fn, ms);
+		const revoke = spyOn(URL, 'revokeObjectURL');
+		try {
+			const opening = c.openEntry(e('big', 1));
+			await until(() => resume, 'between two batches');
+			expect(c.thread.list).toHaveLength(0);
+			env.setTimeout = timer;
+			const reset = c.reset();
+			resume!();
+			await Promise.all([opening, reset]);
+			expect(c.thread.list).toHaveLength(0);
+			expect(c.loading.peek()).toBeNull();
+			expect(revoke).toHaveBeenCalledTimes(1);
+		} finally {
+			revoke.mockRestore();
+		}
+	});
+
+	test('an unchanged background tab cannot write over a newer transcript or resurrect a forgotten one', async () => {
+		const { c, env, world, hub } = await ready();
+		await c.send('first tab');
+		await c.flush();
+		const key = `${world.device.id}:${c.sessionId.peek()}`;
+		const latest = (await env.transcripts.get(key))!;
+		latest.items.push({ kind: 'agent', text: 'from the second tab' });
+		await env.transcripts.put(key, latest);
+		await c.flush();
+		expect(await env.transcripts.get(key)).toEqual(latest);
+		hub.forget(c.sessionId.peek());
+		await c.flush();
+		expect(await env.transcripts.get(key)).toBeUndefined();
+	});
+
+	test('flush retries failed writes, shares an in-flight save and still writes changed messages', async () => {
+		const { c, env } = await ready();
+		await c.send('hello');
+		let calls = 0;
+		let settle!: () => void;
+		let fail!: () => void;
+		env.transcripts.put = async () => {
+			if (++calls === 1) throw new Error('out of space');
+			if (calls === 2) await new Promise<void>((done) => { settle = done; });
+			if (calls === 3) await new Promise<void>((_, reject) => { fail = () => reject(new Error('late failure')); });
+		};
+		c.notice('new');
+		await c.flush();
+		const a = c.flush();
+		let done = false;
+		const b = c.flush().then(() => { done = true; });
+		await Bun.sleep(1);
+		expect(done).toBe(false);
+		settle();
+		await Promise.all([a, b]);
+		expect(calls).toBe(2);
+		c.notice('again');
+		const older = c.flush();
+		c.notice('last');
+		await c.flush();
+		fail();
+		await older;
+		await c.flush();
+		expect(calls).toBe(4); // the late failure did not invalidate the newer write
+	});
+
 	test('sanitize: fresh ids, waiting cards closed, kept audio back as a URL, malformed items dropped', () => {
 		const s = chatStrings('en');
 		const items = sanitizeItems(
@@ -152,7 +223,10 @@ describe('transcripts', () => {
 		const c = a.hub.current.peek() as ConversationImpl;
 		await until(() => c.phase.peek() === 'ready');
 		await c.send(`!tool ui_render ${JSON.stringify({ document: { version: 1, id: 'card', revision: 1, state: { n: 1 }, root: { id: 'r', type: 'text', text: { bind: 'n' } } } })}`);
+		await c.flush();
 		a.surfaces().set('card', 'n', 2);
+		await c.flush();
+		expect([...transcripts.data.values()][0]!.documents[0]).toMatchObject({ state: { n: 2 } });
 		void c.send('!permission');
 		await until(() => c.waitingItem.peek(), 'permission waiting');
 		await c.flush();
@@ -279,6 +353,23 @@ describe('opening past conversations', () => {
 		await until(() => c.items.peek().length === 1, 'opened');
 		expect(c.conversationId.peek()).toBe('r9');
 		expect(t.env.hashes.at(-1)).toBe('#c=r9');
+	});
+
+	test('title matches avoid storage and pending text hits cannot follow a device switch', async () => {
+		const { c, env, hub, world } = await ready({ second: true });
+		await c.send('Lisbon');
+		await c.send('!say tram 28');
+		await c.flush();
+		const list = spyOn(env.transcripts, 'list');
+		expect(await hub.search('lisbon')).toHaveLength(1);
+		expect(list).not.toHaveBeenCalled();
+		const rows = await env.transcripts.list(`${world.device.id}:`);
+		let release!: () => void;
+		list.mockImplementation(() => new Promise((done) => { release = () => done(rows); }));
+		const pending = hub.search('tram 28');
+		await hub.selectDevice(world.devices[1]!.id);
+		release();
+		expect(await pending).toEqual([]);
 	});
 
 	test('rename locks, forget tombstones (the record does not bring it back), search finds titles and kept text', async () => {

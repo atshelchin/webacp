@@ -5,7 +5,7 @@
 import { type StateDelta, applyDelta } from '../core/delta.ts';
 import { WIDGET_TOPICS, guideTopics } from '../core/guides.ts';
 import { type Json, type JsonObject, type UIEvent, isPlainObject } from '../core/protocol.ts';
-import { batch, computed, effect, signal, type ReadonlySignal, type Signal } from '../signal.ts';
+import { batch, computed, effect, signal, type ReadonlySignal } from '../signal.ts';
 import type { Surfaces } from '../core/surfaces.ts';
 import type { TransportStatus } from '../core/transport.ts';
 import { connectUrl, type Device, type Pairing } from '../../../clients/ts/pairing.ts';
@@ -44,7 +44,6 @@ import type {
 	FolderList,
 	FormItem,
 	HistoryEntry,
-	HubOptions,
 	Indicator,
 	Item,
 	LoadState,
@@ -58,7 +57,6 @@ import type {
 	Recording,
 	SavedTranscript,
 	TerminalInfo,
-	Timing,
 	ToolItem,
 	UiItem,
 	UserItem,
@@ -66,13 +64,12 @@ import type {
 } from './types.ts';
 import { atLeast, clip, isObject, message, newId, readJson, recordFile, str, writeJson, writeText } from './util.ts';
 import { type CallStart, VoiceController } from './voice-controller.ts';
-import type { ReadAlong } from './read-along.ts';
+import type { HubImpl } from './hub.ts';
 
 /** The WebACP connection (clients/ts/connection.ts): a chunk the build preloads beside the entry. */
 const loadConnection = () => import('../../../clients/ts/connection.ts').then((m) => m.WebAcpConnection);
 /** The record reader (./record-read.ts): a chunk, loaded when a whole record or replay is read. */
 const readRecords = () => import('./record-read.ts');
-import type { Speaker } from './voice.ts';
 import { SPOKEN_CHARS, VOICE_PREAMBLE, base64, interruptionNote, unbase64 } from './voice-base.ts';
 import { computerVoice, readsAloudWith, streamsSpeech, voiceHearing } from './device-voice.ts';
 
@@ -89,79 +86,9 @@ const UPDATE_COMMANDS = { unix: 'curl -fsSL https://webacp.dev/install.sh | sh',
 type Restored = { sessionId: string; agent: string; cwd: string; record?: string; busy?: boolean };
 type Message = Omit<Queued, 'id'> & { id: number };
 
-/** What a conversation needs from the hub (implemented by ./hub.ts). */
-export interface HubContext {
-	readonly env: ChatEnv;
-	readonly s: ChatStrings;
-	readonly timing: Timing;
-	readonly options: HubOptions;
-	readonly key: (name: string) => string;
-	pairingNow(): Pairing | null;
-	deviceNow(): Device | undefined;
-	readonly hasDevice: ReadonlySignal<boolean>;
-	readonly info: Signal<DeviceInfo | null>;
-	readonly updating: Signal<boolean>;
-	readonly offerResume: Signal<boolean>;
-	readonly voiceOut: ReadonlySignal<'computer' | 'browser'>;
-	readonly voiceOutChosen: ReadonlySignal<boolean>;
-	readonly voiceSend: ReadonlySignal<'auto' | 'tap'>;
-	readonly voicePause: ReadonlySignal<number>;
-	readonly speaker: Speaker;
-	readonly speakingId: Signal<number>;
-	readonly speaking: ReadonlySignal<boolean>;
-	readonly readAlong: ReadAlong;
-	speechLoaded(): boolean;
-	speech(): Promise<void>;
-	readonly notifyOn: ReadonlySignal<boolean>;
-	readonly visible: ReadonlySignal<boolean>;
-	readonly focused: ReadonlySignal<boolean>;
-	readonly history: ReadonlySignal<HistoryEntry[]>;
-	readonly prompts: ReadonlySignal<string[]>;
-	readonly current: ReadonlySignal<Conversation>;
-	isCurrent(c: ConversationImpl): boolean;
-	makeRoom(keep: ConversationImpl): void;
-	newConversation(options?: { agentId?: string; cwd?: string }): Promise<Conversation>;
-	openHistory(entry: HistoryEntry): Promise<void>;
-	reveal(sessionId: string): boolean;
-	/** Another live conversation of this page holds this session. */
-	holds(sessionId: string, except: ConversationImpl): boolean;
-	setPresence(device: string, online: boolean): void;
-	revoked(device: string, reason: string): Promise<void>;
-	toast(text: string, tone?: string): void;
-	log(name: string, detail: string): void;
-	registration(domain?: boolean): Promise<{ tools: { name: string; description: string; inputSchema: Record<string, unknown> }[]; instructions: string }>;
-	deviceRules(conn: WebAcpConnection): Promise<boolean>;
-	/** The domain instructions as the page gives them itself, with the installed package's index. */
-	domainText(): string;
-	tasksChanged(params: unknown): void;
-	tasks(): Promise<import('./types.ts').Tasks>;
-	readonly device: ReadonlySignal<{ label: string } | null>;
-	enabled(name: string): boolean;
-	rememberPrompt(text: string): void;
-	dismissCheckNotice(): void;
-	rememberFolder(path: string): void;
-	choices(agentId: string): Record<string, string>;
-	choose(agentId: string, configId: string, value: string): void;
-	cacheOptions(agentId: string, options: ConfigChoice[]): void;
-	cachedOptions(agentId: string): ConfigChoice[];
-	commitHistory(entries: HistoryEntry[], forgotten?: string[]): HistoryEntry[];
-	setConversationTitle(sessionId: string, fallback: () => HistoryEntry, title: string): 'set' | 'unchanged' | 'locked' | 'none';
-	claimRestore(): boolean;
-	readonly updateTried: Set<string>;
-	takeOpenTarget(): string;
-	hasOpenTarget(): boolean;
-	loadRecorded(c: ConversationImpl): Promise<void>;
-	readonly listed: Signal<boolean>;
-	loadLoop(c: ConversationImpl): Promise<void>;
-	readonly account: { value: Json | null; set: boolean };
-	guide(): string;
-	readonly voiceActive: Signal<ConversationImpl | null>;
-	/** How to reach the current computer: its pairing, or as its owner (§2.8). */
-	connectRoute(): Promise<ConnectRoute | null>;
-	accountRefused(reason: string, hadGrant: boolean): 'revoked' | 'needs-grant' | 'other';
-	upgradeRequired(link: string | null): void;
-	conversationsChanged(c: ConversationImpl): void;
-}
+// Type-only to keep the hub's implementation out of this module. Both sides
+// use the same internal signatures, while views depend on Hub in types.ts.
+export type HubContext = HubImpl;
 
 /** One way to connect: the key that signs, the device, and for an owner's page the token and permission. */
 export interface ConnectRoute {
@@ -315,7 +242,10 @@ export class ConversationImpl implements Conversation {
 		const env = hub.env;
 		this.usedAt = env.now();
 		this.thread = new Thread(() => env.now());
-		this.thread.onChange = () => this.#scheduleSave();
+		this.thread.onChange = () => {
+			this.#lastWrite = undefined;
+			this.#scheduleSave();
+		};
 		this.items = this.thread.items;
 		this.#runner = new ToolRunner(() => env.now());
 		this.agentId.set(init.agentId ?? readText(env, hub.key('agent')) ?? hub.options.agent ?? '');
@@ -543,15 +473,22 @@ export class ConversationImpl implements Conversation {
 		await this.#save();
 	}
 
+	#lastWrite?: { key: string; items: readonly Item[]; blocks: (UiItem | FormItem)[]; state: string; put: Promise<void> };
+
 	async #save() {
 		// Pairing may already have selected the next computer when this channel flushes.
 		const device = this.#route?.device.id ?? this.hub.deviceNow()?.id;
 		const sessionId = this.sessionId.peek();
 		const items = this.thread.list;
 		if (!device || !sessionId || !items.length || this.#replay) return;
+		const key = transcriptKey(device, sessionId);
+		// The thread is immutable. A form edit, however, can precede its debounced
+		// change notification, so recheck document state even on an idle page.
+		const previous = this.#lastWrite;
+		const same = previous?.key === key && previous.items === items;
+		const blocks = same ? previous.blocks : items.filter((i) => i.kind === 'ui' || i.kind === 'form');
 		const documents: unknown[] = [];
-		for (const item of items) {
-			if (item.kind !== 'ui' && item.kind !== 'form') continue;
+		for (const item of blocks) {
 			const ask = item.kind === 'form' ? this.#asks.get(item.documentId) : undefined;
 			// A question still waiting cannot be answered after a reload: kept as skipped.
 			if (ask) documents.push(answeredDocument(item.documentId, (this.surfaces.snapshotOf(item.documentId)?.revision ?? 1) + 1, ask.spec, null, this.s));
@@ -560,8 +497,15 @@ export class ConversationImpl implements Conversation {
 				if (doc) documents.push(doc);
 			}
 		}
-		const saved: SavedTranscript = { v: 1, items: JSON.parse(JSON.stringify(items)), documents, saved: this.env.now() };
-		const put = this.env.transcripts.put(transcriptKey(device, sessionId), saved).catch(() => {});
+		const state = documents.length ? JSON.stringify(documents) : '';
+		let put = previous?.put;
+		if (!same || previous.state !== state) {
+			const saved: SavedTranscript = { v: 1, items: JSON.parse(JSON.stringify(items)), documents, saved: this.env.now() };
+			put = this.env.transcripts.put(key, saved).catch(() => {
+				if (this.#lastWrite?.put === put) this.#lastWrite = undefined;
+			});
+			this.#lastWrite = { key, items, blocks, state, put };
+		}
 		const current: Restored = { sessionId, agent: this.agentId.peek(), cwd: this.cwd.peek(), record: this.hub.history.peek().find((h) => h.sessionId === sessionId)?.record };
 		if (!current.record) delete current.record;
 		if (this.busy.peek()) current.busy = true;
@@ -574,10 +518,23 @@ export class ConversationImpl implements Conversation {
 
 	/** A kept transcript, with what can no longer be answered closed. */
 	async #transcript(sessionId: string, keepWaiting = false): Promise<{ items: Item[]; documents: unknown[] } | null> {
+		const generation = this.#generation;
 		const device = this.hub.deviceNow()?.id;
 		const kept = device ? await this.env.transcripts.get(transcriptKey(device, sessionId)).catch(() => undefined) : undefined;
 		if (!kept || !Array.isArray(kept.items) || !kept.items.length) return null;
-		const items = sanitizeItems(kept.items, this.s, blobUrl, keepWaiting);
+		// Bound synchronous work, not the transcript. Saving a truncated copy
+		// after the next prompt would permanently lose the most recent turns.
+		const items: Item[] = [];
+		const batchSize = 5000;
+		for (let start = 0; start < kept.items.length; start += batchSize) {
+			if (start) await this.#sleep(0);
+			if (generation !== this.#generation || this.#retired) {
+				releaseAudio(items);
+				return null;
+			}
+			const rows = kept.items.length <= batchSize ? kept.items : kept.items.slice(start, start + batchSize);
+			items.push(...sanitizeItems(rows, this.s, blobUrl, keepWaiting));
+		}
 		return items.length ? { items, documents: savedDocuments(kept) } : null;
 	}
 
@@ -619,10 +576,12 @@ export class ConversationImpl implements Conversation {
 		}
 		if (!last?.sessionId) return;
 		if (!own) writeJson(this.env.session, pointer, last);
+		const generation = this.#generation;
 		this.loading.set({ from: 'browser', read: 0 });
 		try {
 			const kept = await this.#transcript(last.sessionId, own);
-			if (!kept || this.thread.list.length || this.restored.peek() || this.#retired) return;
+			if (!kept) return;
+			if (generation !== this.#generation || this.thread.list.length || this.restored.peek() || this.#retired) return releaseAudio(kept.items);
 			const agent = str(last.agent, 64);
 			const restored: Restored = { sessionId: last.sessionId, agent, cwd: str(last.cwd, 4096), ...(typeof last.record === 'string' ? { record: last.record } : {}) };
 			this.#show(kept.items, kept.documents);
@@ -644,7 +603,7 @@ export class ConversationImpl implements Conversation {
 				this.#closeWaiting();
 			}
 		} finally {
-			this.loading.set(null);
+			if (generation === this.#generation) this.loading.set(null);
 		}
 	}
 
@@ -2369,7 +2328,7 @@ export class ConversationImpl implements Conversation {
 		// Never a blank pane in between: the thread shows its loading state until there is content.
 		this.loading.set({ from: 'browser', read: 0 });
 		const kept = await this.#transcript(entry.sessionId);
-		if (generation !== this.#generation) return; // another click came first
+		if (generation !== this.#generation) return releaseAudio(kept?.items); // another click came first
 		const running = this.phase.peek() !== 'idle' || !!this.sessionId.peek();
 		this.#clearQueue();
 		this.hub.speaker.stop();
@@ -2458,7 +2417,9 @@ export class ConversationImpl implements Conversation {
 	async #resume(parked: Parked, quiet: boolean) {
 		if (this.phase.peek() !== 'idle') return;
 		if (!quiet) {
+			const generation = this.#generation;
 			const kept = await this.#transcript(parked.sessions.at(-1) ?? '');
+			if (generation !== this.#generation || this.#retired) return releaseAudio(kept?.items);
 			this.#show(kept?.items ?? [], kept?.documents ?? []);
 			if (kept) quiet = true;
 		}
@@ -3235,7 +3196,7 @@ export class ConversationImpl implements Conversation {
 
 	#dropFiles() {
 		for (const stop of this.#transfers.values()) stop();
-		for (const item of this.thread.list) if (item.kind === 'user' && item.audio?.url) URL.revokeObjectURL(item.audio.url);
+		releaseAudio(this.thread.list);
 		for (const url of this.#urls) URL.revokeObjectURL(url);
 		this.#urls.clear();
 	}
@@ -3426,6 +3387,10 @@ function defaultBlock(): HTMLElement {
 	const el = document.createElement('div');
 	el.className = 'chat-ui';
 	return el;
+}
+
+function releaseAudio(items: readonly Item[] = []) {
+	for (const item of items) if (item.kind === 'user' && item.audio?.url) URL.revokeObjectURL(item.audio.url);
 }
 
 function blobUrl(data: string, mime: string): string | null {

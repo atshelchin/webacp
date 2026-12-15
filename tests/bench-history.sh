@@ -7,11 +7,16 @@ base=$(mktemp -d)
 trap 'rm -rf "$base"' EXIT
 git archive --format=tar 4b4d4d1 | tar -xf - -C "$base"
 if [ "$#" -gt 0 ]; then
-  [ "$1" = --open ] || { echo "Usage: $0 [--open]" >&2; exit 2; }
+  [ "$1" = --open ] || [ "$1" = --save ] || { echo "Usage: $0 [--open|--save]" >&2; exit 2; }
   [ -d genui/node_modules ] || { echo "Install the GenUI dependencies first" >&2; exit 1; }
   ln -s "$PWD/genui/node_modules" "$base/genui/node_modules"
-  cp genui/tests/perf-open*.ts genui/tests/chat-browser-runner.ts genui/tests/views-browser.ts "$base/genui/tests/"
-  expected=6
+  if [ "$1" = --save ]; then
+    cp genui/tests/perf-save.ts "$base/genui/tests/"
+    expected=3
+  else
+    cp genui/tests/perf-open*.ts genui/tests/browser-app.ts genui/tests/chat-browser-runner.ts genui/tests/views-browser.ts "$base/genui/tests/"
+    expected=6
+  fi
 else
   expected=5
   test_file=crates/webacp-cli/src/workspace/record/tests.rs
@@ -28,7 +33,9 @@ fi
 for tree in "$base" "$PWD"; do
   printf '\nTesting %s\n' "$tree"
   if [ "$tree" = "$base" ]; then variant=baseline; else variant=worktree; fi
-  if [ "${1:-}" = --open ]; then
+  if [ "${1:-}" = --save ]; then
+    bun "$tree/genui/tests/perf-save.ts" > "$base/$variant.log"
+  elif [ "${1:-}" = --open ]; then
     bun "$tree/genui/tests/perf-open.ts" > "$base/$variant.log"
     bun "$tree/genui/tests/perf-open-run.ts" >> "$base/$variant.log" || { cat "$base/$variant.log"; exit 1; }
   else

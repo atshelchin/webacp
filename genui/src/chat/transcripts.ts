@@ -3,6 +3,7 @@
 // cannot bring back. Keyed `{device}:{session}` in an IndexedDB of its own
 // (`genui-chat:<app>`; the app's `genui:<app>` database holds the pairing keys
 // and is left alone).
+import { database } from '../storage.ts';
 import type { Item, SavedTranscript, TranscriptStore } from './types.ts';
 import type { ChatStrings } from './strings.ts';
 import { STOPPED, unfinished } from './record.ts';
@@ -24,37 +25,21 @@ export function memoryTranscripts(): TranscriptStore & { data: Map<string, Saved
 
 export function indexedDbTranscripts(name: string, factory: IDBFactory): TranscriptStore {
 	const STORE = 'transcripts';
-	let opened: Promise<IDBDatabase> | null = null;
-	const db = (): Promise<IDBDatabase> =>
-		(opened ??= new Promise<IDBDatabase>((resolve, reject) => {
-			const request = factory.open(name, 1);
-			request.onupgradeneeded = () => {
-				if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE);
-			};
-			request.onsuccess = () => resolve(request.result);
-			request.onerror = () => reject(request.error);
-			request.onblocked = () => reject(new Error('IndexedDB is blocked'));
-		}).catch((error) => {
-			opened = null;
-			throw error;
-		}));
-	const run = async <T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
-		const tx = (await db()).transaction(STORE, mode);
-		return new Promise<T>((resolve, reject) => {
-			const request = op(tx.objectStore(STORE));
-			tx.oncomplete = () => resolve(request.result);
-			tx.onerror = tx.onabort = () => reject(tx.error ?? request.error);
-		});
-	};
+	const run = database(name, factory, [STORE]);
 	return {
-		get: (key) => run('readonly', (s) => s.get(key) as IDBRequest<SavedTranscript | undefined>).catch(() => undefined),
-		put: (key, value) => run('readwrite', (s) => s.put(value, key)).then(() => {}),
-		delete: (key) => run('readwrite', (s) => s.delete(key)).then(() => {}).catch(() => {}),
+		get: (key) => run(STORE, 'readonly', (s) => s.get(key) as IDBRequest<SavedTranscript | undefined>).catch(() => undefined),
+		put: (key, value) => run(STORE, 'readwrite', (s) => s.put(value, key)).then(() => {}),
+		delete: (key) => run(STORE, 'readwrite', (s) => s.delete(key)).then(() => {}).catch(() => {}),
 		async list(prefix) {
-			// Keys from `prefix` up to the next possible string after it.
+			// Read keys and values in one transaction. A concurrent insert could
+			// otherwise shift every body onto a different conversation.
 			const range = IDBKeyRange.bound(prefix, `${prefix}￿`);
-			const [keys, values] = await Promise.all([run('readonly', (s) => s.getAllKeys(range)), run('readonly', (s) => s.getAll(range))]).catch(() => [[], []] as [IDBValidKey[], unknown[]]);
-			return keys.map((k, i) => [String(k), values[i] as SavedTranscript]);
+			let keys: IDBRequest<IDBValidKey[]>;
+			const values = await run(STORE, 'readonly', (s) => {
+				keys = s.getAllKeys(range);
+				return s.getAll(range);
+			}).catch(() => null);
+			return values ? keys!.result.map((k, i) => [String(k), values[i] as SavedTranscript]) : [];
 		},
 	};
 }
@@ -65,7 +50,7 @@ export function indexedDbTranscripts(name: string, factory: IDBFactory): Transcr
 export function sanitizeItems(raw: unknown, s: ChatStrings, blobUrl: (data: string, mime: string) => string | null, keepWaiting = false): Item[] {
 	if (!Array.isArray(raw)) return [];
 	const out: Item[] = [];
-	for (const value of raw.slice(0, 5000)) {
+	for (const value of raw) {
 		if (!isObject(value) || typeof value.kind !== 'string') continue;
 		const item: any = { ...value, id: newId() };
 		switch (item.kind) {
@@ -148,7 +133,7 @@ export function savedDocuments(saved: SavedTranscript | undefined): unknown[] {
 }
 
 /** The text of a transcript, for search. */
-export function transcriptText(saved: SavedTranscript): string {
+export function transcriptText(saved: SavedTranscript | undefined): string {
 	if (!Array.isArray(saved?.items)) return '';
 	const parts: string[] = [];
 	for (const item of saved.items) {

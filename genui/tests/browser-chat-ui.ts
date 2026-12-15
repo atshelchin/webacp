@@ -477,7 +477,20 @@ if (params.has('narrow')) {
 		search.dispatchEvent(new Event('input'));
 		await until(() => $('.c-result'), 'a result', 4000);
 		assert($('.c-result-snippet')?.textContent?.includes('zebra'), 'snippet');
+		// A delayed text search must not refill a closed (or reopened) panel.
+		const list = transcripts.list;
+		let release: (() => void) | undefined;
+		let result!: ReturnType<typeof list>;
+		transcripts.list = (prefix) => result = new Promise<void>((resolve) => { release = resolve; }).then(() => list(prefix));
+		search.value = 'unique zebra';
+		search.dispatchEvent(new Event('input'));
+		await until(() => release, 'search pending');
 		key(search, { key: 'Escape' });
+		transcripts.list = list;
+		release!();
+		await result;
+		await new Promise((r) => requestAnimationFrame(r));
+		assert(!$('.c-result') && !search.value, 'no stale hit after Escape');
 		await until(() => !$('.c-history')!.hidden, 'search closed');
 		$<HTMLButtonElement>('.c-hist-open', renamed())!.click();
 		await until(() => c().conversationId.peek() === id && $('.c-thread'), 'reopened');
@@ -494,7 +507,11 @@ if (params.has('narrow')) {
 		await new Promise((r) => setTimeout(r, 200)); // the transcript is saved after 10 ms here
 		const keptBefore = (await transcripts.list('')).map(([k, v]) => `${k}:${v.items.length}/${v.documents.length}`).join(' ');
 		uiErrors.push(`before close: ${keptBefore}; snap ${!!c().surfaces.snapshotOf('kept')?.document} sid ${c().sessionId.peek()} items ${c().items.peek().length}`);
+		const key = world.device.id + ':' + c().sessionId.peek();
 		p.close();
+		const saved = (await transcripts.get(key))!;
+		saved.items.unshift(...Array.from({ length: 5000 }, (_, i) => ({ kind: i % 2 ? 'agent' : 'user', text: String(i) })));
+		await transcripts.put(key, saved);
 		p = page(env, world.relay);
 		await until(() => $('.c-block [data-id="r"]')?.textContent === 'n is 3', 'restored block', 8000).catch(async (e) => {
 			const kept = (await transcripts.list('')).map(([k, v]) => `${k}:${v.items.length}/${v.documents.length}:${JSON.stringify(v.documents).slice(0, 200)}`).join(' ');
@@ -502,6 +519,7 @@ if (params.has('narrow')) {
 			throw new Error(`${e.message}; now: ${c().items.peek().map((i) => i.kind).join(',')} ${c().conversationId.peek()} ${$$('.c-block').length} blocks: ${$('.c-block')?.textContent}; ids ${c().surfaces.ids().join()} el ${!!c().uiElement('kept')} ${c().uiElement('kept')?.isConnected} ${c().uiElement('kept')?.textContent}; errors ${uiErrors.join(' | ')}`);
 		});
 		const block = $('.c-block')!;
+		equal(c().items.peek().length, saved.items.length, 'full transcript with the block after row 5000');
 		const before = block.previousElementSibling;
 		assert(before?.classList.contains('c-tool') || before?.classList.contains('c-agent') || before?.classList.contains('c-user'), 'in its place in the thread');
 	});

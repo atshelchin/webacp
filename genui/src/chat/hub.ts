@@ -13,7 +13,7 @@ import { installCommands } from '../../../clients/ts/install.ts';
 import { type AccountGrant, type OwnedDevice, ownedDevices, revokeAtRelay } from '../../../clients/ts/accounts.ts';
 import { RpcError } from '../../../clients/ts/rpc.ts';
 import { installGuide } from './agents.ts';
-import { type ConnectRoute, ConversationImpl, type HubContext } from './conversation.ts';
+import { type ConnectRoute, ConversationImpl } from './conversation.ts';
 import { browserEnv } from './env.ts';
 import { HistorySync, cleanTitle, groupHistory, titleFrom } from './history.ts';
 import { isInjectedTitle } from './record.ts';
@@ -104,7 +104,7 @@ export function createHub(options: HubOptions): Hub {
 	return new HubImpl(options);
 }
 
-export class HubImpl implements Hub, HubContext {
+export class HubImpl implements Hub {
 	readonly env: ChatEnv;
 	readonly s: ChatStrings;
 	readonly timing: Timing;
@@ -1065,12 +1065,14 @@ export class HubImpl implements Hub, HubContext {
 		if (!q || !device) return [];
 		const entries = this.history.peek();
 		const hits: SearchHit[] = entries.filter((e) => e.title.toLowerCase().includes(q)).map((entry) => ({ entry, where: 'title' as const }));
+		if (hits.length === entries.length) return hits;
 		const matched = new Set(hits.map((h) => h.entry.sessionId));
 		const kept = await this.env.transcripts.list(`${device}:`).catch(() => []);
-		const texts = new Map(kept.map(([key, value]) => [key.slice(device.length + 1), transcriptText(value)]));
+		if (this.#stopped || this.deviceNow()?.id !== device) return [];
+		const texts = new Map(kept);
 		for (const entry of entries) {
 			if (matched.has(entry.sessionId)) continue;
-			const text = [entry.sessionId, ...(entry.segments ?? [])].map((id) => texts.get(id) ?? '').join('\n');
+			const text = [entry.sessionId, ...(entry.segments ?? [])].map((id) => transcriptText(texts.get(`${device}:${id}`))).join('\n');
 			const at = text.toLowerCase().indexOf(q);
 			if (at < 0) continue;
 			const start = Math.max(0, at - 40);

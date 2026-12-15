@@ -46,6 +46,33 @@ function slowRelay(world: World) {
 }
 
 describe('after a reload, this browser first', () => {
+	test('the tail of a long local transcript survives reload, a follow-up and another save', async () => {
+		const t = await tab();
+		const first = t.load();
+		await first.hub.start();
+		const c = first.hub.current.peek() as ConversationImpl;
+		await until(() => c.phase.peek() === 'ready');
+		c.thread.set(Array.from({ length: 10_000 }, (_, id) => ({ kind: id % 2 ? 'agent' : 'user', id, text: String(id) } as Item)));
+		await c.send('past both boundaries');
+		await c.flush();
+		const key = t.world.device.id + ':' + c.sessionId.peek();
+		first.hub.stop();
+		await until(() => t.world.parked.length === 1);
+		const next = t.load();
+		await next.hub.start();
+		const d = next.hub.current.peek() as ConversationImpl;
+		await until(() => d.phase.peek() === 'ready');
+		const restored = d.items.peek();
+		await d.send('follow up');
+		await d.flush();
+		const saved = await t.store.transcripts.get(key);
+		expect(saved?.items).toHaveLength(10_004);
+		expect(restored).toHaveLength(10_002);
+		expect(restored.every((item, i) => i >= 10_000 || ('text' in item && item.text === String(i)))).toBe(true);
+		expect(saved!.items[10_001]).toMatchObject({ kind: 'agent', text: 'You said: past both boundaries' });
+		expect(saved!.items.at(-1)).toMatchObject({ kind: 'agent', text: 'You said: follow up' });
+	});
+
 	test('the transcript is on screen before the connection exists; the computer answering keeps the same items (no flicker) and takes the agent back', async () => {
 		const t = await tab();
 		const first = t.load();

@@ -71,7 +71,13 @@ export function createSidebar(ctx: Ctx, o: SidebarOptions): View {
 	results.setAttribute('aria-live', 'polite');
 	results.hidden = true;
 	let searching = false;
+	let debounce = 0;
 	let query = 0;
+	function cancelSearch() {
+		++query;
+		clearTimeout(debounce);
+		results.replaceChildren();
+	}
 	function setSearching(on: boolean) {
 		searching = on;
 		searchToggle.setAttribute('aria-pressed', String(on));
@@ -81,13 +87,13 @@ export function createSidebar(ctx: Ctx, o: SidebarOptions): View {
 		if (on) searchInput.focus();
 		else {
 			searchInput.value = '';
-			results.replaceChildren();
+			cancelSearch();
 		}
 	}
-	let debounce = 0;
 	searchInput.addEventListener('input', () => {
-		clearTimeout(debounce);
-		debounce = window.setTimeout(() => void runSearch(), 150);
+		cancelSearch();
+		const q = searchInput.value.trim();
+		if (q) debounce = window.setTimeout(() => void runSearch(q, query), 150);
 	});
 	searchInput.addEventListener('keydown', (e) => {
 		if (e.key === 'Escape') {
@@ -96,11 +102,8 @@ export function createSidebar(ctx: Ctx, o: SidebarOptions): View {
 			searchToggle.focus();
 		}
 	});
-	scope.add(() => clearTimeout(debounce));
-	async function runSearch() {
-		const q = searchInput.value.trim();
-		const mine = ++query;
-		if (!q) return results.replaceChildren();
+	scope.add(cancelSearch);
+	async function runSearch(q: string, mine: number) {
 		const hits = await hub.search(q).catch(() => [] as SearchHit[]);
 		if (mine !== query) return;
 		if (!hits.length) return results.replaceChildren(h('p', 'c-side-empty', s.searchNone));
@@ -322,13 +325,15 @@ export function createSidebar(ctx: Ctx, o: SidebarOptions): View {
 		];
 	}
 
+	let deviceId: string | undefined;
 	scope.effect(() => {
 		const device = hub.device.get();
+		if (searching && device?.id !== deviceId) setSearching(false);
+		deviceId = device?.id;
 		deviceButton.hidden = !device;
 		add.hidden = !device;
 		newChat.hidden = !device;
 		searchToggle.hidden = !device;
-		if (!device && searching) setSearching(false);
 		if (!device) return;
 		const c = hub.current.get();
 		const status = c.status.get();

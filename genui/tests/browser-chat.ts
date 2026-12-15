@@ -44,7 +44,22 @@ if (params.has('peer')) {
 		await db.put('devA:s2', { ...value, saved: 6 });
 		await db.put('devB:s1', value);
 		equal(await db.get('devA:s1'), value, 'round trip');
-		equal((await db.list('devA:')).map(([k]) => k), ['devA:s1', 'devA:s2'], 'list by prefix');
+		// Insert a row between any separate reads of the keys and values.
+		const getKeys = IDBObjectStore.prototype.getAllKeys;
+		let insert: Promise<void> | undefined;
+		try {
+			IDBObjectStore.prototype.getAllKeys = function (...args) {
+				const keys = getKeys.apply(this, args);
+				const tx = this.transaction.db.transaction(this.name, 'readwrite');
+				tx.objectStore(this.name).put({ ...value, saved: 4 }, 'devA:s0');
+				insert = new Promise((done) => { tx.oncomplete = () => done(); });
+				return keys;
+			};
+			equal((await db.list('devA:')).map(([k, v]) => [k, v.saved]), [['devA:s1', 5], ['devA:s2', 6]], 'one snapshot by prefix');
+		} finally {
+			IDBObjectStore.prototype.getAllKeys = getKeys;
+			await insert;
+		}
 		await db.delete('devA:s1');
 		equal(await db.get('devA:s1'), undefined, 'deleted');
 	});
