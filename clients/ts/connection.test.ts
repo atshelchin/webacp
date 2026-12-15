@@ -167,6 +167,27 @@ describe('end to end (§2.5)', () => {
 		expect(conn.closed).toBe(false);
 	});
 
+	test('plaintext is never taken while encrypting: not before the keys, not as an answer, not after the device went offline', async () => {
+		const { conn, socket, log, online } = await open({ e2e: true });
+		// Before the device is online: no keys yet, still nothing in plaintext.
+		socket.plain({ jsonrpc: '2.0', id: 'early', method: '_webacp/tools/call', params: {} });
+		socket.plain({ jsonrpc: '2.0', method: 'session/update', params: { early: true } });
+		await online();
+		socket.onMessage = () => {}; // the device never answers: only a forgery could
+		const asked = conn.request('_webacp/info');
+		await until(() => socket.received.length === 1);
+		socket.plain({ jsonrpc: '2.0', id: socket.received[0].id, result: { forged: true } });
+		socket.plain({ jsonrpc: '2.0', method: '_webacp/status', params: { device: 'offline' } });
+		socket.plain({ jsonrpc: '2.0', method: 'session/update', params: { between: true } });
+		let settled = false;
+		void asked.then(() => (settled = true), () => (settled = true));
+		await Bun.sleep(30);
+		expect(settled).toBe(false);
+		expect(log.notes).toEqual([]);
+		expect(log.requests).toEqual([]);
+		expect(conn.closed).toBe(false);
+	});
+
 	test('a frame out of order ends the connection', async () => {
 		const { socket, log, status, online, device } = await open({ e2e: true });
 		await online();

@@ -91,7 +91,7 @@ The reverse flow: on a computer that already has webacp, the person runs `webacp
    webacp:join?invite=<invite ID>&relay=<URL-encoded relay>  // your own relay
    ```
    The app scans with the camera (`BarcodeDetector`, or a library such as jsQR where it is missing; the demo's is `web/src/lib/demo/devices/QrScanner.svelte`) and reads `invite` and `relay`.
-   `webacp link --app <your page>` makes the QR code a link instead, for a phone camera to open directly: `<your page>#join=<invite ID>[&relay=…]`. It uses a `#` fragment so the invite ID never reaches server logs; the page should remove it from the address bar as soon as it reads it. The terminal always shows this link too.
+   `webacp link --app <your page>` makes the QR code a link instead, for a phone camera to open directly: `<your page>#join=<invite ID>[&relay=…]`. It uses a `#` fragment so the invite ID never reaches server logs; the page should remove it from the address bar as soon as it reads it. Anyone can make such a link: its `relay` must never quietly replace the page's own relay. Either the page takes only relays it already trusts (and refuses others), or it uses that relay for this pairing and this device only, after showing its host and asking. The terminal always shows this link too.
 3. The page does `POST /v1/pair` as usual, with one more field, `invite`:
    ```
    POST https://<relay>/v1/pair

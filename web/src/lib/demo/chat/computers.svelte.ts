@@ -3,8 +3,9 @@
 // status, switching between them and dropping one.
 
 import { checkCode } from '../../../../../clients/ts/keys.ts';
+import { approvedDevice } from '../../../../../clients/ts/pairing.ts';
 import { loadAccount } from '../../account.ts';
-import { type Device, type Pairing, forgetPairing, loadPairing, pairingStatus, presence, savePairing, startPairing } from '../../pairing.ts';
+import { type Device, type Pairing, forgetPairing, loadPairing, pairingStatus, presence, relayFor, savePairing, startPairing } from '../../pairing.ts';
 import type { Chat } from './chat.svelte.ts';
 import { sleep, message } from './util.ts';
 
@@ -27,19 +28,22 @@ export class Computers {
 
 	// ---- Wiring --------------------------------------------------------------
 	/** Load this relay's pairing; connect if a device approved it. A link
-	 * from `webacp link` (#join=…&relay=…) pairs with that device first. */
+	 * from `webacp link` (#join=…&relay=…) pairs with that device first. Its
+	 * relay is for that device only: anyone can make such a link, and the
+	 * page's relay carries the sign-in and every other computer's traffic. */
 	async init() {
 		const chat = this.chat;
 		const join = new URLSearchParams(location.hash.slice(1));
 		const invite = join.get('join');
 		const open = join.get('c') ?? '';
+		let relay: string | undefined;
 		if (invite || open) {
 			// Keep #c (the conversation to open); a join code is used and dropped.
 			const keep = open ? `#c=${encodeURIComponent(open)}` : '';
 			history.replaceState(null, '', location.pathname + location.search + keep);
-			const relay = join.get('relay');
-			if (relay && /^wss?:\/\//.test(relay)) chat.relay = relay;
+			relay = join.get('relay') ?? undefined;
 		}
+		chat.relayAsk = null;
 		chat.connection.openTarget = open;
 		localStorage.setItem('webacp.relay', chat.relay);
 		chat.conn?.close();
@@ -59,46 +63,65 @@ export class Computers {
 		chat.conversations.loadHistory();
 		if (chat.device) await chat.connect();
 		this.refreshPresence();
-		if (invite) this.beginPairing(!!chat.device, invite);
+		if (invite) void this.join(invite, relay);
 	}
 
-	/** Pair through an invitation scanned from `webacp link`'s QR code. */
+	/** Pair through an invitation (a `#join` link, or `webacp link`'s QR code). One that names
+	 * another relay than the page's waits for the person to agree (`relayAsk`, shown with that
+	 * relay's host); the page's own relay never changes. */
 	async join(invite: string, relay?: string) {
-		if (relay && relay !== this.chat.relay) {
-			this.chat.relay = relay;
-			await this.init(); // this relay's own pairing (keys, devices)
-		}
-		await this.beginPairing(!!this.chat.device, invite);
+		const chat = this.chat;
+		const bare = (r: string) => r.replace(/\/+$/, '');
+		const other = relay && /^wss?:\/\/[^/]/.test(relay) && bare(relay) !== bare(chat.relay) ? bare(relay) : undefined;
+		if (!other) return this.beginPairing(!!chat.device, invite);
+		chat.s.pairRun++;
+		chat.adding = !!chat.device;
+		chat.joining = false;
+		chat.pairCode = '';
+		chat.pairNote = '';
+		chat.pairState = 'idle';
+		chat.relayAsk = { invite, relay: other };
+	}
+
+	/** The person agreed to pair through the relay the invitation named. */
+	async pairThroughRelay() {
+		const ask = this.chat.relayAsk;
+		if (!ask) return;
+		this.chat.relayAsk = null;
+		await this.beginPairing(!!this.chat.device, ask.invite, ask.relay);
 	}
 
 	async refreshPresence() {
 		if (!this.chat.pairing) return;
 		const current = this.snapshot();
-		for (const d of current.devices) if (d.via !== 'account') this.chat.online[d.id] = await presence(current, d.id);
+		for (const d of current.devices) if (d.via !== 'account') this.chat.online[d.id] = await presence(relayFor(current, d), d.id);
 		await this.chat.refreshAccount();
 	}
 
-	async beginPairing(adding = false, invite?: string) {
+	/** `through`: another relay than the page's, for this device only (`join`). */
+	async beginPairing(adding = false, invite?: string, through?: string) {
 		const chat = this.chat;
 		const run = ++chat.s.pairRun;
 		chat.adding = adding;
 		chat.joining = !!invite;
 		chat.pairState = 'starting';
 		chat.pairNote = '';
+		chat.relayAsk = null;
 		try {
 			// The same key pairs every device of this page.
-			const started = await startPairing(chat.relay, APP_NAME, chat.pairing ? this.snapshot() : undefined, invite);
+			const started = await startPairing(chat.relay, APP_NAME, chat.pairing ? this.snapshot() : undefined, invite, through);
 			if (run !== chat.s.pairRun) return;
 			chat.pairCode = started.code;
 			chat.pairState = 'waiting';
 			while (run === chat.s.pairRun) {
 				await sleep(2000);
 				if (run !== chat.s.pairRun) return;
-				const answer = await pairingStatus(started.pairing, started.code);
+				const answer = await pairingStatus(started.via, started.code);
 				if (answer.status === 'pending') continue;
 				chat.pairCode = '';
 				if (answer.status === 'approved') {
-					const added: Device = { id: answer.device, name: answer.deviceName, pub: answer.devicePub };
+					// Only with the computer's own key: else nothing could be encrypted or checked (thrown, shown below).
+					const added: Device = { ...(await approvedDevice(answer)), ...(through ? { relay: through } : {}) };
 					const devices = started.pairing.devices.filter((d) => d.id !== added.id).concat(added);
 					chat.pairing = { ...started.pairing, devices, current: added.id };
 					await savePairing(this.snapshot());
@@ -106,9 +129,7 @@ export class Computers {
 					chat.adding = false;
 					chat.joining = false;
 					chat.items = [];
-					chat.checkNotice = added.pub
-						? `Paired with ${added.name ?? added.id}. Check code ${await checkCode(started.pairing.key, added.pub)}: your terminal shows the same six digits.`
-						: `Paired with ${added.name ?? added.id}.`;
+					chat.checkNotice = `Paired with ${added.name ?? added.id}. Check code ${await checkCode(started.pairing.key, added.pub!)}: your terminal shows the same six digits.`;
 					chat.conversations.loadHistory();
 					await chat.connect();
 					this.refreshPresence();
@@ -131,6 +152,7 @@ export class Computers {
 	cancelPairing() {
 		const chat = this.chat;
 		chat.s.pairRun++;
+		chat.relayAsk = null;
 		chat.adding = false;
 		chat.joining = false;
 		chat.pairCode = '';

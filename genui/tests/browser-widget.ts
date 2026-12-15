@@ -123,6 +123,62 @@ test('frame: sandbox="allow-scripts" only, every feature denied, no referrer, a 
 	t.done();
 });
 
+/** Frames widget.html#<nonce> with `sandbox` (null: no sandbox attribute) and sends it an init
+ * message as another site would: the site picks the nonce itself. `via: 'page'` frames it from
+ * this page (the app's origin); 'opaque' from a sandboxed page in between (origin "null"), as a
+ * site that embeds a sandboxed widget.html of its own would. Resolves with whether the host
+ * booted: answered 'ready' on the port within 2 s. */
+async function bootsFor(sandbox: string | null, via: 'page' | 'opaque'): Promise<boolean> {
+	const n = 'A'.repeat(22);
+	const url = `${location.origin}/widget.html#${n}`;
+	const init = { t: 'init', nonce: n, html: '<p>x</p>', approved: [] };
+	if (via === 'page') {
+		const f = document.createElement('iframe');
+		if (sandbox !== null) f.setAttribute('sandbox', sandbox);
+		const channel = new MessageChannel();
+		let ready = false;
+		channel.port1.onmessage = (e) => (ready ||= e.data?.t === 'ready');
+		f.onload = () => ((f.onload = null), f.contentWindow!.postMessage(init, '*', [channel.port2]));
+		f.src = url;
+		document.body.append(f);
+		await sleep(2000);
+		f.remove();
+		return ready;
+	}
+	const tag = `boot-${Math.random()}`;
+	const outer = document.createElement('iframe');
+	outer.setAttribute('sandbox', 'allow-scripts');
+	outer.srcdoc = `<iframe ${sandbox === null ? '' : `sandbox="${sandbox}"`} src="${url}"></iframe><script>
+var f = document.querySelector('iframe'), c = new MessageChannel();
+c.port1.onmessage = function (e) { if (e.data && e.data.t === 'ready') parent.postMessage(${JSON.stringify(tag)}, '*'); };
+f.onload = function () { f.onload = null; f.contentWindow.postMessage(${JSON.stringify(init)}, '*', [c.port2]); };
+</script>`;
+	let ready = false;
+	const listen = (e: MessageEvent) => (ready ||= e.data === tag);
+	addEventListener('message', listen);
+	document.body.append(outer);
+	await sleep(2000);
+	removeEventListener('message', listen);
+	outer.remove();
+	return ready;
+}
+
+test('embedding: widget.html boots only sandboxed and only for this origin; a nonce from the embedder is not enough', async () => {
+	const cases = [
+		['sandboxed, framed by the app origin: boots', 'allow-scripts', 'page', true],
+		['no sandbox attribute (agent code would run on the app origin): refused', null, 'page', false],
+		['sandboxed with allow-same-origin: refused', 'allow-scripts allow-same-origin', 'page', false],
+		['sandboxed, but the init comes from another origin: refused', 'allow-scripts', 'opaque', false],
+		['no sandbox, init from another origin: refused', null, 'opaque', false],
+	] as const;
+	const got = await Promise.all(cases.map(([, sandbox, via]) => bootsFor(sandbox, via)));
+	equal(
+		cases.map(([what], i) => `${what}: ${got[i]}`),
+		cases.map(([what, , , boots]) => `${what}: ${boots}`),
+		'who boots widget.html',
+	);
+});
+
 test('isolation: no page DOM, storage, cookies, IndexedDB, popups or top navigation; genui frozen; no WebRTC', async () => {
 	const { t, out: r } = await probe(`<script>
 var r = {};

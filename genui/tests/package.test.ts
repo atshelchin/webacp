@@ -164,6 +164,8 @@ describe('the build writes the manifest', () => {
 		const html = await Bun.file(join(out, 'app', 'index.html')).text();
 		expect(html).toContain('<link rel="manifest" href="/app/manifest.webmanifest">');
 		expect(html).toContain("manifest-src 'self'");
+		// The headers a static host sends: frame-ancestors for the app and the widget host.
+		expect(await Bun.file(join(out, '_headers')).text()).toContain("/widget.html\n  Content-Security-Policy: frame-ancestors 'self'");
 	}, 120_000);
 });
 

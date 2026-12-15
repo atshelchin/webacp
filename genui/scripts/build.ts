@@ -13,6 +13,8 @@
 //   widget.html + widget/…                  src/widget/widget-host.html, when it exists
 //   .well-known/sub3.json                   when the app has sub3 accounts (not sub3's demo
 //                                           product) and a logo
+//   _headers                                response headers for a static host that reads them
+//                                           (frame-ancestors: src/app/csp.ts hostHeaders)
 // Every HTML file gets its Content-Security-Policy (src/app/csp.ts) as a <meta>.
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -20,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { renderSite } from '../site/render.ts';
 import { type LoadedApp, SUB3_DEMO_PRODUCT, configWarnings, loadApp } from '../src/app/config.ts';
-import { contentSecurityPolicy, withCsp } from '../src/app/csp.ts';
+import { contentSecurityPolicy, hostHeaders, withCsp } from '../src/app/csp.ts';
 import { MANIFEST, MAX_PACKAGE_FILES, MAX_PACKAGE_FILE_BYTES, type PackageManifest, aboutOf, manifestText, packageIndex, packagePath, sha256Hex, withIndex } from '../src/app/package.ts';
 import { jsqrFix } from '../src/scan/jsqr-fix.ts';
 import { wellKnown } from '../../clients/ts/sub3.ts';
@@ -34,7 +36,7 @@ const WIDGET = join(ROOT, 'src', 'widget', 'widget-host.html');
 /** Files of the app directory only the site uses (site/render.ts): not copied into app/. */
 const SITE_ONLY = /^(?:site\.json|docs|(?:og|hero)(?:[.-][\w.-]*)?)$/;
 /** Site paths renderSite must not write: the build owns them. */
-const RESERVED = /^(?:app|vendor|widget)(?:\/|$)|^widget\.html$|^\.well-known\/sub3\.json$/;
+const RESERVED = /^(?:app|vendor|widget)(?:\/|$)|^widget\.html$|^\.well-known\/sub3\.json$|^_headers$/;
 
 /** fetch() for files on disk, as loadApp reads them over HTTP in the browser. */
 export const fileFetch = (async (input: URL | string) => {
@@ -312,6 +314,7 @@ export async function build(appDir: string, out: string, options: BuildOptions =
 
 	await buildVendor(out);
 	await buildWidget(out);
+	await Bun.write(join(out, '_headers'), hostHeaders());
 
 	for (const file of await renderSite(dir, { origin: options.origin })) {
 		const path = file.path;

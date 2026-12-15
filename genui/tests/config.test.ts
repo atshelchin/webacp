@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { contentSecurityPolicy, withCsp } from '../src/app/csp.ts';
+import { contentSecurityPolicy, hostHeaders, withCsp } from '../src/app/csp.ts';
 import { type AppConfig, configWarnings, loadApp, localized, sub3Sites, suggestionPrompt, validateConfig } from '../src/app/config.ts';
 
 const fileFetch = (async (input: URL | string) => {
@@ -232,6 +232,13 @@ describe('contentSecurityPolicy', () => {
 	test('site and widget', () => {
 		expect(contentSecurityPolicy('site')).toBe("default-src 'none'; style-src 'self'; img-src 'self' data:; script-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'");
 		expect(contentSecurityPolicy('widget')).toContain("connect-src 'none'");
+	});
+
+	test('_headers: no other site may frame the app or widget.html (a <meta> cannot say frame-ancestors)', () => {
+		const text = hostHeaders();
+		for (const path of ['/app/*', '/widget.html', '/widget']) {
+			expect(text).toContain(`\n${path}\n  Content-Security-Policy: frame-ancestors 'self'\n`);
+		}
 	});
 
 	test('withCsp puts the meta right after the charset and refuses a page with its own', () => {

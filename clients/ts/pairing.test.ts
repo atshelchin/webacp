@@ -3,7 +3,8 @@
 import { describe, expect, test } from 'bun:test';
 import { unb64url } from './base64url.ts';
 import { installCommands, updateCommands } from './install.ts';
-import { type Fetch, connectUrl, httpBase, newPairing, pairingStatus, presence, requestPairing, signedQuery } from './pairing.ts';
+import { FakeDevice } from './fake-device.ts';
+import { type Fetch, approvedDevice, connectUrl, httpBase, newPairing, pairingStatus, presence, requestPairing, signedQuery } from './pairing.ts';
 
 type Asked = { url: string; init?: RequestInit };
 
@@ -55,6 +56,15 @@ describe('pairing (§2.2)', () => {
 });
 
 describe('signed URLs (§2.3, §2.7)', () => {
+	test("an approved device is kept only with its own key: none, or another device's, is refused", async () => {
+		const device = await FakeDevice.make();
+		const other = await FakeDevice.make();
+		expect(await approvedDevice({ status: 'approved', device: device.id, devicePub: device.pub, deviceName: 'mac' })).toEqual({ id: device.id, name: 'mac', pub: device.pub });
+		await expect(approvedDevice({ status: 'approved', device: device.id })).rejects.toThrow("The relay did not send the computer's key");
+		await expect(approvedDevice({ status: 'approved', device: device.id, devicePub: other.pub })).rejects.toThrow('does not match its id');
+		await expect(approvedDevice({ status: 'approved', device: device.id, devicePub: 'not base64url!' })).rejects.toThrow('does not match its id');
+	});
+
 	test('the connect URL is signed over the device and the time, with the page key', async () => {
 		const pairing = await newPairing('wss://relay.example.com/');
 		const url = new URL(await connectUrl(pairing, 'mzuhvlpymk6xo3epygfy5h4o', 'tok en'));

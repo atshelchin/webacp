@@ -86,6 +86,8 @@ export class Chat implements Host {
 	set checkNotice(value: string) { this.s.checkNotice = value; }
 	get joining(): boolean { return this.s.joining; }
 	set joining(value: boolean) { this.s.joining = value; }
+	get relayAsk(): { invite: string; relay: string } | null { return this.s.relayAsk; }
+	set relayAsk(value: { invite: string; relay: string } | null) { this.s.relayAsk = value; }
 	get info(): DeviceInfo | null { return this.s.info; }
 	set info(value: DeviceInfo | null) { this.s.info = value; }
 	/** The computer getting speech, by language. */
@@ -360,6 +362,8 @@ export class Chat implements Host {
 	join(invite: string, relay?: string) { return this.computers.join(invite, relay); }
 	refreshPresence() { return this.computers.refreshPresence(); }
 	beginPairing(adding = false, invite?: string) { return this.computers.beginPairing(adding, invite); }
+	/** Pair through the other relay a join link named (the person agreed to it). */
+	pairThroughRelay() { return this.computers.pairThroughRelay(); }
 	cancelPairing() { return this.computers.cancelPairing(); }
 	deviceLabel(d: Device) { return this.computers.deviceLabel(d); }
 	/** Drop the current device from this page (pair it again to come back). */

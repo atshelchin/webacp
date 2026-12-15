@@ -3,8 +3,9 @@
 //
 // 1. Captures what it needs from the platform before anything else can touch it, and
 //    removes WebRTC (its STUN/TURN traffic is outside every CSP directive).
-// 2. Waits for exactly one init message: from the parent window, with this page's
-//    nonce (the URL fragment) and one MessagePort. Anything else is ignored.
+// 2. Waits for exactly one init message: from the parent window, sent by the app's own
+//    origin, with this page's nonce (the URL fragment) and one MessagePort. Anything else
+//    is ignored, and nothing is waited for at all unless this frame's origin is opaque.
 // 3. Narrows the CSP to the origins the person approved (src/widget/policy.ts), builds
 //    the frozen `genui` bridge, and only then writes the agent's HTML into the document
 //    with document.open/write/close: the real HTML parser, so scripts run in document
@@ -27,11 +28,21 @@ const getter = (proto: object, key: string) => Object.getOwnPropertyDescriptor(p
 const dataOf = getter(MessageEvent.prototype, 'data')!;
 const sourceOf = getter(MessageEvent.prototype, 'source')!;
 const portsOf = getter(MessageEvent.prototype, 'ports')!;
+const originOf = getter(MessageEvent.prototype, 'origin')!;
 const postOnPort = MessagePort.prototype.postMessage;
 const ua = (navigator as any).userActivation;
 const uaActive = ua && getter(Object.getPrototypeOf(ua), 'isActive');
 const parentWindow = W.parent;
 const nonce = location.hash.slice(1);
+// Any site can frame this page, and it chooses the fragment, so the nonce alone proves
+// nothing. Agent code must run in an opaque origin, never on the app's: a frame embedded
+// without sandbox="allow-scripts" has this origin, its storage and its keys, and boots
+// nothing. The app page is served from the same origin as this file (src/widget/frame.ts
+// uses /widget.html), and location.origin is the URL's origin even in a sandboxed
+// document, so the init message must come from exactly there. (The build also sends
+// frame-ancestors 'self' for this page, where the host serves _headers.)
+const sandboxed = W.origin === 'null';
+const appOrigin = location.origin;
 const baseCsp = document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? '';
 
 /** Transient user activation in this frame right now. */
@@ -394,14 +405,14 @@ const LIMIT_SET = 64 * 1024;
 const LIMIT_SEND = 32 * 1024;
 
 function onInit(e: MessageEvent): void {
-	if (apply(sourceOf, e, []) !== parentWindow) return;
+	if (apply(sourceOf, e, []) !== parentWindow || apply(originOf, e, []) !== appOrigin) return;
 	const d = apply(dataOf, e, []);
 	const ports = apply(portsOf, e, []);
 	if (!d || typeof d !== 'object' || d.t !== 'init' || nonce.length < 16 || d.nonce !== nonce || ports.length !== 1) return;
 	removeEventListener('message', onInit);
 	boot(d, ports[0]);
 }
-addEventListener('message', onInit);
+if (sandboxed && parentWindow !== W && appOrigin !== 'null') addEventListener('message', onInit);
 
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 

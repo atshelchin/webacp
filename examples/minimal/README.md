@@ -21,10 +21,10 @@ With a relay of your own (`crates/webacp-relay`, `npm run dev` gives `ws://127.0
 | In the page | Protocol | What happens |
 |---|---|---|
 | `pageKey()` | §2.1 | A non-extractable Ed25519 key pair, kept in IndexedDB per relay |
-| **Pair a computer** | §2.2 | `POST /v1/pair`, the install / pair commands, polling `/v1/pair/status`, checking the device id against `devicePub`, the check code |
+| **Pair a computer** | §2.2 | `POST /v1/pair`, the install / pair commands, polling `/v1/pair/status`, checking the device id against `devicePub` (no key, no pairing), the check code |
 | **Connect** | §2.3 | A WebSocket to `/v1/connect`, its URL signed fresh each time |
 | `dispatch()` | §2.3–2.4 | `_webacp/status` (online / offline) and `_webacp/closed` (treated as the end of the connection) |
-| `handshake()`, `send()`, `receive()` | §2.5 | X25519 + HKDF + AES-256-GCM; after the handshake every message travels as `_webacp/e2e` |
+| `handshake()`, `send()`, `receive()` | §2.5 | X25519 + HKDF + AES-256-GCM; after the handshake every message travels as `_webacp/e2e`; in plaintext only the relay's notices and the handshake are taken (anything else could be the relay's own) |
 | `showInfo()` | §3.1 | `_webacp/info`: the agents and the shared folders |
 | **Start** | §3.3–3.4 | ACP `initialize` with `_meta.webacp.agent`, then `session/new` |
 | **Send** | §3.4 | `session/prompt`; the reply streams in as `session/update` |

@@ -58,7 +58,7 @@ default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' '
 - `img-src` / `media-src`：`allowedOrigins` 非空时只列这些 origin，否则 `https:`；`data:` 用于身份头像、粘贴和 agent 的图片；`media-src blob:` 用于语音播放和录音。https 的 logo / favicon 的 origin 会单独加入。
 - `connect-src`：页面自身、`agent.relay` 和 `agent.relays` 里的每个 relay（https 和 wss 两种写法）、sub3 的登录环境和产品环境 origin、每个能力 URL 的 origin。页面只连接这些 relay（`src/chat/hub.ts`：设置只在其中选择，邀请里别的 relay 被拒绝），所以 CSP 与页面的行为一致。
 - `frame-src 'self'`：widget 沙箱页 `/widget.html`；`worker-src 'self'`：扫码 worker 是同源的带哈希文件。
-- `<meta>` 不能设置 `frame-ancestors`：需要防止被嵌入时，请在服务器响应头里加上。
+- `<meta>` 不能设置 `frame-ancestors`，所以构建另写一个 `_headers`（Cloudflare / Netlify 读的格式；`src/app/csp.ts` 的 `hostHeaders`）：`/app/*`、`/widget.html` 和 `/widget` 的响应头带 `frame-ancestors 'self'`，别的网站不能嵌入聊天页和 widget 沙箱页；`bun scripts/preview.ts` 也照它发送。**不读 `_headers` 的主机**要自己在响应头里加上。
 
 **落地页与文档**
 
@@ -92,7 +92,8 @@ agent 写的 HTML/CSS/JS 只在 `widget` 组件里运行（`model` 组件也运�
 **引导脚本**（`src/widget/widget-host.ts`，在 agent 代码之前运行）：
 
 - 先捕获需要的平台函数，删除 WebRTC 全局对象（STUN/TURN 流量不受任何 CSP 指令约束）。
-- 只接受一条 init 消息：来自父窗口、带本页 nonce（URL 片段）和一个 `MessagePort`；端口留在闭包里，桥接对象 `window.genui` 被冻结。
+- **只在沙箱里启动**：自己的 origin 不是不透明的（`self.origin !== 'null'`：被嵌入时没有 `sandbox`，或带了 `allow-same-origin`）就根本不等 init。任何网站都能嵌入 `widget.html` 并自己写 URL 片段，所以 nonce 单独证明不了什么；没有这条检查，那样嵌入的 widget 会在应用的 origin 上运行别人的 HTML，读应用的存储、用配对密钥签名。
+- 只接受一条 init 消息：来自父窗口、`event.origin` 等于本页 URL 的 origin（应用页面和 `widget.html` 同源，`location.origin` 在沙箱里仍是 URL 的 origin）、带本页 nonce（URL 片段）和一个 `MessagePort`；端口留在闭包里，桥接对象 `window.genui` 被冻结。
 - 收窄 CSP 后才用 `document.open/write/close` 写入 agent 的 HTML。
 - **资源提示**：Chrome 中 `<link rel=preconnect | dns-prefetch>` 不受 CSP 约束，可借 DNS 名泄露数据。所有进入 HTML 解析器的字符串（初始 HTML、`document.write`、`innerHTML`/`outerHTML`、`insertAdjacentHTML`、`createContextualFragment`、`DOMParser`、`execCommand('insertHTML')`）先经过 `neutralise`：`<link>` 改名为惰性占位元素，再由守卫还原成只带安全 rel（`stylesheet`、`alternate`、`icon`、`shortcut`）的 `<link>`；设置 rel 的所有 DOM 途径也被包装。`<a>`/`<area>` 的 http(s) `href` 被移到 `data-genui-href`（Chrome 在按下指针时会预连接）。
 - **声明式 shadow root**：`shadowrootmode` 属性被改名，`setHTMLUnsafe` / `parseHTMLUnsafe` 等入口被移除，所以不会出现守卫看不到的 shadow root。
@@ -104,7 +105,7 @@ agent 写的 HTML/CSS/JS 只在 `widget` 组件里运行（`model` 组件也运�
 
 **内置库**：页面从**自己的 origin** 取 `/vendor/<name>.js`（从不使用 CDN），在内存里缓存（单个 ≤ 6 MiB，总共约 16 MiB），通过桥接把源码交给框架，框架以内联脚本运行，不需要网络和批准。
 
-**测试**：`bun run test:browser widget` 跑不需要外部服务器的部分；`bun tests/browser-widget-run.ts` 跑完整的逃逸矩阵：两个本地“外部”服务器、TCP/UDP 监听器、每种资源提示向量一个端口、CDP 网络日志，断言除了已批准的脚本和样式外没有任何请求离开框架，WebRTC 不发 STUN 包，资源提示不产生连接。
+**测试**：`bun run test:browser widget` 跑不需要外部服务器的部分（其中 “embedding” 检查：不带 `sandbox`、带 `allow-same-origin`、init 来自别的 origin 时都不启动）；`bun tests/browser-widget-run.ts` 跑完整的逃逸矩阵：两个本地“外部”服务器、TCP/UDP 监听器、每种资源提示向量一个端口、CDP 网络日志，断言除了已批准的脚本和样式外没有任何请求离开框架，WebRTC 不发 STUN 包，资源提示不产生连接。
 
 ## 5. 连接、密钥与令牌
 
@@ -147,6 +148,7 @@ agent 写的 HTML/CSS/JS 只在 `widget` 组件里运行（`model` 组件也运�
 | 已批准的外部 origin 可以收到数据 | 批准后 widget 能从该 origin 加载资源，URL 查询串里可以带任何数据 | `src/widget/policy.ts` 的设计 |
 | 沙箱内的界面可以仿冒 | widget 能画出任何样子（包括像输入框的东西）；沙箱不阻止社会工程 | — |
 | 资源提示与锚点预连接的防护是我们自己的 JavaScript | 不是浏览器强制；只在 Chrome 中测量过 | `src/widget/widget-host.ts` 注释、`tests/browser-widget-run.ts` |
+| 别的网站嵌入 `widget.html` | 引导脚本不启动（见第 4 节）；`frame-ancestors 'self'` 只在主机发送构建写的 `_headers` 时生效 | `tests/browser-widget.ts` “embedding”、`src/app/csp.ts` `hostHeaders` |
 | WebRTC 删除依赖属性可配置 | 不可配置时保留（注释说明此时依靠 CSP 与父页面的 `frame-src`） | `src/widget/widget-host.ts` |
 | `style-src-elem 'unsafe-inline'` | 为 Mermaid 的 `<style>` 元素保留；脚本仍只有 `'self'` | `src/app/csp.ts` |
 | 本地数据按钱包分开不是安全边界 | 同一浏览器配置的使用者能读到全部本地数据 | `src/app/main.ts` 注释 |

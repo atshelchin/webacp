@@ -229,7 +229,7 @@ agent 不能自己注册能力，只能在 `call` 动作里点名；动作在人
 2. **只从一个 origin 提供服务**：sub3 令牌的 `aud` 必须精确等于页面 origin，其他域名请重定向过来。每个业务系统用独立的 origin（本地存储、密钥、会话都按 origin 隔离；`genui:boot` 这个主题键在同 origin 的应用间共享）。
 3. 自建 relay 时改 `agent.relay`；还要让人选用或接受别的 relay 时把它们列进 `agent.relays`（页面只连接这些，CSP 也只列这些；不再允许的本地选择回到 `agent.relay`）。relay 认可的 sub3 不是正式环境时改 `agent.sub3`。
 4. 需要保护的内容放在自己的服务器上，用 `auth: true` 的能力获取（第 6.4 节）。
-5. 需要防嵌入时在服务器响应头加 `frame-ancestors`（`<meta>` 不能设置它）。
+5. 构建写出的 `_headers` 给聊天页和 `widget.html` 加上 `frame-ancestors 'self'`（`<meta>` 不能设置它）；主机不读 `_headers` 时请自己在响应头里加上。
 6. 构建时给 `--origin`（生成 sitemap、canonical 与 hreflang 的绝对地址）。
 7. 检查从示例复制来的文案（FAQ、文档、建议）是否适合你的应用。
 8. 有 logo 且不是演示产品时，构建生成 `/.well-known/sub3.json`（`{"merchant", "logo"}`），sub3 的登录 / 付款页会显示你的 logo。

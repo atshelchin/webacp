@@ -8,6 +8,7 @@ import { connectUrl } from '../../../../../clients/ts/pairing.ts';
 import { WebAcp, REFUSED } from '../../webacp.ts';
 import { RpcError } from '../../../../../clients/ts/rpc.ts';
 import { usable } from '../../account.ts';
+import { relayFor } from '../../pairing.ts';
 import { connectionReader } from '../../files/link.ts';
 import { COACH_SETUP, SETUP_VERSION } from '../coach/coach.ts';
 import type { Chat } from './chat.svelte.ts';
@@ -85,7 +86,8 @@ export class Connection {
 		}
 		const grant = account ? { grant: account.grant, label: browserLabel() } : {};
 		const mine: WebAcp = new WebAcp({
-			url: await connectUrl(current, target.id, account?.token),
+			// Through the device's own relay when a join link named one (computers.svelte.ts join).
+			url: await connectUrl(relayFor(current, target), target.id, account?.token),
 			// End to end whenever the page knows the device's key (always, for a sign-in).
 			e2e: target.pub ? { signingKey: current.keys.privateKey, device: target.id, devicePub: target.pub, ...grant } : undefined,
 			onStatus: (next, detail) => {

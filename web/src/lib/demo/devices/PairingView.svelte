@@ -7,6 +7,15 @@
 	let copied = $state('');
 	let os = $state<'unix' | 'windows'>(navigator.userAgent.includes('Windows') ? 'windows' : 'unix');
 
+	/** A relay's host, as the person would recognise it. */
+	const hostOf = (relay: string) => {
+		try {
+			return new URL(relay).host || relay;
+		} catch {
+			return relay;
+		}
+	};
+
 	async function copy(text: string) {
 		await navigator.clipboard.writeText(text);
 		copied = text;
@@ -22,7 +31,18 @@
 		here, and only this page and your computer can read what you say.
 	</p>
 
-	{#if chat.joining && (chat.pairState === 'waiting' || chat.pairState === 'starting')}
+	{#if chat.relayAsk}
+		<!-- A join link or QR code may come from anyone: its relay is used for this one computer only, once agreed. -->
+		<div class="relay-ask">
+			<p class="note">This invitation pairs through another relay: <strong>{hostOf(chat.relayAsk.relay)}</strong></p>
+			<p class="hint">
+				That relay would carry your messages with this one computer (encrypted end to end) and see when you use it. Everything
+				else stays on {hostOf(chat.relay)}. Continue only if you or the computer's owner run that relay.
+			</p>
+			<button class="secondary" onclick={() => chat.pairThroughRelay()}>Pair through {hostOf(chat.relayAsk.relay)}</button>
+			{#if !chat.adding}<button class="link" onclick={() => chat.cancelPairing()}>Cancel</button>{/if}
+		</div>
+	{:else if chat.joining && (chat.pairState === 'waiting' || chat.pairState === 'starting')}
 		<div class="joining">
 			<div class="waiting"><span class="pulse"></span>Connecting to your computer…</div>
 			<p>Confirm in its terminal (press Enter). Then check that it shows the same six-digit code as this page.</p>
@@ -194,6 +214,15 @@
 		50% {
 			opacity: 0.25;
 		}
+	}
+	.relay-ask {
+		display: grid;
+		justify-items: center;
+		gap: 10px;
+		margin-top: 8px;
+	}
+	.relay-ask p {
+		margin: 0;
 	}
 	.joining {
 		display: grid;

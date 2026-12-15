@@ -4,11 +4,12 @@
 // index.html at its slash URL (and a redirect to it without the slash), the site's 404.html
 // with status 404, MIME types from the extension. Each HTML page's Content-Security-Policy
 // is also sent as a response header, the same string as its <meta> (frame-ancestors and
-// reporting need a header; a header-only host can drop the meta). The temporary directory
-// is removed on exit.
+// reporting need a header; a header-only host can drop the meta), and the headers the build's
+// _headers file names for the path, as Cloudflare would. The temporary directory is removed
+// on exit.
 // --fake-agent: as in dev.ts, a local relay with a scripted computer (tests/fake-relay.ts)
 // that approves pairing by itself; the build then names that relay (and so does its CSP).
-import { cpSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, normalize, resolve, sep } from 'node:path';
 import { build, printWarnings, sizeSummary } from './build.ts';
@@ -72,11 +73,24 @@ async function policyOf(file: string): Promise<string | null> {
 	return policies.get(file)!;
 }
 
-async function send(file: string, status = 200): Promise<Response> {
-	const headers: Record<string, string> = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-type': Bun.file(file).type };
+/** The build's _headers: a path pattern (`*` matches anything) and the headers sent for it. */
+const rules: { path: RegExp; headers: [string, string][] }[] = [];
+for (const line of existsSync(join(out, '_headers')) ? readFileSync(join(out, '_headers'), 'utf8').split('\n') : []) {
+	if (!line.trim() || line.trimStart().startsWith('#')) continue;
+	if (!/^\s/.test(line)) rules.push({ path: new RegExp(`^${line.trim().replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`), headers: [] });
+	else if (rules.length && line.includes(':')) rules.at(-1)!.headers.push([line.slice(0, line.indexOf(':')).trim(), line.slice(line.indexOf(':') + 1).trim()]);
+}
+
+async function send(file: string, status = 200, path?: string): Promise<Response> {
+	const headers = new Headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-type': Bun.file(file).type });
 	if (file.endsWith('.html')) {
 		const csp = await policyOf(file);
-		if (csp) headers['content-security-policy'] = csp;
+		if (csp) headers.set('content-security-policy', csp);
+	}
+	// A second Content-Security-Policy is a second policy (both apply), as on the real host.
+	for (const rule of rules) {
+		if (path === undefined || !rule.path.test(path)) continue;
+		for (const [name, value] of rule.headers) /^content-security-policy$/i.test(name) ? headers.append(name, value) : headers.set(name, value);
 	}
 	return new Response(Bun.file(file), { status, headers });
 }
@@ -104,10 +118,10 @@ const server = Bun.serve({
 		if (isDir) {
 			if (!existsSync(join(file, 'index.html'))) return notFound();
 			if (!url.pathname.endsWith('/')) return Response.redirect(`${url.pathname}/${url.search}`, 308);
-			return send(join(file, 'index.html'));
+			return send(join(file, 'index.html'), 200, url.pathname);
 		}
 		if (path.endsWith('/') || !existsSync(file)) return notFound();
-		return send(file);
+		return send(file, 200, url.pathname);
 	},
 });
 stops.push(() => server.stop(true));

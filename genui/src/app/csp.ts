@@ -77,6 +77,20 @@ export function widgetTestOrigins(): string[] {
 	return list;
 }
 
+/** The response headers a static host sends with the pages (`_headers`, the format Cloudflare and
+ * Netlify read; scripts/preview.ts serves it too). frame-ancestors cannot be set by a <meta>, and
+ * without it any site can frame the app (clickjacking) or widget.html; widget-host.ts refuses to
+ * boot outside a sandbox anyway, this keeps other sites from framing it at all. Hosts that
+ * redirect /widget.html to /widget and /app/index.html to /app/ are covered too. */
+export function hostHeaders(): string {
+	const framed = ['/app/*', '/widget.html', '/widget'];
+	return [
+		'# Written by genui/scripts/build.ts (src/app/csp.ts hostHeaders): only this origin may frame the app and the widget host.',
+		...framed.map((path) => `${path}\n  Content-Security-Policy: frame-ancestors 'self'\n  X-Content-Type-Options: nosniff`),
+		'',
+	].join('\n');
+}
+
 /** `html` with the policy as a <meta> right after its charset declaration (or <head>). */
 export function withCsp(html: string, policy: string): string {
 	const meta = `<meta http-equiv="Content-Security-Policy" content="${policy.replace(/"/g, '&quot;')}" />`;

@@ -17,6 +17,9 @@ import {
 export interface Device extends PairedDevice {
 	/** Found through the wallet sign-in (account.ts), not paired. */
 	via?: 'account';
+	/** Paired, and reached, through this relay rather than the page's: a join link named it and
+	 * the person agreed. It is this device's alone; the page's relay stays what it was. */
+	relay?: string;
 }
 
 export interface Pairing extends SharedPairing {
@@ -60,12 +63,18 @@ export const forgetPairing = (relay: string) => tx('readwrite', (s) => s.delete(
 
 /** Ask the relay for a pairing code, with this page's key (made if new).
  * `invite`: from a device's QR code (`webacp link`); that device then
- * picks up the code by itself. */
-export async function startPairing(relay: string, appName: string, existing?: Pairing, invite?: string) {
+ * picks up the code by itself. `through`: another relay than the page's,
+ * for this one device (`via` is the pairing as that relay sees it: ask it
+ * for the status). */
+export async function startPairing(relay: string, appName: string, existing?: Pairing, invite?: string, through?: string) {
 	const pairing: Pairing = existing ?? (await newPairing(relay));
-	const { code, expires } = await requestPairing(fetch, pairing, appName, invite);
-	return { pairing, code, expires };
+	const via = through ? relayFor(pairing, { id: '', relay: through }) : pairing;
+	const { code, expires } = await requestPairing(fetch, via, appName, invite);
+	return { pairing, via, code, expires };
 }
+
+/** The pairing as seen by the relay `device` is reached through: the same key, its own relay if it has one. */
+export const relayFor = (pairing: Pairing, device: Device): Pairing => (device.relay ? { ...pairing, relay: device.relay } : pairing);
 
 export const pairingStatus = (pairing: Pairing, code: string): Promise<PairingStatus> => askStatus(fetch, pairing, code);
 

@@ -81,6 +81,8 @@ const unb64url = (text) => {
 const sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 const sign = async (key, text) => b64url(await crypto.subtle.sign("Ed25519", key, enc.encode(text)));
 const httpBase = (relay) => relay.replace(/\/$/, "").replace(/^ws/, "http");
+// Text from the relay, the computer or the agent, made safe to put in HTML.
+const esc = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 function log(direction, message) {
   const text = typeof message === "string" ? message : JSON.stringify(message);
@@ -146,7 +148,7 @@ $("pair").onclick = async () => {
   });
   const body = await response.json();
   if (!response.ok) return ($("pairing").textContent = body.error ?? `The relay answered ${response.status}`);
-  const code = body.code;
+  const code = esc(body.code);
   // The public relay's installers live on webacp.dev; any other relay serves its own.
   const other = relay === PUBLIC_RELAY ? "" : ` --relay ${relay}`;
   const site = relay === PUBLIC_RELAY ? "https://webacp.dev" : httpBase(relay);
@@ -163,11 +165,13 @@ webacp pair ${code}${other}                       # already installed</pre>
     const status = await poll.json();
     if (status.status === "rejected") return ($("pairing").textContent = "Refused on the computer.");
     if (status.status !== "approved") continue;
-    // Check the device key against the device id before trusting it.
-    if ((await deviceIdOf(status.devicePub)) !== status.device) return ($("pairing").textContent = "The device key does not match its id: not saved.");
+    // Check the device key against the device id before trusting it. Without the key nothing
+    // could be encrypted or checked, so a relay that leaves it out gets no pairing either.
+    if (typeof status.devicePub !== "string") return ($("pairing").textContent = "The relay did not send the device key: not saved.");
+    if ((await deviceIdOf(status.devicePub).catch(() => "")) !== status.device) return ($("pairing").textContent = "The device key does not match its id: not saved.");
     Object.assign(pairing, { device: status.device, devicePub: status.devicePub, deviceName: status.deviceName });
     await savePairing(pairing);
-    $("pairing").innerHTML = `Paired with <b>${status.deviceName ?? status.device}</b>. Check code (the terminal shows it too): <span class="check">${await checkCode(pairing.key, status.devicePub)}</span>`;
+    $("pairing").innerHTML = `Paired with <b>${esc(status.deviceName ?? status.device)}</b>. Check code (the terminal shows it too): <span class="check">${await checkCode(pairing.key, status.devicePub)}</span>`;
     $("connect").disabled = false;
     return;
   }
@@ -266,6 +270,8 @@ function request(method, params = {}) {
   });
 }
 
+// This page always encrypts: only the relay's own notices and the handshake travel in plaintext.
+const RELAY_PLAINTEXT = new Set(["_webacp/status", "_webacp/closed", "_webacp/e2e/accept", "_webacp/e2e/refused"]);
 let recvChain = Promise.resolve();
 function receive(data) {
   // Opened one after the other, so the numbers are checked in order.
@@ -280,6 +286,8 @@ function receive(data) {
         message = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce(n), additionalData: AAD }, e2e.recv, unb64url(c))));
       } catch { ws.close(); return ended(4005, "a frame did not decrypt"); }
       e2e.recvN++;
+    } else if (!RELAY_PLAINTEXT.has(message.method)) {
+      return; // anything else in plaintext could have been written by the relay
     }
     log("←", message);
     dispatch(message);
@@ -321,8 +329,8 @@ function dispatch(message) {
 // ── §3.1 What the computer has: agents and the folders it shares.
 async function showInfo() {
   const info = await request("_webacp/info");
-  $("agent").innerHTML = info.agents.map((a) => `<option value="${a.id}" ${a.available ? "" : "disabled"}>${a.name}${a.available ? "" : " (not installed)"}</option>`).join("");
-  $("cwd").innerHTML = info.roots.map((r) => `<option>${r}</option>`).join("");
+  $("agent").innerHTML = info.agents.map((a) => `<option value="${esc(a.id)}" ${a.available ? "" : "disabled"}>${esc(a.name)}${a.available ? "" : " (not installed)"}</option>`).join("");
+  $("cwd").innerHTML = info.roots.map((r) => `<option>${esc(r)}</option>`).join("");
   for (const el of ["agent", "cwd", "start"]) $(el).disabled = false;
 }
 
@@ -380,7 +388,7 @@ function askPermission(id, params) {
   const box = $("permission");
   box.hidden = false;
   box.dataset.id = id;
-  box.innerHTML = `<b>The agent asks:</b> ${params.toolCall?.title ?? "permission"}<div class="row" style="margin-top:.4rem"></div>`;
+  box.innerHTML = `<b>The agent asks:</b> ${esc(params.toolCall?.title ?? "permission")}<div class="row" style="margin-top:.4rem"></div>`;
   for (const option of params.options) {
     const button = document.createElement("button");
     button.textContent = option.name;

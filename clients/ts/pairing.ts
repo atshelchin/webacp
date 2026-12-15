@@ -5,7 +5,7 @@
 // stand in for the browser's.
 
 import { b64url } from './base64url.ts';
-import { newPageKey } from './keys.ts';
+import { deviceIdOf, newPageKey } from './keys.ts';
 
 export const PUBLIC_RELAY = 'wss://relay.webacp.dev';
 
@@ -85,6 +85,18 @@ export async function pairingStatus(fetch: Fetch, pairing: Pairing, code: string
 	}
 	if (body?.status === 'rejected') return { status: 'rejected' };
 	return { status: 'pending' };
+}
+
+/** The device an approved pairing names, once its key is known to be its own: the relay
+ * must give `devicePub`, and the device id must be that key's hash (§2.2). Without the key a
+ * page could neither encrypt (§2.5) nor show a check code, and a relay could leave it out to
+ * read along: so such a pairing is refused, never kept in plaintext. */
+export async function approvedDevice(answer: Extract<PairingStatus, { status: 'approved' }>): Promise<Device> {
+	if (!answer.devicePub) throw new Error("The relay did not send the computer's key, so nothing could be encrypted or checked. The computer was not added.");
+	if ((await deviceIdOf(answer.devicePub).catch(() => '')) !== answer.device) {
+		throw new Error("The key the relay sent is not this computer's (it does not match its id). The computer was not added.");
+	}
+	return { id: answer.device, ...(answer.deviceName ? { name: answer.deviceName } : {}), pub: answer.devicePub };
 }
 
 /** `device=…&key=…&ts=…&sig=…`, signed now (§2.3): valid for a few minutes,

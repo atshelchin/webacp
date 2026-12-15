@@ -3,7 +3,7 @@
 import { accountDevices, loadAccount, saveAccount, signIn, usable } from '#lib/account.ts';
 import { browserLabel, upgradeLink as upgradeUrl } from '../../../../clients/ts/accounts.ts';
 import { connectUrl, newPairing } from '../../../../clients/ts/pairing.ts';
-import { loadPairing, savePairing, type Device, type Pairing } from '#lib/pairing.ts';
+import { loadPairing, relayFor, savePairing, type Device, type Pairing } from '#lib/pairing.ts';
 import { REFUSED, WebAcp } from '#lib/webacp.ts';
 import { connectionReader, type Reader } from './link.ts';
 
@@ -60,7 +60,7 @@ export function open(
 		};
 		(async () => {
 			const conn: WebAcp = new WebAcp({
-				url: await connectUrl(pairing, device.id, account?.token),
+				url: await connectUrl(relayFor(pairing, device), device.id, account?.token),
 				e2e: device.pub
 					? { signingKey: pairing.keys.privateKey, device: device.id, devicePub: device.pub, ...(account ? { grant: account.grant, label: `${browserLabel()} (files)` } : {}) }
 					: undefined,

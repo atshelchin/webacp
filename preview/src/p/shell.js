@@ -2,9 +2,7 @@
 // A page of webacp.dev frames it and hands it a port that reads files in the page's folder (that page decides what
 // may be read, and the computer has the last word). The page itself shows in a frame below, served by this site's
 // service worker (sw.js) with a policy that runs no script, sends no form and loads nothing from other sites; this
-// shell gives the worker the bytes, after taking out of each page what that policy cannot stop: redirects (meta
-// refresh), connections to other sites made in advance (preconnect, prefetch…), inline frames' own documents
-// (srcdoc), and links that leave (they would open a new window, which the sandbox refuses).
+// shell gives the worker the bytes, after taking out of each page what that policy cannot stop (clean.js).
 (function () {
 	var parents = self.WEBACP_PARENTS || [];
 	var note = document.getElementById('note');
@@ -32,42 +30,9 @@
 		});
 	}
 
-	function clean(text, mime) {
-		var parser = new DOMParser();
-		if (mime === 'image/svg+xml') {
-			var svg = parser.parseFromString(text, 'image/svg+xml');
-			if (svg.getElementsByTagName('parsererror').length) return text; // shown as the browser shows a broken SVG
-			Array.prototype.forEach.call(svg.querySelectorAll('*'), function (el) {
-				var name = el.localName.toLowerCase();
-				if (name === 'meta' || name === 'link' || name === 'iframe') el.remove();
-				else if (name === 'a') el.setAttribute('target', '_blank');
-			});
-			return new XMLSerializer().serializeToString(svg);
-		}
-		var doc = parser.parseFromString(text, 'text/html');
-		doc.querySelectorAll('meta[http-equiv]').forEach(function (el) {
-			el.remove();
-		});
-		doc.querySelectorAll('link').forEach(function (el) {
-			if (/(^|\s)(dns-prefetch|preconnect|prefetch|prerender|preload|modulepreload|manifest)(\s|$)/i.test(el.rel)) el.remove();
-		});
-		doc.querySelectorAll('[srcdoc]').forEach(function (el) {
-			el.removeAttribute('srcdoc');
-		});
-		doc.querySelectorAll('a[href], area[href]').forEach(function (el) {
-			var to;
-			try {
-				to = new URL(el.getAttribute('href'), location.href);
-			} catch (e) {
-				return el.removeAttribute('href');
-			}
-			if (to.origin !== location.origin) el.setAttribute('target', '_blank');
-		});
-		var type = doc.doctype ? '<!DOCTYPE ' + doc.doctype.name + '>\n' : '';
-		return type + doc.documentElement.outerHTML;
-	}
+	var cleaner = self.webacpClean;
 
-	/** A page or an SVG, whole and cleaned (at most 8 MiB). */
+	/** A page (HTML or any XML), whole and cleaned (at most 8 MiB). */
 	async function page(path, first) {
 		var have = pages.get(path);
 		if (have) return have;
@@ -81,13 +46,16 @@
 			at += part.bytes.byteLength;
 		}
 		var text = await new Blob(parts).text();
-		var bytes = new TextEncoder().encode(clean(text, first.mime));
-		have = { name: first.name, mime: first.mime, size: bytes.length, modified: first.modified, bytes: bytes };
+		var cleaned = cleaner.clean(text, first.mime);
+		// XML that does not parse: its source, as text (the browser would act on the part before the error).
+		var mime = cleaned === null ? 'text/plain' : first.mime;
+		var bytes = new TextEncoder().encode(cleaned === null ? text : cleaned);
+		have = { name: first.name, mime: mime, size: bytes.length, modified: first.modified, bytes: bytes };
 		pages.set(path, have);
 		return have;
 	}
 
-	/** What the service worker asks: a part of a file, by token and path. Web pages and SVG come cleaned. */
+	/** What the service worker asks: a part of a file, by token and path. Web pages, SVG and other XML come cleaned. */
 	async function answer(ask) {
 		if (ask.tok !== tok || !port) return { unknown: true };
 		var path = ask.path;
@@ -95,7 +63,7 @@
 		if (!cleaned) {
 			var first = await read(path, 0, 0);
 			if (first.error) return first;
-			if (first.mime === 'text/html' || first.mime === 'image/svg+xml') cleaned = await page(path, first);
+			if (cleaner.isPage(first.mime)) cleaned = await page(path, first);
 			else if (!ask.length) return first;
 			else return read(path, ask.offset, Math.min(ask.length, PART));
 			if (cleaned.error) return cleaned;

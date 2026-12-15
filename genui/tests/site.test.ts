@@ -15,7 +15,7 @@ const ROOT = join(import.meta.dir, '..');
 const EXAMPLES = ['language', 'memory', 'marketing'].map((n) => join(ROOT, 'examples', n));
 const ORIGIN = 'https://example.com';
 /** The same rule as build.ts. */
-const RESERVED = /^(?:app|vendor|widget)(?:\/|$)|^widget\.html$|^\.well-known\/sub3\.json$/;
+const RESERVED = /^(?:app|vendor|widget)(?:\/|$)|^widget\.html$|^\.well-known\/sub3\.json$|^_headers$/;
 
 const tmp = mkdtempSync(join(tmpdir(), 'genui-site-test-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));

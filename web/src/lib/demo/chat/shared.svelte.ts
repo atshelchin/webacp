@@ -29,6 +29,9 @@ export class Shared {
 	checkNotice = $state('');
 	/** Pairing through a device's QR code (`webacp link`). */
 	joining = $state(false);
+	/** A join link or QR code that names another relay than the page's: nothing is sent there
+	 * until the person agrees (computers.svelte.ts). */
+	relayAsk = $state<{ invite: string; relay: string } | null>(null);
 	pairRun = 0;
 	info = $state<DeviceInfo | null>(null);
 	/** The computer getting speech (`installSpeech`): bytes so far and in all. */

@@ -91,7 +91,7 @@ SHA-256("webacp/pair-check/v1\n" + 你的公钥 + "\n" + devicePub)
    webacp:join?invite=<邀请 ID>&relay=<URL 编码的 relay>  // 自己部署的 relay
    ```
    应用用摄像头扫码（`BarcodeDetector`，不支持时用 jsQR 之类的库；演示页见 `web/src/lib/demo/devices/QrScanner.svelte`），解析出 `invite` 和 `relay`。
-   `webacp link --app <你的页面>` 则把二维码做成链接，供手机相机直接打开：`<你的页面>#join=<邀请 ID>[&relay=…]`。用 `#` 片段，是为了让邀请 ID 不出现在服务器日志里；页面读到后应当立刻把它从地址栏里去掉。终端里也总会显示这个链接。
+   `webacp link --app <你的页面>` 则把二维码做成链接，供手机相机直接打开：`<你的页面>#join=<邀请 ID>[&relay=…]`。用 `#` 片段，是为了让邀请 ID 不出现在服务器日志里；页面读到后应当立刻把它从地址栏里去掉。任何人都能做出这样的链接：其中的 `relay` 不能悄悄替换页面自己的 relay。页面要么只接受自己本来就信任的 relay（其他的拒绝），要么只把它用于这一次配对和这台设备，并先向人显示它的主机名、征得同意。终端里也总会显示这个链接。
 3. 页面照常 `POST /v1/pair`，只是多带一个 `invite` 字段：
    ```
    POST https://<relay>/v1/pair
