@@ -11,7 +11,7 @@
 
 > **位置**：GenUI 自 2026-12-15 起在 WebACP 仓库里维护，是它的一个顶层目录（`genui/`），有自己的 Bun 工具链和测试；之前是一个没有提交记录的独立目录，所以这里没有更早的版本历史。本文里的路径都相对于 `genui/`。
 >
-> **`docs/webacp/` 里的补丁**是 GenUI 需要、但还没有进入本仓库设备代码（`crates/`）的改动。它们不随这次迁入合并：每一份将各自成为一个分支，分开审。2026-12-15 对 0.10.4（`fa06a11`）的核对：`tasks-push-on-0.10.4`、`voice-call-on-0.10.3`、`parakeet-front-end-on-0.10.3` 能直接应用；`terminals-on-0.9.0`、`program-keys-on-0.9.0`、`program-keys-device-only` 不能，需要先移植。
+> **`docs/webacp/` 里的补丁**是 GenUI 需要、但还没有进入本仓库设备代码（`crates/`）的改动。它们不随这次迁入合并：每一份将各自成为一个分支，分开审。定时任务与推送那一份已经应用在这个分支（`tasks-push`）上，说明见 `docs/webacp/tasks-push.md`。其余的，2026-12-15 对 0.10.4（`fa06a11`）的核对：`voice-call-on-0.10.3`、`parakeet-front-end-on-0.10.3` 能直接应用；`terminals-on-0.9.0`、`program-keys-on-0.9.0`、`program-keys-device-only` 不能，需要先移植。
 
 ## 目录
 
@@ -324,7 +324,7 @@ agent 不能自己注册能力，只能在 `call` 动作里点名；动作在人
 
 ### 5.7 定时任务与通知
 
-**设备一侧是未发布的补丁**（`docs/webacp/tasks-push-on-0.10.4.patch`，说明见 `docs/webacp/tasks-push.md`）。页面靠 `_webacp/info.features` 里的 `"tasks"` 和 `"push"` 检测；已发布的设备没有 `features`，在它们上面这一节的东西都不出现、不调用。
+**设备一侧在本仓库的 `tasks-push` 分支上，未发布**（`crates/webacp-cli/src/workspace/tasks.rs`、`push.rs`；说明见 `docs/webacp/tasks-push.md`）。页面靠 `_webacp/info.features` 里的 `"tasks"` 和 `"push"` 检测；已发布的设备没有 `features`，在它们上面这一节的东西都不出现、不调用。
 
 定时任务是电脑按时间去做的事，页面关着也会做：到点由电脑在应用文件夹里启动 agent，把任务的提示交给它，自己代答权限请求（只允许读写应用文件夹里的文件，其他一律拒绝并记下），把这次运行记成一段对话。
 
@@ -715,7 +715,7 @@ docs/                          本文的两篇参考
 
 ### 13.6 定时任务与推送（未发布的设备补丁）
 
-页面一侧在本仓库（5.7）；设备一侧是 `docs/webacp/tasks-push-on-0.10.4.patch`（基于 0.10.4，未发布），说明、合约和它自己的测试结果见 `docs/webacp/tasks-push.md`。relay 不需要改动。页面用到的：
+页面一侧在 `genui/`（5.7）；设备一侧在 `tasks-push` 分支的 `crates/webacp-cli`（基于 0.10.4，未发布），说明、合约和它自己的测试结果见 `docs/webacp/tasks-push.md`，协议正文在仓库的 `docs/PROTOCOL.md` §3.13、§3.14。relay 不需要改动。页面用到的：
 
 | 用途 | 方法 / 字段 |
 | --- | --- |
