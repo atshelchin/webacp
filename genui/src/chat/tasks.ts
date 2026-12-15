@@ -170,6 +170,11 @@ export function createTasks(hub: HubImpl): TasksEngine {
 	const told = new Set<string>();
 	/** Computers whose results from before this page load were summed up already. */
 	const greeted = new Set<string>();
+	/** Results this page marked seen (`device:id:ended`): an answer that left the computer before the mark
+	 * reached it (a list asked for meanwhile, or a change it told) does not show them unseen again. */
+	const markedSeen = new Set<string>();
+	const withMarks = (device: string, t: Task): Task =>
+		t.last && !t.last.seen && markedSeen.has(`${device}:${t.id}:${t.last.ended}`) ? { ...t, last: { ...t.last, seen: true } } : t;
 
 	const state = computed<TasksState>(() => {
 		const c = hub.current.get();
@@ -241,7 +246,7 @@ export function createTasks(hub: HubImpl): TasksEngine {
 		if (device !== here()) return; // the person switched computers meanwhile
 		const tasks = (Array.isArray(r?.tasks) ? r.tasks : []).map(readTask).filter((t: Task | null): t is Task => !!t).slice(0, 64);
 		batch(() => {
-			held.set({ device, tasks: sorted(tasks) });
+			held.set({ device, tasks: sorted(tasks.map((t: Task) => withMarks(device, t))) });
 			if (isObject(r?.limits)) {
 				const n = Number(r.limits.tasks);
 				const m = Number(r.limits.minInterval);
@@ -268,8 +273,9 @@ export function createTasks(hub: HubImpl): TasksEngine {
 			if (now.device === device) held.set({ device, tasks: now.tasks.filter((t) => t.id !== params.id) });
 			return;
 		}
-		const task = readTask(params.task);
-		if (!task || task.id !== params.id) return;
+		const read = readTask(params.task);
+		if (!read || read.id !== params.id) return;
+		const task = withMarks(device, read);
 		const before = now.device === device ? now.tasks.find((t) => t.id === task.id) : undefined;
 		keep(task, device);
 		// A run ended: a new result (not one this page asked about before and already knew).
@@ -307,6 +313,7 @@ export function createTasks(hub: HubImpl): TasksEngine {
 		const which = (ids ?? now.tasks.map((t) => t.id)).filter((id) => now.tasks.some((t) => t.id === id && t.last && !t.last.seen));
 		if (now.device !== device || !which.length) return;
 		// Shown as seen at once; the computer is told behind it (a failure only means the mark returns next time).
+		for (const t of now.tasks) if (which.includes(t.id) && t.last) markedSeen.add(`${device}:${t.id}:${t.last.ended}`);
 		held.set({ device, tasks: now.tasks.map((t) => (which.includes(t.id) && t.last ? { ...t, last: { ...t.last, seen: true } } : t)) });
 		await call('_webacp/tasks/seen', { ids: which }).catch(() => {});
 	}
