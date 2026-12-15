@@ -125,35 +125,92 @@ impl Recognizer for SenseVoice {
             .map_err(err)?;
         let (shape, logits) = outputs["logits"].try_extract_tensor::<f32>().map_err(err)?;
         let (t, vocab) = (shape[1] as usize, shape[2] as usize);
-        let mut ids = Vec::new();
         let mut prev = usize::MAX;
-        for f in 0..t {
-            let row = &logits[f * vocab..(f + 1) * vocab];
-            let best = row
-                .iter()
-                .enumerate()
-                .fold((0, f32::MIN), |b, (i, &v)| if v > b.1 { (i, v) } else { b })
-                .0;
-            if best != prev && best != 0 {
-                ids.push(best);
-            }
-            prev = best;
-        }
-        let mut heard = None;
-        let mut text = String::new();
-        for id in ids {
-            let tok = self.tokens.get(id).map(String::as_str).unwrap_or("");
-            if let Some(tag) = tok.strip_prefix("<|").and_then(|t| t.strip_suffix("|>")) {
-                if heard.is_none() && matches!(tag, "zh" | "en" | "yue" | "ja" | "ko") {
-                    heard = Some(tag.to_string());
+        Ok(decode(
+            lang,
+            (0..t).filter_map(|f| {
+                let row = &logits[f * vocab..(f + 1) * vocab];
+                let best = row
+                    .iter()
+                    .enumerate()
+                    .fold((0, f32::MIN), |b, (i, &v)| if v > b.1 { (i, v) } else { b })
+                    .0;
+                let previous = std::mem::replace(&mut prev, best);
+                if best == previous || best == 0 {
+                    return None;
                 }
+                self.tokens.get(best).map(String::as_str)
+            }),
+        ))
+    }
+}
+
+fn decode<'a>(hint: Option<&str>, tokens: impl Iterator<Item = &'a str>) -> Transcript {
+    let mut heard = None;
+    let mut text = String::new();
+    // A SentencePiece boundary can separate two parts of 設定ファイル.
+    // Suppress it only between Han/kana, preserving Korean and mixed text.
+    let joined = |c: char| matches!(c as u32, 0x3005 | 0x3007 | 0x3041..=0x309F | 0x30A1..=0x30FE | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0x20000..=0x2FA1F);
+    let mut spaces = 0;
+    for tok in tokens {
+        if let Some(tag) = tok.strip_prefix("<|").and_then(|t| t.strip_suffix("|>")) {
+            if heard.is_none() && matches!(tag, "zh" | "en" | "yue" | "ja" | "ko") {
+                heard = Some(tag.to_string());
+            }
+            continue;
+        }
+        for c in tok.chars() {
+            if c == '▁' {
+                spaces += 1;
                 continue;
             }
-            text.push_str(&tok.replace('▁', " "));
+            let keep = matches!(heard.as_deref().or(hint), Some("ko" | "en"));
+            if spaces > 0 && !text.is_empty() && (keep || !joined(c) || !text.ends_with(joined)) {
+                text.extend(std::iter::repeat_n(' ', spaces));
+            }
+            spaces = 0;
+            text.push(c);
         }
-        Ok(Transcript {
-            text: text.trim().to_string(),
-            lang: heard,
-        })
+    }
+    Transcript {
+        text: text.trim().to_string(),
+        lang: heard,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn word_markers_do_not_split_japanese_or_chinese_words() {
+        let t = decode(
+            None,
+            [
+                "<|ja|>",
+                "<|NEUTRAL|>",
+                "▁設定",
+                "▁",
+                "ファイルを再",
+                "▁起動",
+            ]
+            .into_iter(),
+        );
+        assert_eq!(t.lang.as_deref(), Some("ja"));
+        assert_eq!(t.text, "設定ファイルを再起動");
+        for (tokens, expected) in [
+            ("▁打▁开▁Wi-Fi▁hotspot▁设置▁", "打开 Wi-Fi hotspot 设置"),
+            ("<|ja|> 時▁々▁見▁ます。", "時々見ます。"),
+            ("<|zh|> 二▁〇▁二▁六", "二〇二六"),
+            ("<|ko|> ▁大韓民國▁政府", "大韓民國 政府"),
+            ("▁오늘▁날씨▁20▁degrees", "오늘 날씨 20 degrees"),
+        ] {
+            assert_eq!(decode(None, tokens.split(' ')).text, expected);
+        }
+        assert_eq!(
+            decode(Some("ko"), ["▁政府▁機關"].into_iter()).text,
+            "政府 機關"
+        );
+        assert_eq!(decode(None, ["東京 大学"].into_iter()).text, "東京 大学");
     }
 }

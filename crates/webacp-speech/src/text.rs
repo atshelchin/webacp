@@ -40,6 +40,8 @@ const ABBREVIATIONS: &[&str] = &[
 #[derive(Default)]
 pub struct Splitter {
     pending: String,
+    #[cfg(test)]
+    scanned: std::cell::Cell<usize>,
     /// At the start of a line, the characters that might open or close a
     /// code fence.
     head: String,
@@ -114,39 +116,35 @@ impl Splitter {
 
     fn cut(&mut self, all: bool) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        loop {
-            let first = !self.emitted && out.is_empty();
-            let Some(mut end) = self.boundary(&self.pending, all, first) else {
-                break;
-            };
-            let Some(mut piece) = clean(&self.pending[..end]).map(|p| ended(&p)) else {
-                self.pending.drain(..end);
+        // Advance a slice as sentences are spoken. Move the unfinished
+        // tail only once, even when replaying a whole reply in one push.
+        let mut pending = self.pending.as_str();
+        'pieces: while let Some(mut end) =
+            self.boundary(pending, all, !self.emitted && out.is_empty())
+        {
+            let Some(mut piece) = clean(&pending[..end]).map(|p| ended(&p)) else {
+                pending = &pending[end..];
                 continue;
             };
-            // A short piece joins the next ones: it waits for them to be
-            // complete (or for the end), so the pieces are the same however
-            // the text arrives (a reply read again sounds as it did).
-            let mut wait = false;
+            // Short pieces wait for complete sentences to join. If the next
+            // one is incomplete, leave this whole group for the next push.
             while weight(&piece) < SHORT {
-                match self.boundary(&self.pending[end..], all, false) {
-                    Some(next) => {
-                        if let Some(r) = clean(&self.pending[end..end + next]) {
-                            piece = join(&piece, &ended(&r));
-                        }
-                        end += next;
-                    }
-                    None => {
-                        wait = !all;
+                let Some(next) = self.boundary(&pending[end..], all, false) else {
+                    if all {
                         break;
                     }
+                    break 'pieces;
+                };
+                if let Some(r) = clean(&pending[end..end + next]) {
+                    piece = join(&piece, &ended(&r));
                 }
+                end += next;
             }
-            if wait {
-                break;
-            }
-            self.pending.drain(..end);
+            pending = &pending[end..];
             out.push(piece);
         }
+        let consumed = self.pending.len() - pending.len();
+        self.pending.drain(..consumed);
         if all && let Some(piece) = clean(&std::mem::take(&mut self.pending)) {
             out.push(piece);
         }
@@ -160,76 +158,59 @@ impl Splitter {
     /// Only the text decides, not how much of it has arrived: a piece ends
     /// where it would in the whole text.
     fn boundary(&self, p: &str, all: bool, first: bool) -> Option<usize> {
-        let chars: Vec<(usize, char)> = p.char_indices().collect();
+        let chars = p.char_indices();
+        #[cfg(test)]
+        let chars = chars.inspect(|_| self.scanned.set(self.scanned.get() + 1));
         let mut seen = 0;
         let mut last_pause = None;
         let mut last_space = None;
-        // Past closing quotes and brackets, and the spaces after.
-        let after = |k: usize| -> usize {
-            let mut j = k + 1;
-            while let Some(&(_, c)) = chars.get(j) {
-                if CLOSERS.contains(&c) || c == ' ' || c == '\t' {
-                    j += 1;
-                } else {
-                    break;
-                }
-            }
-            chars.get(j).map(|&(i, _)| i).unwrap_or(p.len())
+        // Include quotes, brackets and spaces. Wait for what follows
+        // before deciding where the closing punctuation stops.
+        let complete = |end: usize| {
+            let rest =
+                p[end..].trim_start_matches(|c| CLOSERS.contains(&c) || c == ' ' || c == '\t');
+            (all || !rest.is_empty()).then_some(p.len() - rest.len())
         };
-        for (k, &(_, c)) in chars.iter().enumerate() {
+        for (at, c) in chars {
+            let end = at + c.len_utf8();
             seen += if is_wide(c) { 3 } else { 1 };
-            let next = chars.get(k + 1).map(|&(_, c)| c);
             if ENDS.contains(&c) {
-                // With the closing quotes after it: wait for what follows.
-                let at = after(k);
-                return (all || at < p.len()).then_some(at);
+                return complete(end);
             }
             if c == '.' {
-                match next {
-                    None if !all => return None,
-                    None => return Some(p.len()),
+                match p[end..].chars().next() {
+                    None => return all.then_some(end),
                     Some(n) if n.is_whitespace() || CLOSERS.contains(&n) => {
-                        if !self.period_ends(&chars, k) {
+                        if !Self::period_ends(&p[..at]) {
                             continue;
                         }
-                        let at = after(k);
-                        return (all || at < p.len()).then_some(at);
+                        return complete(end);
                     }
                     _ => {}
                 }
             }
             if PAUSES.contains(&c) {
-                last_pause = Some(k);
+                last_pause = Some(end);
                 // The first piece: at the first comma well in, so the first
                 // sound comes quickly.
                 if first && seen >= FIRST_MIN {
-                    let at = after(k);
-                    return (all || at < p.len()).then_some(at);
+                    return complete(end);
                 }
             }
             if c == ' ' {
-                last_space = Some(k);
+                last_space = Some(end);
             }
             if seen >= MAX {
-                let at = last_pause.or(last_space).unwrap_or(k);
-                let end = after(at);
-                return (all || end < p.len()).then_some(end);
+                return complete(last_pause.or(last_space).unwrap_or(end));
             }
         }
         None
     }
 
-    /// Whether the period at `k` (followed by a space) ends a sentence.
-    fn period_ends(&self, chars: &[(usize, char)], k: usize) -> bool {
-        let word: String = chars[..k]
-            .iter()
-            .rev()
-            .map(|&(_, c)| c)
-            .take_while(|c| c.is_alphanumeric() || *c == '.')
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
+    /// Whether the period after `prefix` ends a sentence.
+    fn period_ends(prefix: &str) -> bool {
+        let before = prefix.trim_end_matches(|c: char| c.is_alphanumeric() || c == '.');
+        let word = &prefix[before.len()..];
         if word.is_empty() {
             return true;
         }
@@ -242,16 +223,14 @@ impl Splitter {
             return false;
         }
         // A list number at the start of a line ("1. ").
-        if word.chars().all(|c| c.is_ascii_digit()) {
-            let before = &chars[..k - word.chars().count()];
-            if before
-                .iter()
+        if word.chars().all(|c| c.is_ascii_digit())
+            && before
+                .chars()
                 .rev()
-                .take_while(|&&(_, c)| c != '\n')
-                .all(|&(_, c)| c.is_whitespace())
-            {
-                return false;
-            }
+                .take_while(|&c| c != '\n')
+                .all(char::is_whitespace)
+        {
+            return false;
         }
         true
     }
@@ -380,6 +359,35 @@ mod tests {
         }
         out.extend(s.finish());
         out
+    }
+
+    #[test]
+    fn sentences_are_ready_after_their_closing_punctuation() {
+        let mut s = Splitter::new();
+        assert!(s.push("Dr. Smith paid 3.").is_empty());
+        assert_eq!(s.push("5 dollars. 「"), ["Dr. Smith paid 3.5 dollars."]);
+        assert!(s.push("今天天气真好！").is_empty());
+        assert!(s.push("」 ").is_empty());
+        assert_eq!(s.push("Next"), ["「今天天气真好！」"]);
+        assert_eq!(s.finish(), ["Next"]);
+    }
+
+    #[test]
+    fn replay_does_not_scan_the_entire_tail_for_every_sentence() {
+        let pair = "Dr. Smith paid 3.5 dollars. 「今天天气真好！」 ";
+        let text = pair.repeat(512);
+        let mut splitter = Splitter::new();
+        let mut pieces = splitter.push(&text);
+        pieces.extend(splitter.finish());
+        assert_eq!(
+            pieces,
+            ["Dr. Smith paid 3.5 dollars.", "「今天天气真好！」"].repeat(512)
+        );
+        let visits = splitter.scanned.get();
+        assert!(
+            visits <= 2 * text.chars().count(),
+            "{visits} visits for one replay"
+        );
     }
 
     #[test]
