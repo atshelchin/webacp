@@ -7,10 +7,10 @@ base=$(mktemp -d)
 trap 'rm -rf "$base"' EXIT
 git archive --format=tar 4b4d4d1 | tar -xf - -C "$base"
 case ${1:-} in
---open|--save|--save-browser)
+--open|--save|--save-browser|--voice)
   [ -d genui/node_modules ] || { echo "Install the GenUI dependencies first" >&2; exit 1; }
   ln -s "$PWD/genui/node_modules" "$base/genui/node_modules"
-  cp genui/tests/perf-open*.ts genui/tests/perf-save.ts genui/tests/browser-app.ts genui/tests/chat-browser-runner.ts genui/tests/views-browser.ts "$base/genui/tests/"
+  cp genui/tests/perf-open*.ts genui/tests/perf-save.ts genui/tests/perf-voice.ts genui/tests/browser-app.ts genui/tests/chat-browser-runner.ts genui/tests/views-browser.ts "$base/genui/tests/"
   expected=4
   if [ "$1" = --open ]; then expected=6; fi
   ;;
@@ -27,12 +27,14 @@ case ${1:-} in
   # checkouts have the same package version and different source mtimes.
   target="${CARGO_TARGET_DIR:-$PWD/target/bench-history}"
   ;;
-*) echo "Usage: $0 [--open|--save|--save-browser]" >&2; exit 2 ;;
+*) echo "Usage: $0 [--open|--save|--save-browser|--voice]" >&2; exit 2 ;;
 esac
 for tree in "$base" "$PWD"; do
   printf '\nTesting %s\n' "$tree"
   if [ "$tree" = "$base" ]; then variant=baseline; else variant=worktree; fi
-  if [ "${1:-}" = --save-browser ]; then
+  if [ "${1:-}" = --voice ]; then
+    bun "$tree/genui/tests/perf-voice.ts" > "$base/$variant.log"
+  elif [ "${1:-}" = --save-browser ]; then
     bun "$tree/genui/tests/perf-save.ts" --browser > "$base/$variant.log" || { cat "$base/$variant.log"; exit 1; }
   elif [ "${1:-}" = --save ]; then
     bun "$tree/genui/tests/perf-save.ts" > "$base/$variant.log"
