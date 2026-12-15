@@ -21,6 +21,7 @@ export interface VoiceRowsCtx {
 	voiceRow: HTMLElement;
 	input: HTMLTextAreaElement;
 	setDraft(text: string): void;
+	hangUp(): void;
 }
 
 export interface RecordingRow {
@@ -100,20 +101,34 @@ function inputMeter() {
 	};
 }
 
+/** A late reply can turn Send into Interrupt during one touch or Space press.
+ * M can also change Mute to Unmute before a press is released. */
+function callButton(name: IconName, label: string, run: () => void, cls: string, size?: number) {
+	let pointer: string | undefined;
+	let space: string | undefined;
+	const button = iconButton(name, label, (e) => {
+		if (!e.detail || pointer === undefined || pointer === button.title) run();
+	}, cls, size);
+	button.addEventListener('pointerdown', () => { pointer = button.title; });
+	button.addEventListener('keydown', (e) => {
+		if (e.key === ' ' && !e.repeat) space = button.title;
+	});
+	button.addEventListener('keyup', (e) => {
+		if (e.key === ' ' && space !== button.title) e.preventDefault();
+	});
+	return button;
+}
+
 /** The primary action follows the conversation. Keep its node stable
  * throughout a call, including microphone failures and retries. */
 export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 	const { s, hub, voiceRow } = o;
-	let pressed: string | undefined;
-	const mic = iconButton('audio-lines', s.voiceSendNow, (e) => {
-		// A late reply can turn Send into Interrupt during one touch.
-		if (e.detail && pressed !== undefined && pressed !== mic.title) return;
+	const mic = callButton('audio-lines', s.voiceSendNow, () => {
 		if (cv.voice.conversation.peek()?.phase !== 'muted') return cv.voice.tap();
 		// Returning to text also leaves the call's permission policy.
 		void cv.voice.converse(false);
 		o.input.focus();
 	}, 'c-vb-mic', 21);
-	mic.addEventListener('pointerdown', () => { pressed = mic.title; });
 	const meter = inputMeter();
 	const wait = dots();
 	const paused = h('span', 'c-vb-paused', icon('mic-off', { size: 26 }));
@@ -123,12 +138,12 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 	const copy = h('div', 'c-vb-copy', words, hint);
 	copy.setAttribute('role', 'status');
 	copy.setAttribute('aria-atomic', 'true');
-	const mute = iconButton('mic', s.voiceMute, () => cv.voice.toggleMute(), 'c-round c-voice-mute');
+	const mute = callButton('mic', s.voiceMute, () => cv.voice.toggleMute(), 'c-round c-voice-mute');
 	const stop = iconButton('square', s.voiceStopAgent, () => {
 		hub.stopSpeaking();
 		cv.cancel();
 	}, 'c-round c-vb-stop', 14);
-	const end = iconButton('phone', s.voiceEnd, () => void cv.voice.converse(false), 'c-round c-voice-end');
+	const end = iconButton('phone', s.voiceEnd, o.hangUp, 'c-round c-voice-end');
 	mute.setAttribute('aria-keyshortcuts', 'M');
 	end.setAttribute('aria-keyshortcuts', 'Escape');
 	end.title += ' (Esc)';
@@ -143,6 +158,12 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 		}
 		button.setAttribute('aria-label', label);
 		button.title = label;
+	}
+	function setControl(button: HTMLButtonElement, state: 'disabled' | 'hidden', value: boolean) {
+		if (button[state] === value) return;
+		// Disabling Retry or hiding Stop would drop focus on the body, losing Escape and M.
+		if (value && document.activeElement === button) voiceRow.focus({ preventScroll: true });
+		button[state] = value;
 	}
 
 	let timer = 0;
@@ -203,21 +224,20 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 			if (hint.textContent !== tip) hint.textContent = tip;
 			if (mic.dataset.phase !== phase) {
 				mic.dataset.phase = phase;
-				mic.disabled = phase === 'starting';
-				mute.disabled = phase === 'starting' || phase === 'error';
+				setControl(mute, 'disabled', phase === 'starting' || phase === 'error');
 				mute.setAttribute('aria-pressed', String(muted));
 				action(mute, muted ? 'mic-off' : 'mic', muted ? s.voiceUnmute : s.voiceMute);
 				mute.title += ' (M)';
 				voiceRow.toggleAttribute('data-error', phase === 'error');
 				setHidden(paused, !muted && phase !== 'error');
 			}
-			if (phase === 'error') mic.disabled = cv.status.get() !== 'online';
+			setControl(mic, 'disabled', phase === 'starting' || (phase === 'error' && cv.status.get() !== 'online'));
 			if (words.title !== (st?.problem || status)) words.title = st?.problem || status;
 			mic.toggleAttribute('data-heard', heard);
 			voiceRow.toggleAttribute('data-silent', silent && !busy);
 			meter.update(listening && !speaking ? level : null);
 			setHidden(wait, phase !== 'starting' && !(speaking && listening));
-			setHidden(stop, !busy);
+			setControl(stop, 'hidden', !busy);
 		},
 	};
 	return bar;

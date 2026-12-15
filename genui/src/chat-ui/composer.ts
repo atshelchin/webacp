@@ -136,6 +136,12 @@ export function createComposer(ctx: Ctx): ComposerView {
 	warmReadAlong(mic, hub);
 	voiceRows.warm(mic);
 	voiceRows.warm(talk);
+	// Holding Enter must not activate Cancel after focus moves, or undo a mute.
+	for (const control of [mic, talk, recordingRow, voiceRow]) {
+		scope.on(control, 'keydown', (e: KeyboardEvent) => {
+			if (e.key === 'Enter' && e.repeat) e.preventDefault();
+		});
+	}
 
 	const conv = () => hub.current.peek();
 	let c: Conversation = conv();
@@ -357,25 +363,31 @@ export function createComposer(ctx: Ctx): ComposerView {
 		// its buttons between a press and its release, so no click would land.
 		let recording: RecordingRow | null = null;
 		let talking: VoiceBar | null = null;
-		const rowsCtx: VoiceRowsCtx = { s, hub, recordingRow, voiceRow, input, setDraft };
+		// A draft or ongoing reply replaces both voice buttons with send/stop.
+		const restoreFocus = (button: HTMLButtonElement) => {
+			(button.isConnected && !button.disabled ? button : input).focus({ preventScroll: true });
+		};
+		const hangUp = () => {
+			void cv.voice.converse(false);
+			restoreFocus(talk);
+		};
+		const rowsCtx: VoiceRowsCtx = { s, hub, recordingRow, voiceRow, input, setDraft, hangUp };
 		// The browser can leave a microphone request pending indefinitely.
 		// Keep an exit available even while the voice UI chunk is loading.
 		const cancel = iconButton('x', s.cancel, (e) => {
-			if (cv.voice.conversing.peek()) void cv.voice.converse(false);
+			if (cv.voice.conversing.peek()) hangUp();
 			else {
 				opening.set(null);
 				cv.voice.discard();
-				if (!e.detail) mic.focus({ preventScroll: true });
+				if (!e.detail) restoreFocus(mic);
 			}
 		}, 'c-round c-rec-discard');
 		cancel.setAttribute('aria-keyshortcuts', 'Escape');
 		// Only while the call's own controls have focus. GenUI fields keep their keys.
 		sc.on(voiceRow, 'keydown', (e: KeyboardEvent) => {
 			if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
-			if (e.key === 'Escape') {
-				void cv.voice.converse(false);
-				talk.focus({ preventScroll: true });
-			} else if (e.key.toLowerCase() === 'm') cv.voice.toggleMute();
+			if (e.key === 'Escape') hangUp();
+			else if (e.key.toLowerCase() === 'm') cv.voice.toggleMute();
 			else return;
 			e.preventDefault();
 			e.stopPropagation();

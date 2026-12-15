@@ -24,6 +24,10 @@ await runChatPage({
 }, async (suite) => {
 	const { page, check } = suite;
 	const T = evaluate(page);
+	const key = (type: 'keyDown' | 'keyUp', key: 'm' | 'Enter' | ' ', autoRepeat = false) => {
+		const [code, windowsVirtualKeyCode] = { m: ['KeyM', 77], Enter: ['Enter', 13], ' ': ['Space', 32] }[key];
+		return page.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode, autoRepeat, text: type === 'keyUp' ? '' : key === 'Enter' ? '\r' : key });
+	};
 	const open = async (query = '', width = 1024, height = 800, dark = false) => {
 		await page.viewport(width, height, dark);
 		await page.goto(`http://localhost:48860/voice-browser.html${query}`);
@@ -159,16 +163,19 @@ await runChatPage({
 	await check('a keyboard recording cannot send too early, Escape cancels and restores focus', async () => {
 		const before = await T<number>('T.prompts()');
 		await T('document.querySelector(".c-mic").focus()');
-		await page.key('Enter');
+		await key('keyDown', 'Enter');
 		await page.waitFor('T.visible(".c-rec-send") === 1', 'recording controls');
 		const guarded = await T('document.querySelector(".c-rec-send").disabled');
+		await key('keyDown', 'Enter', true);
+		await key('keyUp', 'Enter');
 		const focused = await T('document.activeElement.matches(".c-rec-discard")');
+		assert(focused, 'holding Enter discarded the recording');
 		await page.waitFor('T.visible(".c-rec-send:enabled") === 1', 'ready to send');
 		await page.key('Tab');
 		const reachable = await T('document.activeElement.matches(".c-rec-send")');
 		await page.key('Escape');
 		assert(guarded, 'too short to send');
-		assert(focused && reachable, 'Tab goes from cancel to send');
+		assert(reachable, 'Tab goes from cancel to send');
 		await page.waitFor('T.liveTracks() === 0 && document.activeElement.matches(".c-mic")', 'cancel returns to record');
 		assert(await T('T.prompts()') === before, 'nothing sent');
 	});
@@ -225,27 +232,50 @@ await runChatPage({
 			await page.key('Enter');
 			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening');
 			assert(await T('document.activeElement.closest(".c-voicebar") !== null'), 'call owns keyboard focus');
-			const key = (type: 'keyDown' | 'keyUp', autoRepeat = false) =>
-				page.send('Input.dispatchKeyEvent', { type, key: 'm', code: 'KeyM', windowsVirtualKeyCode: 77, autoRepeat });
 			await T('document.body.appendChild(Object.assign(document.createElement("input"), { id: "typing" })).focus()');
-			await key('keyDown');
-			await key('keyUp');
+			await key('keyDown', 'm');
+			await key('keyUp', 'm');
 			await page.key('Escape');
 			assert(await T('T.c().voice.conversation.peek()?.phase === "listening"'), 'call must leave typing alone');
 			await T('document.getElementById("typing").remove(), document.querySelector(".c-voicebar").focus()');
-			await key('keyDown');
+			await key('keyDown', 'm');
 			await page.waitFor('T.c().voice.conversation.peek()?.phase === "muted"', 'keyboard mute');
-			await key('keyDown', true);
+			await key('keyDown', 'm', true);
 			assert(await T('T.c().voice.conversation.peek()?.phase === "muted"'), 'holding M must not reopen the microphone');
-			await key('keyUp');
-			await key('keyDown');
-			await key('keyUp');
+			await key('keyUp', 'm');
+			await key('keyDown', 'm');
+			await key('keyUp', 'm');
 			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'keyboard unmute');
 			await page.key('Escape');
 			await page.waitFor('T.liveTracks() === 0 && document.activeElement.matches(".c-talk")', 'focus restored');
 			assert(await T('T.prompts()') === before, 'no accidental send');
 		} finally {
 			await T('document.getElementById("typing")?.remove(), T.c().voice.stop()');
+		}
+	});
+
+	await check('a held click or repeating Enter never undoes a mute, then keyboard hang-up restores focus', async () => {
+		await press(page, '.c-talk');
+		try {
+			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening');
+			const { x, y } = await T('T.box(".c-voice-mute")');
+			await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+			await key('keyDown', 'm');
+			await key('keyUp', 'm');
+			await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+			assert(await T('T.c().voice.conversation.peek()?.phase === "muted"'), 'releasing the pointer undid M');
+			await key('keyDown', ' ');
+			await key('keyUp', ' ');
+			assert(await T('T.c().voice.conversation.peek()?.phase === "listening"'), 'a fresh Space press should unmute');
+			await key('keyDown', 'Enter');
+			await key('keyDown', 'Enter', true);
+			await key('keyUp', 'Enter');
+			assert(await T('T.c().voice.conversation.peek()?.phase === "muted"'), 'holding Enter reopened the microphone');
+			await page.key('Tab');
+			await page.key('Enter');
+			assert(await T('T.liveTracks() === 0 && document.activeElement.matches(".c-talk")'), 'hang-up lost focus');
+		} finally {
+			await T('T.c().voice.stop()');
 		}
 	});
 
@@ -285,19 +315,61 @@ await runChatPage({
 		if (shots) await page.screenshot(join(shots, 'desktop-voice-retry.png'));
 		await press(page, '.c-vb-mic');
 		await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening" && T.liveTracks() === 1', 'retry starts one microphone');
+		const focused = await T('document.activeElement.closest(".c-voicebar") !== null');
 		await press(page, '.c-voice-end');
 		await page.waitFor('!T.c().voice.conversing.peek() && T.liveTracks() === 0', 'mic released');
+		assert(focused, 'retry lost the call shortcuts');
 	});
 
 	await check('muted → End & type closes the microphone and focuses the composer without a send', async () => {
 		const before = await T<number>('T.prompts()');
 		await press(page, '.c-talk');
 		await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening');
-		await press(page, '.c-voice-mute');
+		await T('document.querySelector(".c-vb-mic").focus()');
+		await key('keyDown', ' ');
+		await key('keyDown', 'm');
+		await key('keyUp', 'm');
 		await page.waitFor('T.visible(".c-vb-mic[data-phase=muted]:enabled") === 1', 'typing available');
+		await key('keyUp', ' ');
+		assert(await T('T.c().voice.conversation.peek()?.phase === "muted"'), 'releasing Space activated a different action');
 		await press(page, '.c-vb-mic');
 		await page.waitFor('T.liveTracks() === 0 && document.activeElement === document.querySelector(".c-input")', 'keyboard ready');
 		assert((await T('T.prompts()')) === before, 'switching should not send');
+	});
+
+	await check('a late turn survives a held Space, Stop interrupts once and Escape still hangs up', async () => {
+		const before = await T<number>('T.agent.cancels');
+		await press(page, '.c-talk');
+		try {
+			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening');
+			await T('document.querySelector(".c-vb-mic").focus()');
+			await key('keyDown', ' ');
+			await T('void T.c().send("!slow")');
+			await page.waitFor('T.visible(".c-vb-stop") && T.agent.prompts.at(-1)?.prompt[0]?.text === "!slow"', 'interrupt available');
+			await key('keyUp', ' ');
+			await press(page, '.c-vb-stop');
+			await page.waitFor('T.idle() && !T.visible(".c-vb-stop")', 'interrupted');
+			assert(await T('T.agent.cancels') === before + 1, 'unexpected number of interrupts');
+			await page.key('Escape');
+			assert(await T('!T.c().voice.conversing.peek() && T.liveTracks() === 0'), 'Stop lost the hang-up shortcut');
+		} finally {
+			await T('T.c().voice.stop()');
+		}
+	});
+
+	await check('hanging up mid-reply leaves the text input focused when the call button is absent', async () => {
+		await press(page, '.c-talk');
+		try {
+			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening');
+			await T('void T.c().send("!slow")');
+			await page.waitFor('T.visible(".c-vb-stop") && !document.querySelector(".c-talk")', 'reply in progress');
+			await T('document.querySelector(".c-voice-end").focus()');
+			await page.key('Escape');
+			assert(await T('T.liveTracks() === 0 && document.activeElement.matches(".c-input")'), 'focus lost on hang-up');
+		} finally {
+			await T('(T.c().voice.stop(), T.c().cancel())');
+			await page.waitFor('T.idle()', 'finished');
+		}
 	});
 
 	await check('while a reply streams: holding the stop button for 300 ms, nothing under the composer is replaced', async () => {
