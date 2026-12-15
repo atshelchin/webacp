@@ -189,6 +189,34 @@ describe('math', () => {
 		for (const no of ['costs $5', 'from $5 to $10', 'a $ b', 'echo $HOME', '']) expect(mayHaveMath(no)).toBe(false);
 	});
 
+	test('the lazy math check covers inline formulas with a dollar inside', () => {
+		for (const src of ['A $\\text{Costs \\$1}$', '$\\$1$', 'A $a $$$', '$5\nnext $x$']) {
+			const tokens = mdMath.parse(src, {}).flatMap((t) => t.children ?? []);
+			expect(tokens.some((t) => t.type === 'math_inline')).toBe(true);
+			expect(mayHaveMath(src)).toBe(true);
+		}
+		for (const src of ['1$x$', '$x$1', '\\$x$', '$5\n10$', '$x $']) expect(mayHaveMath(src)).toBe(false);
+	});
+
+	test('the lazy check follows texmath for multiline double dollars', () => {
+		for (const src of ['$$x\nabc$$', '$$x\nabc\\$$$']) {
+			expect(kinds(src, mdMath)).toEqual(['math_block']);
+			expect(mayHaveMath(src)).toBe(true);
+		}
+		// texmath only allows a dollar as the last character of the block's body.
+		const literal = '$$x\\$a\nabc$$';
+		expect(mdMath.render(literal)).toBe(md.render(literal));
+		expect(mayHaveMath(literal)).toBe(false);
+	});
+
+	test('a long line of prices stays cheap even when the only formula comes last', () => {
+		const prices = '$5 '.repeat(100_000);
+		const start = performance.now();
+		expect(mayHaveMath(prices)).toBe(false);
+		expect(mayHaveMath(prices + '$\\$1$')).toBe(true);
+		expect(performance.now() - start).toBeLessThan(1500);
+	});
+
 	test('texmath tokens: inline, display, brackets, numbered; prices stay text', () => {
 		const inline = (src: string) => mdMath.parseInline(src, {})[0].children!.filter((t) => t.type.startsWith('math')).map((t) => [t.type, t.content]);
 		expect(inline('Energy $E=mc^2$ and \\(a+b\\).')).toEqual([

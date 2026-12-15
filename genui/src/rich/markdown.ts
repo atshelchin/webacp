@@ -7,7 +7,7 @@ import { validateUrl } from '../core/protocol.ts';
 import { type ParsedBlock as Parsed, WINDOWS_PATH, isLocalPath } from './markdown-text.ts';
 
 export type { Token };
-export { isLocalPath, parseBlocks, reparseFrom } from './markdown-text.ts';
+export { isLocalPath, mayHaveMath, parseBlocks, reparseFrom } from './markdown-text.ts';
 export type ParsedBlock = Parsed<Token>;
 
 /** Fence languages drawn as rich blocks instead of code. */
@@ -73,11 +73,6 @@ export function createMarkdown(MarkdownIt: MarkdownItClass, math?: { texmath: Te
 	md.linkify.set({ fuzzyEmail: false });
 	if (math) md.use(math.texmath, { engine: math.katex, delimiters: ['dollars', 'brackets'] });
 	return md;
-}
-
-/** Cheap check whether `text` may contain math, to decide whether to load KaTeX. */
-export function mayHaveMath(text: string): boolean {
-	return /\$\$[^$]*?[^\\$]\$\$|(?:^|[^\\\d$])\$(?:[^\s\\$]|\S[^\n$]*?[^\s\\$])\$(?!\d)|\\\(|\\\[/.test(text);
 }
 
 // ---- Top-level blocks ------------------------------------------------------------

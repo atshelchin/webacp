@@ -279,6 +279,22 @@ describe('end to end (§2.5)', () => {
 		expect(await conn.request('_webacp/info')).toEqual({ fresh: true });
 	});
 
+	test('after a new accept even an unread frame zero from the previous session is rejected', async () => {
+		const { socket, device, online, status, log } = await open();
+		await online();
+		// Neither receive counter has advanced. Only the change of keys distinguishes this frame.
+		const late = await device.seal(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { old: true } }));
+		socket.plain({ jsonrpc: '2.0', method: '_webacp/status', params: { device: 'offline' } });
+		await until(() => status() === 'offline');
+		await online();
+		expect(device.offers).toHaveLength(2);
+		expect(status()).toBe('online');
+		socket.deliver(late);
+		await until(() => status() === 'closed');
+		expect(log.statuses.at(-1)![1]?.code).toBe(CLOSE_E2E_FAILED);
+		expect(log.notes).toEqual([]);
+	});
+
 	test('no answer to the offer: encryption failed, never plaintext', async () => {
 		const { socket, log, status, online } = await open({ e2e: true, handshakeTimeout: 30, answerOffers: false });
 		await online();

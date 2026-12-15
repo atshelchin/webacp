@@ -1,5 +1,5 @@
-// The parts of markdown.ts web/ uses too: which hrefs name local files, and cutting a
-// parse into top-level blocks for incremental rendering. web/ imports this file by
+// The parts of markdown.ts web/ uses too: local files, lazy math detection and cutting
+// a parse into top-level blocks for incremental rendering. web/ imports this file by
 // relative path, and its checks run without genui's node_modules: so no package
 // imports here, not even types.
 
@@ -12,6 +12,23 @@ export function isLocalPath(href: string): boolean {
 	if (!href || href.startsWith('//') || href.startsWith('#') || href.startsWith('?')) return false;
 	if (href.startsWith('/') || href.startsWith('~/') || WINDOWS_PATH.test(href) || /^file:\/\//i.test(href)) return true;
 	return !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(href); // no scheme: relative path
+}
+
+/** Can texmath find a formula here? Used to decide whether to load KaTeX and which
+ * blocks to redraw when it arrives. An inline formula can itself contain a dollar.
+ * Try the first possible opener on each line: any close for a later opener works
+ * for this one too. Retrying the whole suffix at every price would be quadratic. */
+export function mayHaveMath(text: string): boolean {
+	if (!text.includes('$') && !text.includes('\\')) return false;
+	const open = /(?:^|[^\\\d])\$(?=\S)/g;
+	const end = /\n|[^\s\\]\$(?!\d)/g;
+	while (open.test(text)) {
+		end.lastIndex = open.lastIndex;
+		if (!end.test(text)) break;
+		if (text[end.lastIndex - 1] === '$') return true;
+		open.lastIndex = end.lastIndex - 1; // the newline may precede the next opener
+	}
+	return /\\\(|\\\[|\$\$[^$]*?[^\\]\$\$/.test(text);
 }
 
 // ---- Top-level blocks ------------------------------------------------------------

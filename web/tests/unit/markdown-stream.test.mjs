@@ -73,7 +73,8 @@ for (let i = 0; i < 20000; i++) {
   for (let k = 0; k < n; k++) s += pieces[Math.floor(random() * pieces.length)];
   fuzz.push(s);
 }
-const samples = [...docs, ...fuzz, "costs $5", "from $5 to $10", "a $ b", "echo $HOME", "echo $$", "$5 and 6$", "a$$][$"];
+const formula = "A $\\text{Costs \\$1}$";
+const samples = [...docs, ...fuzz, "costs $5", "from $5 to $10", "a $ b", "echo $HOME", "echo $$", "$5 and 6$", "a$$][$", formula];
 // Before KaTeX: what each renders to, and whether it would wait for KaTeX.
 const plain = new Map(samples.map((s) => [s, { html: renderMarkdown(s), waits: waitsForMath(s) }]));
 
@@ -89,6 +90,9 @@ test("a text that does not wait for KaTeX renders the same with it", () => {
   assert.ok(checked > 1000, `${checked} checked`);
   assert.equal(plain.get("costs $5").waits, false);
   assert.equal(plain.get("a$$][$").waits, true); // math to texmath
+  assert.equal(plain.get(formula).waits, true);
+  assert.equal(waitsForMath(formula), false);
+  assert.match(renderMarkdown(formula), /class="katex"/);
   // KaTeX is used once loaded.
   assert.match(renderMarkdown("$x$"), /class="katex"/);
 });

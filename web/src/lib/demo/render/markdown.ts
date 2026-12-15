@@ -18,7 +18,7 @@ import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
 // GenUI's, by relative path: it imports no packages, so web's checks need none of genui's.
-import { isLocalPath, parseBlocks, reparseFrom } from '../../../../../genui/src/rich/markdown-text.ts';
+import { isLocalPath, mayHaveMath, parseBlocks, reparseFrom } from '../../../../../genui/src/rich/markdown-text.ts';
 
 for (const [name, lang] of Object.entries({ bash, css, diff, go, javascript, json, markdown, python, rust, sql, typescript, xml, yaml })) {
 	hljs.registerLanguage(name, lang);
@@ -118,14 +118,8 @@ export function loadMath(): Promise<void> {
 	return mathLoading;
 }
 
-/** Where texmath could find a formula: its own patterns ($…$ not after a digit or a
- * backslash nor before a digit, $$…$$, \(, \[), a little wider. GenUI's mayHaveMath
- * is narrower (`a$$][$` is math to texmath), and a text it passes would render
- * differently once KaTeX is here. */
-const MAY_HAVE_MATH = /(?:^|[^\\\d])\$(?:[^\s\\]|\S[^\n]*?[^\s\\])\$(?!\d)|\$\$[^$]*?[^\\]\$\$|\\\(|\\\[/;
-
 /** `text` may have math and KaTeX is not here yet: render it once loadMath() is done. */
-export const waitsForMath = (text: string) => !withMath && MAY_HAVE_MATH.test(text);
+export const waitsForMath = (text: string) => !withMath && mayHaveMath(text);
 
 const current = () => withMath ?? plain;
 
