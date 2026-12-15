@@ -1,0 +1,114 @@
+// Pairing a page with devices and signing what it asks the relay
+// (docs/PROTOCOL.md §2.2, §2.3, §2.7). One key pair per relay, for any number
+// of devices. Where a pairing is kept is the app's business: these functions
+// only make and use one. `fetch` is passed in so a test or a program can
+// stand in for the browser's.
+
+import { b64url } from './base64url.ts';
+import { newPageKey } from './keys.ts';
+
+export const PUBLIC_RELAY = 'wss://relay.webacp.dev';
+
+export interface Device {
+	id: string;
+	/** The computer's name, as the device gave it. */
+	name?: string;
+	/** The device's Ed25519 public key, base64url: needed for end-to-end
+	 * encryption (§2.5); checked against `id` before it is kept. */
+	pub?: string;
+}
+
+/** What a page keeps per relay: one key pair for any number of devices. */
+export interface Pairing {
+	relay: string;
+	keys: CryptoKeyPair;
+	/** The public key, base64url (43 characters). */
+	key: string;
+	devices: Device[];
+	/** The device the page uses now. */
+	current?: string;
+}
+
+export type PairingStatus =
+	| { status: 'pending' }
+	| { status: 'approved'; device: string; devicePub?: string; deviceName?: string }
+	| { status: 'rejected' }
+	| { status: 'expired' };
+
+export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** `wss://host/` → `https://host`. */
+export const httpBase = (relay: string) => relay.replace(/\/+$/, '').replace(/^ws/, 'http');
+
+/** A page key for `relay`, paired with no device yet. */
+export async function newPairing(relay: string): Promise<Pairing> {
+	return { relay, ...(await newPageKey()), devices: [] };
+}
+
+/** The body as JSON, or null: a relay error page is not JSON. */
+async function json(response: Response): Promise<any> {
+	try {
+		return await response.json();
+	} catch {
+		return null;
+	}
+}
+
+/** `POST /v1/pair`: a pairing code for this page's key (§2.2). `invite` comes
+ * from a device's QR code (§2.2.1); that device then picks up the code by itself. */
+export async function requestPairing(fetch: Fetch, pairing: Pairing, name: string, invite?: string) {
+	const response = await fetch(`${httpBase(pairing.relay)}/v1/pair`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ key: pairing.key, name: name.slice(0, 80), ...(invite ? { invite } : {}) }),
+	});
+	const body = await json(response);
+	if (!response.ok || typeof body?.code !== 'string') {
+		throw new Error(typeof body?.error === 'string' ? body.error : `The relay answered ${response.status}`);
+	}
+	return { code: body.code as string, expires: typeof body.expires === 'number' ? body.expires : Date.now() + 600_000 };
+}
+
+/** `GET /v1/pair/status`, polled every 2 seconds while the person decides (§2.2). */
+export async function pairingStatus(fetch: Fetch, pairing: Pairing, code: string): Promise<PairingStatus> {
+	const response = await fetch(`${httpBase(pairing.relay)}/v1/pair/status?code=${encodeURIComponent(code)}&key=${pairing.key}`);
+	if (response.status === 404) return { status: 'expired' };
+	if (!response.ok) throw new Error(`The relay answered ${response.status}`);
+	const body = await json(response);
+	if (body?.status === 'approved' && typeof body.device === 'string') {
+		return {
+			status: 'approved',
+			device: body.device,
+			devicePub: typeof body.devicePub === 'string' ? body.devicePub : undefined,
+			deviceName: typeof body.deviceName === 'string' ? body.deviceName : undefined,
+		};
+	}
+	if (body?.status === 'rejected') return { status: 'rejected' };
+	return { status: 'pending' };
+}
+
+/** `device=…&key=…&ts=…&sig=…`, signed now (§2.3): valid for a few minutes,
+ * so it is made afresh for each connection. */
+export async function signedQuery(pairing: Pick<Pairing, 'keys' | 'key'>, device: string, now = Date.now()): Promise<string> {
+	const text = `webacp/connect/v1\n${device}\n${now}`;
+	const sig = b64url(await crypto.subtle.sign('Ed25519', pairing.keys.privateKey, new TextEncoder().encode(text)));
+	return `device=${encodeURIComponent(device)}&key=${pairing.key}&ts=${now}&sig=${sig}`;
+}
+
+/** The address to open a connection to `device` (§2.3). `token`: a sub3
+ * session token, for a page that connects as the computer's owner (§2.8). */
+export async function connectUrl(pairing: Pick<Pairing, 'relay' | 'keys' | 'key'>, device: string, token?: string): Promise<string> {
+	return `${pairing.relay.replace(/\/+$/, '')}/v1/connect?${await signedQuery(pairing, device)}${token ? `&token=${encodeURIComponent(token)}` : ''}`;
+}
+
+/** Whether `device` is online, without connecting (§2.7); undefined when the
+ * relay would not say (offline, not paired, an older relay). */
+export async function presence(fetch: Fetch, pairing: Pairing, device: string): Promise<boolean | undefined> {
+	try {
+		const response = await fetch(`${httpBase(pairing.relay)}/v1/presence?${await signedQuery(pairing, device)}`);
+		const body = response.ok ? await json(response) : null;
+		return typeof body?.online === 'boolean' ? body.online : undefined;
+	} catch {
+		return undefined;
+	}
+}

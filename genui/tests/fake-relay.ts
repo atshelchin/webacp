@@ -6,9 +6,10 @@
 // relay, device or agent is involved.
 import { verifyMessage } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { b64url, deviceIdOf, unb64url } from '../src/webacp.ts';
+import { b64url, unb64url } from '../../clients/ts/base64url.ts';
+import { deviceIdOf } from '../../clients/ts/keys.ts';
 import { memoryBackend, type KvBackend } from '../src/storage.ts';
-import { newPairing, type Pairing } from '../src/webacp.ts';
+import { newPairing, type Pairing } from '../../clients/ts/pairing.ts';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();

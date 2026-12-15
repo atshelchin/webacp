@@ -3,10 +3,10 @@
 // pairing code. The person signs one message in their wallet that lets this
 // browser's key (the same non-extractable key pairing uses) act for them on
 // this site for 30 days; each computer checks that signature itself before
-// it lets this page near an agent.
+// it lets this page near an agent. Signing in and keeping the sign-in are
+// this site's; asking the relay is the shared browser client's (clients/ts/).
 
-import { deviceIdOf } from './e2e.ts';
-import { httpBase } from './pairing.ts';
+import { type OwnedDevice, type WebAcpAccount, ownedDevices, revokeAtRelay as revokeAt } from '../../../clients/ts/accounts.ts';
 
 /** What a sign-in gives this page, kept per relay. */
 export interface Account {
@@ -22,23 +22,6 @@ export interface Account {
 	key: string;
 	/** Unix seconds. */
 	keyExpiresAt: number;
-}
-
-export interface AccountDevice {
-	id: string;
-	pub: string;
-	name: string;
-	since: number;
-	online: boolean;
-}
-
-export interface AccountState {
-	first?: number;
-	trialEnds?: number | null;
-	member?: boolean | null;
-	memberEnds?: number | null;
-	allowed?: boolean;
-	upgrade?: string;
 }
 
 /** Where sign-in happens: sub3.dev, or another sub3 for development
@@ -128,35 +111,14 @@ export class SignInExpired extends Error {}
 
 /** The signed-in wallet's computers (each checked: its key is its id), and
  * its free week or membership. */
-export async function accountDevices(relay: string, account: Account): Promise<{ devices: AccountDevice[]; account: AccountState }> {
-	const response = await fetch(`${httpBase(relay)}/v1/devices`, { headers: { Authorization: `Bearer ${account.token}` } });
-	const body = await response.json().catch(() => ({}));
-	if (response.status === 401) throw new SignInExpired(body.error ?? 'Sign in again');
-	if (!response.ok) throw new Error(body.error ?? `The relay answered ${response.status}`);
-	const devices: AccountDevice[] = [];
-	for (const d of body.devices ?? []) {
-		// A relay cannot slip in a device whose key is not its id.
-		if (d.pub && (await deviceIdOf(d.pub)) === d.id) devices.push(d);
-	}
-	return { devices, account: body.account ?? {} };
+export async function accountDevices(relay: string, account: Account): Promise<{ devices: OwnedDevice[]; account: WebAcpAccount }> {
+	const answer = await ownedDevices(fetch, relay, account.token);
+	if (answer.kind === 'ok') return { devices: answer.devices, account: answer.account };
+	if (answer.kind === 'refused' && answer.status === 401) throw new SignInExpired(answer.reason);
+	throw new Error(answer.kind === 'unsupported' ? 'This relay has no wallet sign-in (it is older than 0.4)' : answer.reason);
 }
 
 /** Tell the relay too, so computers that are off refuse it as well. */
 export async function revokeAtRelay(relay: string, account: Account, what: { key: string } | { before: number }) {
-	await fetch(`${httpBase(relay)}/v1/account/revoke`, {
-		method: 'POST',
-		headers: { Authorization: `Bearer ${account.token}`, 'content-type': 'application/json' },
-		body: JSON.stringify(what)
-	}).catch(() => {});
-}
-
-/** The payment page in a relay's `upgrade_required: …` reason. */
-export const upgradeUrl = (reason: string) => /https?:\/\/\S+/.exec(reason)?.[0] ?? '';
-
-/** "Chrome on macOS": how this browser shows in a computer's list. */
-export function browserLabel(): string {
-	const ua = navigator.userAgent;
-	const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'A browser';
-	const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
-	return os ? `${browser} on ${os}` : browser;
+	await revokeAt(fetch, relay, account.token, what);
 }

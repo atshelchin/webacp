@@ -1,4 +1,5 @@
-// The WebACP wire layer (src/webacp.ts) and the page's prompt formats
+// The WebACP wire layer (the shared browser client, clients/ts/, whose own
+// unit tests are clients/ts/*.test.ts) and the page's prompt formats
 // (src/chat/format.ts) against the fake relay + device of tests/fake-relay.ts
 // (Bun.serve: pairing routes, a WebSocket that verifies the connect signature,
 // then the device, optionally end to end encrypted). Everything above the wire
@@ -7,8 +8,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { blockJson, formatEvent, ownToolName } from '../src/chat/format.ts';
 import type { UIEvent } from '../src/core/protocol.ts';
-import { WebAcpConnection } from '../src/webacp-connection.ts';
-import { CLOSE_E2E_FAILED, type Pairing, checkCode, connectUrl, deviceIdOf, installCommands, newPairing, pairingStatus, requestPairing } from '../src/webacp.ts';
+import { WebAcpConnection } from '../../clients/ts/connection.ts';
+import { type Pairing, connectUrl, newPairing, pairingStatus, requestPairing } from '../../clients/ts/pairing.ts';
+import { CLOSE_E2E_FAILED } from '../../clients/ts/rpc.ts';
 import { World, identity, until } from './fake-relay.ts';
 
 const ev = (name: string, payload?: any): UIEvent => ({ type: 'event', name, document: 'lesson', revision: 3, payload, state: { answer: 'x' } });
@@ -37,24 +39,6 @@ async function connect(pairing: Pairing, e2e: boolean) {
 	const status = () => log.statuses.at(-1)?.[0];
 	return { conn, log, status };
 }
-
-describe('identities', () => {
-	test('spec test vectors', async () => {
-		expect(await checkCode('A'.repeat(43), 'B'.repeat(43))).toBe('580 944');
-		expect(await deviceIdOf('A'.repeat(43))).toBe('mzuhvlpymk6xo3epygfy5h4o');
-	});
-
-	test('install commands', () => {
-		expect(installCommands('wss://relay.webacp.dev', 'K7QM-2XPD')).toEqual({
-			unix: 'curl -fsSL "https://webacp.dev/install.sh?pair=K7QM-2XPD" | sh',
-			windows: 'irm "https://webacp.dev/install.ps1?pair=K7QM-2XPD" | iex',
-			installed: 'webacp pair K7QM-2XPD',
-		});
-		const own = installCommands('wss://relay.example.com/', 'K7QM-2XPD');
-		expect(own.unix).toBe('curl -fsSL "https://webacp.dev/install.sh?pair=K7QM-2XPD&relay=wss%3A%2F%2Frelay.example.com" | sh');
-		expect(own.installed).toBe('webacp pair K7QM-2XPD --relay wss://relay.example.com');
-	});
-});
 
 describe('prompt formats', () => {
 	test('a UI event: fixed sentence + compact JSON block that user text cannot close', () => {

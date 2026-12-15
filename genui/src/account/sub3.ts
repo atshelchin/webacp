@@ -15,7 +15,7 @@
 // in the sandbox. Without `signIn` both are the product's environment, as before.
 
 import type { PrefBackend } from '../storage.ts';
-import { unb64url } from '../webacp.ts';
+import { unb64url } from '../../../clients/ts/base64url.ts';
 
 export interface Sub3Config {
 	/** `handle/key` (or the `0x` productId) of the product created in the sub3 dashboard. */

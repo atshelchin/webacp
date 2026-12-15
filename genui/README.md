@@ -63,7 +63,7 @@ draft.md 是项目开始时的设计说明（零依赖、整页“stage”界面
 | --- | --- | --- |
 | 整页界面：agent 生成整个页面，首页是一份静态 GenUI 文档（`home.json`），外壳由 `shell` 配置 | 两类静态页：预渲染的双语落地页与文档（`site/`，内容来自 `site.json` 和 `docs/*.md`）；`/app/` 是聊天页。GenUI 是对话中的块，一个对话可有多个文档（`src/core/surfaces.ts`） | `app.json` 里的 `home`、`shell` 现在报错：“已被聊天页取代” |
 | 零第三方依赖 | 17 个精确锁定的运行时依赖（见下表），按需加载 | 数学、图表、代码高亮、扫码、沙箱库等功能；`function-plot` 因使用 `new Function` 被拒绝，`graph` 组件用自己的解析器 `src/core/mathexpr.ts` |
-| 传输：HTTP / SSE / WebACP 任选 | 只实现了 WebACP（`src/webacp.ts`）；`src/core/transport.ts` 的 `Transport` 接口仍在 | 只有一个适配器 |
+| 传输：HTTP / SSE / WebACP 任选 | 只实现了 WebACP（共用的浏览器端代码 `../clients/ts/`）；`src/core/transport.ts` 的 `Transport` 接口仍在 | 只有一个适配器 |
 | Runtime 不执行任意 JavaScript | 主页面仍然没有 `eval` 和内联脚本；agent 写的 HTML/JS 只在 `widget` 组件的 iframe 沙箱里运行 | 用于其他组件做不到的交互（`ui_guide widget`） |
 | 界面缓存与恢复（IndexedDB 里的最后一份文档） | 对话（文字、工具行、块及其状态）按 设备 + 会话 保存在本地；设备上的记录是事实来源 | `src/chat/transcripts.ts`、`record.ts`；`storage.ts` 的 `saveDocument`/`loadDocument` 已删除 |
 | 没有账号与付费 | 可选的 sub3 登录、订阅门槛、结账（`src/account/sub3.ts`、`account.ts`） | — |
@@ -548,7 +548,7 @@ src/
   algo/                        沙箱库实现：eth、crypto、pq、webauthn、zip、identicon，libs 主题
   scan/                        二维码与 Lumen Code：scan.ts（扫码能力入口）、扫码器（对话框、摄像头、静态图识别、worker）、qr.ts（二维码编码器）
   lumen/                       Lumen Code（上游 JS 原样 + 自己的封装）
-  webacp.ts  webacp-connection.ts  browser-key.ts  program-secret.ts   WebACP 线路层与连接、浏览器密钥、程序密钥字符串（将换成共用的客户端，暂留原处）
+  browser-key.ts  program-secret.ts   浏览器密钥、程序密钥字符串（WebACP 线路层：配对、签名、加密、连接，在共用的 ../clients/ts/）
   signal.ts  storage.ts        各层共用的基础：signal / computed / effect；IndexedDB 与 localStorage
 headless/                      程序密钥的客户端库（client.ts）和命令行（cli.ts）；不进应用的包，src/ 不引用它
 tests/                         单元测试、浏览器测试页、运行脚本、假 relay / 假 sub3、夹具
@@ -698,9 +698,9 @@ docs/                          本文的几篇参考（app-config、security、p
 
 ### 13.4 从页面一侧看到的、需要 WebACP 澄清或改进的地方
 
-1. 旧 relay 对 `/v1/devices` 回 404 时不带 CORS 头，浏览器只看到网络错误；页面先发 `OPTIONS` 判断 relay 是否在线，再重试一次才认定“不支持账号”（`src/webacp.ts` `ownedDevices`）。
+1. 旧 relay 对 `/v1/devices` 回 404 时不带 CORS 头，浏览器只看到网络错误；页面先发 `OPTIONS` 判断 relay 是否在线，再重试一次才认定“不支持账号”（`clients/ts/accounts.ts` `ownedDevices`）。
 2. 账号被拒绝时页面靠匹配原因文字区分（`/revoked|revocation/`、`/sign in/`，`hub.ts` `accountRefused`）；没有机器可读的原因码。
-3. relay 的 4005（需要会员）与页面自己的 e2e 失败码靠来源区分：4005 只来自 `_webacp/closed`（`webacp.ts` 注释）。
+3. relay 的 4005（需要会员）与页面自己的 e2e 失败码靠来源区分：4005 只来自 `_webacp/closed`（`clients/ts/rpc.ts` 注释）。
 4. 设备记录只能从头按页读取（`offset` 递增）；打开很长的对话必须读完整个记录才能显示最近部分。
 5. 浏览器的授权在 e2e offer 里明文经过 relay（offer 帧本身不加密）。
 6. `_webacp/info` 没有能力标志，页面只能按版本号推断设备会做什么（语音、目标循环、`workspace/write`）；未发布补丁的 `features` 若移植，可以解决这一点。

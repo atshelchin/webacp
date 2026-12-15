@@ -2,7 +2,7 @@
 
 English: [PROTOCOL.en.md](PROTOCOL.en.md)
 
-版本：0.3.6（2026-12-08）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。演示页 `web/` 是按本文写的参考实现：`src/lib/pairing.ts`（配对与签名）和 `src/lib/webacp.ts`（连接与 JSON-RPC）。
+版本：0.3.6（2026-12-08）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。按本文写的参考实现是 `clients/ts/`：webacp.dev（`web/`）和 GenUI（`genui/`）共用的浏览器端代码，两个应用按路径引用，不是发布的包。其中 `pairing.ts` 是配对与签名，`e2e.ts` 是端到端加密，`connection.ts` 是连接与 JSON-RPC。
 
 ## 1. 一句话
 
@@ -192,7 +192,7 @@ relay 默认只是转发，但它能看到明文。加密之后，relay 只能�
 - 握手完成后，设备丢弃所有明文消息。
 - 新的 offer 会替换旧的密钥。
 - 加密后消息会因为 base64 变大约三分之一，单条原文的上限因此约为 24 MiB。
-- 参考实现：`web/src/lib/e2e.ts`。
+- 参考实现：`clients/ts/e2e.ts`。
 
 ### 2.6 应用的后端接入
 

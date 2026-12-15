@@ -13,7 +13,7 @@ import { validateConfig } from '../src/app/config.ts';
 import { loadLanguage, pickStrings } from '../src/i18n/i18n.ts';
 import { signal } from '../src/signal.ts';
 import { memoryBackend } from '../src/storage.ts';
-import { b64url } from '../src/webacp.ts';
+import { b64url } from '../../clients/ts/base64url.ts';
 import { fakeToken, signGrant, signKeyGrant } from './fake-relay.ts';
 
 /** A test key, no funds anywhere (the same as tests/program-kit.ts). */

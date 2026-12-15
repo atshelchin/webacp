@@ -17,7 +17,7 @@ import type { Json, UIEvent } from '../core/protocol.ts';
 import type { ReadonlySignal } from '../signal.ts';
 import type { KvBackend } from '../storage.ts';
 import type { Surfaces, SurfacesOptions } from '../core/surfaces.ts';
-import type { WebSocketFactory } from '../webacp.ts';
+import type { WebSocketFactory } from '../../../clients/ts/connection.ts';
 import type { ReadAlong } from './read-along.ts';
 
 // ---- Items (the thread) --------------------------------------------------------

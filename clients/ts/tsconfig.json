@@ -1,0 +1,23 @@
+{
+	// The shared browser client and its tests, checked on their own:
+	//   genui/node_modules/.bin/tsc -p clients/ts
+	// No dependencies of its own: the compiler and Bun's types (for bun:test)
+	// are genui's. The apps check the same files again with their own settings.
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"lib": ["ES2022", "DOM", "DOM.Iterable"],
+		"typeRoots": ["../../genui/node_modules/@types"],
+		"types": ["bun"],
+		"strict": true,
+		"noEmit": true,
+		"allowImportingTsExtensions": true,
+		"verbatimModuleSyntax": true,
+		"isolatedModules": true,
+		"erasableSyntaxOnly": true,
+		"skipLibCheck": true,
+		"noFallthroughCasesInSwitch": true
+	},
+	"include": ["*.ts"]
+}

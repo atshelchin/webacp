@@ -8,13 +8,9 @@
 // paired with it then also recognizes the account connection's key). Paired computers keep the
 // key they were paired with (each pairing record carries its own copy).
 import type { KvBackend } from './storage.ts';
-import { b64url } from './webacp.ts';
+import { type PageKey, newPageKey } from '../../clients/ts/keys.ts';
 
-export interface BrowserKey {
-	keys: CryptoKeyPair;
-	/** The public key, base64url (43 characters). */
-	key: string;
-}
+export type BrowserKey = PageKey;
 
 const SLOT = 'browser-key';
 
@@ -35,43 +31,7 @@ export async function loadBrowserKey(kv: KvBackend, adopt: () => Promise<unknown
 
 /** A new key (this browser's permission was revoked, or it signed out): the old one is never used for accounts again. */
 export async function rotateBrowserKey(kv: KvBackend): Promise<BrowserKey> {
-	const keys = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
-	const key = { keys, key: b64url(await crypto.subtle.exportKey('raw', keys.publicKey)) };
+	const key = await newPageKey();
 	await kv.set('pairings', SLOT, key).catch(() => {});
 	return key;
-}
-
-/** How this browser names itself to the computer and the other browsers: its family and platform,
- * nothing more ("Chrome on macOS", "iPhone 上的 Safari"). */
-export function browserLabel(ua: string, lang: 'en' | 'zh'): string {
-	const family = /Edg\//.test(ua)
-		? 'Edge'
-		: /OPR\/|Opera/.test(ua)
-			? 'Opera'
-			: /Firefox\/|FxiOS/.test(ua)
-				? 'Firefox'
-				: /Chrome\/|CriOS/.test(ua)
-					? 'Chrome'
-					: /Safari\//.test(ua)
-						? 'Safari'
-						: lang === 'zh'
-							? '浏览器'
-							: 'Browser';
-	const platform = /iPhone/.test(ua)
-		? 'iPhone'
-		: /iPad/.test(ua)
-			? 'iPad'
-			: /Android/.test(ua)
-				? 'Android'
-				: /CrOS/.test(ua)
-					? 'ChromeOS'
-					: /Mac OS X|Macintosh/.test(ua)
-						? 'macOS'
-						: /Windows/.test(ua)
-							? 'Windows'
-							: /Linux/.test(ua)
-								? 'Linux'
-								: '';
-	if (!platform) return family;
-	return lang === 'zh' ? `${platform} 上的 ${family}` : `${family} on ${platform}`;
 }

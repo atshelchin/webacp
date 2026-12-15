@@ -23,7 +23,8 @@ const LAZY: Record<string, string> = {
 	'src/i18n/i18n-zh.ts': 'Chinese strings: preloaded by the boot script for a Chinese page',
 	'src/chat/strings-zh.ts': "the engine's Chinese strings",
 	'src/i18n/i18n-more.ts': 'English strings only lazy views read',
-	'src/webacp-connection.ts': 'the WebACP connection: preloaded beside the entry',
+	'../clients/ts/connection.ts': 'the WebACP connection (the shared browser client): preloaded beside the entry',
+	'../clients/ts/e2e.ts': "the connection's end-to-end encryption",
 	'src/chat/record-read.ts': 'reading whole records (opens without a kept copy, catch-up)',
 	'src/chat/device-result.ts': "a device card's answer",
 	'src/chat/file-open.ts': 'opening a file the agent named, and reading a big one in parts',
@@ -100,7 +101,7 @@ describe('the first load', () => {
 		const wanted = PRELOAD.flatMap((source) => chunkUrls(meta, source));
 		expect(preloads).toEqual(wanted);
 		expect(preloads.some((u) => /\/markdown-it-[\w]+\.js$/.test(u!))).toBe(true);
-		expect(preloads.some((u) => /\/webacp-connection-[\w]+\.js$/.test(u!))).toBe(true);
+		expect(preloads.some((u) => /\/connection-[\w]+\.js$/.test(u!))).toBe(true);
 		expect(preloads.some((u) => /\/instructions-[\w]+\.js$/.test(u!))).toBe(true);
 		// Requested together with the entry: right after it, before the boot script.
 		expect(html.indexOf('rel="modulepreload"')).toBeGreaterThan(html.indexOf('type="module"'));

@@ -2,7 +2,7 @@
 // devices, §2.2), kept where the old shell keeps it (store "pairings", key =
 // relay), and the invitation formats of `webacp link` (§2.2.1).
 import type { KvBackend } from '../storage.ts';
-import type { Pairing } from '../webacp.ts';
+import type { Pairing } from '../../../clients/ts/pairing.ts';
 import { isObject } from './util.ts';
 
 export async function loadPairing(kv: KvBackend, relay: string): Promise<Pairing | null> {

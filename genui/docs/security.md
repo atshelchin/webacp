@@ -110,7 +110,7 @@ agent 写的 HTML/CSS/JS 只在 `widget` 组件里运行（`model` 组件也运�
 
 - **浏览器密钥**：每个 origin 一把**不可导出**的 Ed25519 密钥，存在应用自己的 IndexedDB（store `pairings`，键 `browser-key`），登录前就有；这个浏览器上的所有钱包共用；退出登录或被吊销时立即换新钥匙（`src/browser-key.ts`）。配对记录各自保存配对时的密钥。
 - **连接 URL**：`/v1/connect?device=…&key=…&ts=…&sig=…`，签名内容 `webacp/connect/v1\n<device>\n<ts>`；用账号连接时追加 `&token=<sub3 会话令牌>`（relay 能看到它，这正是它的用途）。
-- **端到端加密**（`src/webacp.ts`）：页面在设备上线时发出 `_webacp/e2e/offer`（X25519 临时公钥，用浏览器密钥签名）；设备的 accept 必须由设备公钥签名，且设备公钥必须与设备 id 匹配；HKDF-SHA-256 派生两个方向的 AES-256-GCM 密钥，帧号严格递增，乱序、重放或篡改即关闭连接（关闭码 4095）。每次设备重新上线都重新握手。只有在页面知道设备公钥时才加密；`agent.e2e: false` 时不加密；页头显示“已加密 / 未加密”。
+- **端到端加密**（`clients/ts/e2e.ts`、`connection.ts`）：页面在设备上线时发出 `_webacp/e2e/offer`（X25519 临时公钥，用浏览器密钥签名）；设备的 accept 必须由设备公钥签名，且设备公钥必须与设备 id 匹配；HKDF-SHA-256 派生两个方向的 AES-256-GCM 密钥，帧号严格递增，乱序、重放或篡改即关闭连接（关闭码 4095）。每次设备重新上线都重新握手。只有在页面知道设备公钥时才加密；`agent.e2e: false` 时不加密；页头显示“已加密 / 未加密”。
 - **账号授权（grant）**：sub3 登录时同一次签名同时授权这个浏览器的公钥；授权放在 e2e offer 里交给电脑核对。offer 本身是明文 JSON-RPC 帧，**relay 能看到这份授权**（看到也无法使用：它需要浏览器私钥签名）。设备记住这把钥匙后，后续连接不再附带授权；设备拒绝时附带授权再试一次。
 - **relay 返回的设备列表**：逐台核对设备 id 是否等于其公钥的哈希，不一致的丢弃（防止 relay 塞入别的设备）。
 - **sub3 会话令牌**：EdDSA JWT；页面校验 `iss` = 登录环境、`aud` = 页面的精确 origin、`sub` = 小写地址、有效期（`src/account/sub3.ts`）。令牌（连同授权）存在 localStorage，键为 `genui:sub3:<登录环境>|<product>:session`，同源的任何脚本都能读到；CSP 禁止内联和外部脚本是主要的防线。只有当令牌的签发者正是 `agent.sub3` 时才发给 relay（`account-link.ts` 的 `mismatch` 守卫）。

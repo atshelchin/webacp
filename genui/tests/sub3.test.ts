@@ -3,7 +3,7 @@
 // with a real Ed25519 key, a fake popup window and a manual clock. Nothing talks to the real sub3.
 import { describe, expect, test } from 'bun:test';
 import { createSub3, Sub3Error, wellKnown, type Entitlement, type MessageLike, type Sub3Config, type WindowLike } from '../src/account/sub3.ts';
-import { b64url } from '../src/webacp.ts';
+import { b64url } from '../../clients/ts/base64url.ts';
 
 const ORIGIN = 'https://app.example';
 const PROD = 'https://sub3.dev';

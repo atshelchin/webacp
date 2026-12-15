@@ -17,7 +17,7 @@
 //
 // A chunk of its own (HubImpl.tasks loads it); the views are src/chat-ui/tasks.ts.
 import { batch, computed, effect, signal } from '../signal.ts';
-import { RpcError } from '../webacp.ts';
+import { RpcError } from '../../../clients/ts/rpc.ts';
 import type { HubImpl } from './hub.ts';
 import { fill } from './strings.ts';
 import type { Task, TaskDraft, TaskRun, TaskSchedule, Tasks, TasksState } from './types.ts';

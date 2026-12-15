@@ -2,23 +2,15 @@
 // computers that signed in with it, and the one being managed, over an
 // end-to-end encrypted connection that carries the owner's permission.
 
+import { accountDevices, forgetAccount, loadAccount, revokeAtRelay, saveAccount, signIn, SignInExpired, sub3Base, usable, type Account } from '../account.ts';
 import {
-	accountDevices,
 	browserLabel,
-	forgetAccount,
-	loadAccount,
-	revokeAtRelay,
-	saveAccount,
-	signIn,
-	SignInExpired,
-	sub3Base,
-	upgradeUrl,
-	usable,
-	type Account,
-	type AccountDevice,
-	type AccountState
-} from '../account.ts';
-import { connectUrl, loadPairing, newPairing, savePairing, type Pairing } from '../pairing.ts';
+	upgradeLink as upgradeUrl,
+	type OwnedDevice as AccountDevice,
+	type WebAcpAccount as AccountState
+} from '../../../../clients/ts/accounts.ts';
+import { connectUrl, newPairing } from '../../../../clients/ts/pairing.ts';
+import { loadPairing, savePairing, type Pairing } from '../pairing.ts';
 import { REFUSED, WebAcp, type DeviceStatus } from '../webacp.ts';
 
 export const PUBLIC_RELAY = 'wss://relay.webacp.dev';

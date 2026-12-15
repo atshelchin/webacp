@@ -11,8 +11,8 @@
 //
 // What it does at the wire level is the page's: the signed connect URL (§2.3) with no Origin and
 // no token, the end-to-end handshake (§2.5) checked against the computer's key from the secret,
-// then JSON-RPC (ACP + `_webacp/*`). It reuses the page's own wire modules (src/webacp.ts,
-// src/webacp-connection.ts) and record reader (src/chat/record-read.ts); nothing in src/ imports
+// then JSON-RPC (ACP + `_webacp/*`). It reuses the page's own wire modules (the shared browser
+// client, clients/ts/) and record reader (src/chat/record-read.ts); nothing in src/ imports
 // from here.
 //
 // A program registers no GenUI tools and sends no GenUI guide: the agent answers in text. A
@@ -24,8 +24,10 @@ import { ownToolName } from '../src/chat/format.ts';
 import { chatStrings } from '../src/chat/strings.ts';
 import { TOOL_NAMES } from '../src/chat/tool-names.ts';
 import { type ProgramSecret, SecretError, keyOfSeed, readSecret } from '../src/program-secret.ts';
-import { CLOSE_ACCOUNT_REFUSED, CLOSE_E2E_FAILED, CLOSE_UPGRADE_REQUIRED, NO_REPLY, RpcError, type RpcId, type WebSocketFactory, connectUrl, upgradeLink } from '../src/webacp.ts';
-import { WebAcpConnection } from '../src/webacp-connection.ts';
+import { connectUrl } from '../../clients/ts/pairing.ts';
+import { upgradeLink } from '../../clients/ts/accounts.ts';
+import { CLOSE_ACCOUNT_REFUSED, CLOSE_E2E_FAILED, CLOSE_UPGRADE_REQUIRED, NO_REPLY, RpcError, type RpcId } from '../../clients/ts/rpc.ts';
+import { type WebSocketFactory, WebAcpConnection } from '../../clients/ts/connection.ts';
 
 /** Why the client gave up (the CLI's exit codes follow these). */
 export type ProgramErrorCode =

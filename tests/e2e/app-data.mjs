@@ -1,6 +1,6 @@
 // An app's data lands in its own folder even when the session works in a
 // project folder (the owner's agent once wrote a ledger into the shared
-// folder). node --experimental-strip-types tests/e2e/app-data.mjs <webacp> <root> <web/src/lib/e2e.ts> [agent…]
+// folder). node --experimental-strip-types tests/e2e/app-data.mjs <webacp> <root> <clients/ts/index.ts> [agent…]
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -64,7 +64,7 @@ class Page {
       const offer = await E2E.makeOffer(this.key.pair.privateKey, this.device);
       this.ws.send(JSON.stringify({ jsonrpc: "2.0", method: "_webacp/e2e/offer", params: offer.params }));
       const acc = await within(accept, 5000);
-      this.session = await E2E.finish(offer, acc, this.device, this.devicePub);
+      this.session = await E2E.finishOffer(offer, acc, this.device, this.devicePub);
     }
     return this;
   }

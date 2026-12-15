@@ -281,7 +281,7 @@ agent 收不了的音频，0.7 起由设备存成文件，内容块换成一段�
 
 ## 6. 和 GenUI 页面的差异
 
-读的是 `src/chat/{conversation,hub,info}.ts`、`src/webacp-connection.ts`，以及假设备 `tests/fake-relay.ts`。
+读的是 `src/chat/{conversation,hub,info}.ts`、`../clients/ts/connection.ts`，以及假设备 `tests/fake-relay.ts`。
 
 总体上兼容：
 

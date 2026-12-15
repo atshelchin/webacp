@@ -1,105 +1,42 @@
-// The WebACP connection (docs/PROTOCOL.md of webacp 0.8.0): JSON-RPC 2.0 over the relay's
-// WebSocket, encrypted end to end (§2.5) after the offer this page signs. Split from
-// ./webacp.ts (pairing, accounts, URLs) so the page's first script does not carry it: the
-// build preloads this chunk next to the entry, and a conversation imports it to connect.
-import {
-	type AccountGrant,
-	CLOSE_ACCOUNT_REFUSED,
-	CLOSE_E2E_FAILED,
-	type ConnectionOptions,
-	MAX_MESSAGE,
-	NO_REPLY,
-	type Offer,
-	RpcError,
-	type RpcId,
-	type WebSocketLike,
-	b64url,
-	deviceIdOf,
-	errorText,
-	unb64url,
-} from './webacp.ts';
+// One connection to a device: a WebSocket to the relay, JSON-RPC 2.0 both
+// ways (docs/PROTOCOL.md §2.3, §3), end-to-end encrypted after the offer the
+// page signs (§2.5). Written to be read next to the protocol; it is the
+// apps' shared code, not a published SDK.
 
-const enc = new TextEncoder();
-const dec = new TextDecoder();
-const AAD = enc.encode('webacp/e2e/v1');
+import type { AccountGrant } from './accounts.ts';
+import { finishOffer, makeOffer, type E2eSession } from './e2e.ts';
+import { CLOSE_ACCOUNT_REFUSED, CLOSE_E2E_FAILED, MAX_MESSAGE, NO_REPLY, RpcError, type RpcId, errorText } from './rpc.ts';
 
-export async function makeOffer(signingKey: CryptoKey, device: string, extra?: { grant?: AccountGrant; label?: string }): Promise<Offer> {
-	const pair = (await crypto.subtle.generateKey({ name: 'X25519' }, false, ['deriveBits'])) as CryptoKeyPair;
-	const pub = b64url(await crypto.subtle.exportKey('raw', pair.publicKey));
-	const sig = b64url(await crypto.subtle.sign('Ed25519', signingKey, enc.encode(`webacp/e2e-offer/v1\n${device}\n${pub}`)));
-	const params: Offer['params'] = { pub, sig };
-	if (extra?.grant) params.grant = { message: extra.grant.message, signature: extra.grant.signature };
-	if (extra?.label) params.label = extra.label.slice(0, 80);
-	return { secret: pair.privateKey, pub, params };
-}
+export type ConnectionStatus = 'online' | 'offline' | 'closed';
 
-const nonce = (n: number) => {
-	const iv = new Uint8Array(12);
-	new DataView(iv.buffer).setBigUint64(4, BigInt(n));
-	return iv;
+/** What the connection needs of a WebSocket: a browser's, or a stand-in (tests, programs). */
+export type WebSocketLike = Pick<WebSocket, 'readyState' | 'send' | 'close'> & {
+	onmessage: ((event: { data: unknown }) => void) | null;
+	onclose: ((event: { code: number; reason: string }) => void) | null;
 };
+export type WebSocketFactory = (url: string) => WebSocketLike;
 
-export class E2eSession {
-	#send: CryptoKey;
-	#recv: CryptoKey;
-	#sendN = 0;
-	#recvN = 0;
-	// WebCrypto is async: chained so frame numbers follow call order.
-	#sendChain: Promise<unknown> = Promise.resolve();
-	#recvChain: Promise<unknown> = Promise.resolve();
-
-	constructor(send: CryptoKey, recv: CryptoKey) {
-		this.#send = send;
-		this.#recv = recv;
-	}
-
-	/** `message` as the text of an `_webacp/e2e` notification. */
-	seal(message: string): Promise<string> {
-		const n = this.#sendN++;
-		const sealed = this.#sendChain.then(async () => {
-			const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce(n), additionalData: AAD }, this.#send, enc.encode(message));
-			return JSON.stringify({ jsonrpc: '2.0', method: '_webacp/e2e', params: { n, c: b64url(cipher) } });
-		});
-		this.#sendChain = sealed.catch(() => {});
-		return sealed;
-	}
-
-	/** Rejects a frame out of order, replayed or tampered with. */
-	open(params: unknown): Promise<string> {
-		const opened = this.#recvChain.then(async () => {
-			const { n, c } = (params ?? {}) as { n?: unknown; c?: unknown };
-			if (n !== this.#recvN || typeof c !== 'string') throw new Error(`frame ${String(n)} out of order (expected ${this.#recvN})`);
-			const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce(n), additionalData: AAD }, this.#recv, unb64url(c));
-			this.#recvN++;
-			return dec.decode(plain);
-		});
-		this.#recvChain = opened.catch(() => {});
-		return opened;
-	}
+export interface ConnectionOptions {
+	/** The signed connection URL (pairing.ts `connectUrl`). */
+	url: string;
+	/** Encrypt end to end (§2.5). `account`: a page that came in as the computer's owner shows the
+	 * owner's permission in its offer (§2.8); `send: false` leaves it out while the device is
+	 * believed to remember this key (offered again, once, if the device refuses). */
+	e2e?: { signingKey: CryptoKey; device: string; devicePub: string; account?: { grant: AccountGrant | null; label: string; send: boolean; onAccepted?(withGrant: boolean): void } };
+	socket?: WebSocketFactory;
+	/** How long the device has to answer an encryption offer. */
+	handshakeTimeout?: number;
+	/** `online` comes after the handshake when encrypting; `closed` with the close code and reason. */
+	onStatus(status: ConnectionStatus, detail?: { code: number; reason: string }): void;
+	/** A request from the agent or the device; resolve with the result, or throw (an RpcError keeps its code). */
+	onRequest(method: string, params: unknown, id: RpcId): Promise<unknown>;
+	onNotification(method: string, params: unknown): void;
+	/** A response to a request this connection did not send (an earlier connection's, after a resume, §3.7). */
+	onStrayResponse?(id: RpcId, outcome: { result?: unknown; error?: RpcError }): void;
 }
 
-/** Check the device's accept (signed with `devicePub`, the key of `device`) and derive the keys. */
-export async function finishOffer(offer: Offer, accept: unknown, device: string, devicePub: string): Promise<E2eSession> {
-	const { pub, sig } = (accept ?? {}) as { pub?: unknown; sig?: unknown };
-	if (typeof pub !== 'string' || typeof sig !== 'string') throw new Error('malformed answer');
-	if ((await deviceIdOf(devicePub)) !== device) throw new Error('the device key does not match the device id');
-	const verifyKey = await crypto.subtle.importKey('raw', unb64url(devicePub), { name: 'Ed25519' }, false, ['verify']);
-	const signed = enc.encode(`webacp/e2e-accept/v1\n${device}\n${offer.pub}\n${pub}`);
-	if (!(await crypto.subtle.verify('Ed25519', verifyKey, unb64url(sig), signed))) throw new Error('the answer is not signed by the device');
-	const devicePublic = await crypto.subtle.importKey('raw', unb64url(pub), { name: 'X25519' }, false, []);
-	const shared = await crypto.subtle.deriveBits({ name: 'X25519', public: devicePublic }, offer.secret, 256);
-	const hkdf = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
-	const salt = new Uint8Array(64);
-	salt.set(unb64url(offer.pub), 0);
-	salt.set(unb64url(pub), 32);
-	const key = (info: string, usage: KeyUsage) =>
-		crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode(info) }, hkdf, { name: 'AES-GCM', length: 256 }, false, [usage]);
-	return new E2eSession(await key('webacp/e2e/v1 page>device', 'encrypt'), await key('webacp/e2e/v1 device>page', 'decrypt'));
-}
-
-// ---- JSON-RPC connection ------------------------------------------------------
-
-// Never repeated, also across connections and (in practice) page loads (§3.7).
+// Ids never repeat within a page load, nor (in practice) across loads: after
+// `_webacp/resume`, answers to requests of an earlier connection may arrive (§3.7).
 let nextId = Date.now();
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void };
@@ -113,6 +50,7 @@ export class WebAcpConnection {
 	#closed = false;
 	#pending = new Map<RpcId, Pending>();
 	#session: E2eSession | null = null;
+	/** Resolves when messages may be sent (keys agreed, if encrypting). */
 	#ready: Promise<void> = Promise.resolve();
 	#release: (() => void) | null = null;
 	#accept: ((params: unknown) => void) | null = null;
@@ -138,6 +76,7 @@ export class WebAcpConnection {
 		this.#ws.onclose = (event) => this.#end(event.code, event.reason);
 	}
 
+	/** Whether messages are end-to-end encrypted right now. */
 	get encrypted() {
 		return this.#session !== null;
 	}
@@ -146,7 +85,8 @@ export class WebAcpConnection {
 		return this.#closed;
 	}
 
-	/** `sent`: called with the request's id as it goes out (a prompt the device queues names it, §3.13). */
+	/** Send a request; resolves with `result`, rejects with an RpcError. `sent`: called with the
+	 * request's id as it goes out (a prompt the device queues names it, §3.13). */
 	request<T = any>(method: string, params: unknown = {}, sent?: (id: RpcId) => void): Promise<T> {
 		if (this.#closed) return Promise.reject(new RpcError(-32000, 'Not connected'));
 		const id = nextId++;
@@ -169,6 +109,7 @@ export class WebAcpConnection {
 		if (!this.#closed) this.#send({ jsonrpc: '2.0', id, result });
 	}
 
+	/** Over, by the page: `closed` (code 1000) is reported before this returns. */
 	close() {
 		this.#end(1000, 'closed by the page');
 	}
@@ -193,6 +134,7 @@ export class WebAcpConnection {
 			.catch(() => {});
 	}
 
+	/** The handshake's own messages: plaintext, never held back (§2.5). */
 	#sendPlain(message: unknown) {
 		if (!this.#closed && this.#ws.readyState === 1) this.#ws.send(JSON.stringify(message));
 	}
@@ -235,7 +177,7 @@ export class WebAcpConnection {
 		}
 	}
 
-	/** Over: by `_webacp/closed` (the close event may never come, §2.4), the close event, or the page. */
+	/** Over: by `_webacp/closed` (the close event may come late or never, §2.4), the close event, or the page. */
 	#end(code: number, reason: string) {
 		if (this.#closed) return;
 		this.#closed = true;
@@ -297,11 +239,12 @@ export class WebAcpConnection {
 					this.#end(CLOSE_ACCOUNT_REFUSED, reason);
 					return;
 				}
+				// Never fall back to plaintext (§2.5).
 				this.#end(CLOSE_E2E_FAILED, `The device refused end-to-end encryption: ${reason}`);
 				return;
 			}
 			case '_webacp/e2e': {
-				if (!this.#session) return; // before the keys
+				if (!this.#session) return; // from before the keys: ignore
 				try {
 					message = JSON.parse(await this.#session.open(params));
 				} catch (error) {
@@ -321,6 +264,8 @@ export class WebAcpConnection {
 
 	async #dispatch(message: Record<string, any>) {
 		const { id, method } = message;
+
+		// A response to one of our requests (or to one of an earlier connection's, after a resume).
 		if (method === undefined) {
 			if (!isId(id)) return;
 			const error = isObject(message.error)
@@ -337,6 +282,8 @@ export class WebAcpConnection {
 			return;
 		}
 		if (typeof method !== 'string') return;
+
+		// A notification.
 		if (id === undefined) {
 			if (method === '_webacp/agent_exited') {
 				// No request to the agent will be answered any more (§4).
@@ -345,7 +292,8 @@ export class WebAcpConnection {
 			} else if (method === '_webacp/message_dropped' && isId(message.params?.id)) {
 				const pending = this.#pending.get(message.params.id);
 				this.#pending.delete(message.params.id);
-				pending?.reject(new RpcError(-32003, 'The answer was too large'));
+				const bytes = typeof message.params.bytes === 'number' ? ` (${message.params.bytes} bytes)` : '';
+				pending?.reject(new RpcError(-32003, `The answer was too large${bytes}`));
 			}
 			try {
 				this.#opts.onNotification(method, message.params);
@@ -354,6 +302,8 @@ export class WebAcpConnection {
 			}
 			return;
 		}
+
+		// A request from the agent or the device: always answered (null when the handler gave nothing).
 		if (!isId(id)) return;
 		try {
 			const result = await this.#opts.onRequest(method, message.params, id);

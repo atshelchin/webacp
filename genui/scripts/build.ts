@@ -100,7 +100,7 @@ export async function buildWidget(out: string): Promise<boolean> {
  * conversation's first paint; the WebACP connection, opened right after it, and the agent's
  * instructions, sent with the tools when it is (as chunks they would cost a round trip each
  * before "Online"). */
-export const PRELOAD = ['src/rich/markdown-it.ts', 'src/webacp-connection.ts', 'src/chat/instructions.ts'];
+export const PRELOAD = ['src/rich/markdown-it.ts', '../clients/ts/connection.ts', 'src/chat/instructions.ts'];
 /** The same for a browser showing Chinese: src/app/boot.ts adds these links when the page's
  * language last time was Chinese (the entry itself carries English only). */
 export const PRELOAD_ZH = ['src/i18n/i18n-zh.ts'];

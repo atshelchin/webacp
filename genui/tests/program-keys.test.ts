@@ -10,7 +10,7 @@ import type { AccountLink } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
 import { SECRET_PREFIX, readSecret } from '../src/program-secret.ts';
 import { memoryBackend } from '../src/storage.ts';
-import { b64url } from '../src/webacp.ts';
+import { b64url } from '../../clients/ts/base64url.ts';
 import { page } from './chat-kit.ts';
 import { type World, fakeToken, signGrant, signKeyGrant } from './fake-relay.ts';
 import { OTHER, WALLET, ownerPage, ready, until, world } from './program-kit.ts';

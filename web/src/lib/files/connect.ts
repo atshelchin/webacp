@@ -1,7 +1,9 @@
 // The viewer's own connection to the computer a link names (webacp PROTOCOL.md §2): through this browser's pairing
 // with it, or its wallet sign-in (§2.8), whichever this browser has; the computer checks either one itself.
-import { accountDevices, browserLabel, loadAccount, saveAccount, signIn, upgradeUrl, usable } from '#lib/account.ts';
-import { connectUrl, loadPairing, newPairing, savePairing, type Device, type Pairing } from '#lib/pairing.ts';
+import { accountDevices, loadAccount, saveAccount, signIn, usable } from '#lib/account.ts';
+import { browserLabel, upgradeLink as upgradeUrl } from '../../../../clients/ts/accounts.ts';
+import { connectUrl, newPairing } from '../../../../clients/ts/pairing.ts';
+import { loadPairing, savePairing, type Device, type Pairing } from '#lib/pairing.ts';
 import { REFUSED, WebAcp } from '#lib/webacp.ts';
 import { connectionReader, type Reader } from './link.ts';
 

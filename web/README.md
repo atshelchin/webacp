@@ -58,7 +58,7 @@ Anything that needs the person (camera, files, opening a link, a form) shows a c
 - One palette for everything: the page's tokens (`--accent`, and `--c1` … `--c6` for data, light and dark) are passed into widgets and used by graphs; the agent picks a slot (`c2`), never its own colors.
 - Every figure gets an id (`fig-1`, …). An agent that works quietly and answers at the end (as Claude Code does) writes one article and puts `{{fig-1}}` on a line where each figure belongs; the page moves the figure there.
 
-The protocol code is in `src/lib/`: `pairing.ts` (keys, pairing, signing), `e2e.ts` (encryption, WebCrypto only), `webacp.ts` (connection and JSON-RPC). That is all an app needs; the rest is the demo's interface:
+The protocol code is the shared browser client in [`../clients/ts/`](../clients/ts/index.ts) (keys, pairing, signing, encryption with WebCrypto only, the connection and JSON-RPC), which GenUI uses too. That is all an app needs. In `src/lib/`, `pairing.ts` keeps this site's pairings in IndexedDB, `account.ts` its wallet sign-in, `webacp.ts` adds the `connecting` status; the rest is the demo's interface:
 
 - `src/lib/demo/chat.svelte.ts`: the state (connection, session, transcript, history, page tools) and every protocol call the demo makes;
 - `src/lib/demo/*.svelte`: the chat UI; icons from Lucide;

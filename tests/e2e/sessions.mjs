@@ -1,6 +1,6 @@
 // M2 + M3 end to end: E2E encryption, resume with replay, agent limit, page
 // tool cancel, status, require_e2e, several devices, program pairing.
-// node --experimental-strip-types m3.mjs <webacp> <root> <web/src/lib/e2e.ts>
+// node --experimental-strip-types m3.mjs <webacp> <root> <clients/ts/index.ts>
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -65,7 +65,7 @@ class Page {
       const offer = await E2E.makeOffer(this.key.pair.privateKey, this.device);
       this.ws.send(JSON.stringify({ jsonrpc: "2.0", method: "_webacp/e2e/offer", params: offer.params }));
       const acc = await within(accept, 5000);
-      this.session = await E2E.finish(offer, acc, this.device, this.devicePub);
+      this.session = await E2E.finishOffer(offer, acc, this.device, this.devicePub);
     }
     return this;
   }

@@ -2,7 +2,8 @@
 // (each named by its field, never echoing a value), the PKCS#8 form of the seed, key names.
 import { describe, expect, test } from 'bun:test';
 import { PKCS8_ED25519_HEADER, SECRET_PREFIX, SecretError, cleanKeyName, encodeSecret, keyOfSeed, pkcs8OfSeed, readSecret, seedOfPkcs8, type ProgramSecret } from '../src/program-secret.ts';
-import { b64url, deviceIdOf } from '../src/webacp.ts';
+import { b64url } from '../../clients/ts/base64url.ts';
+import { deviceIdOf } from '../../clients/ts/keys.ts';
 
 const enc = new TextEncoder();
 const pair = async () => (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;

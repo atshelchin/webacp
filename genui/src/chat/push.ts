@@ -11,7 +11,7 @@
 // A chunk of its own (HubImpl.push loads it). The service worker that shows the messages is
 // src/app/sw.ts.
 import { computed, signal } from '../signal.ts';
-import { b64url, unb64url } from '../webacp.ts';
+import { b64url, unb64url } from '../../../clients/ts/base64url.ts';
 import type { HubImpl } from './hub.ts';
 import type { Push, PushState, PushSubscriptionInfo } from './types.ts';
 import { isObject, readText, writeText } from './util.ts';

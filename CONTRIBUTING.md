@@ -12,7 +12,8 @@ Questions and ideas are welcome in [Discussions](https://github.com/atshelchin/w
 | `crates/webacp-relay` | the relay (Rust, workers-rs): pairing, signed connections, routing |
 | `crates/webacp-proto` | frame format, signed texts and pairing codes shared by the CLI and the relay |
 | `crates/webacp-speech` | the speech program (recognition and voices on ONNX Runtime), its model catalog and the models' licenses |
-| `web/` | the webacp.dev site (SvelteKit): the demo, console and file viewer, and a reference implementation of the protocol |
+| `clients/ts/` | the browser side of the protocol (keys, pairing, encryption, the connection), shared by `web/` and `genui/` by path: one copy, no package |
+| `web/` | the webacp.dev site (SvelteKit): the demo, console and file viewer |
 | `genui/` | GenUI, a page runtime built on the protocol (TypeScript, Bun), with its own toolchain and tests |
 | `examples/minimal/` | the smallest runnable page that uses the protocol |
 | `scripts/` | the installers that the site and the relay serve (`install.sh`, `install.ps1`) |
@@ -53,6 +54,7 @@ cargo clippy -p webacp-relay --target wasm32-unknown-unknown --locked -- -D warn
 (cd crates/webacp-relay && worker-build --release)
 (cd web && npm ci && npm run check)
 (cd genui && bun install --frozen-lockfile && bun run typecheck && bun test)
+genui/node_modules/.bin/tsc -p clients/ts && bun test clients/ts                # the shared browser client (after genui's install)
 shellcheck -s sh scripts/install.sh
 ```
 
@@ -67,6 +69,7 @@ The protocol is the product: there is **no SDK package, by design**. Anyone who 
 - Mark anything that has not been released as unreleased, and say from which version a method exists.
 - Do not break existing pages. Add methods or fields rather than changing what existing ones mean. Pages find new abilities through `_webacp/info` (`features`).
 - If the change affects the minimal example, update `examples/minimal/` and check that it still runs against a local relay.
+- A change to what a page does goes in `clients/ts/`, which both `web/` and `genui/` import: check both apps (above), not one.
 
 ## Commit messages
 

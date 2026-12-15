@@ -14,6 +14,9 @@ These device changes came in with GenUI (`genui/`) on 2026-12-15. They are merge
 - Voice calls: the page sends a stream of sound, and the computer listens, decides when the person has finished and answers aloud (PROTOCOL §3.8.1).
 - GenUI, a page runtime built on the protocol, is now maintained in this repository under `genui/`.
 
+### Changed
+- webacp.dev and GenUI run one browser client, `clients/ts/` (shared source, not a package). On webacp.dev this brings GenUI's stricter connection: once encrypted, plaintext that is not the relay's own notice is ignored; a failed encryption closes with 4095, no longer 4005 (the relay's code for "upgrade required"); a message over 24 MiB is refused before it is sent; a request the page answers with nothing gets `null` as its result; the browser's label also names Opera, ChromeOS and Chrome or Firefox on iOS.
+
 ### Fixed
 - The first run of Claude Code, Codex or CodeBuddy Code no longer fails when two runs start at once (a page's session beside the memory upkeep, or two conversations). The agent is installed once before it starts, instead of two `npx` runs unpacking the same package into one folder and breaking each other.
 - Parakeet's audio features are now computed the same way sherpa-onnx computes them.

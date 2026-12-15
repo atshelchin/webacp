@@ -68,6 +68,8 @@ There is no SDK on purpose: the protocol is small and fully documented.
 - [`examples/minimal/index.html`](examples/minimal/index.html): one HTML file, no dependencies. Pairing, encryption,
   starting an agent, streaming its reply and approving tool calls, top to bottom.
 - [`docs/PROTOCOL.en.md`](docs/PROTOCOL.en.md): the full protocol, with test vectors.
+- [`clients/ts/`](clients/ts/index.ts): the browser side as webacp.dev and GenUI run it (keys, pairing, encryption,
+  the connection), in small files to read next to the protocol. Shared source, not a package.
 - [`web/`](web/): the webacp.dev site, a complete reference app.
 - [`genui/`](genui/README.md): a runtime that turns a folder (config, instructions, reference files) into a static
   site whose chat runs on the visitor's own agents.

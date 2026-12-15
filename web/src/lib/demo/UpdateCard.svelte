@@ -2,7 +2,7 @@
 	// A computer whose webacp is too old to update itself (before 0.1.2):
 	// the one command that updates it. From then on it keeps itself current.
 	import Icon from './Icon.svelte';
-	import { updateCommands } from '../pairing.ts';
+	import { updateCommands } from '../../../../clients/ts/install.ts';
 	import { atLeast, type Chat } from './chat.svelte.ts';
 	let { chat, device, version, why }: { chat: Chat; device: string; version: string; why: string } = $props();
 	const commands = $derived(updateCommands(chat.relay));

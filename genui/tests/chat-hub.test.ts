@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import '../src/chat/strings-zh.ts';
 import { validateConfig } from '../src/app/config.ts';
 import { memoryBackend } from '../src/storage.ts';
-import { checkCode } from '../src/webacp.ts';
+import { checkCode } from '../../clients/ts/keys.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { chatInstructions, coreInstructions, firstPromptGuide } from '../src/chat/instructions.ts';
 import { parseHash, parseInvitation, validRelay } from '../src/chat/pairing.ts';

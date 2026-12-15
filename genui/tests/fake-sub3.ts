@@ -5,7 +5,7 @@
 // Session tokens are real EdDSA JWTs (iss = this site, aud = the app's origin).
 // Nothing here talks to the real sub3; no wallet, chain or money is involved.
 import { privateKeyToAccount } from 'viem/accounts';
-import { b64url } from '../src/webacp.ts';
+import { b64url } from '../../clients/ts/base64url.ts';
 import { signGrant, signKeyGrant } from './fake-relay.ts';
 
 export const USER = '0xAbCdEf0123456789aBcDeF0123456789AbCdEf01';

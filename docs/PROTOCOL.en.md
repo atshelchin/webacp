@@ -2,7 +2,7 @@
 
 > This is an English translation of [PROTOCOL.md](PROTOCOL.md), made on 2026-12-15 from version 0.3.6 (2026-12-08) and the changes after it. Where the two differ, the Chinese PROTOCOL.md is the source of truth.
 
-Version: 0.3.6 (2026-12-08). For developers who want to use the person's own agents in their web app. webacp has no SDK: implement this document. The demo page `web/` is a reference implementation written from it: `src/lib/pairing.ts` (pairing and signing) and `src/lib/webacp.ts` (connection and JSON-RPC).
+Version: 0.3.6 (2026-12-08). For developers who want to use the person's own agents in their web app. webacp has no SDK: implement this document. The reference implementation written from it is `clients/ts/`: the browser code webacp.dev (`web/`) and GenUI (`genui/`) share, imported by path, not a published package. In it, `pairing.ts` is pairing and signing, `e2e.ts` end-to-end encryption, `connection.ts` the connection and JSON-RPC.
 
 ## 1. In one sentence
 
@@ -192,7 +192,7 @@ Details:
 - After the handshake, the device drops every plaintext message.
 - A new offer replaces the old keys.
 - Encryption makes messages about a third larger (base64), so the limit for one original message is about 24 MiB.
-- Reference implementation: `web/src/lib/e2e.ts`.
+- Reference implementation: `clients/ts/e2e.ts`.
 
 ### 2.6 App backends
 

@@ -14,7 +14,8 @@ import { type AccountConfig, sub3Sites } from '../src/app/config.ts';
 import { pickStrings } from '../src/i18n/i18n.ts';
 import type { MessageLike, WindowLike } from '../src/account/sub3.ts';
 import { memoryBackend } from '../src/storage.ts';
-import { b64url, ownedDevices } from '../src/webacp.ts';
+import { b64url } from '../../clients/ts/base64url.ts';
+import { ownedDevices } from '../../clients/ts/accounts.ts';
 import { page, until } from './chat-kit.ts';
 import { World, chatAgent, fakeToken, signGrant } from './fake-relay.ts';
 
@@ -492,7 +493,7 @@ describe('against the released 0.4.0 relay and device', () => {
 		acct.member = true;
 		acct.memberEnds = 1_900_000_000_000;
 		expect(await ownedDevices(world.fetch, world.relay, token)).toMatchObject({ kind: 'ok', devices: [], account: { member: true, memberEnds: 1_900_000_000_000, allowed: true, upgrade: `${world.sub3Issuer}/checkout?product=webacp/pro` } });
-		expect(await ownedDevices(world.fetch, world.relay, 'x.y.z')).toEqual({ kind: 'refused', reason: 'The sub3 sign-in is not valid or has expired' });
+		expect(await ownedDevices(world.fetch, world.relay, 'x.y.z')).toEqual({ kind: 'refused', status: 401, reason: 'The sub3 sign-in is not valid or has expired' });
 		const offline = async () => Promise.reject(new TypeError('Failed to fetch'));
 		expect(await ownedDevices(offline, world.relay, token)).toEqual({ kind: 'error', reason: 'Failed to fetch' });
 		const old = await new World({ accounts: false }).local();

@@ -6,7 +6,7 @@ import { memoryTranscripts } from '../src/chat/transcripts.ts';
 import type { AccountLink, ProgramKeys } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
 import type { KvBackend } from '../src/storage.ts';
-import { b64url } from '../src/webacp.ts';
+import { b64url } from '../../clients/ts/base64url.ts';
 import { page, until } from './chat-kit.ts';
 import { World, chatAgent, fakeToken, signGrant, signKeyGrant } from './fake-relay.ts';
 

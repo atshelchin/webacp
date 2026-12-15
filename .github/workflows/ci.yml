@@ -64,6 +64,20 @@ jobs:
       - run: bun run typecheck
       - run: bun test
 
+  # The browser client web/ and genui/ share. Its compiler and Bun's types are
+  # genui's (clients/ts/tsconfig.json); both apps check it again on their own.
+  clients-ts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+        working-directory: genui
+      - run: genui/node_modules/.bin/tsc -p clients/ts
+      - run: bun test clients/ts
+
   installers:
     runs-on: ubuntu-24.04
     steps:

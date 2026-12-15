@@ -6,7 +6,8 @@
 // Pure and DOM-free: the page builds it (src/chat/program-keys.ts) and the headless client
 // (headless/client.ts) reads it. Nothing here ever puts the secret, or a part of it, into an
 // error message: errors name the field that is wrong, never its value.
-import { b64url, deviceIdOf, unb64url } from './webacp.ts';
+import { b64url, unb64url } from '../../clients/ts/base64url.ts';
+import { deviceIdOf } from '../../clients/ts/keys.ts';
 
 export const SECRET_PREFIX = 'wacp_sk_1_';
 

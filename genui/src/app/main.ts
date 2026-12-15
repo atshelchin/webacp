@@ -10,7 +10,7 @@
 // the engine shows the tab's last conversation from IndexedDB before it connects.
 import { type Account, createAccount } from '../account/account.ts';
 import { accountLink } from '../account/account-link.ts';
-import { type BrowserKey, browserLabel, loadBrowserKey, rotateBrowserKey } from '../browser-key.ts';
+import { type BrowserKey, loadBrowserKey, rotateBrowserKey } from '../browser-key.ts';
 import type { Capability } from '../core/actions.ts';
 import { createHub } from '../chat/index.ts';
 import { NEW_CHAT, newChatCapability } from '../chat/new-chat.ts';
@@ -27,8 +27,9 @@ import { createScanCapability } from '../scan/scan.ts';
 import { effect, signal } from '../signal.ts';
 import { createStorage } from '../storage.ts';
 import { type AppearanceMode, applyTheme, setAppearance } from '../styles/theme.ts';
-import { PUBLIC_RELAY } from '../webacp.ts';
 import { useWidgetPrefs } from '../widget/consent.ts';
+import { browserLabel } from '../../../clients/ts/accounts.ts';
+import { PUBLIC_RELAY } from '../../../clients/ts/pairing.ts';
 
 // Already on its way (index.html preloads it next to this script): a restored conversation's
 // first paint has its Markdown. Should it come late, messages show as plain text until it does.

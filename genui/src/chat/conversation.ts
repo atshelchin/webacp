@@ -8,19 +8,9 @@ import { type Json, type JsonObject, type UIEvent, isPlainObject } from '../core
 import { batch, computed, effect, signal, type ReadonlySignal, type Signal } from '../signal.ts';
 import type { Surfaces } from '../core/surfaces.ts';
 import type { TransportStatus } from '../core/transport.ts';
-import {
-	type AccountGrant,
-	CLOSE_ACCOUNT_REFUSED,
-	CLOSE_E2E_FAILED,
-	CLOSE_UPGRADE_REQUIRED,
-	NO_REPLY,
-	RpcError,
-	connectUrl,
-	type Device,
-	type Pairing,
-	type RpcId,
-	upgradeLink,
-} from '../webacp.ts';
+import { connectUrl, type Device, type Pairing } from '../../../clients/ts/pairing.ts';
+import { type AccountGrant, upgradeLink } from '../../../clients/ts/accounts.ts';
+import { CLOSE_ACCOUNT_REFUSED, CLOSE_E2E_FAILED, CLOSE_UPGRADE_REQUIRED, NO_REPLY, RpcError, type RpcId } from '../../../clients/ts/rpc.ts';
 import { ASK_PREFIX, ASK_SKIP, ASK_SUBMIT, type AskSpec, answeredDocument, askDocument, askValues, readAsk } from './ask.ts';
 import { dataOf, isLongPaste, pastedText } from './attachments.ts';
 import { formatEvent, ownToolName } from './format.ts';
@@ -30,8 +20,8 @@ import { ContextUse, contextPolicy } from './context-use.ts';
 import { instructionsNow, loadInstructions } from './instructions-load.ts';
 import { STOPPED, eventLabel, outline, readPrompt, toolCallFields, toolUpdateFields, unfinished, voiceRow } from './record.ts';
 import type { RecordStep } from './record-read.ts';
-import type { WebAcpConnection } from '../webacp-connection.ts';
-import { MAX_MESSAGE } from '../webacp.ts';
+import type { WebAcpConnection } from '../../../clients/ts/connection.ts';
+import { MAX_MESSAGE } from '../../../clients/ts/rpc.ts';
 import { text as textResult, type ToolResult } from './results.ts';
 import { type ChatStrings, fill } from './strings.ts';
 import { Thread } from './thread.ts';
@@ -78,8 +68,8 @@ import { atLeast, clip, isObject, message, newId, readJson, recordFile, str, wri
 import { VoiceController } from './voice-controller.ts';
 import type { ReadAlong } from './read-along.ts';
 
-/** The WebACP connection (../webacp-connection.ts): a chunk the build preloads beside the entry. */
-const loadConnection = () => import('../webacp-connection.ts').then((m) => m.WebAcpConnection);
+/** The WebACP connection (clients/ts/connection.ts): a chunk the build preloads beside the entry. */
+const loadConnection = () => import('../../../clients/ts/connection.ts').then((m) => m.WebAcpConnection);
 /** The record reader (./record-read.ts): a chunk, loaded when a whole record or replay is read. */
 const readRecords = () => import('./record-read.ts');
 import type { Speaker } from './voice.ts';

@@ -2,7 +2,7 @@
 // sign it in with a link, a one-time code and a pasted code, set its API
 // key; only from a management site, end to end encrypted. A fake agent and
 // a fake login (fake-login.mjs): nothing real is installed or signed in.
-// node --experimental-strip-types tests/e2e/manage.mjs <webacp> <root> <web/src/lib/e2e.ts>
+// node --experimental-strip-types tests/e2e/manage.mjs <webacp> <root> <clients/ts/index.ts>
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -61,7 +61,7 @@ async function open({ key, device, devicePub, origin }, encrypt = true) {
   if (encrypt) {
     const offer = await E2E.makeOffer(key.pair.privateKey, device);
     ws.send(str({ jsonrpc: "2.0", method: "_webacp/e2e/offer", params: offer.params }));
-    page.session = await E2E.finish(offer, await within(accepted, 8000), device, devicePub);
+    page.session = await E2E.finishOffer(offer, await within(accepted, 8000), device, devicePub);
   }
   page.request = (method, params = {}) => {
     const id = page.nextId++;

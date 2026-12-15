@@ -1,7 +1,7 @@
 // App workspaces end to end (docs/DESIGN.md §11): the app's folder, the
 // rules every agent is told there, conversation records, another agent
 // picking up the data, export and import. Needs Claude Code and Codex.
-// node --experimental-strip-types tests/e2e/workspaces.mjs <webacp> <root> <web/src/lib/e2e.ts>
+// node --experimental-strip-types tests/e2e/workspaces.mjs <webacp> <root> <clients/ts/index.ts>
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -65,7 +65,7 @@ class Page {
       const offer = await E2E.makeOffer(this.key.pair.privateKey, this.device);
       this.ws.send(JSON.stringify({ jsonrpc: "2.0", method: "_webacp/e2e/offer", params: offer.params }));
       const acc = await within(accept, 5000);
-      this.session = await E2E.finish(offer, acc, this.device, this.devicePub);
+      this.session = await E2E.finishOffer(offer, acc, this.device, this.devicePub);
     }
     return this;
   }

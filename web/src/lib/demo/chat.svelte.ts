@@ -3,37 +3,16 @@
 // it and call its methods; all protocol traffic goes through `WebAcp`
 // (../webacp.ts), as docs/PROTOCOL.md describes.
 
-import { WebAcp, RpcError, REFUSED, type DeviceStatus } from '../webacp.ts';
-import {
-	accountDevices,
-	browserLabel,
-	forgetAccount,
-	loadAccount,
-	revokeAtRelay,
-	saveAccount,
-	signIn,
-	SignInExpired,
-	upgradeUrl,
-	usable,
-	type Account,
-	type AccountState
-} from '../account.ts';
+import { WebAcp, REFUSED, type DeviceStatus } from '../webacp.ts';
+import { RpcError } from '../../../../clients/ts/rpc.ts';
+import { browserLabel, upgradeLink as upgradeUrl, type WebAcpAccount as AccountState } from '../../../../clients/ts/accounts.ts';
+import { checkCode } from '../../../../clients/ts/keys.ts';
+import { connectUrl, newPairing } from '../../../../clients/ts/pairing.ts';
+import { installCommands } from '../../../../clients/ts/install.ts';
+import { accountDevices, forgetAccount, loadAccount, revokeAtRelay, saveAccount, signIn, SignInExpired, usable, type Account } from '../account.ts';
 import { COACH_SETUP, SETUP_VERSION } from './coach.ts';
 import { answered, goalOf, isOpen, proposalOf, sortProposals, type Goal, type Proposal } from './loop.ts';
-import {
-	type Device,
-	type Pairing,
-	connectUrl,
-	forgetPairing,
-	installCommands,
-	loadPairing,
-	pairingStatus,
-	presence,
-	savePairing,
-	startPairing,
-	newPairing
-} from '../pairing.ts';
-import { checkCode } from '../e2e.ts';
+import { forgetPairing, loadPairing, pairingStatus, presence, savePairing, startPairing, type Device, type Pairing } from '../pairing.ts';
 import { Notes } from './notes.svelte.ts';
 import { INSTRUCTIONS, TOOLS, type DeviceAction, type FormSpec, type Host, type ToolResult } from './tools.ts';
 import { dataOf, type Attachment } from './files.ts';

@@ -16,19 +16,19 @@ node tests/e2e/pairing.mjs target/debug/webacp /tmp/webacp-e2e
 
 # end-to-end encryption, resume, agent limit, page tool cancel, status,
 # several devices, program pairing, require_e2e (needs Claude Code)
-node --experimental-strip-types tests/e2e/sessions.mjs target/debug/webacp /tmp/webacp-e2e web/src/lib/e2e.ts
+node --experimental-strip-types tests/e2e/sessions.mjs target/debug/webacp /tmp/webacp-e2e $PWD/clients/ts/index.ts
 ```
 
 ```sh
 # app folders: rules told to the agent, conversation records, Codex picking up
 # what Claude Code made, export and import (needs Claude Code and Codex)
-node --experimental-strip-types tests/e2e/workspaces.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
+node --experimental-strip-types tests/e2e/workspaces.mjs target/debug/webacp /tmp/webacp-e2e $PWD/clients/ts/index.ts
 ```
 
 ```sh
 # an app's data lands in its own folder even when the session works in a
 # project folder (Claude Code, Codex, CodeBuddy Code)
-node --experimental-strip-types tests/e2e/app-data.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts claude codex codebuddy
+node --experimental-strip-types tests/e2e/app-data.mjs target/debug/webacp /tmp/webacp-e2e $PWD/clients/ts/index.ts claude codex codebuddy
 ```
 
 ```sh
@@ -50,7 +50,7 @@ node tests/e2e/files.mjs target/debug/webacp /tmp/webacp-e2e
 # Needs a relay that trusts the stand-in sub3:
 (cd crates/webacp-relay && npm run dev -- --var GITHUB_REPO:local/webacp --var SUB3:http://127.0.0.1:8799 \
    --var SUB3_PRODUCT:webacp/test --var TRIAL_MS:25000 --var ACCESS_TTL_MS:500)
-node --experimental-strip-types tests/e2e/account.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
+node --experimental-strip-types tests/e2e/account.mjs target/debug/webacp /tmp/webacp-e2e $PWD/clients/ts/index.ts
 ```
 
 ```sh
@@ -59,13 +59,13 @@ node --experimental-strip-types tests/e2e/account.mjs target/debug/webacp /tmp/w
 # manages, and is cut off when the page, `webacp revoke` or `webacp logout` revokes it. The
 # same relay and stand-in sub3 as account.mjs (any free membership settings); WEBACP_E2E_RELAY
 # and WEBACP_E2E_SUB3_PORT move them off 8787 / 8799.
-node --experimental-strip-types tests/e2e/program-key.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
+node --experimental-strip-types tests/e2e/program-key.mjs target/debug/webacp /tmp/webacp-e2e $PWD/clients/ts/index.ts
 ```
 
 ```sh
 # managing the computer from a page (DESIGN.md §16): install, sign in with a
 # link, a code and a pasted code, API keys, refusals (a fake agent and login)
-node --experimental-strip-types tests/e2e/manage.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
+node --experimental-strip-types tests/e2e/manage.mjs target/debug/webacp /tmp/webacp-e2e $PWD/clients/ts/index.ts
 ```
 
 ```sh
@@ -86,7 +86,7 @@ node tests/e2e/terminals.mjs target/debug/webacp /tmp/webacp-e2e
 node tests/e2e/tasks-terminals.mjs target/debug/webacp /tmp/webacp-e2e
 ```
 
-Each test makes its own `WEBACP_HOME` folders and removes them; `sessions.mjs` imports the demo's own `e2e.ts`, so it checks the page code that ships.
+Each test makes its own `WEBACP_HOME` folders and removes them; `sessions.mjs` imports the shared browser client (`clients/ts/`) the pages ship, so it checks that code.
 
 The goal loop is the demo's since 0.8 (DESIGN.md §13): its tests are the demo's (`web/tests/e2e/demo.mjs`, and
 `web/tests/unit/loop.test.mjs` for reading goals and proposals). The real-agent tests of the built-in loop

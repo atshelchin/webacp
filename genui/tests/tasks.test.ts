@@ -7,7 +7,7 @@ import { makeVapidKey } from '../src/chat/push.ts';
 import { TaskError, describeSchedule, readDraft, readSchedule, readTask } from '../src/chat/tasks.ts';
 import type { FormItem, PushSubscriptionInfo, TaskDraft } from '../src/chat/types.ts';
 import { notificationFor, openUrl } from '../src/app/push-message.ts';
-import { b64url, unb64url } from '../src/webacp.ts';
+import { b64url, unb64url } from '../../clients/ts/base64url.ts';
 import { page, setup, until } from './chat-kit.ts';
 
 let stops: (() => void)[] = [];

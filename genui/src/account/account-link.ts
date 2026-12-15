@@ -7,7 +7,7 @@
 // by construction; `mismatch()` stays as the guard (and names the one fix: sign in again).
 import type { Account } from './account.ts';
 import type { AccountLink } from '../chat/types.ts';
-import { unb64url } from '../webacp.ts';
+import { unb64url } from '../../../clients/ts/base64url.ts';
 
 export interface AccountLinkOptions {
 	account: Account;

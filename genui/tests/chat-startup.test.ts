@@ -13,7 +13,7 @@ import type { AccountConfig } from '../src/app/config.ts';
 import { pickStrings } from '../src/i18n/i18n.ts';
 import { effect } from '../src/signal.ts';
 import { memoryBackend } from '../src/storage.ts';
-import { b64url } from '../src/webacp.ts';
+import { b64url } from '../../clients/ts/base64url.ts';
 import { page, until } from './chat-kit.ts';
 import { World, chatAgent } from './fake-relay.ts';
 

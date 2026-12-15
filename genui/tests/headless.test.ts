@@ -6,8 +6,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { PAGE_CONVERSATION_NOTE, ProgramClient, ProgramError } from '../headless/client.ts';
 import { SECRET_PREFIX, encodeSecret, readSecret } from '../src/program-secret.ts';
-import { RpcError, connectUrl, unb64url } from '../src/webacp.ts';
-import { WebAcpConnection } from '../src/webacp-connection.ts';
+import { unb64url } from '../../clients/ts/base64url.ts';
+import { connectUrl } from '../../clients/ts/pairing.ts';
+import { RpcError } from '../../clients/ts/rpc.ts';
+import { WebAcpConnection } from '../../clients/ts/connection.ts';
 import { keyOfSeed } from '../src/program-secret.ts';
 import { ownerPage, ready, until, world } from './program-kit.ts';
 

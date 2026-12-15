@@ -7,7 +7,7 @@
 // A relay that trusts the stand-in sub3, with a short free "week":
 //   (cd crates/webacp-relay && npm run dev -- --var SUB3:http://127.0.0.1:8799 \
 //      --var SUB3_PRODUCT:webacp/test --var TRIAL_MS:25000 --var ACCESS_TTL_MS:500)
-// node --experimental-strip-types tests/e2e/account.mjs <webacp> <root> <web/src/lib/e2e.ts>
+// node --experimental-strip-types tests/e2e/account.mjs <webacp> <root> <clients/ts/index.ts>
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -133,7 +133,7 @@ class Page {
     this.ws.send(str({ jsonrpc: "2.0", method: "_webacp/e2e/offer", params: { ...offer.params, ...(grant ? { grant, label } : {}) } }));
     const acc = await within(Promise.race([this.accepted, this.closed.then((c) => ({ refused: c.reason }))]), 10000);
     if (acc === "timeout" || acc.refused !== undefined) return acc;
-    this.session = await E2E.finish(offer, acc, this.device, this.devicePub);
+    this.session = await E2E.finishOffer(offer, acc, this.device, this.devicePub);
     return "ok";
   }
   request(method, params = {}) {

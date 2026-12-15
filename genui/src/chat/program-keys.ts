@@ -11,7 +11,8 @@
 // A chunk of its own (HubImpl.programKeys loads it); the views are src/chat-ui/programs.ts.
 import { computed, signal } from '../signal.ts';
 import { cleanKeyName, encodeSecret, originOk, seedOfPkcs8 } from '../program-secret.ts';
-import { RpcError, b64url } from '../webacp.ts';
+import { b64url } from '../../../clients/ts/base64url.ts';
+import { RpcError } from '../../../clients/ts/rpc.ts';
 import type { HubImpl } from './hub.ts';
 import type { ProgramKeyErrorCode, ProgramKeyInfo, ProgramKeys, ProgramKeysState, ProgramKeysWhyNot } from './types.ts';
 import { isObject, num, readJson, str, writeJson, writeText } from './util.ts';

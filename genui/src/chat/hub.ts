@@ -6,23 +6,11 @@
 import type { Json } from '../core/protocol.ts';
 import { runtimeGuide } from '../core/runtime.ts';
 import { batch, computed, effect, signal, type ReadonlySignal, type Signal } from '../signal.ts';
-import {
-	type AccountGrant,
-	type OwnedDevice,
-	PUBLIC_RELAY,
-	RpcError,
-	checkCode,
-	deviceIdOf,
-	installCommands,
-	newPairing,
-	ownedDevices,
-	pairingStatus,
-	presence,
-	requestPairing,
-	revokeAtRelay,
-	type Device,
-	type Pairing,
-} from '../webacp.ts';
+import { checkCode, deviceIdOf } from '../../../clients/ts/keys.ts';
+import { PUBLIC_RELAY, newPairing, pairingStatus, presence, requestPairing, type Device, type Pairing } from '../../../clients/ts/pairing.ts';
+import { installCommands } from '../../../clients/ts/install.ts';
+import { type AccountGrant, type OwnedDevice, ownedDevices, revokeAtRelay } from '../../../clients/ts/accounts.ts';
+import { RpcError } from '../../../clients/ts/rpc.ts';
 import { installGuide } from './agents.ts';
 import { type ConnectRoute, ConversationImpl, type HubContext } from './conversation.ts';
 import { browserEnv } from './env.ts';

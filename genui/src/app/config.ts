@@ -438,7 +438,7 @@ function validateChat(
 }
 
 export const SUB3_PRODUCTION = 'https://sub3.dev';
-/** The public relay, `agent.relay`'s default (as src/webacp.ts PUBLIC_RELAY). */
+/** The public relay, `agent.relay`'s default (as clients/ts/pairing.ts PUBLIC_RELAY). */
 export const PUBLIC_RELAY_ORIGIN = 'wss://relay.webacp.dev';
 export const SUB3_SANDBOX = 'https://sub3.dev/sandbox';
 

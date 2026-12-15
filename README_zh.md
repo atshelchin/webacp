@@ -55,6 +55,7 @@ webacp 也让**你的网页应用使用用户自己的 agent**：用户带来 ag
 
 - [`examples/minimal/index.html`](examples/minimal/index.html)：一个 HTML 文件，没有依赖。从上到下依次是配对、加密、启动 agent、流式显示回复、确认工具调用。
 - [`docs/PROTOCOL.md`](docs/PROTOCOL.md)：完整协议，附测试向量（[English](docs/PROTOCOL.en.md)）。
+- [`clients/ts/`](clients/ts/index.ts)：webacp.dev 和 GenUI 实际运行的浏览器端代码（密钥、配对、加密、连接），分成几个小文件，可以对照协议读。是共用的源码，不是包。
 - [`web/`](web/)：webacp.dev 网站本身，一个完整的参考应用。
 - [`genui/`](genui/README.md)：把一个目录（配置、给 agent 的说明、参考文件）变成静态网站的运行时，网站的聊天用访客自己的 agent。
 

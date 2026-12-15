@@ -1,0 +1,35 @@
+// What code around a connection needs without the connection itself: errors,
+// ids, limits and close codes. Small on purpose: an app can show and handle
+// these before it loads ./connection.ts.
+
+export class RpcError extends Error {
+	code: number;
+	data?: unknown;
+	constructor(code: number, message: string, data?: unknown) {
+		super(message);
+		this.code = code;
+		this.data = data;
+	}
+}
+
+export type RpcId = number | string;
+
+/** Returned by an `onRequest` handler: the request is answered elsewhere
+ * (`respond`), or no longer needs an answer. */
+export const NO_REPLY = Symbol('no reply');
+
+/** The relay's limit is 32 MiB per frame and end-to-end encryption costs a
+ * third (base64): the largest message a page sends (§2.5, §7). */
+export const MAX_MESSAGE = 24 * 1024 * 1024;
+
+/** End-to-end encryption failed, as the page decided (§2.5). Not 4005: that
+ * is the relay's "upgrade required" (§2.8), and the two must stay apart. */
+export const CLOSE_E2E_FAILED = 4095;
+/** The device refused the owner's permission in the offer
+ * (`_webacp/e2e/refused`, §2.8); the reason is the device's. */
+export const CLOSE_ACCOUNT_REFUSED = 4096;
+/** The relay's: the free week is over and the owner is not a member (§2.8);
+ * only ever from `_webacp/closed`. */
+export const CLOSE_UPGRADE_REQUIRED = 4005;
+
+export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
