@@ -4,12 +4,15 @@
 // reload without the audio the button is disabled and says "not kept".
 // Built once per clip: the play button is never replaced while it plays.
 import type { UserItem } from '../../chat/types.ts';
+import { unbase64 } from '../../chat/voice-base.ts';
 import type { Strings } from '../../i18n/i18n.ts';
 import { t } from '../../i18n/i18n.ts';
 import { clock, h, icon } from '../dom.ts';
 
 const BARS = 32;
-const peaksCache = new Map<string, number[]>();
+type Clip = NonNullable<UserItem['audio']>;
+// The ends of two clips are often identical silence. Key by the immutable recording.
+const peaksCache = new WeakMap<Clip, number[]>();
 
 /** A pattern for clips whose samples cannot be read (heights 0.3–0.9). */
 const DECORATIVE = Array.from({ length: BARS }, (_, i) => 0.3 + 0.6 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.45)));
@@ -28,6 +31,7 @@ export function wavPeaks(bytes: Uint8Array, bars = BARS): number[] | null {
 		const id = tag(at);
 		const size = view.getUint32(at + 4, true);
 		if (id === 'fmt ') {
+			if (size < 16 || at + 24 > bytes.length) return null;
 			if (view.getUint16(at + 8, true) !== 1) return null; // PCM only
 			channels = Math.max(1, view.getUint16(at + 10, true));
 			bits = view.getUint16(at + 22, true);
@@ -56,25 +60,17 @@ export function wavPeaks(bytes: Uint8Array, bars = BARS): number[] | null {
 	return out.map((p) => 0.12 + 0.88 * Math.sqrt(p / loudest));
 }
 
-function peaksOf(audio: NonNullable<UserItem['audio']>): number[] | null {
+export function peaksOf(audio: Clip): number[] | null {
 	if (!audio.data || (audio.mime && audio.mime !== 'audio/wav')) return null;
-	const key = `${audio.data.length}:${audio.data.slice(0, 64)}:${audio.data.slice(-64)}`;
-	const known = peaksCache.get(key);
+	const known = peaksCache.get(audio);
 	if (known) return known;
-	let peaks: number[] | null = null;
 	try {
-		const raw = atob(audio.data);
-		const bytes = new Uint8Array(raw.length);
-		for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-		peaks = wavPeaks(bytes);
+		const peaks = wavPeaks(unbase64(audio.data));
+		if (peaks) peaksCache.set(audio, peaks);
+		return peaks;
 	} catch {
-		peaks = null;
+		return null;
 	}
-	if (peaks) {
-		if (peaksCache.size > 200) peaksCache.delete(peaksCache.keys().next().value!);
-		peaksCache.set(key, peaks);
-	}
-	return peaks;
 }
 
 export interface VoiceBubble {
@@ -82,12 +78,15 @@ export interface VoiceBubble {
 	dispose(): void;
 }
 
-export function voiceBubble(a: NonNullable<UserItem['audio']>, s: Strings): VoiceBubble {
+export function voiceBubble(a: Clip, s: Strings): VoiceBubble {
 	const play = h('button', 'c-voice-play');
 	play.type = 'button';
 	const bars = Array.from({ length: BARS }, () => h('i'));
-	const wave = h('div', 'c-voice-bars', ...bars);
-	wave.setAttribute('aria-hidden', 'true');
+	const seek = h('input', 'c-voice-seek');
+	seek.type = 'range';
+	seek.value = '0';
+	seek.setAttribute('aria-label', s.voiceSeek);
+	const wave = h('div', 'c-voice-bars', ...bars, seek);
 	const time = h('span', 'c-voice-time');
 	const el = h('div', 'c-voice', play, wave, time);
 	let audio: HTMLAudioElement | null = null;
@@ -112,19 +111,24 @@ export function voiceBubble(a: NonNullable<UserItem['audio']>, s: Strings): Voic
 	function paint() {
 		const at = audio?.currentTime ?? 0;
 		const total = Math.max(duration(), 0.1);
-		const n = playing || at > 0 ? Math.min(BARS, Math.round((at / total) * BARS)) : 0;
+		const progress = Math.min(1, at / total);
+		const percent = Math.round(progress * 100);
+		if (seek.valueAsNumber !== percent) seek.valueAsNumber = percent;
+		const n = Math.round(progress * BARS);
 		if (n !== done) {
 			for (let i = 0; i < BARS; i++) bars[i]!.toggleAttribute('data-done', i < n);
 			done = n;
 		}
 		const words = lost ? s.voiceNotKept : clock(playing || at > 0 ? at : a.seconds);
 		if (words !== shownTime) time.textContent = shownTime = words;
+		const value = clock(at) + ' / ' + clock(total);
+		if (seek.getAttribute('aria-valuetext') !== value) seek.setAttribute('aria-valuetext', value);
 	}
 	function paintButton() {
 		play.replaceChildren(icon(playing ? 'pause' : 'play', { size: 15 }));
 		play.setAttribute('aria-label', playing ? s.voicePause : t(s.voicePlay, { time: clock(a.seconds) }));
 		play.setAttribute('aria-pressed', String(playing));
-		play.disabled = lost;
+		seek.disabled = play.disabled = lost;
 		play.title = lost ? s.voiceNotKeptHint : '';
 		el.toggleAttribute('data-lost', lost);
 		el.toggleAttribute('data-playing', playing);
@@ -171,18 +175,15 @@ export function voiceBubble(a: NonNullable<UserItem['audio']>, s: Strings): Voic
 		if (au.paused) void au.play().catch(() => {});
 		else au.pause();
 	});
-	// A click on the bars seeks there.
-	wave.addEventListener('click', (e) => {
-		if (lost) return;
-		const r = wave.getBoundingClientRect();
-		const at = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+	// Native range handles touch, pointer capture and keyboard seeking.
+	seek.addEventListener('input', () => {
 		const au = ensureAudio();
-		const seek = () => {
-			au.currentTime = at * duration();
+		const move = () => {
+			au.currentTime = seek.valueAsNumber * duration() / 100;
 			paint();
 		};
-		if (au.readyState >= 1) seek();
-		else au.addEventListener('loadedmetadata', seek, { once: true });
+		if (au.readyState) move();
+		else au.onloadedmetadata = move;
 	});
 	paintButton();
 	paint();

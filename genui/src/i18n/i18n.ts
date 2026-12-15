@@ -208,6 +208,7 @@ const en = {
 	camera: 'Camera',
 	options: 'Options',
 	voicePlay: 'Play the voice message ({time})',
+	voiceSeek: 'Voice message position',
 	voicePause: 'Pause the voice message',
 	voiceNotKept: 'not kept',
 	voiceNotKeptHint: 'The recording is not kept after a reload',

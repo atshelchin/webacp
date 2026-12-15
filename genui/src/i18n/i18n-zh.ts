@@ -244,6 +244,7 @@ export const zh: Strings = {
 	voiceSendNow: '立即发送',
 	voiceStopAgent: '让 agent 停下',
 	voicePlay: '播放语音消息（{time}）',
+	voiceSeek: '语音消息播放进度',
 	voicePause: '暂停语音消息',
 	voiceNotKept: '未保留',
 	voiceNotKeptHint: '刷新页面后录音不会保留',

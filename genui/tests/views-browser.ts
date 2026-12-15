@@ -209,9 +209,9 @@ function wav(seconds: number): { data: string; url: string } {
 		const el = [...document.querySelectorAll(selector)].find(visible);
 		if (!el) return null;
 		el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-		// A new device card can move again when the thread's resize observer
+		// A new card or voice message can move again when the thread's resize observer
 		// follows it. Press only when the button actually owns its centre.
-		if (el.closest('.c-device')) {
+		if (el.closest('.c-device, .c-voice')) {
 			await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 			const rect = el.getBoundingClientRect();
 			if (!el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) return null;

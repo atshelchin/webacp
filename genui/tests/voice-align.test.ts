@@ -5,9 +5,30 @@ import { describe, expect, test } from 'bun:test';
 import { alignUnits, readWords, timingsFromWords } from '../src/chat/align.ts';
 import { estimateSeconds, languageFor, languagesIn, proportionalTimings, speechTimings, splitSentences, syllables, unitShapes, wordUnits } from '../src/chat/speech-text.ts';
 import { encodeWav } from '../src/chat/voice.ts';
+import { base64 } from '../src/chat/voice-base.ts';
+import { peaksOf, wavPeaks } from '../src/chat-ui/items/voice.ts';
 import { hitTest } from '../src/chat-ui/read-along.ts';
 
 const pieces = (text: string, spans: { start: number; end: number }[]) => spans.map((s) => text.slice(s.start, s.end));
+
+test('same-length recordings with identical quiet ends keep their own waveforms', () => {
+	const clip = (at: number) => {
+		const frames = new Float32Array(3200);
+		frames[at] = 1;
+		return { seconds: 0.2, url: 'blob:' + at, data: base64(encodeWav(frames, 16000)) };
+	};
+	const first = clip(400), second = clip(2400);
+	expect(peaksOf(first)?.indexOf(1)).toBe(4);
+	expect(peaksOf(second)?.indexOf(1)).toBe(24);
+	expect(peaksOf(first)).toBe(peaksOf(first));
+});
+
+test('a truncated format chunk falls back to the decorative waveform', () => {
+	const wav = encodeWav(new Float32Array(100), 16000);
+	new DataView(wav.buffer).setUint32(16, wav.length - 28, true);
+	wav.set(new TextEncoder().encode('fmt '), wav.length - 8);
+	expect(wavPeaks(wav)).toBeNull();
+});
 
 describe('sentences and units', () => {
 	test('a tap near the end of a rich paragraph checks each text node only once', () => {
