@@ -156,6 +156,50 @@ await runChatPage({
 		assert((await T<string>('T.active()')).length > 0, 'focus');
 	});
 
+	await check('a keyboard recording cannot send too early, Escape cancels and restores focus', async () => {
+		const before = await T<number>('T.prompts()');
+		await T('document.querySelector(".c-mic").focus()');
+		await page.key('Enter');
+		await page.waitFor('T.visible(".c-rec-send") === 1', 'recording controls');
+		const guarded = await T('document.querySelector(".c-rec-send").disabled');
+		const focused = await T('document.activeElement.matches(".c-rec-discard")');
+		await page.waitFor('T.visible(".c-rec-send:enabled") === 1', 'ready to send');
+		await page.key('Tab');
+		const reachable = await T('document.activeElement.matches(".c-rec-send")');
+		await page.key('Escape');
+		assert(guarded, 'too short to send');
+		assert(focused && reachable, 'Tab goes from cancel to send');
+		await page.waitFor('T.liveTracks() === 0 && document.activeElement.matches(".c-mic")', 'cancel returns to record');
+		assert(await T('T.prompts()') === before, 'nothing sent');
+	});
+
+	await check('cancelling during WAV conversion releases the mic and discards the late result', async () => {
+		const before = await T<number>('T.prompts()');
+		await T(`(() => {
+			const proto = OfflineAudioContext.prototype;
+			const decode = proto.decodeAudioData;
+			proto.decodeAudioData = async function (...args) {
+				proto.decodeAudioData = decode;
+				await new Promise(r => { window.resumeDecode = r; });
+				return decode.apply(this, args);
+			};
+			const voice = T.c().voice;
+			const finish = voice.finish;
+			voice.finish = function (...args) {
+				voice.finish = finish;
+				return window.finished = finish.apply(this, args);
+			};
+		})()`);
+		await press(page, '.c-mic');
+		await page.waitFor('T.visible(".c-rec-send:enabled")', 'recording ready');
+		await press(page, '.c-rec-send');
+		await page.waitFor('window.resumeDecode && T.visible(".c-rec-discard:enabled")', 'cancel during conversion');
+		await page.key('Escape');
+		await page.waitFor('T.liveTracks() === 0 && !T.visible(".c-recording")', 'stopped before conversion completes');
+		await T('(window.resumeDecode(), window.finished)');
+		assert(await T('T.prompts()') === before, 'a late WAV was sent');
+	});
+
 	// ---- the voice conversation ----------------------------------------------------------
 	await check('voice conversation: mute (held real click) flips, unmute, end removes the bar and releases the mic', async () => {
 		await press(page, '.c-talk');
@@ -275,14 +319,20 @@ await runChatPage({
 			await page.waitFor('T.visible(".c-vb-mic[data-phase=muted]") && !T.visible(".c-vb-meter")', 'muted');
 			assert(await T('Array.from(document.querySelectorAll(".c-voicebar button")).every(b => b.getBoundingClientRect().right <= innerWidth)'), 'button overflows');
 			if (shots) await page.screenshot(join(shots, `${tag}-muted.png`));
-			if (lang === 'zh' && !dark) {
+			const compact = lang === 'zh' && !dark;
+			if (compact) {
 				await page.viewport(320, 640, dark);
-				await page.waitFor('document.body.scrollWidth <= 320 && T.visible(".c-vb-mic")', 'compact call controls');
+				await page.waitFor('innerWidth === 320 && document.body.scrollWidth <= 320 && T.visible(".c-vb-mic")', 'compact call controls');
 				assert(await T('document.querySelector(".c-voice-end").getBoundingClientRect().right <= 320'), 'hang-up clipped');
-				await page.viewport(390, 844, dark);
+				if (shots) await page.screenshot(join(shots, 'phone320-muted.png'));
 			}
+			await page.waitFor(`(() => {
+				const {x, y} = T.box(".c-voice-end");
+				return !!document.elementFromPoint(x, y)?.closest(".c-voice-end");
+			})()`, 'hang-up is clickable');
 			await press(page, '.c-voice-end');
 			await page.waitFor('T.liveTracks() === 0 && T.visible(".c-talk")', 'call ended');
+			if (compact) await page.viewport(390, 844, dark);
 		});
 		await check(`${tag}: "+" opens a short attach-only sheet`, async () => {
 			const bar = await T<string[]>('T.barButtons()');

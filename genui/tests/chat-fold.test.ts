@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { foldThread, groupStart, type ThreadRow } from '../src/chat/fold.ts';
 import type { Item } from '../src/chat/types.ts';
-import { windowStart } from '../src/chat-ui/thread.ts';
+import { replyPlaces, windowStart } from '../src/chat-ui/thread.ts';
 
 let n = 0;
 type New = Item extends infer I ? (I extends Item ? Omit<I, 'id'> : never) : never;
@@ -24,6 +24,51 @@ describe('foldThread', () => {
 	test('a thread without actions is shown item by item', () => {
 		const items = [user('hi'), thought(), tool('Read a.md', 'read'), agent('Hello'), block('lesson', 'Lesson')];
 		expect(words(foldThread(items))).toEqual(['user', 'thought', 'tool', 'agent', 'ui']);
+	});
+
+	test('streaming over a pinned window reads the window, not the hidden history', () => {
+		const list = Array.from({ length: 5000 }, (_, i) => i % 2 ? agent('reply') : user('question'));
+		const first = { at: 4880, id: list[4880]!.id }; // already requested one earlier page
+		let reads = 0;
+		const items = new Proxy(list, { get(target, key, receiver) {
+			if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+			return Reflect.get(target, key, receiver);
+		} });
+		const start = windowStart(items, 60, first);
+		const rows = foldThread(items, start);
+		const { where, turn } = replyPlaces(items, true, start);
+		expect(reads).toBeLessThan(500);
+		expect(start).toBe(first.at);
+		expect(rows.length).toBe(120);
+		expect(where.length).toBe(120);
+		expect(turn).toBe(list.at(-2));
+		expect(where.at(-1)?.streaming).toBe(true);
+	});
+
+	test('the first visible id follows prepends and reorders, but a missing id opens a new window', () => {
+		const list = Array.from({ length: 200 }, (_, i) => user(String(i)));
+		const first = { at: 70, id: list[70]!.id };
+		expect(windowStart([agent('earlier'), ...list], 60, first)).toBe(71);
+		expect(windowStart(list.toReversed(), 60, first)).toBe(129);
+		expect(windowStart(list.toSpliced(70, 1), 60, first)).toBe(139);
+		expect(windowStart(list.map(() => user('new')), 60, first)).toBe(140);
+	});
+
+	test('reply ends follow quiet rows, actions and the active turn without changing older places', () => {
+		const items = [user('old'), user('first'), agent('done'), own('ui_patch'), block('a'), action('a'), agent('answer'), user('next'), agent('writing')];
+		const active = replyPlaces(items, true, 1);
+		const idle = replyPlaces(items, false, 1);
+		expect(active.where.map((p) => p.replyEnd)).toEqual([false, true, false, false, false, true, false, false]);
+		expect(active.where[5]?.latest).toBe(true);
+		expect(active.where[1]).toBe(idle.where[1]);
+		expect(idle.where[5]?.latest).toBe(false);
+		expect(idle.where[7]).toEqual({ streaming: false, replyEnd: true, latest: true });
+		expect(replyPlaces(items.slice(0, 7), true, 1).turn).toBe(items[5]);
+	});
+
+	test('an action resolves the last nonempty title by document id, even outside the window', () => {
+		const list = [block('a', 'First'), block('a', 'Shared'), block('b', 'Shared'), action('a'), agent('ok'), action('b'), block('b', 'Latest'), block('a')];
+		expect(words(foldThread(list, 3))).toEqual(['↳Checked·Shared{}', 'agent', '↳Checked·Latest{}', 'ui', 'ui']);
 	});
 
 	test('answered in the block only (patches, a toast, guide, title, thinking): nothing at all', () => {

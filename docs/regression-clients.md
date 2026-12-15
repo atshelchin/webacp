@@ -57,3 +57,9 @@ Web 和 GenUI 的语音授权策略独立。`952cbc5` 改的是 Web。GenUI 保�
 在 `genui` 下运行 `bun tests/perf-record.ts`。工作量、基线对比和测量边界见[回归总表](REGRESSIONS.md)。`unfinished calls share one backwards scan` 约束无结束回报时的行访问次数。
 
 从仓库根目录执行 `bun test clients/ts`、`genui/node_modules/.bin/tsc -p clients/ts`、`(cd genui && bun run typecheck && bun test)`。
+
+## 录音操作与浏览器测试
+
+- `voice-run.ts` 用键盘启动语音消息。输入控件切换到等待授权、录制和转换时沿用取消按钮。录音不足半秒时发送不可用，达到门槛后可用 Tab 选中发送，Esc 取消后焦点回到麦克风。旧版的发送按钮一开始就可用，但引擎会丢弃短录音。最终时长仍以解码的音频为准。
+- 在 Chrome 中挂起 WAV 解码，点击发送后按 Esc，确认麦克风轨道马上归零。恢复解码后设备收到的提示数不增加。手机中文浅色用例还在 320 像素视口内检查实际挂断位置，按下和释放后再确认轨道归零。
+- `views-run.ts --only 'folder picker (keys)'` 和 `--only 'cached listing shows'` 单独运行也要进入相同的起始目录。旧脚本依赖先前鼠标用例留下的选择，单独跑时 Backspace 返回的父目录不对。现在筛选跳过前置用例时，通过真实点击选中同一目录。

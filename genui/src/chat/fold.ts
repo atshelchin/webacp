@@ -40,7 +40,7 @@ export type ThreadRow =
 	  };
 
 const isStep = (item: Item) => item.kind === 'tool' || item.kind === 'thought' || item.kind === 'plan' || (item.kind === 'agent' && !item.text.trim());
-const starts = (item: Item) => item.kind === 'user' || item.kind === 'action';
+export const startsTurn = (item: Item) => item.kind === 'user' || item.kind === 'action';
 
 /** Where a thread window starting at `at` must start: never inside a group, so back to the
  * group's `action` item when `at` is inside one (the one place windows are snapped). */
@@ -55,8 +55,17 @@ export function groupStart(items: readonly Item[], at: number): number {
 
 /** The rows for `items` from index `from` on (the thread's window, snapped by groupStart). Pure. */
 export function foldThread(items: readonly Item[], from = 0): ThreadRow[] {
+	// Only origins need titles. Scan backwards once, stopping at the latest nonempty
+	// title of each requested document (which can be outside the rendered window).
+	let cursor = items.length;
 	const titles = new Map<string, string>();
-	for (const item of items) if (item.kind === 'ui' && item.title) titles.set(item.documentId, item.title);
+	function titleOf(id: string) {
+		while (cursor && !titles.has(id)) {
+			const item = items[--cursor]!;
+			if (item.kind === 'ui' && item.title && !titles.has(item.documentId)) titles.set(item.documentId, item.title);
+		}
+		return titles.get(id);
+	}
 	const rows: ThreadRow[] = [];
 	let i = groupStart(items, from);
 	while (i < items.length) {
@@ -66,27 +75,30 @@ export function foldThread(items: readonly Item[], from = 0): ThreadRow[] {
 			i++;
 			continue;
 		}
-		let end = i + 1;
-		while (end < items.length && !starts(items[end]!)) end++;
 		const steps: Item[] = [];
-		const shown: { item: Item; at: number }[] = [];
-		for (let j = i + 1; j < end; j++) {
-			const x = items[j]!;
+		const shown: ThreadRow[] = [];
+		i++;
+		while (i < items.length && !startsTurn(items[i]!)) {
+			const x = items[i]!;
 			if (isStep(x)) steps.push(x);
-			else shown.push({ item: x, at: j });
+			else shown.push({ kind: 'item', key: `i${x.id}`, item: x, at: i });
+			i++;
 		}
-		const title = item.documentId === null ? undefined : titles.get(item.documentId);
-		const origin = (silent: boolean): ThreadRow => ({ kind: 'origin', key: `o${item.id}`, action: item, ...(title ? { title } : {}), steps, turns: 1, silent, last: item });
+		const origin = (silent: boolean): ThreadRow => {
+			const title = item.documentId === null ? undefined : titleOf(item.documentId);
+			return { kind: 'origin', key: `o${item.id}`, action: item, ...(title ? { title } : {}), steps, turns: 1, silent, last: item };
+		};
 		if (shown.length) {
 			rows.push(origin(false));
-			for (const s of shown) rows.push({ kind: 'item', key: `i${s.item.id}`, item: s.item, at: s.at });
+			for (const row of shown) rows.push(row);
 		} else if (steps.some((s) => s.kind === 'tool' && !(s.own && QUIET_TOOLS.has(s.own)))) {
 			const prev = rows.at(-1);
 			if (prev?.kind === 'origin' && prev.silent && item.documentId !== null && prev.action.documentId === item.documentId) {
-				rows[rows.length - 1] = { ...prev, steps: [...prev.steps, ...steps], turns: prev.turns + 1, last: item };
+				for (const step of steps) prev.steps.push(step);
+				prev.turns++;
+				prev.last = item;
 			} else rows.push(origin(true));
 		}
-		i = end;
 	}
 	return rows;
 }

@@ -814,6 +814,7 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 .c-rec-hint { flex: 1; min-width: 0; overflow: hidden; color: var(--color-muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .c-wave i { flex: none; width: 3px; border-radius: 2px; background: var(--color-foreground); opacity: 0.55; }
 .c-rec-time { display: inline-flex; align-items: center; gap: 7px; color: var(--color-muted); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.c-recording[data-preparing] .c-rec-dot { display: none; }
 .c-rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-error); animation: c-pulse 1.2s ease-in-out infinite; }
 
 /* bottom sheets (phones): "+" attaches; the options sheet (options.ts) */

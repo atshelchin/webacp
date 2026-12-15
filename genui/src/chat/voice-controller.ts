@@ -14,6 +14,7 @@ import {
 	ECHO_TAIL_MS,
 	FORCE_SEND_SECONDS,
 	MAX_SECONDS,
+	MIN_SECONDS,
 	SOFT_SECONDS,
 	SPLIT_PAUSE_SECONDS,
 	PREFIX_SECONDS,
@@ -176,7 +177,7 @@ export class VoiceController implements Voice {
 		if (this.#take !== take) return URL.revokeObjectURL(recording.url);
 		// The row goes and the mic is released now: sending waits for the whole turn.
 		this.#closeMessageMic();
-		if (recording.seconds < 0.5) return URL.revokeObjectURL(recording.url);
+		if (recording.seconds < MIN_SECONDS) return URL.revokeObjectURL(recording.url);
 		try {
 			await this.#c.send(text, { recording });
 		} catch (error) {
@@ -398,8 +399,8 @@ export class VoiceController implements Voice {
 		this.#listen();
 		try {
 			// Only the person's words (and a moment around them): not the agent's voice before, not the quiet after (§4.4).
-			const recording = await current.finish(from, Math.max(from + 0.5, to), cuts);
-			if (run === this.#run && recording.seconds >= 0.5) await this.#c.send('', { attachments: [], recording });
+			const recording = await current.finish(from, Math.max(from + MIN_SECONDS, to), cuts);
+			if (run === this.#run && recording.seconds >= MIN_SECONDS) await this.#c.send('', { attachments: [], recording });
 			else URL.revokeObjectURL(recording.url);
 		} catch (error) {
 			if (run === this.#run) this.#patch({ problem: message(error) });

@@ -107,9 +107,10 @@ export function createComposer(ctx: Ctx): ComposerView {
 	queue.append(h('span', '', s.queuePrompt));
 	const stop = iconButton('square', s.stop, () => conv().cancel(), 'c-round c-stop', 14);
 	const opening = signal<{ cv: Conversation } | null>(null);
-	const mic = iconButton('mic', s.record, async () => {
+	const mic = iconButton('mic', s.record, async (e) => {
 		const request = { cv: conv() };
 		opening.set(request);
+		if (!e.detail) recordingRow.querySelector('button')?.focus({ preventScroll: true });
 		try {
 			await request.cv.voice.record();
 		} finally {
@@ -353,13 +354,20 @@ export function createComposer(ctx: Ctx): ComposerView {
 		const rowsCtx: VoiceRowsCtx = { s, hub, recordingRow, voiceRow, input, setDraft };
 		// The browser can leave a microphone request pending indefinitely.
 		// Keep an exit available even while the voice UI chunk is loading.
-		const cancel = iconButton('x', s.cancel, () => {
+		const cancel = iconButton('x', s.cancel, (e) => {
 			if (cv.voice.conversing.peek()) void cv.voice.converse(false);
 			else {
 				opening.set(null);
 				cv.voice.discard();
+				if (!e.detail) mic.focus({ preventScroll: true });
 			}
 		}, 'c-round c-rec-discard');
+		cancel.setAttribute('aria-keyshortcuts', 'Escape');
+		sc.on(recordingRow, 'keydown', (e: KeyboardEvent) => {
+			if (e.key !== 'Escape' || e.isComposing) return;
+			e.preventDefault();
+			cancel.click();
+		});
 		const pending = h('span', 'c-rec-opening', s.openingMic);
 		pending.setAttribute('role', 'status');
 		sc.add(() => {
@@ -383,11 +391,17 @@ export function createComposer(ctx: Ctx): ComposerView {
 			rowsReady.get(); // runs again when the rows' code has come
 			const rows = voiceRows.now();
 			if (!rows || !rec) {
+				cancel.setAttribute('aria-label', cancel.title = s.cancel);
 				setChildren(recordingRow, [cancel, pending]);
 				if (!rows) void loadRows();
 				return;
 			}
-			recording ??= rows.recordingRowFor(rowsCtx, cv);
+			if (!recording) {
+				// Keep Cancel mounted through permission, capture and conversion.
+				pending.remove();
+				if (!cancel.parentNode) recordingRow.append(cancel);
+				recording = rows.recordingRowFor(rowsCtx, cv, cancel);
+			}
 			recording.update(rec);
 		});
 		sc.effect(() => {

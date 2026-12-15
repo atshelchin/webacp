@@ -5,6 +5,8 @@
 // all of this.
 
 export const RATE = 16_000;
+/** Shorter clips are discarded, including an accidental double tap. */
+export const MIN_SECONDS = 0.5;
 /** A voice message stops (and is sent) at 5 minutes. */
 export const MAX_SECONDS = 300;
 /**

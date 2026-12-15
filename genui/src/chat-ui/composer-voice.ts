@@ -1,6 +1,7 @@
 // The composer's voice rows: the recording row of a voice message (discard, waveform or the
 // no-sound hint, time, send) and the voice-conversation bar. A chunk of its own, loaded with
 // the voice code: ./composer.ts shows them while a recording or a voice conversation runs.
+import { MIN_SECONDS } from '../chat/voice-base.ts';
 import type { Conversation, Hub, VoiceMessageState } from '../chat/types.ts';
 import { type Strings, t } from '../i18n/i18n.ts';
 import { setHidden } from './composer.ts';
@@ -27,7 +28,7 @@ export interface RecordingRow {
 }
 
 /** The recording row: discard, waveform (or the no-sound hint), time, send. */
-export function recordingRowFor(o: VoiceRowsCtx, cv: Conversation): RecordingRow {
+export function recordingRowFor(o: VoiceRowsCtx, cv: Conversation, discard: HTMLButtonElement): RecordingRow {
 	const { s, recordingRow, input, setDraft } = o;
 	const bars = Array.from({ length: BARS }, () => h('i'));
 	const heights: number[] = bars.map(() => -1);
@@ -38,14 +39,14 @@ export function recordingRowFor(o: VoiceRowsCtx, cv: Conversation): RecordingRow
 	hint.hidden = true;
 	const time = text('');
 	const label = h('span', 'c-rec-time', h('b', 'c-rec-dot'), time);
-	const discard = iconButton('x', s.discardRecording, () => cv.voice.discard(), 'c-round c-rec-discard');
+	label.setAttribute('role', 'timer');
+	discard.setAttribute('aria-label', discard.title = s.discardRecording);
 	const done = iconButton('arrow-up', s.sendRecording, () => {
 		const words = input.value;
 		setDraft('');
 		void cv.voice.finish(words);
 	}, 'c-send c-rec-send');
-	recordingRow.replaceChildren(discard, wave, hint, label, done);
-	let preparing: boolean | null = null;
+	recordingRow.append(wave, hint, label, done);
 	return {
 		update(rec) {
 			const levels = rec.levels.slice(-BARS);
@@ -64,11 +65,10 @@ export function recordingRowFor(o: VoiceRowsCtx, cv: Conversation): RecordingRow
 			setHidden(wave, silent);
 			const words = rec.preparing ? s.preparingRecording : clock(rec.seconds);
 			if (time.data !== words) time.data = words;
-			if (preparing !== rec.preparing) {
-				preparing = rec.preparing;
-				discard.disabled = done.disabled = rec.preparing;
-				recordingRow.toggleAttribute('data-preparing', rec.preparing);
-			}
+			const disabled = rec.preparing || rec.seconds < MIN_SECONDS;
+			if (rec.preparing && document.activeElement === done) discard.focus({ preventScroll: true });
+			if (done.disabled !== disabled) done.disabled = disabled;
+			recordingRow.toggleAttribute('data-preparing', rec.preparing);
 		},
 	};
 }

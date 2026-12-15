@@ -20,14 +20,14 @@
 // While the conversation is on its way (`c.loading`) the thread shows grey
 // shapes of messages, a caption once the wait is noticeable, and an honest note
 // with Retry when it fails or the computer is away.
-import { type ThreadRow, foldThread, groupStart } from '../chat/fold.ts';
+import { foldThread, groupStart, startsTurn } from '../chat/fold.ts';
 import type { Conversation, Item } from '../chat/types.ts';
 import { t } from '../i18n/i18n.ts';
 import { computed, signal } from '../signal.ts';
 import type { Ctx } from './context.ts';
 import { Scope, type View, dots, gButton, h, icon, iconButton, placeInOrder } from './dom.ts';
 import { ITEM_VIEWS, type ItemPlace, type ItemView } from './items/index.ts';
-import { type OriginRow, type OriginView, originView } from './items/origin.ts';
+import { type OriginView, originView } from './items/origin.ts';
 
 const STICK_PX = 48;
 /** Rendered when a conversation opens: this many items, or the last WINDOW_TURNS turns if that is more. */
@@ -42,14 +42,7 @@ const CAPTION_MS = 400;
 /** A wait longer than this says so, with Retry. */
 const SLOW_MS = 8000;
 
-interface Entry {
-	view: ItemView | OriginView;
-	/** The item it shows (an origin row: its first action). */
-	item: Item;
-	/** An origin row (../chat/fold.ts), or null for an item shown as itself. */
-	row: OriginRow | null;
-	place: string;
-}
+type Entry = { view: OriginView; place: null } | { view: ItemView; item: Item; place: ItemPlace };
 
 export interface ThreadOptions {
 	/** Items rendered when a conversation opens (Infinity: all of them). */
@@ -65,7 +58,13 @@ export interface ThreadView extends View {
 	revealText(text: string): boolean;
 }
 
-const startsTurn = (item: Item) => item.kind === 'user' || item.kind === 'action';
+/** The first rendered item. Streaming normally keeps its index; edits can move or remove it. */
+type First = { id: number; at: number };
+
+function locate(items: readonly Item[], first?: First) {
+	if (!first) return -1;
+	return items[first.at]?.id === first.id ? first.at : items.findIndex((item) => item.id === first.id);
+}
 
 /** `at`, moved back to the start of its turn (not further than one page), and never inside an
  * action's group (../chat/fold.ts groupStart, however far back it began). Every window start (the
@@ -81,8 +80,10 @@ function turnStart(items: readonly Item[], at: number): number {
 	return groupStart(items, start);
 }
 
-/** Where the window starts when a conversation opens. */
-export function windowStart(items: readonly Item[], limit: number): number {
+/** Keep the reader's window, or choose one when a conversation opens or its content is replaced. */
+export function windowStart(items: readonly Item[], limit: number, first?: First): number {
+	const pinned = locate(items, first);
+	if (pinned >= 0) return groupStart(items, pinned);
 	if (!Number.isFinite(limit) || items.length <= limit) return 0;
 	let turns = 0;
 	let at = items.length - limit;
@@ -93,6 +94,39 @@ export function windowStart(items: readonly Item[], limit: number): number {
 		}
 	}
 	return turnStart(items, at);
+}
+
+// Shared by all rows and paints: identity tells the view whether its place changed.
+const ordinary = { streaming: false, replyEnd: false, latest: false };
+const streaming = { ...ordinary, streaming: true };
+const replyEnd = { ...ordinary, replyEnd: true };
+const latest = { ...replyEnd, latest: true };
+
+/** The last agent text before the person's next turn (or the end, once the turn is over).
+ * Places are relative to the window, even when it is deep in a long transcript. */
+export function replyPlaces(items: readonly Item[], busy: boolean, from: number) {
+	const where = new Array<ItemPlace>(items.length - from).fill(ordinary);
+	let turn: Item | undefined;
+	let boundary = !busy;
+	let end = latest;
+	for (let i = items.length - 1; i >= from; i--) {
+		const item = items[i]!;
+		if (startsTurn(item)) {
+			turn ??= item;
+			boundary = true;
+		}
+		// Quiet rows and the blocks a reply ends with keep the text above them its reply's end.
+		else if ((item.kind === 'tool' && item.own) || item.kind === 'ui' || item.kind === 'form') continue;
+		else {
+			if (item.kind === 'agent' && boundary) {
+				where[i - from] = end;
+				end = replyEnd;
+			}
+			boundary = false;
+		}
+	}
+	if (busy && where.length) where[where.length - 1] = streaming;
+	return { where, turn };
 }
 
 /** Grey shapes of a few messages, and a caption slot (shared with the frame before the engine is ready). */
@@ -143,11 +177,11 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 	/** Views by row key (`i<item id>`, `o<action id>`, see foldThread). */
 	const entries = new Map<string, Entry>();
 	/** Which row shows an item (folded steps and actions: their origin row), from the last paint. */
-	let owner = new Map<number, string>();
+	const owner = new Map<number, string>();
 	const atBottom = signal(true);
 	const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-	/** The first rendered item (null: the window is not chosen yet). */
-	let firstId: number | null = null;
+	/** The first rendered item (undefined: the window is not chosen yet). */
+	let first: First | undefined;
 	/** The block a turn in progress was started from: following the bottom stops where it would leave the view's top. */
 	let anchor: HTMLElement | null = null;
 
@@ -211,55 +245,25 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 		jump.hidden = hide;
 	});
 
-	/** Which agent items end a reply: the last agent text before the person's next turn (or the end, once the turn is over). Only from `from` on. */
-	function places(items: readonly Item[], busy: boolean, from: number): ItemPlace[] {
-		const out: ItemPlace[] = new Array(items.length);
-		let boundary = !busy;
-		let latest = true;
-		for (let i = items.length - 1; i >= from; i--) {
-			const item = items[i]!;
-			out[i] = { streaming: busy && i === items.length - 1, replyEnd: false, latest: false };
-			if (item.kind === 'user' || item.kind === 'action') boundary = true;
-			// Quiet rows and the blocks a reply ends with keep the text above them its reply's end.
-			else if ((item.kind === 'tool' && item.own) || item.kind === 'ui' || item.kind === 'form') continue;
-			else if (item.kind !== 'agent') boundary = false;
-			else {
-				out[i]!.replyEnd = boundary;
-				out[i]!.latest = boundary && latest;
-				if (boundary) latest = false;
-				boundary = false;
-			}
-		}
-		return out;
-	}
-
 	/** The element that shows item `id` now (its own view, or the origin row it is folded into). */
 	const viewOf = (id: number): HTMLElement | undefined => {
 		const key = owner.get(id);
 		return key === undefined ? undefined : entries.get(key)?.view.el;
 	};
 
-	const indexOf = (items: readonly Item[], id: number | null) => {
-		if (id === null) return -1;
-		for (let i = 0; i < items.length; i++) if (items[i]!.id === id) return i;
-		return -1;
-	};
-
 	let lastUser = -1;
-	function paint() {
+	function paint(earlierStart?: number) {
 		const items = c.items.peek();
 		const busy = c.busy.peek();
-		let start = indexOf(items, firstId);
-		// A new window when the conversation's content was replaced (another one opened here).
-		if (start < 0) start = windowStart(items, limit);
-		firstId = items[start]?.id ?? null;
+		const start = earlierStart ?? windowStart(items, limit, first);
+		first = items[start] && { id: items[start]!.id, at: start };
 		earlier.hidden = start === 0;
-		const where = places(items, busy, start);
+		const { where, turn } = replyPlaces(items, busy, start);
 		const live = busy ? (items.at(-1)?.id ?? 0) : 0;
-		const rows: ThreadRow[] = foldThread(items, start);
+		const rows = foldThread(items, start);
 		const seen = new Set<string>();
 		const nodes: HTMLElement[] = [earlier];
-		owner = new Map();
+		owner.clear();
 		const drop = (key: string, entry: Entry) => {
 			entry.view.dispose();
 			entry.view.el.remove();
@@ -272,35 +276,33 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 				owner.set(row.action.id, row.key);
 				for (const step of row.steps) owner.set(step.id, row.key);
 				if (row.last !== row.action) owner.set(row.last.id, row.key);
-				if (!entry || !entry.row) {
+				if (!entry || entry.place !== null) {
 					if (entry) drop(row.key, entry);
-					entry = { view: originView(row, live, ctx, c, revealBlock), item: row.action, row, place: '' };
+					entry = { view: originView(row, live, ctx, c, revealBlock), place: null };
 					entry.view.el.dataset.itemId = String(row.action.id);
 					entries.set(row.key, entry);
 				} else {
-					entry.row = row;
-					(entry.view as OriginView).update(row, live);
+					entry.view.update(row, live);
 				}
 				nodes.push(entry.view.el);
 				continue;
 			}
 			const item = row.item;
 			owner.set(item.id, row.key);
-			const place = where[row.at]!;
-			const key = `${place.streaming ? 1 : 0}${place.replyEnd ? 1 : 0}${place.latest ? 1 : 0}`;
-			if (entry && (entry.row || entry.item.kind !== item.kind)) {
+			const place = where[row.at - start]!;
+			if (entry && (entry.place === null || entry.item.kind !== item.kind)) {
 				drop(row.key, entry);
 				entry = undefined;
 			}
 			if (!entry) {
 				const factory = ITEM_VIEWS[item.kind] as (item: Item, place: ItemPlace, ctx: Ctx, c: Conversation) => ItemView;
-				entry = { view: factory(item, place, ctx, c), item, row: null, place: key };
+				entry = { view: factory(item, place, ctx, c), item, place };
 				entry.view.el.dataset.itemId = String(item.id);
 				entries.set(row.key, entry);
-			} else if (entry.item !== item || entry.place !== key) {
+			} else if (entry.item !== item || entry.place !== place) {
 				entry.item = item;
-				entry.place = key;
-				(entry.view as ItemView).update(item, place);
+				entry.place = place;
+				entry.view.update(item, place);
 			}
 			nodes.push(entry.view.el);
 		}
@@ -308,8 +310,6 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 		placeInOrder(content, nodes, footer);
 		// A new message from the person brings the latest into view. An action in a block does
 		// not: the block answers in place, and the view stays where the person works.
-		let turn: Item | undefined;
-		for (let i = items.length - 1; i >= start && !turn; i--) if (startsTurn(items[i]!)) turn = items[i];
 		if (turn && turn.id !== lastUser) {
 			if (lastUser !== -1) {
 				if (turn.kind === 'user') queueMicrotask(() => toBottom());
@@ -343,16 +343,14 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 	});
 
 	/** Moves the window's start to `next` and renders, keeping `anchor` where it is on screen. */
-	function extendTo(next: number) {
+	function extendTo(next: number, at: number) {
 		const items = c.items.peek();
-		const at = indexOf(items, firstId);
 		if (at <= 0 || next >= at) return;
 		let anchor: HTMLElement | undefined;
 		for (let i = at; i < items.length && !anchor; i++) anchor = viewOf(items[i]!.id);
 		const before = anchor?.getBoundingClientRect().top ?? 0;
 		atBottom.set(false);
-		firstId = items[next]!.id;
-		paint();
+		paint(next);
 		// Laid out once at their real size (not skipped by content-visibility), so their
 		// remembered sizes are true when the reader scrolls up to them.
 		const fresh = new Set<HTMLElement>();
@@ -365,8 +363,8 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 	}
 	const showEarlier = () => {
 		const items = c.items.peek();
-		const at = indexOf(items, firstId);
-		if (at > 0) extendTo(turnStart(items, Math.max(0, at - PAGE)));
+		const at = locate(items, first);
+		if (at > 0) extendTo(turnStart(items, Math.max(0, at - PAGE)), at);
 	};
 	earlierButton.addEventListener('click', showEarlier);
 	let armed = false;
@@ -386,13 +384,12 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 	scope.add(() => near.disconnect());
 
 	let revealed = false;
-	function reveal(itemId: number): boolean {
+	function reveal(itemId: number, at = c.items.peek().findIndex((item) => item.id === itemId)): boolean {
 		revealed = true;
 		const items = c.items.peek();
-		const at = indexOf(items, itemId);
 		if (at < 0) return false;
-		const start = indexOf(items, firstId);
-		if (start > 0 && at < start) extendTo(turnStart(items, at));
+		const start = locate(items, first);
+		if (start > 0 && at < start) extendTo(turnStart(items, at), start);
 		// Folded into an origin row: that row; an action that left no row: its block.
 		const item = items[at]!;
 		const block = item.kind === 'action' && item.documentId !== null ? items.find((i) => (i.kind === 'ui' || i.kind === 'form') && i.documentId === item.documentId) : undefined;
@@ -414,7 +411,7 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 		for (let i = items.length - 1; i >= 0; i--) {
 			const item = items[i]!;
 			const words = item.kind === 'user' || item.kind === 'agent' ? item.text : item.kind === 'action' ? (item.label ?? '') : '';
-			if (words.toLowerCase().includes(q)) return reveal(item.id);
+			if (words.toLowerCase().includes(q)) return reveal(item.id, i);
 		}
 		return false;
 	}
