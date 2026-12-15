@@ -1,8 +1,11 @@
 // Writes preview/dist: the files in preview/src, the pages that may frame them (config.js, read by the pages and
-// the service worker), and the headers Cloudflare serves them with (_headers).
+// the service worker), and the headers Cloudflare serves them with (_headers). The service worker (src/p/sw.js)
+// is bundled with what it shares with webacp.dev's (web/src/lib/files/sw-core.ts) by esbuild, web's, into one
+// classic script (it loads /config.js with importScripts): run `npm ci` in web/ first.
 //   node build.mjs          for preview.webacp.dev: framed by https://webacp.dev only
 //   node build.mjs --dev    for a local site (vite dev on 5280, wrangler dev on 5281)
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,6 +16,17 @@ const parents = dev ? ['http://localhost:5280', 'http://127.0.0.1:5280', 'http:/
 
 fs.rmSync(dist, { recursive: true, force: true });
 fs.cpSync(path.join(here, 'src'), dist, { recursive: true });
+const esbuild = createRequire(path.join(here, '../web/package.json'))('esbuild');
+await esbuild.build({
+	entryPoints: [path.join(here, 'src/p/sw.js')],
+	outfile: path.join(dist, 'p/sw.js'),
+	allowOverwrite: true,
+	bundle: true,
+	format: 'iife',
+	target: 'es2022',
+	legalComments: 'none',
+	logLevel: 'warning'
+});
 fs.writeFileSync(path.join(dist, 'config.js'), `// Written by preview/build.mjs: the pages that may frame this site's pages.\nself.WEBACP_PARENTS = ${JSON.stringify(parents)};\n`);
 
 const ancestors = parents.join(' ');

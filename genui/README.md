@@ -66,7 +66,7 @@ draft.md 是项目开始时的设计说明（零依赖、整页“stage”界面
 | 传输：HTTP / SSE / WebACP 任选 | 只实现了 WebACP（共用的浏览器端代码 `../clients/ts/`）；`src/core/transport.ts` 的 `Transport` 接口仍在 | 只有一个适配器 |
 | Runtime 不执行任意 JavaScript | 主页面仍然没有 `eval` 和内联脚本；agent 写的 HTML/JS 只在 `widget` 组件的 iframe 沙箱里运行 | 用于其他组件做不到的交互（`ui_guide widget`） |
 | 界面缓存与恢复（IndexedDB 里的最后一份文档） | 对话（文字、工具行、块及其状态）按 设备 + 会话 保存在本地；设备上的记录是事实来源 | `src/chat/transcripts.ts`、`record.ts`；`storage.ts` 的 `saveDocument`/`loadDocument` 已删除 |
-| 没有账号与付费 | 可选的 sub3 登录、订阅门槛、结账（`src/account/sub3.ts`、`account.ts`） | — |
+| 没有账号与付费 | 可选的 sub3 登录、订阅门槛、结账（`../clients/ts/sub3.ts`、`account.ts`） | — |
 | 实现代码 3 000～5 000 行 | `src/` 约 37 100 行 TypeScript + 3 800 行 CSS（不含 3 200 行原样引入的 Lumen Code JS），`site/` 约 3 000 行，`tests/` 约 24 500 行（2026-12-10 计数） | 功能范围扩大（聊天引擎、语音、码、沙箱、站点） |
 | 只有界面渲染 | 还有：语音消息与语音对话、朗读与逐词高亮、二维码与 Lumen Code、设备工具、多浏览器同步 | — |
 
@@ -398,7 +398,7 @@ agent 不能自己注册能力，只能在 `call` 动作里点名；动作在人
 
 - 登录并连上电脑的人在设置 → 程序里生成一把密钥：名字、有效期 30 / 90 / 365 天（默认 30，没有永久），sub3 弹窗里签一次名，页面**只显示一次**密钥字符串（`wacp_sk_1_…`），“完成”或关闭对话框即清除；列表里有创建、到期、最近使用，可吊销。`chat.programKeys: false` 去掉这一节。
 - 不能生成时只有一句原因：没连上电脑 / 没登录 / 用配对码连接、没有账号 / 电脑没用这个钱包登录 WebACP / 电脑上的 WebACP 太旧（`_webacp/info` 没有 `programKeys`，已发布的 0.9.0 就是这样）/ sub3 还不能生成（它回的是普通登录）。
-- 代码：`src/program-secret.ts`（密钥字符串）、`src/chat/program-keys.ts`（引擎）、`src/chat-ui/programs.ts`（界面）都是按需块；`src/account/sub3.ts` `programGrant`（只用弹窗，被拦截就报错，绝不跳转；不替换已保存的会话和浏览器授权）。
+- 代码：`src/program-secret.ts`（密钥字符串）、`src/chat/program-keys.ts`（引擎）、`src/chat-ui/programs.ts`（界面）都是按需块；`../clients/ts/sub3.ts` `programGrant`（只用弹窗，被拦截就报错，绝不跳转；不替换已保存的会话和浏览器授权）。
 - 程序一侧：`headless/client.ts`（库，不用 DOM；Bun，Node 22.7+ 加 `--experimental-transform-types`）和 `headless/cli.ts`（`bun run program …`：`whoami`、`info`、`agents`、`list`、`show`、`new`、`send`、`chat`、`files`、`read`、`write`、`revoke`，`--json`，`--allow <种类>`，区分的退出码）。程序不注册 GenUI 工具；读页面的对话时块显示为 `[block: 标题]`；接着页面的对话聊时第一条提示前加一句上下文（PROTOCOL.md 13.6）。
 
 ## 7. 组件与富内容
@@ -539,7 +539,7 @@ src/
   chat/                        聊天引擎（无 DOM）：hub、conversation、tools、record、voice…
   chat-ui/                     聊天页视图：app、sidebar、thread、composer、items/…
   account/                     sub3 账号：account.ts（门槛与 account.* 能力）、account-plans.ts（方案界面，按需块）、
-                               account-link.ts（引擎看到的账号）、sub3.ts（sub3 客户端，无界面）
+                               account-link.ts（引擎看到的账号）；sub3 客户端（无界面）在共用的 ../clients/ts/sub3.ts
   i18n/                        界面文字：i18n.ts（英文与 t()）、i18n-more.ts（只有按需视图读的英文）、i18n-zh.ts（中文表，按需块）
   icons/                       icons.ts（Lucide 图标与 ICON_NAMES、入口用到的图形）、icons-catalogue.ts（其余图形，按需块）
   styles/                      styles.css 只 @import 各领域 CSS：theme、rich、figures、widget、codes、chat、identity；theme.ts（品牌色 → 设计变量）
@@ -628,7 +628,7 @@ docs/                          本文的几篇参考（app-config、security、p
 - **关页通知没有覆盖到的**：只在 Chrome（FCM）上真实送达过（`../docs/notes/tasks-push.md` 第 10 节）；Firefox、Safari、iOS 主屏幕应用、Edge 没有试；通知被点击后打开对话只在代码和单元测试里；页面在后台时的系统通知也只在单元测试里；
 - **定时任务在真实设备上没有覆盖到的**：每日任务按时间触发、间隔任务、补跑、电脑睡眠；Claude Code 以外的 agent；Windows 和 Linux（`../docs/notes/tasks-push.md` 第 8 节末尾）；
 - **应用包**：在真实设备上只装过一次（macOS），升级（只写变化的文件）和 Windows 路径只有单元测试；
-- **程序密钥的一切真实环节**：真实设备上的 `_webacp/account/keys/add`、程序频道、首次使用的通知（设备补丁未发布，见 `../docs/notes/program-keys.md`；它自己的单元测试通过，但没有和本仓库的页面、程序连起来跑过）；真实 sub3 的 `use=program-<设备 id>` 登录消息（已在 sub3 仓库的工作区里实现，未部署；本仓库只有替身，`tests/programs-run.ts` 里的“sub3 弹窗”是一个空白窗口加测试钱包签名，`src/account/sub3.ts` 的弹窗处理只在单元测试里用假窗口验证过）；真实 relay 对没有 Origin 的程序配对的登记、设备签名的注销和对带 Origin 连接的拒绝（假 relay 按 webacp-relay 源码写成，没对照运行中的 relay）；可选的 relay 改动（电脑离线时被吊销的钥匙）不存在；Safari / Firefox 的弹窗拦截与 Ed25519 可导出密钥；Node 只验证了 22.22.3（需 `--experimental-transform-types`），没有验证 Node 的其他版本、Deno 或其他 WebSocket 库是否发送 `Origin`；Windows 上密钥文件的权限不检查。
+- **程序密钥的一切真实环节**：真实设备上的 `_webacp/account/keys/add`、程序频道、首次使用的通知（设备补丁未发布，见 `../docs/notes/program-keys.md`；它自己的单元测试通过，但没有和本仓库的页面、程序连起来跑过）；真实 sub3 的 `use=program-<设备 id>` 登录消息（已在 sub3 仓库的工作区里实现，未部署；本仓库只有替身，`tests/programs-run.ts` 里的“sub3 弹窗”是一个空白窗口加测试钱包签名，`../clients/ts/sub3.ts` 的弹窗处理只在单元测试里用假窗口验证过）；真实 relay 对没有 Origin 的程序配对的登记、设备签名的注销和对带 Origin 连接的拒绝（假 relay 按 webacp-relay 源码写成，没对照运行中的 relay）；可选的 relay 改动（电脑离线时被吊销的钥匙）不存在；Safari / Firefox 的弹窗拦截与 Ed25519 可导出密钥；Node 只验证了 22.22.3（需 `--experimental-transform-types`），没有验证 Node 的其他版本、Deno 或其他 WebSocket 库是否发送 `Origin`；Windows 上密钥文件的权限不检查。
 
 ## 13. 需要 WebACP 配合的部分
 

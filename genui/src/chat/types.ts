@@ -962,7 +962,7 @@ export interface AccountLink {
 	revoked(): void;
 	/** Call from a click: the owner's signature letting a program's key `key` act for them at this
 	 * site, on the computer `device` only (the label `program-<device>`), for `days` days (sub3 popup;
-	 * src/account/sub3.ts `programGrant`). Rejects with sub3's error codes (`blocked`, `cancelled`, `closed`,
+	 * clients/ts/sub3.ts `programGrant`). Rejects with sub3's error codes (`blocked`, `cancelled`, `closed`,
 	 * `unsupported`, `invalid`…). Absent: the app cannot ask. */
 	programGrant?(key: string, days: number, device: string): Promise<{ address: string; message: string; signature: string; expires: number }>;
 }

@@ -23,7 +23,7 @@ import { type LoadedApp, SUB3_DEMO_PRODUCT, configWarnings, loadApp } from '../s
 import { contentSecurityPolicy, withCsp } from '../src/app/csp.ts';
 import { MANIFEST, MAX_PACKAGE_FILES, MAX_PACKAGE_FILE_BYTES, type PackageManifest, aboutOf, manifestText, packageIndex, packagePath, sha256Hex, withIndex } from '../src/app/package.ts';
 import { jsqrFix } from '../src/scan/jsqr-fix.ts';
-import { wellKnown } from '../src/account/sub3.ts';
+import { wellKnown } from '../../clients/ts/sub3.ts';
 
 export { contentSecurityPolicy } from '../src/app/csp.ts';
 

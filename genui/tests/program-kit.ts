@@ -68,7 +68,7 @@ export async function ownerPage(w: World, o: { wallet?: `0x${string}`; programKe
 						const fail = (code: string) => Object.assign(new Error(code), { code });
 						if (play.mode === 'blocked') throw fail('blocked');
 						if (play.mode === 'cancelled') throw fail('cancelled');
-						if (play.mode === 'browser-form') throw fail('unsupported'); // src/account/sub3.ts tells this form apart (tests/sub3.test.ts)
+						if (play.mode === 'browser-form') throw fail('unsupported'); // clients/ts/sub3.ts tells this form apart (clients/ts/sub3.test.ts)
 						const signer = play.mode === 'other-wallet' ? OTHER : wallet;
 						const k = await signKeyGrant({ privateKey: signer, origin: w.pageOrigin, key, sub3: w.sub3Issuer, chainId: w.sub3Chain, use: LABELS[play.mode]?.(device) ?? `program-${device}`, days });
 						return { address: k.address, message: k.message, signature: k.signature, expires: k.keyExpiresAt };

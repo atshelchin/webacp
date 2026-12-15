@@ -67,12 +67,12 @@ webacp 也让**你的网页应用使用用户自己的 agent**：用户带来 ag
 
 | | |
 |---|---|
-| [docs/USAGE.md](docs/USAGE.md) | 命令、设置、agent、文件、语音、从源码构建（英文） |
+| [docs/USAGE.md](docs/USAGE.md) | 命令、设置、agent、文件、语音（英文） |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | 网页应用怎么和 agent 对话 |
 | [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md) | 自建 relay（英文） |
 | [docs/DESIGN.md](docs/DESIGN.md) | 设计与决定 |
 | [CHANGELOG.md](CHANGELOG.md) | 每个版本改了什么 |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | 构建、测试、提交改动 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 目录结构、从源码构建、测试、发布、提交改动（英文） |
 
 ## 许可
 

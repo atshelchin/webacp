@@ -1,4 +1,6 @@
-// sub3 (https://sub3.dev) wallet sign-in, checkout and entitlement for this page. No UI.
+// sub3 (https://sub3.dev) wallet sign-in, checkout and entitlement for this page. No UI. Shared by GenUI
+// (sign-in, plans, checkout) and webacp.dev (sign-in only, no product: web/src/lib/account.ts): sub3's
+// interface is frozen, and webacp's accounts (PROTOCOL.md §2.8) rest on its sign-in.
 //
 // LIMIT: this is a client-only gate. Anyone who edits the page's JavaScript can bypass it, and sub3's docs
 // say access must be decided by a server calling GET /v1/access (llms.txt §2, §11). A business that must
@@ -14,12 +16,16 @@
 // ADDRESS and needs no token (§2.4, §2.5, §3.3 `user=`), so a sign-in at production serves a product
 // in the sandbox. Without `signIn` both are the product's environment, as before.
 
-import type { PrefBackend } from '../storage.ts';
-import { unb64url } from '../../../clients/ts/base64url.ts';
+import { unb64url } from './base64url.ts';
+
+/** Where the session and a pending redirect are kept: localStorage by default. */
+export type PrefBackend = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export interface Sub3Config {
-	/** `handle/key` (or the `0x` productId) of the product created in the sub3 dashboard. */
-	product: string;
+	/** `handle/key` (or the `0x` productId) of the product created in the sub3 dashboard. Absent: sign-in
+	 * only (no plans, entitlement or checkout: `product()` rejects with 'unknown_product', `checkout()` with
+	 * 'bad_request', `entitlement()` of a signed-in person is 'unknown' with the error 'no_product'). */
+	product?: string;
 	/** The product is in the sandbox (Arc Testnet, test USDC). Default false. */
 	sandbox?: boolean;
 	/** Override the product's site, for tests or a local sub3 (e.g. 'http://localhost:5317'). */
@@ -151,12 +157,13 @@ export interface ProgramGrant {
 	expiresAt: number;
 }
 export class Sub3Error extends Error {
-	constructor(
-		readonly code: Sub3ErrorCode,
-		readonly reason?: string,
-	) {
+	readonly code: Sub3ErrorCode;
+	readonly reason?: string;
+	constructor(code: Sub3ErrorCode, reason?: string) {
 		super(reason ? `${code}: ${reason}` : code);
 		this.name = 'Sub3Error';
+		this.code = code;
+		if (reason !== undefined) this.reason = reason;
 	}
 }
 
@@ -171,9 +178,10 @@ export interface Sub3 {
 	 * claims (EdDSA, issuer, audience, address, not expired). The signature is checked by
 	 * init(); use this only to decide what to show first, never to trust it. */
 	stored(): Sub3Session | null;
-	/** Call from a click (popup blockers). A blocked popup falls back to a redirect: the promise then never settles.
+	/** Call from a click (popup blockers). A blocked popup falls back to a redirect: the promise then never settles;
+	 * with mode 'popup-only' (a page that does not read a returning `#sub3=`) it rejects with 'blocked' instead.
 	 * `key`: an Ed25519 public key this site keeps; the person's signature then also lets it act for them here (§3.2). */
-	login(options?: { mode?: 'popup' | 'redirect'; key?: string }): Promise<Sub3Session>;
+	login(options?: { mode?: 'popup' | 'popup-only' | 'redirect'; key?: string }): Promise<Sub3Session>;
 	logout(): void;
 	/** Call from a click. A program grant for `key` (an Ed25519 public key a program will hold) on the
 	 * computer `device` (its WebACP id: the label is `program-<device>`) for `days` days: popup only (a
@@ -233,7 +241,7 @@ export function wellKnown(merchant: string, logo: string): string {
 
 export function createSub3(config: Sub3Config, deps: Sub3Deps = {}): Sub3 {
 	const product = config.product;
-	if (!PRODUCT.test(product)) throw new TypeError('sub3: product must be handle/key');
+	if (product !== undefined && !PRODUCT.test(product)) throw new TypeError('sub3: product must be handle/key');
 	const base = (url: string) => {
 		const clean = url.replace(/\/+$/, '');
 		if (!/^https?:\/\/[^\s?#]+$/.test(clean)) throw new TypeError('sub3: invalid site');
@@ -244,7 +252,7 @@ export function createSub3(config: Sub3Config, deps: Sub3Deps = {}): Sub3 {
 	/** The sign-in environment: /login, the JWKS, the token's `iss`. */
 	const signInSite = config.signIn ? base(config.signIn.site) : site;
 	const lang = config.lang && /^(?:auto|[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8}){0,3})$/.test(config.lang) ? config.lang : undefined;
-	const handle = product.includes('/') ? product.split('/')[0] : undefined;
+	const handle = product?.includes('/') ? product.split('/')[0] : undefined;
 
 	const fetchFn = deps.fetch ?? ((url, init) => globalThis.fetch(url, init));
 	const prefs = deps.prefs === undefined ? defaultPrefs() : deps.prefs;
@@ -268,7 +276,7 @@ export function createSub3(config: Sub3Config, deps: Sub3Deps = {}): Sub3 {
 
 	// Namespaced by the sign-in environment: a session is only ever read back where its issuer is the
 	// one people sign in at now. (With one environment this is the key earlier versions used.)
-	const prefKey = (name: string, at = signInSite) => `genui:sub3:${at}|${product}:${name}`;
+	const prefKey = (name: string, at = signInSite) => `genui:sub3:${at}|${product ?? ''}:${name}`;
 	const readPref = (name: string, at?: string) => {
 		try {
 			return prefs?.getItem(prefKey(name, at)) ?? null;
@@ -342,7 +350,7 @@ export function createSub3(config: Sub3Config, deps: Sub3Deps = {}): Sub3 {
 	const transient = (r: Reply) => r.status === 0 || r.status === 429 || r.status >= 500;
 	const codeOf = (r: Reply) =>
 		r.status === 0 ? 'unreachable' : str(r.body.code, 64) && REASON.test(r.body.code) ? r.body.code : `http_${r.status}`;
-	const isOurs = (b: Json) => b.product === product || same(b.productId, product);
+	const isOurs = (b: Json) => product !== undefined && (b.product === product || same(b.productId, product));
 
 	async function fetchKeys(): Promise<boolean> {
 		const r = await get('/.well-known/jwks.json', undefined, signInSite);
@@ -465,6 +473,7 @@ export function createSub3(config: Sub3Config, deps: Sub3Deps = {}): Sub3 {
 	}
 
 	async function readAccess(address: string): Promise<Entitlement> {
+		if (product === undefined) return unknown(address, 'no_product'); // sign-in only
 		const r = await get('/v1/access', { product, user: address });
 		if (current?.address !== address) return entitlement(); // signed out or switched meanwhile
 		if (r.status !== 200) return unknown(address, codeOf(r)); // 502, 429, offline: unknown, never "not paid" (§2)
@@ -539,9 +548,10 @@ export function createSub3(config: Sub3Config, deps: Sub3Deps = {}): Sub3 {
 	// fragment does not say which page it came from, so the flow is remembered for init(). A result is
 	// told apart by its shape: a token is a sign-in (checked against the sign-in environment), an orderId
 	// a checkout (confirmed in the product's environment).
-	function open(url: URL, flow: Flow, mode?: 'popup' | 'redirect'): Promise<unknown> {
+	function open(url: URL, flow: Flow, mode?: 'popup' | 'popup-only' | 'redirect'): Promise<unknown> {
 		const opened = mode === 'redirect' ? null : popup(url.href);
 		if (opened) return opened;
+		if (mode === 'popup-only') return Promise.reject(new Sub3Error('blocked'));
 		const back = new URL(loc.href);
 		back.hash = '';
 		url.searchParams.set('return', back.href);
@@ -556,7 +566,7 @@ export function createSub3(config: Sub3Config, deps: Sub3Deps = {}): Sub3 {
 		return url;
 	}
 
-	async function login(options: { mode?: 'popup' | 'redirect'; key?: string } = {}): Promise<Sub3Session> {
+	async function login(options: { mode?: 'popup' | 'popup-only' | 'redirect'; key?: string } = {}): Promise<Sub3Session> {
 		const key = options.key && /^[A-Za-z0-9_-]{43}$/.test(options.key) ? `ed25519:${options.key}` : undefined;
 		// `merchant` only lets the page show this site's logo (§3.2): harmless where the merchant is not registered.
 		const result = await open(pageUrl(signInSite, '/login', { merchant: handle, key }), 'login', options.mode);
@@ -611,7 +621,7 @@ export function createSub3(config: Sub3Config, deps: Sub3Deps = {}): Sub3 {
 		const s = live();
 		if (!s) throw new Sub3Error('signed_out');
 		const { units } = options;
-		if (!itemRef(item) || (units !== undefined && !(Number.isInteger(units) && units >= 1 && units <= MAX_UNITS)))
+		if (product === undefined || !itemRef(item) || (units !== undefined && !(Number.isInteger(units) && units >= 1 && units <= MAX_UNITS)))
 			throw new Sub3Error('bad_request');
 		// In the product's environment, for the signed-in address: the page connects the paying wallet itself
 		// there, and anyone may pay for `user` (§3.3), so no session of that environment is needed.
@@ -730,6 +740,7 @@ export function createSub3(config: Sub3Config, deps: Sub3Deps = {}): Sub3 {
 	function productInfo(): Promise<Product> {
 		if (productCache && now() - productCache.at < PRODUCT_TTL) return productCache.value;
 		const value = (async () => {
+			if (product === undefined) throw new Sub3Error('unknown_product');
 			const r = await get(`/v1/products/${product}`);
 			if (r.status === 404) throw new Sub3Error('unknown_product');
 			if (r.status !== 200) throw new Sub3Error(transient(r) ? 'unavailable' : 'invalid', codeOf(r));

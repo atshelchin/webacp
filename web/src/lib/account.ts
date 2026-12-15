@@ -3,14 +3,16 @@
 // pairing code. The person signs one message in their wallet that lets this
 // browser's key (the same non-extractable key pairing uses) act for them on
 // this site for 30 days; each computer checks that signature itself before
-// it lets this page near an agent. Signing in and keeping the sign-in are
-// this site's; asking the relay is the shared browser client's (clients/ts/).
+// it lets this page near an agent. Keeping the sign-in (per relay) is this
+// site's; the sign-in itself (clients/ts/sub3.ts) and asking the relay
+// (clients/ts/accounts.ts) are the shared browser client's.
 
 import { type OwnedDevice, type WebAcpAccount, ownedDevices, revokeAtRelay as revokeAt } from '../../../clients/ts/accounts.ts';
+import { type Sub3Session, Sub3Error, createSub3 } from '../../../clients/ts/sub3.ts';
 
 /** What a sign-in gives this page, kept per relay. */
 export interface Account {
-	/** The wallet address as sub3 gives it (checksummed). */
+	/** The wallet address, lowercase (sign-ins before the shared client kept it checksummed). */
 	address: string;
 	/** The sub3 session token: the relay's proof of who signed in (7 days). */
 	token: string;
@@ -48,63 +50,41 @@ export function usable(account: Account | null, key: string | undefined): accoun
 }
 
 /** Open sub3's sign-in (a pop-up, sub3 spec §3.1) asking that `key` may act
- * for the person here; resolves with the checked result. */
-export function signIn(key: string): Promise<Account> {
-	const base = sub3Base();
-	const sub3 = new URL(base).origin;
-	const lang = navigator.language || 'en';
-	const url = `${base}/login?key=ed25519:${key}&lang=${encodeURIComponent(lang)}`;
-	const popup = window.open(url, 'sub3', 'popup,width=460,height=760');
-	if (!popup) return Promise.reject(new Error('The browser blocked the sign-in window: allow pop-ups for this site and try again'));
-	return new Promise((resolve, reject) => {
-		const done = () => {
-			removeEventListener('message', onMessage);
-			clearInterval(watch);
-		};
-		const onMessage = (event: MessageEvent) => {
-			if (event.origin !== sub3 || event.source !== popup) return;
-			const data = event.data;
-			if (data?.type === 'sub3:ready') popup.postMessage({ type: 'sub3:hello' }, sub3);
-			else if (data?.type === 'sub3:cancel') {
-				done();
-				reject(new Error(data.reason === 'cancelled' ? 'Sign-in cancelled' : `Sign-in stopped: ${data.reason}`));
-			} else if (data?.type === 'sub3:result') {
-				done();
-				try {
-					resolve(checked(data.result, key));
-				} catch (error) {
-					reject(error);
-				}
-			}
-		};
-		// Closed without an answer.
-		const watch = setInterval(() => {
-			if (popup.closed) {
-				done();
-				reject(new Error('The sign-in window was closed'));
-			}
-		}, 500);
-		addEventListener('message', onMessage);
-	});
+ * for the person here; resolves with the checked result. The pop-up, its
+ * handshake and the checks (the session token's signature, issuer, audience
+ * and address; the grant's site, signer and key) are the shared sub3 client's
+ * (clients/ts/sub3.ts); this site keeps no product and stores nothing there. */
+export async function signIn(key: string): Promise<Account> {
+	const sub3 = createSub3({ site: sub3Base(), lang: navigator.language || 'en' }, { prefs: null });
+	let session: Sub3Session;
+	try {
+		session = await sub3.login({ key, mode: 'popup-only' });
+	} catch (error) {
+		throw new Error(signInError(error));
+	}
+	const grant = session.grant;
+	if (!grant || grant.key !== key) throw new Error(NOT_OURS);
+	return { address: session.address, token: session.token, expiresAt: session.expiresAt, grant: { message: grant.message, signature: grant.signature }, key, keyExpiresAt: grant.expiresAt };
 }
 
-/** The result, if it is what this page asked for: this site, this key. The
- * computers check the signature; this only catches a mix-up early. */
-function checked(result: any, key: string): Account {
-	const message: string = result?.siwe?.message ?? '';
-	const lines = message.split('\n');
-	const resources = lines.slice(lines.indexOf('Resources:') + 1);
-	if (resources[0] !== `- ${location.origin}` || resources[1] !== `- urn:sub3:key:ed25519:${key}`) {
-		throw new Error('The sign-in was not for this site and this browser');
+const NOT_OURS = 'The sign-in was not for this site and this browser';
+
+function signInError(error: unknown): string {
+	if (!(error instanceof Sub3Error)) return error instanceof Error ? error.message : String(error);
+	switch (error.code) {
+		case 'blocked':
+			return 'The browser blocked the sign-in window: allow pop-ups for this site and try again';
+		case 'cancelled':
+			return error.reason === 'cancelled' ? 'Sign-in cancelled' : `Sign-in stopped: ${error.reason}`;
+		case 'closed':
+			return 'The sign-in window was closed';
+		case 'timeout':
+			return 'The sign-in window was left open too long: try again';
+		case 'invalid':
+			return NOT_OURS;
+		default:
+			return `Sign-in failed: ${error.message}`;
 	}
-	return {
-		address: result.address,
-		token: result.token,
-		expiresAt: result.expiresAt,
-		grant: { message, signature: result.siwe.signature },
-		key,
-		keyExpiresAt: result.keyExpiresAt
-	};
 }
 
 export class SignInExpired extends Error {}

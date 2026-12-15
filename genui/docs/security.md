@@ -113,7 +113,7 @@ agent 写的 HTML/CSS/JS 只在 `widget` 组件里运行（`model` 组件也运�
 - **端到端加密**（`clients/ts/e2e.ts`、`connection.ts`）：页面在设备上线时发出 `_webacp/e2e/offer`（X25519 临时公钥，用浏览器密钥签名）；设备的 accept 必须由设备公钥签名，且设备公钥必须与设备 id 匹配；HKDF-SHA-256 派生两个方向的 AES-256-GCM 密钥，帧号严格递增，乱序、重放或篡改即关闭连接（关闭码 4095）。每次设备重新上线都重新握手。只有在页面知道设备公钥时才加密；`agent.e2e: false` 时不加密；页头显示“已加密 / 未加密”。
 - **账号授权（grant）**：sub3 登录时同一次签名同时授权这个浏览器的公钥；授权放在 e2e offer 里交给电脑核对。offer 本身是明文 JSON-RPC 帧，**relay 能看到这份授权**（看到也无法使用：它需要浏览器私钥签名）。设备记住这把钥匙后，后续连接不再附带授权；设备拒绝时附带授权再试一次。
 - **relay 返回的设备列表**：逐台核对设备 id 是否等于其公钥的哈希，不一致的丢弃（防止 relay 塞入别的设备）。
-- **sub3 会话令牌**：EdDSA JWT；页面校验 `iss` = 登录环境、`aud` = 页面的精确 origin、`sub` = 小写地址、有效期（`src/account/sub3.ts`）。令牌（连同授权）存在 localStorage，键为 `genui:sub3:<登录环境>|<product>:session`，同源的任何脚本都能读到；CSP 禁止内联和外部脚本是主要的防线。只有当令牌的签发者正是 `agent.sub3` 时才发给 relay（`account-link.ts` 的 `mismatch` 守卫）。
+- **sub3 会话令牌**：EdDSA JWT；页面校验 `iss` = 登录环境、`aud` = 页面的精确 origin、`sub` = 小写地址、有效期（`../clients/ts/sub3.ts`）。令牌（连同授权）存在 localStorage，键为 `genui:sub3:<登录环境>|<product>:session`，同源的任何脚本都能读到；CSP 禁止内联和外部脚本是主要的防线。只有当令牌的签发者正是 `agent.sub3` 时才发给 relay（`account-link.ts` 的 `mismatch` 守卫）。
 - **配对校验码**：配对成功后页面显示一行提示，含六位校验码（`checkCode`，与终端显示的应一致）。页面上**没有**“不一致”按钮：不一致时请在设置 → 高级里“忘记这台电脑”。
 - **程序密钥**（[programs.md](programs.md)；设备一侧是未发布的补丁，sub3 一侧的“带用途标签的钥匙”登录已实现、未部署）：页面在设置 → 程序打开时生成一把**可导出**的 Ed25519 密钥（它的种子要交给程序），主人在 sub3 弹窗里签名（标签 `program-<设备 id>`，所以只对这一台电脑有效），电脑登记后页面把密钥字符串**只显示一次**。页面不在任何存储、signal、日志或错误信息里保留它；“完成”或关闭对话框即从 DOM 和变量里清除（`tests/program-keys.test.ts`、`tests/programs-run.ts` 检查）。JavaScript 的字符串不能被覆盖清零，在被回收之前仍可能留在内存里；种子和 PKCS#8 的字节数组用完即清零。拿到这串字的人就能以这个应用、这个账号的身份在那台电脑上运行 agent，直到到期（≤ 365 天）或被吊销。电脑在生成和**第一次使用**时各显示一条通知（设备一侧）。程序频道没有 `Origin`、不带令牌、必须端到端加密，不能用 manage 方法，不能生成密钥，只能吊销自己。
 - **吊销程序密钥**：电脑删除它、立即关闭它的连接、用设备签名在 relay 上注销；页面同时向 relay 的 `/v1/account/revoke` 报告（同浏览器授权）。**电脑离线时吊销**：电脑收不到，只有 relay 收到 `/v1/account/revoke`；而 relay 对程序密钥（一条没有 Origin 的配对）不查这份吊销名单，除非部署了合约里那处可选的 relay 改动（把连接的钥匙交给账号的准入检查，不在本仓库）。没有它时，电脑重新上线后这把钥匙仍然能用，直到有页面再次把吊销交给电脑——本页面**不会**自动重发，需要人在电脑在线时再吊销一次。
@@ -150,7 +150,7 @@ agent 写的 HTML/CSS/JS 只在 `widget` 组件里运行（`model` 组件也运�
 | WebRTC 删除依赖属性可配置 | 不可配置时保留（注释说明此时依靠 CSP 与父页面的 `frame-src`） | `src/widget/widget-host.ts` |
 | `style-src-elem 'unsafe-inline'` | 为 Mermaid 的 `<style>` 元素保留；脚本仍只有 `'self'` | `src/app/csp.ts` |
 | 本地数据按钱包分开不是安全边界 | 同一浏览器配置的使用者能读到全部本地数据 | `src/app/main.ts` 注释 |
-| 客户端门槛可被绕过 | 见第 6 节 | `src/account/sub3.ts` 注释 |
+| 客户端门槛可被绕过 | 见第 6 节 | `../clients/ts/sub3.ts` 注释 |
 | 程序密钥字符串泄露 | 等于在那台电脑上运行 agent 的权力，直到到期或吊销；页面的 XSS 也能在人点“生成”时拿到它 | 第 5 节；`docs/programs.md` 第 8 节 |
 
 **未测**：上述 widget 加固只在无头 Chrome 中测量过；Safari、Firefox 的行为（例如不透明 origin 中 `'self'` 的匹配、预连接是否受 CSP 约束）没有测过。

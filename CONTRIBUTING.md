@@ -12,13 +12,14 @@ Questions and ideas are welcome in [Discussions](https://github.com/atshelchin/w
 | `crates/webacp-relay` | the relay (Rust, workers-rs): pairing, signed connections, routing |
 | `crates/webacp-proto` | frame format, signed texts and pairing codes shared by the CLI and the relay |
 | `crates/webacp-speech` | the speech program (recognition and voices on ONNX Runtime), its model catalog and the models' licenses |
-| `clients/ts/` | the browser side of the protocol (keys, pairing, encryption, the connection), shared by `web/` and `genui/` by path: one copy, no package |
-| `web/` | the webacp.dev site (SvelteKit): the demo, console and file viewer |
+| `clients/ts/` | the browser side of the protocol (keys, pairing, QR invitations, encryption, the connection, the sub3 wallet sign-in), shared by `web/` and `genui/` by path: one copy, no package |
+| `web/` | the webacp.dev site (SvelteKit): the demo, console and file viewer; it also serves `/install.sh` and `/install.ps1` |
+| `preview/` | preview.webacp.dev, the other origin for what agents and files make: widgets (`/w/`) and the person's web pages, script-free (`/p/`); its service worker shares its core with the file viewer's (`web/src/lib/files/sw-core.ts`) |
 | `genui/` | GenUI, a page runtime built on the protocol (TypeScript, Bun), with its own toolchain and tests |
 | `examples/minimal/` | the smallest runnable page that uses the protocol |
 | `scripts/` | the installers that the site and the relay serve (`install.sh`, `install.ps1`) |
 | `tests/e2e/` | end-to-end tests against a local relay and real agents |
-| `docs/` | `PROTOCOL.md` (the protocol), `DESIGN.md` (design and decisions) |
+| `docs/` | `PROTOCOL.md` (the protocol, in Chinese; `PROTOCOL.en.md` in English), `DESIGN.md` (design and decisions), `USAGE.md` (running webacp), `SELF-HOSTING.md` (your own relay) |
 
 ## Set up
 
@@ -34,7 +35,7 @@ To run everything locally:
 # 1. the relay, on ws://127.0.0.1:8787
 cd crates/webacp-relay && npm install && npm run dev
 
-# 2. the site and demo, on http://localhost:5280 (click "Connect your agent")
+# 2. the site and demo, on http://localhost:5280 (click "Connect your computer")
 cd web && npm install && npm run dev
 
 # 3. pair with the code the page shows, then share a folder
@@ -52,8 +53,9 @@ cargo clippy --all-targets --locked -- -D warnings && cargo test --locked     # 
 cargo clippy -p webacp-speech --all-targets --locked -- -D warnings && cargo test -p webacp-speech --locked
 cargo clippy -p webacp-relay --target wasm32-unknown-unknown --locked -- -D warnings
 (cd crates/webacp-relay && worker-build --release)
-(cd web && npm ci && npm run check)
+(cd web && npm ci && npm run check && npm test && npm run build)
 (cd genui && bun install --frozen-lockfile && bun run typecheck && bun test)
+node preview/build.mjs                                                          # preview.webacp.dev (bundled with web's esbuild: after web's install)
 genui/node_modules/.bin/tsc -p clients/ts && bun test clients/ts                # the shared browser client (after genui's install)
 shellcheck -s sh scripts/install.sh
 ```
@@ -86,8 +88,8 @@ The body says why and how it was checked (which test, which agent, which platfor
 
 - Changes are batched. There is at most one release a week, except for a security fix.
 - Each pull request that changes behavior adds a line to `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
-- To release: move the Unreleased lines under a new `## [X.Y.Z] - YYYY-MM-DD` heading, bump the versions, commit as `webacp X.Y.Z: …`, and push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds every target, attests the archives' provenance and publishes the GitHub release, using that CHANGELOG section as its notes. Installed copies update themselves from the latest release.
-- The relay (`cd crates/webacp-relay && npx wrangler deploy`) and the site (`cd web && npm run deploy`) are deployed separately.
+- To release: move the Unreleased lines under a new `## [X.Y.Z] - YYYY-MM-DD` heading, bump the versions, commit as `webacp X.Y.Z: …`, and push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds every target, attests the archives' provenance and publishes the GitHub release, using that CHANGELOG section as its notes. Installed copies update themselves from the latest release, and the relay's installers download from the latest release of `GITHUB_REPO` (`crates/webacp-relay/wrangler.toml`).
+- The relay (`relay.webacp.dev`: `cd crates/webacp-relay && npx wrangler deploy`) and the site (`webacp.dev` and `preview.webacp.dev`: `cd web && npm run deploy`) are deployed separately.
 
 ## License
 

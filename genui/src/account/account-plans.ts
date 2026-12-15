@@ -5,7 +5,7 @@ import { alertBox } from './account.ts';
 import { gButton, h } from '../chat-ui/dom.ts';
 import type { AccountConfig } from '../app/config.ts';
 import { type Strings, t } from '../i18n/i18n.ts';
-import type { Entitlement, Product, ProductItem, Sub3 } from './sub3.ts';
+import type { Entitlement, Product, ProductItem, Sub3 } from '../../../clients/ts/sub3.ts';
 import '../i18n/i18n-more.ts';
 
 /** What the plans read from the account. */

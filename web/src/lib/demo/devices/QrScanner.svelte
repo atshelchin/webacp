@@ -1,7 +1,13 @@
 <script lang="ts">
 	// Scan the QR code `webacp link` shows on a computer that already has
 	// webacp: the page reads the invitation itself (any app can, see
-	// docs/PROTOCOL.md 2.2.1), with the camera or from a photo of it.
+	// docs/PROTOCOL.md 2.2.1), with the camera or from a photo of it. The
+	// invitation's format is the shared client's (clients/ts/invitation.ts);
+	// reading the code is GenUI's detector (the browser's own, else jsQR with
+	// its version-23 table corrected, with a pass for codes shown in a
+	// terminal and a ladder of attempts for photos).
+	import { parseInvitation } from '../../../../../clients/ts/invitation.ts';
+	import { type QrDetector, createQrDetector } from '../../../../../genui/src/scan/qr-detect.ts';
 	import Icon from '../ui/Icon.svelte';
 	let { onresult, onclose }: { onresult: (invite: string, relay?: string) => void; onclose: () => void } = $props();
 
@@ -10,52 +16,13 @@
 	let stream: MediaStream | null = null;
 	let frame = 0;
 	let done = false;
-	const canvas = document.createElement('canvas');
 
-	/** The invitation in a scanned text: `webacp:join?invite=…&relay=…`, or a
-	 * link with `#join=…` (from `webacp link --app`). */
-	export function parseInvitation(text: string): { invite: string; relay?: string } | null {
-		const trimmed = text.trim();
-		let params: URLSearchParams | null = null;
-		if (trimmed.startsWith('webacp:join?')) params = new URLSearchParams(trimmed.slice('webacp:join?'.length));
-		else {
-			try {
-				const url = new URL(trimmed);
-				params = new URLSearchParams(url.hash.slice(1) || url.search.slice(1));
-				if (params.has('join')) params.set('invite', params.get('join')!);
-			} catch {
-				return null;
-			}
-		}
-		const invite = params.get('invite');
-		if (!invite || !/^[A-Za-z0-9_-]{16,64}$/.test(invite)) return null;
-		const relay = params.get('relay') ?? undefined;
-		return { invite, relay: relay && /^wss?:\/\//.test(relay) ? relay : undefined };
-	}
-
-	type Detect = (source: CanvasImageSource, width: number, height: number) => Promise<string | null>;
-	let detect: Detect | null = null;
-
-	async function detector(): Promise<Detect> {
-		if (detect) return detect;
-		const native = (window as any).BarcodeDetector;
-		if (native && (await native.getSupportedFormats?.())?.includes('qr_code')) {
-			const d = new native({ formats: ['qr_code'] });
-			detect = async (source) => (await d.detect(source))[0]?.rawValue ?? null;
-		} else {
-			const jsQR = (await import('jsqr')).default;
-			detect = async (source, width, height) => {
-				const scale = Math.min(1, 800 / Math.max(width, height));
-				canvas.width = Math.round(width * scale);
-				canvas.height = Math.round(height * scale);
-				const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-				ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-				const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-				return jsQR(image.data, image.width, image.height, { inversionAttempts: 'attemptBoth' })?.data ?? null;
-			};
-		}
-		return detect;
-	}
+	let detect: Promise<QrDetector> | null = null;
+	const detector = () =>
+		(detect ??= createQrDetector().catch((error) => {
+			detect = null;
+			throw error;
+		}));
 
 	function found(text: string | null): boolean {
 		if (!text || done) return false;
@@ -83,7 +50,7 @@
 				if (!busy && video.readyState >= 2) {
 					busy = true;
 					try {
-						found(await run(video, video.videoWidth, video.videoHeight));
+						found(await run.detect(video, video.videoWidth, video.videoHeight));
 					} catch {
 						/* a frame that could not be read */
 					}
@@ -101,7 +68,7 @@
 		if (!file) return;
 		try {
 			const bitmap = await createImageBitmap(file);
-			const text = await (await detector())(bitmap, bitmap.width, bitmap.height);
+			const text = await (await detector()).readPhoto(bitmap);
 			if (!found(text)) problem ||= 'No QR code found in that picture.';
 		} catch (error) {
 			problem = `Could not read that picture: ${error instanceof Error ? error.message : error}`;

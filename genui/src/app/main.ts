@@ -144,7 +144,7 @@ async function start() {
 	// While connecting by account is on (`agent.sub3` not "off"), people sign in at the sub3 the relay
 	// trusts (production by default), with this browser's key in the sign-in: that one signature is
 	// the token and the permission the relay and the computers accept. The app's own product is read
-	// and bought in its environment by the signed-in address (config.ts `sub3Sites`, src/account/sub3.ts).
+	// and bought in its environment by the signed-in address (config.ts `sub3Sites`, clients/ts/sub3.ts).
 	const label = browserLabel(navigator.userAgent, lang);
 	const sites = sub3Sites(app);
 	const accounts = !!sites?.accounts;

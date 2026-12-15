@@ -8,7 +8,6 @@ import { memoryBackend } from '../src/storage.ts';
 import { checkCode } from '../../clients/ts/keys.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { chatInstructions, coreInstructions, firstPromptGuide } from '../src/chat/instructions.ts';
-import { parseHash, parseInvitation, validRelay } from '../src/chat/pairing.ts';
 import { fill } from '../src/chat/strings.ts';
 import { TOOL_NAMES } from '../src/chat/tool-names.ts';
 import { ALL_TOOLS } from '../src/chat/tools.ts';
@@ -100,20 +99,6 @@ describe('pairing and devices', () => {
 		expect(hub.pairing.peek().joining).toBe(true);
 		expect(hub.join('not an invitation')).toBe(false);
 		expect(hub.join(`webacp:join?invite=${invite}`)).toBe(true);
-	});
-
-	test('invitation and hash parsing (QrScanner rules), relays', () => {
-		const id = 'abcDEF_-0123456789';
-		expect(parseInvitation(`webacp:join?invite=${id}&relay=${encodeURIComponent('wss://r.example.com')}`)).toEqual({ invite: id, relay: 'wss://r.example.com' });
-		expect(parseInvitation(`https://app.example.com/app/#join=${id}`)).toEqual({ invite: id, relay: undefined });
-		expect(parseInvitation(`https://app.example.com/?join=${id}`)).toEqual({ invite: id, relay: undefined });
-		expect(parseInvitation('webacp:join?invite=short')).toBeNull();
-		expect(parseInvitation(`webacp:join?invite=${id}&relay=https://evil`)).toEqual({ invite: id, relay: undefined });
-		expect(parseInvitation('hello')).toBeNull();
-		expect(parseHash(`#join=${id}&relay=wss%3A%2F%2Fr.example.com&c=s1`)).toEqual({ invite: id, relay: 'wss://r.example.com', open: 's1' });
-		expect(validRelay('wss://relay.example.com/')).toBe('wss://relay.example.com');
-		expect(validRelay('ws://relay.example.com')).toBeNull();
-		expect(validRelay('ws://localhost:8787')).toBe('ws://localhost:8787');
 	});
 
 	test('two devices: labels, switching drops the other conversations, forgetting moves to the next', async () => {

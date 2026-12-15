@@ -49,6 +49,8 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+      # preview.webacp.dev: its service worker is bundled with the core it shares with web's (web's esbuild).
+      - run: node ../preview/build.mjs
 
   genui:
     runs-on: ubuntu-24.04

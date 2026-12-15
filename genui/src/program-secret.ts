@@ -55,7 +55,7 @@ export function encodeSecret(s: ProgramSecret): string {
 	return SECRET_PREFIX + b64url(new TextEncoder().encode(JSON.stringify(ordered)));
 }
 
-/** A relay the secret may name: `wss://host[:port]`, or `ws://` only on this machine (as src/chat/pairing.ts `validRelay`). */
+/** A relay the secret may name: `wss://host[:port]`, or `ws://` only on this machine (as clients/ts/invitation.ts `validRelay`). */
 export function relayOk(relay: string): boolean {
 	return /^wss:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(relay) || /^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/.test(relay);
 }

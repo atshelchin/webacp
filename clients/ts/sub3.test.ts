@@ -2,8 +2,8 @@
 // /v1/orders in the shapes of sub3's spec (and its own examples/testing/fake-sub3.mjs), session tokens signed
 // with a real Ed25519 key, a fake popup window and a manual clock. Nothing talks to the real sub3.
 import { describe, expect, test } from 'bun:test';
-import { createSub3, Sub3Error, wellKnown, type Entitlement, type MessageLike, type Sub3Config, type WindowLike } from '../src/account/sub3.ts';
-import { b64url } from '../../clients/ts/base64url.ts';
+import { createSub3, Sub3Error, wellKnown, type Entitlement, type MessageLike, type Sub3Config, type WindowLike } from './sub3.ts';
+import { b64url } from './base64url.ts';
 
 const ORIGIN = 'https://app.example';
 const PROD = 'https://sub3.dev';
@@ -599,29 +599,30 @@ describe('storage and product', () => {
 	});
 });
 
+const KEY = 'A'.repeat(43);
+/** sub3's "with a key" sign-in message (§2.8), for `uri` (the environment's /login). */
+const keyMessage = (uri: string) =>
+	[
+		`sub3.dev wants you to sign in with your Ethereum account:`,
+		USER,
+		'',
+		`Sign in to ${ORIGIN} with sub3, and let the key it keeps in this browser act for you there until 2027-02-01T00:00:00Z.`,
+		'',
+		`URI: ${uri}`,
+		'Version: 1',
+		'Chain ID: 5042',
+		'Nonce: n',
+		'Issued At: 2027-01-02T00:00:00Z',
+		'Expiration Time: 2027-02-01T00:00:00Z',
+		'Resources:',
+		`- ${ORIGIN}`,
+		`- urn:sub3:key:ed25519:${KEY}`,
+	].join('\n');
+
 describe('two environments: sign-in where the WebACP relay trusts, the product in its own', () => {
 	// The examples' setup: sub3/test-item exists only in the sandbox; the public relay trusts production tokens.
 	const twoEnvs = (extra: Partial<Sub3Config> = {}, rest: Omit<Parameters<typeof setup>[0] & object, 'config'> = {}) =>
 		setup({ ...rest, config: { sandbox: true, signIn: { site: PROD }, ...extra } });
-	const KEY = 'A'.repeat(43);
-	/** sub3's "with a key" sign-in message (§2.8), for `uri` (the environment's /login). */
-	const keyMessage = (uri: string) =>
-		[
-			`sub3.dev wants you to sign in with your Ethereum account:`,
-			USER,
-			'',
-			`Sign in to ${ORIGIN} with sub3, and let the key it keeps in this browser act for you there until 2027-02-01T00:00:00Z.`,
-			'',
-			`URI: ${uri}`,
-			'Version: 1',
-			'Chain ID: 5042',
-			'Nonce: n',
-			'Issued At: 2027-01-02T00:00:00Z',
-			'Expiration Time: 2027-02-01T00:00:00Z',
-			'Resources:',
-			`- ${ORIGIN}`,
-			`- urn:sub3:key:ed25519:${KEY}`,
-		].join('\n');
 
 	test('login at production with the key; the token is checked against production; the session is kept under production', async () => {
 		const t = twoEnvs();
@@ -834,5 +835,42 @@ describe('a program grant (WebACP program keys: a key with the use label "progra
 		await expect(t.sub3.programGrant(KEY, 367, DEVICE)).rejects.toMatchObject({ code: 'bad_request' });
 		await expect(t.sub3.programGrant(KEY, 30, 'NOT-A-DEVICE')).rejects.toMatchObject({ code: 'bad_request' });
 		expect(t.opened).toEqual([]);
+	});
+});
+
+describe('sign-in only (no product): webacp.dev', () => {
+	const signInOnly = (rest: { blocked?: boolean } = {}) => setup({ ...rest, config: { product: undefined } });
+	const keyResult = async () => ({ ...(await loginResult()), siwe: { message: keyMessage(`${PROD}/login`), signature: '0x01' }, keyExpiresAt: 1_801_000_000 });
+
+	test('a popup sign-in with the key gives the session and the grant; nothing asks for a product, access or plans', async () => {
+		const t = signInOnly();
+		const pending = t.sub3.login({ key: KEY, mode: 'popup-only' });
+		expect(t.opened).toEqual([`${PROD}/login?key=ed25519%3A${KEY}`]);
+		t.from({ type: 'sub3:ready' });
+		t.from({ type: 'sub3:result', result: await keyResult() });
+		const session = await drive(pending, t.clock);
+		expect(session).toMatchObject({ address: user, grant: { key: KEY, signature: '0x01', expiresAt: 1_801_000_000 } });
+		await drive(t.sub3.entitlement({ fresh: true }), t.clock);
+		expect(t.requests.map((r) => new URL(r.url).pathname)).toEqual(['/.well-known/jwks.json']);
+		expect(await t.sub3.entitlement()).toMatchObject({ status: 'unknown', address: user, error: 'no_product' });
+		await expect(t.sub3.product()).rejects.toMatchObject({ code: 'unknown_product' });
+		await expect(t.sub3.checkout('pro')).rejects.toMatchObject({ code: 'bad_request' });
+		expect(t.opened.length).toBe(1);
+	});
+
+	test('popup-only: a blocked popup rejects with "blocked", never a redirect', async () => {
+		const t = signInOnly({ blocked: true });
+		await expect(t.sub3.login({ key: KEY, mode: 'popup-only' })).rejects.toMatchObject({ code: 'blocked' });
+		expect(t.navigated).toEqual([]);
+		expect([...t.store.keys()]).toEqual([]);
+	});
+
+	test('a grant for another site is not kept: the caller sees no grant', async () => {
+		const t = signInOnly();
+		const pending = t.sub3.login({ key: KEY, mode: 'popup-only' });
+		const other = (await keyResult()) as { siwe: { message: string } };
+		other.siwe.message = other.siwe.message.replace(`- ${ORIGIN}\n`, '- https://evil.example\n');
+		t.from({ type: 'sub3:result', result: other });
+		expect((await drive(pending, t.clock)).grant).toBeUndefined();
 	});
 });

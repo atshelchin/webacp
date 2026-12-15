@@ -1,6 +1,6 @@
 # Using webacp
 
-The reference for people running webacp: commands, settings, agents, files, voice, and how to build and release it.
+The reference for people running webacp: commands, settings, agents, files and voice.
 For what webacp is, start with the [README](../README.md); for building a web app on it, [PROTOCOL.en.md](PROTOCOL.en.md).
 
 ## Install and commands
@@ -106,38 +106,9 @@ v3). webacp downloads unmodified copies from its own host,
 (`crates/webacp-speech/licenses/`). Earlier versions kept speech models under `~/.local/share/webacp/models/` and
 `~/.local/share/webacp/voice-venv`; nothing uses them now, and they can be deleted.
 
-## Run locally
+## Building from source
 
-Needs Rust, Node 22, and `worker-build` 0.9 (`cargo install worker-build --version 0.9.0`).
-
-```sh
-# 1. relay on ws://127.0.0.1:8787
-cd crates/webacp-relay && npm install && npm run dev
-
-# 2. demo page on http://localhost:5280: click "Connect your computer"
-cd web && npm install && npm run dev
-
-# 3. pair with the code the page shows, then share a folder
-cargo run -p webacp-cli -- pair <code> --relay ws://127.0.0.1:8787
-```
-
-`RUST_LOG=webacp=debug` shows each agent's stderr. `WEBACP_HOME=<dir>` keeps a separate identity (handy for testing several devices).
-
-## Release and deploy
-
-- Binaries: push a tag `v*`; `.github/workflows/release.yml` builds the five targets and publishes them as a GitHub release. The relay's installers download from the latest release of `GITHUB_REPO` (`crates/webacp-relay/wrangler.toml`).
-- Relay (`relay.webacp.dev`): `cd crates/webacp-relay && npx wrangler deploy`.
-- Site (`webacp.dev`, a SvelteKit Worker that also serves `/install.sh` and `/install.ps1`): `cd web && npm run deploy`.
-
-## Checks
-
-```sh
-cargo test && cargo clippy --all-targets      # CLI + protocol
-cargo clippy -p webacp-relay --target wasm32-unknown-unknown
-cd crates/webacp-relay && worker-build --release
-cd web && npm run check
-cd genui && bun install --frozen-lockfile && bun run typecheck && bun test
-shellcheck -s sh scripts/install.sh
-```
-
-End-to-end tests against a local relay and real agents: `tests/e2e/README.md`.
+Running the relay, the site and the program locally, the checks CI runs, and how releases and deploys work are in
+[CONTRIBUTING.md](../CONTRIBUTING.md): [Set up](../CONTRIBUTING.md#set-up), [Checks](../CONTRIBUTING.md#checks),
+[Releases](../CONTRIBUTING.md#releases). `RUST_LOG=webacp=debug` shows each agent's stderr; `WEBACP_HOME=<dir>` keeps a
+separate identity (handy for testing several devices).

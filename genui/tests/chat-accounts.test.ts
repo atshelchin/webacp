@@ -12,7 +12,7 @@ import type { AccountLink } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
 import { type AccountConfig, sub3Sites } from '../src/app/config.ts';
 import { pickStrings } from '../src/i18n/i18n.ts';
-import type { MessageLike, WindowLike } from '../src/account/sub3.ts';
+import type { MessageLike, WindowLike } from '../../clients/ts/sub3.ts';
 import { memoryBackend } from '../src/storage.ts';
 import { b64url } from '../../clients/ts/base64url.ts';
 import { ownedDevices } from '../../clients/ts/accounts.ts';

@@ -86,24 +86,17 @@ model and its known limits, and report vulnerabilities privately there.
 
 | | |
 |---|---|
-| [docs/USAGE.md](docs/USAGE.md) | commands, settings, agents, files, voice, building from source |
+| [docs/USAGE.md](docs/USAGE.md) | commands, settings, agents, files, voice |
 | [docs/PROTOCOL.en.md](docs/PROTOCOL.en.md) | how a web app talks to an agent ([中文原文](docs/PROTOCOL.md)) |
 | [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md) | run your own relay |
 | [docs/DESIGN.md](docs/DESIGN.md) | design and decisions (Chinese) |
 | [CHANGELOG.md](CHANGELOG.md) | what changed in each release |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | build, test, and send changes |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | the repository's layout; build from source, test, release, and send changes |
 
 ## Layout
 
-| Path | What |
-|---|---|
-| `crates/webacp-cli` | the `webacp` program: device identity, thin ACP proxy, local MCP endpoint for page tools |
-| `crates/webacp-relay` | the relay (Rust on Cloudflare Workers): pairing, signed connections, routing |
-| `crates/webacp-proto` | frame format, signed texts and pairing codes shared by both |
-| `crates/webacp-speech` | the local speech program (ONNX Runtime) and its model catalog and licenses |
-| `web/` | webacp.dev: the demo, console and file viewer |
-| `genui/` | the GenUI page runtime (TypeScript, Bun) |
-| `examples/minimal/` | the smallest complete web app on the protocol |
+What each folder holds (the program, the relay, the shared browser client `clients/ts/`, the site, GenUI, the
+examples) is in [CONTRIBUTING.md](CONTRIBUTING.md#layout).
 
 ## License
 
