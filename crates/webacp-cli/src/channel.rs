@@ -1184,8 +1184,8 @@ impl Channel {
         Ok(out)
     }
 
-    /// The file `params.path` names (relative to the conversation's folder, or
-    /// absolute), resolved: a file inside a shared folder or this app's own,
+    /// The file `params.path` names (relative to the conversation's folder,
+    /// from the home folder with `~/`, or absolute), resolved: a file inside a shared folder or this app's own,
     /// and not one that holds secrets.
     fn shared_file(&self, params: &Value) -> Result<(PathBuf, std::fs::Metadata), Refusal> {
         let raw = params
@@ -1196,11 +1196,19 @@ impl Channel {
         if raw.is_empty() {
             return Err((INVALID_PARAMS, "`path` is empty".into()));
         }
-        let path = Path::new(raw);
-        let path = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            self.cwd.clone().unwrap_or_default().join(path)
+        let path = match raw
+            .strip_prefix("~")
+            .filter(|r| r.is_empty() || r.starts_with(['/', '\\']))
+        {
+            // From the home folder (`~/Applications/…`).
+            Some(rest) => crate::home::home_dir()
+                .ok_or((
+                    INVALID_PARAMS,
+                    "this computer has no home folder".to_string(),
+                ))?
+                .join(rest.trim_start_matches(['/', '\\'])),
+            None if Path::new(raw).is_absolute() => PathBuf::from(raw),
+            None => self.cwd.clone().unwrap_or_default().join(raw),
         };
         let file = path
             .canonicalize()
