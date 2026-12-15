@@ -1,6 +1,6 @@
 use super::*;
 use crate::device::home::{Home, Pairing};
-use crate::pages::channel::harness::key as k;
+use crate::pages::channel::test_keys::key as k;
 use crate::pages::push::fake::Browser;
 
 // --- when ---
@@ -2240,7 +2240,7 @@ impl PageChannel {
         let mut page = PageChannel::open_as(cfg, channel, origin, &k(name), None);
         let x = crate::pages::e2e::tests::Page::new();
         let sig = webacp_proto::auth::b64(
-            &crate::pages::channel::harness::signer(name)
+            &crate::pages::channel::test_keys::signer(name)
                 .sign(webacp_proto::auth::e2e_offer_text(&cfg.device, &x.public).as_bytes())
                 .to_bytes(),
         );

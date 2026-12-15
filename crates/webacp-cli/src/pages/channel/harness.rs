@@ -6,21 +6,7 @@ use crate::agents::run::scripted;
 
 pub const ORIGIN: &str = "https://a.example";
 
-/// The Ed25519 key a test page named `name` (`k1`, `other`…) signs with.
-pub fn signer(name: &str) -> ed25519_dalek::SigningKey {
-    use sha2::Digest as _;
-    let seed: [u8; 32] = sha2::Sha256::digest(format!("harness page {name}")).into();
-    ed25519_dalek::SigningKey::from_bytes(&seed)
-}
-
-/// The browser key of the test page named `name`; a key given as itself
-/// (43 characters of base64url) stays as it is.
-pub fn key(name: &str) -> String {
-    if webacp_proto::auth::valid_key(name) {
-        return name.to_string();
-    }
-    webacp_proto::auth::b64(&signer(name).verifying_key().to_bytes())
-}
+pub use super::test_keys::{key, signer};
 
 /// A device in a folder of its own: one shared folder, the app
 /// folders, pages `k1`… paired for [`ORIGIN`], `other` for another site.

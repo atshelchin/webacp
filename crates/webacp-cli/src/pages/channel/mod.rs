@@ -827,6 +827,27 @@ mod tests {
     }
 }
 
+/// The keys of the tests' pages, on every system (the channel harness
+/// itself runs on Unix).
+#[cfg(test)]
+pub mod test_keys {
+    /// The Ed25519 key a test page named `name` (`k1`, `other`…) signs with.
+    pub fn signer(name: &str) -> ed25519_dalek::SigningKey {
+        use sha2::Digest as _;
+        let seed: [u8; 32] = sha2::Sha256::digest(format!("harness page {name}")).into();
+        ed25519_dalek::SigningKey::from_bytes(&seed)
+    }
+
+    /// The browser key of the test page named `name`; a key given as itself
+    /// (43 characters of base64url) stays as it is.
+    pub fn key(name: &str) -> String {
+        if webacp_proto::auth::valid_key(name) {
+            return name.to_string();
+        }
+        webacp_proto::auth::b64(&signer(name).verifying_key().to_bytes())
+    }
+}
+
 #[cfg(all(test, unix))]
 pub mod harness;
 #[cfg(all(test, unix))]
