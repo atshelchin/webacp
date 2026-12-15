@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+<style>.bg{fill:#ffffff}.chrome{fill:#f4f4f5}.page{fill:#f7f7f8}.line{stroke:#e4e4e7}.linef{fill:#e4e4e7}.text{fill:#18181b}.muted{fill:#63636e}.soft{fill:#ececef}.card{fill:#ffffff;stroke:#e4e4e7}.field{fill:#ffffff;stroke:#d4d4d8}.primary{fill:#2563eb}.ptext{fill:#ffffff}.link{fill:#2563eb}.user{fill:#e9effd}.tint{fill:#e5ecfd}.okbg{fill:#effbf3;stroke:#bfe8cc}.ok{fill:#15803d}.okline{stroke:#15803d}.warnbg{fill:#fff7ed;stroke:#fbd7ae}.warn{fill:#b45309}.warnline{stroke:#b45309}.dot{fill:#d4d4d8}.shadow{fill:#000;opacity:.035}@media (prefers-color-scheme: dark){.bg{fill:#18181b}.chrome{fill:#111113}.page{fill:#0e0e10}.line{stroke:#2c2c32}.linef{fill:#2c2c32}.text{fill:#ededf0}.muted{fill:#a1a1aa}.soft{fill:#232328}.card{fill:#18181b;stroke:#2c2c32}.field{fill:#111113;stroke:#3a3a42}.primary{fill:#2563eb}.ptext{fill:#ffffff}.link{fill:#497dee}.user{fill:#1c2d55}.tint{fill:#1b2b4f}.okbg{fill:#0f2318;stroke:#1d4a2e}.ok{fill:#4ade80}.okline{stroke:#4ade80}.warnbg{fill:#2a1c0c;stroke:#5a3a12}.warn{fill:#fbbf24}.warnline{stroke:#fbbf24}.dot{fill:#3a3a42}.shadow{fill:#000;opacity:.25}}</style>
+<rect class="page" width="1200" height="760"/>
+<rect class="chrome" width="1200" height="48"/>
+<path class="line" d="M0 48.5H1200" fill="none"/>
+<circle class="dot" cx="26" cy="24" r="6"/><circle class="dot" cx="46" cy="24" r="6"/><circle class="dot" cx="66" cy="24" r="6"/>
+<rect class="page" x="440" y="11" width="320" height="26" rx="13"/>
+<text class="muted" x="600" y="29" font-size="13" text-anchor="middle">Language Studio</text>
+<rect class="bg" y="49" width="1200" height="60"/>
+<path class="line" d="M0 109.5H1200" fill="none"/>
+<g transform="translate(28 65)"><rect width="28" height="28" rx="7" class="primary"/><path d="M7 8h10a3.5 3.5 0 0 1 3.5 3.5v4A3.5 3.5 0 0 1 17 19h-4.5l-4 3.2V19H7a3.5 3.5 0 0 1-3.5-3.5v-4A3.5 3.5 0 0 1 7 8z" fill="#fff" transform="translate(2 -1)"/></g>
+<text class="text" x="66" y="85" font-size="16" font-weight="650">Language Studio</text>
+<rect class="okbg" x="960" y="63" width="212" height="32" rx="16" stroke-width="1"/>
+<circle class="ok" cx="980" cy="79" r="4.5"/>
+<text class="ok" x="993" y="84" font-size="13" font-weight="600">Connected · encrypted</text>
+<rect class="user" x="718" y="140" width="282" height="46" rx="16"/>
+<text class="text" x="738" y="169" font-size="16">Role-play ordering in a café</text>
+<text class="text" x="200" y="230" font-size="17">Let’s warm up with one sentence. Translate it, then press Check.</text>
+<rect class="shadow" x="202" y="268" width="800" height="370" rx="18"/>
+<rect class="card" x="200.5" y="262.5" width="799" height="370" rx="16" stroke-width="1"/>
+
+<text class="text" x="232" y="308" font-size="20" font-weight="680">Translate into German</text>
+<text class="muted" x="232" y="334" font-size="14">Task 2 of 4 · At the café</text>
+<rect class="soft" x="768" y="298" width="200" height="8" rx="4"/><rect class="primary" x="768" y="298" width="100" height="8" rx="4"/>
+<rect class="tint" x="232" y="360" width="736" height="66" rx="12"/>
+<text class="text" x="256" y="401" font-size="21" font-weight="560">I’d like a coffee and the bill, please.</text>
+<text class="muted" x="232" y="458" font-size="14" font-weight="600">Your answer</text>
+<rect class="field" x="232.5" y="470.5" width="735" height="50" rx="10" stroke-width="1.5"/>
+<text class="text" x="250" y="502" font-size="17">Ich hätte gern einen Kaffee und die Rechnung, bitte.</text>
+<rect class="primary" x="878" y="536" width="90" height="40" rx="9"/>
+<text class="ptext" x="923" y="561" font-size="15" font-weight="620" text-anchor="middle">Check</text>
+<rect class="okbg" x="232.5" y="536.5" width="630" height="40" rx="9" stroke-width="1"/>
+<circle class="okline" cx="256" cy="556.5" r="8" fill="none" stroke-width="2"/><path class="okline" d="M252.5 556.5l2.5 2.5 4.5-5" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text class="ok" x="274" y="562" font-size="15" font-weight="560">Correct! “hätte gern” is the polite way to order.</text>
+<path class="line" d="M232 598.5h736" fill="none"/>
+<text class="muted" x="232" y="622" font-size="13">Saved to data/words.jsonl · next review in 2 days</text>
+
+<rect class="field" x="200.5" y="676.5" width="799" height="54" rx="16" stroke-width="1"/>
+<text class="muted" x="224" y="709" font-size="15">Ask about a word, a phrase or your plan…</text>
+<circle class="primary" cx="970" cy="703" r="17"/>
+<path class="ptext" d="M970 695l-6.5 6.5h4.5v8h4v-8h4.5z"/>
+</svg>

@@ -1,0 +1,40 @@
+{
+	"version": 1,
+	"id": "algo",
+	"revision": 1,
+	"title": "Identicons",
+	"state": { "addr": "NQ07 0000 0000 0000 0000 0000 0000 0000 0000" },
+	"root": {
+		"id": "root",
+		"type": "card",
+		"children": [
+			{ "id": "title", "type": "heading", "text": "Nimiq identicons" },
+			{ "id": "intro", "type": "text", "text": "One deterministic avatar per string. Type any address or name." },
+			{ "id": "addr", "type": "input", "bind": "addr", "label": "Address or name" },
+			{
+				"id": "sizes",
+				"type": "row",
+				"align": "end",
+				"children": [
+					{ "id": "sm", "type": "identicon", "value": { "bind": "addr" }, "size": "sm" },
+					{ "id": "md", "type": "identicon", "value": { "bind": "addr" } },
+					{ "id": "lg", "type": "identicon", "value": { "bind": "addr" }, "size": "lg" },
+					{ "id": "xl", "type": "identicon", "value": { "bind": "addr" }, "size": "xl" },
+					{ "id": "xl-circle", "type": "identicon", "value": { "bind": "addr" }, "size": "xl", "shape": "circle", "label": "Round avatar" }
+				]
+			},
+			{
+				"id": "people",
+				"type": "row",
+				"gap": "lg",
+				"children": [
+					{ "id": "p1", "type": "identicon", "value": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "size": "lg" },
+					{ "id": "p2", "type": "identicon", "value": "NQ48 8CKH BA24 2VR3 N249 N8MN J5XX 74DB 5XJ8", "size": "lg" },
+					{ "id": "p3", "type": "identicon", "value": "vitalik.eth", "size": "lg" },
+					{ "id": "p4", "type": "identicon", "value": "中文名字", "size": "lg" },
+					{ "id": "p5", "type": "identicon", "value": "🦊 fox", "size": "lg" }
+				]
+			}
+		]
+	}
+}

@@ -1,0 +1,162 @@
+/* Owner: the "widget" package — the sandboxed widget block in the app (src/widget/card.ts).
+   The widget's own content is styled inside its sandbox (src/widget-kit.css). */
+
+.g-widget { min-width: 0; }
+
+/* The <dialog> holds the frame in every mode; inline it is just a column. */
+.g-widget-panel {
+	position: static;
+	inset: auto;
+	width: 100%;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	overflow: visible;
+}
+.g-widget-panel:not([open]) { display: none; }
+
+.g-widget-surface {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	min-height: var(--g-widget-h, 180px);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius);
+	background: var(--color-surface);
+	overflow: hidden;
+}
+.g-widget-frame {
+	display: block;
+	width: 100%;
+	height: var(--g-widget-h, 180px);
+	border: 0;
+	background: transparent;
+}
+
+/* Loading, paused, error, turned off: over the frame's room. */
+.g-widget-cover {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	padding: var(--space-lg);
+	background: var(--color-surface);
+}
+.g-widget[data-state='loading'] .g-widget-cover { background: color-mix(in srgb, var(--color-surface) 70%, transparent); }
+.g-widget[data-state='consent'] .g-widget-cover,
+.g-widget[data-state='consent'] .g-widget-surface { position: static; }
+.g-widget[data-state='consent'] .g-widget-surface { min-height: 0; }
+.g-widget-loading { display: inline-flex; align-items: center; gap: 10px; color: var(--color-muted); font-size: var(--text-sm); }
+.g-widget-loading .g-spinner-ring { --g-size: 18px; }
+.g-widget-note { display: flex; flex-direction: column; align-items: center; gap: var(--space-sm); max-width: 36ch; text-align: center; color: var(--color-muted); }
+.g-widget-note-text { margin: 0; font-size: var(--text-sm); }
+.g-widget-note .g-button { margin-top: var(--space-xs); }
+
+/* The consent card: trusted page UI, never inside the sandbox. */
+.g-widget-consent { display: flex; flex-direction: column; gap: var(--space-md); width: 100%; max-width: 560px; justify-self: start; text-align: left; }
+.g-widget-consent-head { display: flex; align-items: flex-start; gap: 10px; color: var(--color-foreground); }
+.g-widget-consent-head .g-icon { flex: none; margin-top: 2px; color: var(--color-primary); }
+.g-widget-consent-title { margin: 0; font-size: var(--text-md); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.g-widget-consent-text { margin: 0; color: var(--color-muted); font-size: var(--text-sm); }
+.g-widget-consent-details { font-size: var(--text-sm); color: var(--color-muted); }
+.g-widget-consent-details > summary { cursor: pointer; width: fit-content; color: var(--color-link); }
+.g-widget-consent-list { margin: var(--space-sm) 0 0; padding-left: 1.2em; color: var(--color-foreground); font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.g-widget-consent-list ul { margin: 2px 0 6px; padding-left: 1.2em; color: var(--color-muted); }
+.g-widget-consent-more { margin: var(--space-sm) 0 0; }
+.g-widget-consent-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+.g-widget-consent-actions .g-button { max-width: 100%; }
+.g-widget-consent-actions .g-button > :not(.g-icon) { overflow: hidden; text-overflow: ellipsis; }
+
+.g-widget-code {
+	margin: 0;
+	padding: 14px 16px;
+	max-height: 460px;
+	overflow: auto;
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+	line-height: 1.55;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	color: var(--color-foreground);
+	background: color-mix(in srgb, var(--color-foreground) 4%, var(--color-surface));
+}
+
+/* The quiet row under the block: what it is, then its actions. */
+.g-widget-bar { display: flex; align-items: center; gap: var(--space-sm); min-width: 0; color: var(--color-muted); font-size: var(--text-xs); }
+.g-widget-badge { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 2px 4px; border-radius: var(--radius-sm); cursor: help; }
+.g-widget-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-widget-title::before { content: '·'; margin-right: var(--space-sm); }
+.g-widget-actions { display: flex; gap: 2px; margin-left: auto; flex: none; }
+.g-widget-act {
+	display: inline-grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-muted);
+	cursor: pointer;
+}
+.g-widget-act:hover:not(:disabled), .g-widget-act-on { background: var(--color-hover); color: var(--color-foreground); }
+.g-widget-act:disabled { opacity: 0.4; cursor: default; }
+.g-widget-close { display: none; }
+@media (pointer: coarse) { .g-widget-act { width: 40px; height: 40px; } }
+
+/* Larger: the same dialog, modal (top layer), sized for working, not edge to edge. */
+html.g-widget-modal-open { overflow: hidden; }
+.g-widget-panel:modal {
+	position: fixed;
+	inset: 0;
+	margin: auto;
+	width: min(960px, 92vw);
+	height: min(92vh, 1100px);
+	gap: 0;
+	border-radius: 20px;
+	background: var(--color-surface);
+	box-shadow: var(--shadow-lg);
+	overflow: hidden;
+	animation: g-pop var(--duration) var(--ease);
+}
+.g-widget-panel::backdrop { background: var(--backdrop); backdrop-filter: blur(6px); }
+.g-widget-panel:modal .g-widget-bar { order: -1; padding: 10px 12px 10px 20px; border-bottom: 1px solid var(--color-border); font-size: var(--text-md); color: var(--color-foreground); }
+.g-widget-panel:modal .g-widget-title { font-weight: 600; }
+.g-widget-panel:modal .g-widget-close { display: inline-grid; }
+.g-widget-panel:modal .g-widget-larger { display: none; }
+.g-widget-panel:modal .g-widget-surface { flex: 1; min-height: 0; border: 0; border-radius: 0; }
+.g-widget-panel:modal .g-widget-frame { flex: 1; height: 100%; }
+.g-widget-panel:modal .g-widget-code { max-height: none; flex: 1; }
+@media (max-width: 640px) {
+	.g-widget-panel:modal { width: 100vw; height: 100dvh; max-width: 100vw; max-height: 100dvh; border-radius: 0; box-shadow: none; padding-top: env(safe-area-inset-top); }
+	.g-widget-panel:modal .g-widget-bar { padding: 8px 8px 8px 16px; }
+}
+
+/* The browser's full screen, on the frame's parent: the frame alone, edge to edge. */
+.g-widget-exit { display: none; }
+.g-widget-surface:fullscreen { border: 0; border-radius: 0; width: 100vw; height: 100vh; background: var(--color-surface); }
+.g-widget-surface:fullscreen .g-widget-frame { flex: 1; height: 100%; }
+.g-widget-surface:fullscreen .g-widget-exit {
+	position: absolute;
+	top: max(14px, env(safe-area-inset-top));
+	right: 14px;
+	z-index: 2;
+	display: grid;
+	place-items: center;
+	width: 40px;
+	height: 40px;
+	border: 0;
+	border-radius: 50%;
+	color: var(--color-foreground);
+	background: color-mix(in srgb, var(--color-surface) 75%, transparent);
+	backdrop-filter: blur(8px);
+	box-shadow: var(--shadow);
+	cursor: pointer;
+}

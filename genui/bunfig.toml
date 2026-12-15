@@ -1,0 +1,7 @@
+# jsQR's version-23 alignment table is corrected wherever jsQR is loaded (src/scan/jsqr-fix.ts):
+# dev.ts serves the app through Bun's HTML bundler, which takes its plugins from here.
+[serve.static]
+plugins = ["./src/scan/jsqr-fix.ts"]
+
+[test]
+preload = ["./tests/preload.ts"]

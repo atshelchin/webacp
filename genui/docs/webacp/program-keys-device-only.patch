@@ -1,0 +1,3359 @@
+diff --git a/crates/webacp-cli/src/account.rs b/crates/webacp-cli/src/account.rs
+index 8544ed7..e59b7ec 100644
+--- a/crates/webacp-cli/src/account.rs
++++ b/crates/webacp-cli/src/account.rs
+@@ -8,9 +8,16 @@
+ //! browser act for you there until …", sub3 spec §2.8). Neither the relay
+ //! nor sub3 can make that signature.
+ //!
++//! The owner may also make a key for a program of their own (no browser):
++//! the same kind of signature, in sub3's third form, a key with a use label
++//! ("let its "program-<device id>" key, which may be used outside this
++//! browser, act for you there until …"), for this computer only. Such a key connects without an `Origin`, as the app
++//! of the origin it was made from (`docs/PROTOCOL.md` §2.10).
++//!
+ //! Files in the webacp home: `account.json` (the owner), `grants.json` (the
+ //! browser keys the owner let in, checked once and remembered until they
+-//! expire), `revoked.json` (keys and "everything signed before").
++//! expire, and the program keys the owner made), `revoked.json` (keys and
++//! "everything signed before").
+ 
+ use std::path::Path;
+ use std::time::Duration;
+@@ -24,9 +31,27 @@ use crate::home::{Home, now_ms};
+ 
+ /// A key may act for the owner for at most this long (sub3 `KEY_LIFETIME`).
+ pub const KEY_LIFETIME_S: u64 = 30 * 24 * 60 * 60;
++/// A program key may act for the owner for at most this long (a year, and
++/// a day for the leap year); never without an end.
++pub const PROGRAM_KEY_LIFETIME_S: u64 = 366 * 24 * 60 * 60;
++/// Live program keys one origin may have on this computer.
++pub const MAX_PROGRAM_KEYS: usize = 20;
++/// A program key's name is a label of at most this many characters.
++pub const MAX_PROGRAM_NAME: usize = 80;
++/// A program key's use label is this followed by the id of the one
++/// computer the key is for (`urn:sub3:key-use:program-<device id>`; 8 + 24
++/// characters, the most a label may have).
++pub const PROGRAM_USE_PREFIX: &str = "program-";
++
++/// The use label a program key for computer `device` is signed with. With
++/// the computer in the signed words, one signature makes a key for one
++/// computer: a page cannot take it to the owner's other computers.
++pub fn program_use(device: &str) -> String {
++    format!("{PROGRAM_USE_PREFIX}{device}")
++}
+ /// Clocks may differ by this much.
+ const SKEW_S: u64 = 5 * 60;
+-/// A sign-in on this computer must be this fresh.
++/// A sign-in on this computer, or for a new program key, must be this fresh.
+ const LOGIN_AGE_S: u64 = 10 * 60;
+ 
+ /// Which sub3 the device trusts: its sign-in pages and the chain its smart
+@@ -106,17 +131,49 @@ pub struct SignIn {
+     pub resources: Vec<String>,
+ }
+ 
++/// Which of sub3's sign-ins a message is. A signature for one never passes
++/// for another: a browser's permission is not a program's, and the other
++/// way round.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Form {
++    /// Signing in, no key (`webacp login`).
++    Plain,
++    /// Letting the key a page keeps in this browser act for the user.
++    Browser,
++    /// Letting a key with a use label act for the user, a key that may be
++    /// used outside the browser ([`SignIn::key_use`]); program keys are the
++    /// label `program` (§2.10).
++    Use,
++}
++
+ impl SignIn {
+     /// The site signed in to: the first resource.
+     pub fn audience(&self) -> &str {
+         self.resources.first().map_or("", String::as_str)
+     }
+ 
+-    /// The browser key the owner let act for them (`ed25519:` stripped), if any.
++    /// The key the owner let act for them (`ed25519:` stripped), if any: a
++    /// browser's, or a program's.
+     pub fn key(&self) -> Option<&str> {
+         self.resources.get(1)?.strip_prefix("urn:sub3:key:ed25519:")
+     }
+ 
++    /// Which sign-in this is (of a message [`parse`] accepted).
++    pub fn form(&self) -> Form {
++        match self.resources.len() {
++            1 => Form::Plain,
++            2 => Form::Browser,
++            _ => Form::Use,
++        }
++    }
++
++    /// The use label of a key that may be used outside the browser (the
++    /// third resource, `urn:sub3:key-use:` stripped), if any. sub3 gives it
++    /// no meaning: whoever relies on the signature requires the label it needs.
++    pub fn key_use(&self) -> Option<&str> {
++        self.resources.get(2)?.strip_prefix("urn:sub3:key-use:")
++    }
++
+     /// The lowercase address.
+     pub fn owner(&self) -> String {
+         self.address.to_ascii_lowercase()
+@@ -150,7 +207,8 @@ impl SignIn {
+ 
+ /// Split a message; `None` unless it is exactly in sub3's form (written back
+ /// from its fields, it is the same text) and its statement is one of sub3's
+-/// two: a plain sign-in, or one that lets a browser key act for the user.
++/// three: a plain sign-in, one that lets a browser key act for the user, or
++/// one that lets a key with a use label act for the user ([`Form`]).
+ pub fn parse(text: &str) -> Option<SignIn> {
+     let mut lines = text.split('\n');
+     let domain = lines
+@@ -205,6 +263,12 @@ pub fn parse(text: &str) -> Option<SignIn> {
+         (Some(until), 2) if sign_in.key().is_some() => format!(
+             "Sign in to {audience} with sub3, and let the key it keeps in this browser act for you there until {until}."
+         ),
++        (Some(until), 3) if sign_in.key().is_some() => match sign_in.key_use() {
++            Some(label) if valid_use(label) => format!(
++                "Sign in to {audience} with sub3, and let its \"{label}\" key, which may be used outside this browser, act for you there until {until}."
++            ),
++            _ => return None,
++        },
+         _ => return None,
+     };
+     let checksummed =
+@@ -222,6 +286,17 @@ pub fn parse(text: &str) -> Option<SignIn> {
+     ok.then_some(sign_in)
+ }
+ 
++/// A use label as sub3 takes it: 1 to 32 of `a–z 0–9 -`, not starting or
++/// ending with `-`.
++fn valid_use(label: &str) -> bool {
++    let b = label.as_bytes();
++    let edge = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
++    (1..=32).contains(&b.len())
++        && b.iter().all(|c| edge(c) || *c == b'-')
++        && b.first().is_some_and(edge)
++        && b.last().is_some_and(edge)
++}
++
+ /// `scheme://host[:port]`, http(s), lowercase, no path.
+ fn is_origin(text: &str) -> bool {
+     let Some((scheme, rest)) = text.split_once("://") else {
+@@ -444,7 +519,22 @@ pub struct Owner {
+     pub token: Option<String>,
+ }
+ 
+-/// A browser key the owner let in, as `grants.json` keeps it.
++/// Whose key a grant lets in.
++#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "lowercase")]
++pub enum Kind {
++    /// The key a page keeps in a browser; it connects with the page's
++    /// `Origin` and a sub3 token. Entries written before program keys have
++    /// no `kind`: they are these.
++    #[default]
++    Browser,
++    /// A key the owner made for a program (§2.10); it connects without an
++    /// `Origin`, as the app of `origin`.
++    Program,
++}
++
++/// A browser key the owner let in, or a program key the owner made, as
++/// `grants.json` keeps it.
+ #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+ pub struct Grant {
+     pub key: String,
+@@ -456,6 +546,13 @@ pub struct Grant {
+     /// What the page says it is (unchecked; for the list only).
+     #[serde(default)]
+     pub label: String,
++    #[serde(default)]
++    pub kind: Kind,
++    /// A program key's name, as the page gave it (unchecked; for the list
++    /// only; no control characters).
++    #[serde(default, skip_serializing_if = "String::is_empty")]
++    pub name: String,
++    /// Unix ms; 0 for a program key not used yet.
+     pub first_used: u64,
+     pub last_used: u64,
+ }
+@@ -516,6 +613,30 @@ impl Home {
+     }
+ }
+ 
++/// grants.json is read, changed and written back by several channels at
++/// once (a page admitted, a program key made, a key used, a revocation).
++/// One at a time, so that none undoes another's change: a program key the
++/// relay registered must not vanish because an admission that started
++/// earlier wrote back the list it had read. (Another process, `webacp
++/// revoke` or `logout`, is not covered by this.)
++static GRANTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
++
++/// Read grants.json, change it, write it back, holding [`GRANTS`]. Nothing
++/// is written when `change` refuses.
++fn change_grants<T>(
++    home: &Home,
++    change: impl FnOnce(&mut Vec<Grant>) -> Result<T, Refused>,
++) -> Result<T, Refused> {
++    let _one = GRANTS.lock().unwrap_or_else(|e| e.into_inner());
++    let mut grants = home
++        .grants()
++        .map_err(|e| format!("Could not read the permissions: {e:#}"))?;
++    let out = change(&mut grants)?;
++    home.save_grants(&grants)
++        .map_err(|e| format!("Could not keep the permission: {e:#}"))?;
++    Ok(out)
++}
++
+ /// Why a page's grant is refused, in words for the page.
+ pub type Refused = String;
+ 
+@@ -543,35 +664,82 @@ pub async fn admit(
+             "This browser's permission was revoked: sign in again from a new browser key".into(),
+         );
+     }
+-    let mut grants = home.grants().unwrap_or_default();
+-    grants.retain(|g| g.expires > now && g.owner == owner.owner);
+-    let known = grants
++    let grants = home.grants().unwrap_or_default();
++    if grants
+         .iter()
+-        .position(|g| g.key == key && g.origin == origin && g.issued >= revoked.before);
+-    let (index, new) = match (known, grant) {
++        .any(|g| g.kind == Kind::Program && g.key == key)
++    {
++        // A program key is never a browser's, whatever a page signs.
++        return Err("This key was made for a program: a browser cannot use it".into());
++    }
++    let is_known = |g: &Grant, before: u64| {
++        g.kind == Kind::Browser
++            && g.key == key
++            && g.origin == origin
++            && g.issued >= before
++            && g.expires > now
++            && g.owner == owner.owner
++    };
++    let known = grants.into_iter().find(|g| is_known(g, revoked.before));
++    let (entry, new) = match (&known, grant) {
+         // A newer signature replaces a remembered one (it may last longer).
+         (_, Some(grant)) => {
+             let checked = check(sub3, &owner.owner, origin, key, grant, &revoked).await?;
+-            let first_used = known.map_or(now, |i| grants[i].first_used);
+-            if let Some(i) = known {
+-                grants.remove(i);
+-            }
+-            grants.push(Grant {
+-                label: label.chars().take(80).collect(),
+-                first_used,
+-                last_used: now,
+-                ..checked
+-            });
+-            (grants.len() - 1, known.is_none())
++            let first_used = known.as_ref().map_or(now, |g| g.first_used);
++            (
++                Grant {
++                    label: label.chars().take(80).collect(),
++                    first_used,
++                    last_used: now,
++                    ..checked
++                },
++                known.is_none(),
++            )
+         }
+-        (Some(i), None) => (i, false),
++        (Some(g), None) => (
++            Grant {
++                last_used: now,
++                ..g.clone()
++            },
++            false,
++        ),
+         (None, None) => return Err("Sign in with sub3 to use this computer's agents".into()),
+     };
+-    grants[index].last_used = now;
+-    let grant = grants[index].clone();
+-    home.save_grants(&grants)
+-        .map_err(|e| format!("Could not keep the permission: {e}"))?;
+-    Ok((grant, new))
++    // Written back on the list as it is now (another channel may have
++    // changed it while the signature was checked), and only if the key was
++    // not revoked meanwhile.
++    let signed = grant.is_some();
++    change_grants(home, |grants| {
++        let revoked = home.revoked().unwrap_or_default();
++        if revoked.keys.get(key).is_some_and(|until| *until > now) {
++            return Err(
++                "This browser's permission was revoked: sign in again from a new browser key"
++                    .into(),
++            );
++        }
++        if entry.issued < revoked.before {
++            return Err("Sign-ins from before a revocation no longer count: sign in again".into());
++        }
++        grants.retain(|g| g.kind == Kind::Program || (g.expires > now && g.owner == owner.owner));
++        match (
++            grants.iter().position(|g| is_known(g, revoked.before)),
++            signed,
++        ) {
++            (Some(i), false) => grants[i].last_used = now,
++            (None, false) => {
++                return Err(
++                    "This browser's permission was revoked or has ended: sign in again".into(),
++                );
++            }
++            (Some(i), true) => {
++                grants.remove(i);
++                grants.push(entry.clone());
++            }
++            (None, true) => grants.push(entry.clone()),
++        }
++        Ok(())
++    })?;
++    Ok((entry, new))
+ }
+ 
+ /// Every check of §14.3 on one `{message, signature}`.
+@@ -602,7 +770,8 @@ async fn check(
+     if sign_in.audience() != origin {
+         return Err("The sign-in is for another website".into());
+     }
+-    if sign_in.key() != Some(key) {
++    // A program key's permission names a key too; it is not a browser's.
++    if sign_in.form() != Form::Browser || sign_in.key() != Some(key) {
+         return Err("The sign-in does not let this browser's key act for you".into());
+     }
+     let issued = time(&sign_in.issued_at).unwrap_or(u64::MAX);
+@@ -626,38 +795,354 @@ async fn check(
+         issued: issued * 1000,
+         expires: expires * 1000,
+         label: String::new(),
++        kind: Kind::Browser,
++        name: String::new(),
+         first_used: 0,
+         last_used: 0,
+     })
+ }
+ 
+-/// Refuse `key` from now on (and forget its grant).
+-pub fn revoke_key(home: &Home, key: &str) -> anyhow::Result<bool> {
+-    let mut grants = home.grants()?;
+-    let before = grants.len();
+-    grants.retain(|g| g.key != key);
+-    home.save_grants(&grants)?;
+-    let mut revoked = home.revoked()?;
++/// Refuse `key` from now on (and forget its grant). Returns the grants it
++/// removed: a program key's must also be removed at the relay
++/// ([`Registry::unregister`]).
++pub fn revoke_key(home: &Home, key: &str) -> anyhow::Result<Vec<Grant>> {
+     let now = now_ms();
+-    revoked.keys.retain(|_, until| *until > now);
+-    revoked
+-        .keys
+-        .insert(key.to_string(), now + (KEY_LIFETIME_S + SKEW_S) * 1000);
+-    home.save_revoked(&revoked)?;
+-    Ok(grants.len() != before)
++    change_grants(home, |grants| {
++        let (gone, kept) = std::mem::take(grants)
++            .into_iter()
++            .partition::<Vec<_>, _>(|g| g.key == key);
++        *grants = kept;
++        let mut revoked = home.revoked().map_err(|e| e.to_string())?;
++        revoked.keys.retain(|_, until| *until > now);
++        // Past the end of anything that key was let do (a program key may
++        // last a year).
++        let until = gone
++            .iter()
++            .map(|g| g.expires + SKEW_S * 1000)
++            .chain([now + (KEY_LIFETIME_S + SKEW_S) * 1000])
++            .max()
++            .unwrap_or_default();
++        revoked.keys.insert(key.to_string(), until);
++        home.save_revoked(&revoked).map_err(|e| e.to_string())?;
++        Ok(gone)
++    })
++    .map_err(anyhow::Error::msg)
+ }
+ 
+-/// Every grant signed before `before` (Unix ms) stops counting.
+-pub fn revoke_before(home: &Home, before: u64) -> anyhow::Result<usize> {
++/// Every grant signed before `before` (Unix ms) stops counting, program
++/// keys too. Returns the grants it removed.
++pub fn revoke_before(home: &Home, before: u64) -> anyhow::Result<Vec<Grant>> {
+     let before = before.min(now_ms());
+-    let mut grants = home.grants()?;
+-    let count = grants.len();
+-    grants.retain(|g| g.issued >= before);
+-    home.save_grants(&grants)?;
+-    let mut revoked = home.revoked()?;
+-    revoked.before = revoked.before.max(before);
+-    home.save_revoked(&revoked)?;
+-    Ok(count - grants.len())
++    change_grants(home, |grants| {
++        let (gone, kept) = std::mem::take(grants)
++            .into_iter()
++            .partition::<Vec<_>, _>(|g| g.issued < before);
++        *grants = kept;
++        let mut revoked = home.revoked().map_err(|e| e.to_string())?;
++        revoked.before = revoked.before.max(before);
++        home.save_revoked(&revoked).map_err(|e| e.to_string())?;
++        Ok(gone)
++    })
++    .map_err(anyhow::Error::msg)
++}
++
++// --- program keys (§2.10) ---
++
++/// The relay's part in program keys: a program key is registered there as
++/// a program pairing of this device (`POST /v1/pair` without an `Origin`,
++/// then `/v1/pair/approve` signed by the device) and removed as one
++/// (`/v1/revoke`). A trait so that what is decided around those calls can
++/// be tested without a relay.
++pub trait Registry {
++    fn register(
++        &self,
++        key: &str,
++        name: &str,
++    ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send;
++    fn unregister(&self, key: &str)
++    -> impl std::future::Future<Output = anyhow::Result<()>> + Send;
++}
++
++/// A program key's name as kept and shown: no control characters (terminal
++/// escapes, new lines) and no bidirectional overrides (text that shows in
++/// another order than it reads), trimmed. Not checked for length.
++pub fn clean_label(text: &str) -> String {
++    text.chars()
++        .filter(|c| {
++            !c.is_control()
++                && !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
++        })
++        .collect::<String>()
++        .trim()
++        .to_string()
++}
++
++/// The live program key `key` of this computer's owner: not expired, not
++/// revoked, not signed before "everything before". What a connection
++/// without an `Origin` and without an account is, when it is not a pairing.
++pub fn program_grant(home: &Home, key: &str) -> Option<Grant> {
++    let owner = home.owner().ok().flatten()?;
++    let now = now_ms();
++    let revoked = home.revoked().unwrap_or_default();
++    if revoked.keys.get(key).is_some_and(|until| *until > now) {
++        return None;
++    }
++    home.grants().ok()?.into_iter().find(|g| {
++        g.kind == Kind::Program
++            && g.key == key
++            && g.owner == owner.owner
++            && g.expires > now
++            && g.issued >= revoked.before
++    })
++}
++
++/// Whether the program key of a channel (the grant it came in with) may
++/// still be used: the same grant, still live.
++pub fn program_still_allowed(home: &Home, admitted: &Grant) -> Result<(), String> {
++    match program_grant(home, &admitted.key) {
++        Some(g) if g.issued == admitted.issued && g.origin == admitted.origin => Ok(()),
++        _ if admitted.expires <= now_ms() => Err("this program key has expired".into()),
++        _ => Err(
++            "this program key was revoked, or this computer no longer belongs to its owner".into(),
++        ),
++    }
++}
++
++/// Note that a program key was used now (`firstUsed`, `lastUsed`). Best
++/// effort. Its grant when this is its first use (`firstUsed` was not set):
++/// the computer then says so once.
++pub fn note_program_use(home: &Home, key: &str) -> Option<Grant> {
++    let now = now_ms();
++    change_grants(home, |grants| {
++        let mut first = None;
++        for g in grants
++            .iter_mut()
++            .filter(|g| g.kind == Kind::Program && g.key == key)
++        {
++            if g.first_used == 0 {
++                g.first_used = now;
++                first = Some(g.clone());
++            }
++            g.last_used = now;
++        }
++        Ok(first)
++    })
++    .ok()
++    .flatten()
++}
++
++/// The notice for a program key's first use (its name cleaned, as everywhere
++/// it is shown).
++pub fn first_use_notice(grant: &Grant) -> String {
++    format!(
++        "A program started using the key {:?} of {}. Revoke: webacp revoke {}",
++        clean_label(&grant.name),
++        grant.origin,
++        &grant.key[..8.min(grant.key.len())]
++    )
++}
++
++/// `_webacp/account/keys/add`: check the owner's signature over a program
++/// key's sign-in (`{message, signature}`) for a page of `origin` and for
++/// this computer (`device`, its id), register
++/// the key with the relay, keep it. Every check of §2.10; the channel has
++/// already checked that it is a trusted page's (not a program's), end to
++/// end encrypted. Nothing is kept unless the relay took the key, and the
++/// relay's registration is undone (best effort) if anything fails after it.
++pub async fn add_program_key(
++    home: &Home,
++    sub3: &Sub3,
++    device: &str,
++    origin: &str,
++    name: &str,
++    grant: &Value,
++    relay: &impl Registry,
++) -> Result<Grant, Refused> {
++    let owner = home
++        .owner()
++        .ok()
++        .flatten()
++        .ok_or("This computer has no owner: run `webacp login` on it")?;
++    let name = clean_label(name);
++    let length = name.chars().count();
++    if length == 0 || length > MAX_PROGRAM_NAME {
++        return Err(format!(
++            "Give the key a name of 1 to {MAX_PROGRAM_NAME} characters"
++        ));
++    }
++    let message = grant["message"]
++        .as_str()
++        .ok_or("The sign-in has no message")?;
++    let signature = grant["signature"]
++        .as_str()
++        .ok_or("The sign-in has no signature")?;
++    let sign_in = parse(message).ok_or("The sign-in message is not one sub3 writes")?;
++    let wanted = program_use(device);
++    match (sign_in.form(), sign_in.key_use().unwrap_or_default()) {
++        (Form::Use, label) if label == wanted => {}
++        (Form::Use, "program") => {
++            return Err(format!(
++                "This sign-in is for a program key without a computer (\"program\"): a key for this computer is signed for \"{wanted}\""
++            ));
++        }
++        (Form::Use, label) if label.starts_with(PROGRAM_USE_PREFIX) => {
++            return Err(format!(
++                "This sign-in is for a program key for another computer ({label:?}); this computer is \"{wanted}\""
++            ));
++        }
++        (Form::Use, label) => {
++            return Err(format!(
++                "This sign-in is for a key used for {label:?}, not for a program key for this computer (\"{wanted}\")"
++            ));
++        }
++        (Form::Browser, _) => {
++            return Err("This sign-in lets a browser's key act for you, not a program's: this sub3 cannot make program keys".into());
++        }
++        (Form::Plain, _) => return Err("This sign-in does not name a key".into()),
++    }
++    if sign_in.domain != sub3.domain
++        || sign_in.uri != sub3.login
++        || sign_in.chain_id != sub3.chain_id
++    {
++        return Err(format!("The sign-in is not from {}", sub3.base));
++    }
++    if sign_in.owner() != owner.owner {
++        return Err("The sign-in is not from this computer's owner".into());
++    }
++    if sign_in.audience() != origin {
++        return Err("The sign-in is for another website".into());
++    }
++    let key = sign_in.key().unwrap_or_default().to_string();
++    // A key a program can sign with: a point on the curve, not a weak one
++    // (`parse` checks only that it is 32 bytes).
++    let point = webacp_proto::auth::unb64(&key)
++        .and_then(|b| <[u8; 32]>::try_from(b).ok())
++        .and_then(|b| ed25519_dalek::VerifyingKey::from_bytes(&b).ok());
++    if !point.is_some_and(|k| !k.is_weak()) {
++        return Err("The key is not a usable Ed25519 public key".into());
++    }
++    let now = now_ms();
++    let revoked = home.revoked().unwrap_or_default();
++    if revoked.keys.get(&key).is_some_and(|until| *until > now) {
++        return Err("This key was revoked: make a new one".into());
++    }
++    let pairings = home
++        .pairings()
++        .map_err(|e| format!("Could not read the pairings: {e:#}"))?;
++    let grants = home
++        .grants()
++        .map_err(|e| format!("Could not read the permissions: {e:#}"))?;
++    if pairings.iter().any(|p| p.key == key) || grants.iter().any(|g| g.key == key) {
++        return Err("This key is already known to this computer: make a new one".into());
++    }
++    let issued = time(&sign_in.issued_at).unwrap_or(u64::MAX);
++    let expires = sign_in.expiration.as_deref().and_then(time).unwrap_or(0);
++    let now_s = now / 1000;
++    if issued > now_s + SKEW_S || issued + LOGIN_AGE_S < now_s {
++        return Err(
++            "The signature is not fresh: a new program key needs a signature made just now".into(),
++        );
++    }
++    if issued * 1000 < revoked.before {
++        return Err("Sign-ins from before a revocation no longer count: sign again".into());
++    }
++    if expires <= now_s {
++        return Err("The sign-in has expired already".into());
++    }
++    if expires - issued.min(expires) > PROGRAM_KEY_LIFETIME_S {
++        return Err("A program key lasts at most 366 days".into());
++    }
++    let live = |grants: &[Grant]| {
++        grants
++            .iter()
++            .filter(|g| {
++                g.kind == Kind::Program
++                    && g.origin == origin
++                    && g.owner == owner.owner
++                    && g.expires > now
++            })
++            .count()
++    };
++    if live(&grants) >= MAX_PROGRAM_KEYS {
++        return Err(format!(
++            "{origin} already has {MAX_PROGRAM_KEYS} program keys on this computer: revoke one first"
++        ));
++    }
++    match signature_ok(sub3, &owner.owner, message, signature).await {
++        Ok(true) => {}
++        Ok(false) => return Err("The signature is not the owner's".into()),
++        Err(e) => return Err(format!("Could not check the signature: {e:#}")),
++    }
++
++    // The relay first: a key kept here that the relay does not know could
++    // never connect.
++    if let Err(e) = relay.register(&key, &name).await {
++        // It may have been registered before the answer was lost.
++        let _ = relay.unregister(&key).await;
++        return Err(format!(
++            "The relay did not take the key ({e:#}); nothing was kept"
++        ));
++    }
++    let entry = Grant {
++        key: key.clone(),
++        origin: origin.to_string(),
++        owner: owner.owner.clone(),
++        issued: issued * 1000,
++        expires: expires * 1000,
++        label: String::new(),
++        kind: Kind::Program,
++        name,
++        first_used: 0,
++        last_used: 0,
++    };
++    // Checked again on the list as it is now: another page may have added
++    // keys, or the owner signed out, while the relay was asked.
++    let kept = change_grants(home, |grants| {
++        if home.owner().ok().flatten().map(|o| o.owner) != Some(owner.owner.clone()) {
++            return Err("This computer's owner changed meanwhile".into());
++        }
++        let revoked = home.revoked().unwrap_or_default();
++        if grants.iter().any(|g| g.key == key)
++            || revoked.keys.get(&key).is_some_and(|until| *until > now)
++        {
++            return Err("This key is already known to this computer: make a new one".into());
++        }
++        if live(grants) >= MAX_PROGRAM_KEYS {
++            return Err(format!(
++                "{origin} already has {MAX_PROGRAM_KEYS} program keys on this computer: revoke one first"
++            ));
++        }
++        grants.push(entry.clone());
++        Ok(())
++    });
++    if let Err(e) = kept {
++        let _ = relay.unregister(&key).await;
++        return Err(format!("{e}; nothing was kept"));
++    }
++    Ok(entry)
++}
++
++/// Program keys that ended (expired, or of another owner): to remove here
++/// and at the relay.
++pub fn ended_program_keys(home: &Home) -> Vec<Grant> {
++    let owner = home.owner().ok().flatten().map(|o| o.owner);
++    let now = now_ms();
++    home.grants()
++        .unwrap_or_default()
++        .into_iter()
++        .filter(|g| {
++            g.kind == Kind::Program && (g.expires <= now || Some(&g.owner) != owner.as_ref())
++        })
++        .collect()
++}
++
++/// Forget the grant of `key` (no revocation: it ended by itself).
++pub fn forget(home: &Home, key: &str, issued: u64) -> anyhow::Result<()> {
++    change_grants(home, |grants| {
++        grants.retain(|g| !(g.key == key && g.issued == issued));
++        Ok(())
++    })
++    .map_err(anyhow::Error::msg)
+ }
+ 
+ // --- signing in on this computer ---
+@@ -851,6 +1336,8 @@ mod tests {
+     use super::*;
+ 
+     const KEY: &str = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM";
++    /// This computer's id, in the program key tests.
++    const DEVICE: &str = "mzuhvlpymk6xo3epygfy5h4o";
+ 
+     fn wallet() -> (k256::ecdsa::SigningKey, String) {
+         let key = k256::ecdsa::SigningKey::from_bytes(&[0x11u8; 32].into()).unwrap();
+@@ -1075,7 +1562,7 @@ mod tests {
+         );
+ 
+         // Revoking the key ends it, even with a fresh signature.
+-        assert!(revoke_key(&home, KEY).unwrap());
++        assert!(!revoke_key(&home, KEY).unwrap().is_empty());
+         assert!(admit(&home, &sub3, origin, KEY, None, "").await.is_err());
+         assert!(
+             admit(&home, &sub3, origin, KEY, Some(&grant), "")
+@@ -1096,7 +1583,7 @@ mod tests {
+         admit(&home, &sub3, origin, other_key, Some(&grant2), "")
+             .await
+             .unwrap();
+-        assert_eq!(revoke_before(&home, now_ms()).unwrap(), 1);
++        assert_eq!(revoke_before(&home, now_ms()).unwrap().len(), 1);
+         assert!(
+             admit(&home, &sub3, origin, other_key, Some(&grant2), "")
+                 .await
+@@ -1104,4 +1591,773 @@ mod tests {
+                 .contains("revocation")
+         );
+     }
++
++    // --- program keys (§2.10) ---
++
++    fn use_message(
++        address: &str,
++        origin: &str,
++        key: &str,
++        label: &str,
++        issued: &str,
++        until: &str,
++    ) -> String {
++        SignIn {
++            domain: "sub3.dev".into(),
++            address: checksum(address).unwrap(),
++            statement: format!("Sign in to {origin} with sub3, and let its \"{label}\" key, which may be used outside this browser, act for you there until {until}."),
++            uri: "https://sub3.dev/login".into(),
++            chain_id: 5042,
++            nonce: "n".repeat(64),
++            issued_at: issued.into(),
++            expiration: Some(until.into()),
++            resources: vec![
++                origin.into(),
++                format!("urn:sub3:key:ed25519:{key}"),
++                format!("urn:sub3:key-use:{label}"),
++            ],
++        }
++        .text()
++    }
++
++    /// A real Ed25519 public key (a program can sign with it).
++    fn ed_key(n: u8) -> String {
++        webacp_proto::auth::b64(
++            &ed25519_dalek::SigningKey::from_bytes(&[n; 32])
++                .verifying_key()
++                .to_bytes(),
++        )
++    }
++
++    /// The relay, as the tests see it: what it was asked, and whether it says no.
++    #[derive(Default)]
++    struct FakeRelay {
++        refuse: bool,
++        calls: std::sync::Mutex<Vec<String>>,
++        /// Done while the relay is asked to register (another process or
++        /// channel changing things meanwhile).
++        meanwhile: Option<Box<dyn Fn() + Send + Sync>>,
++    }
++
++    impl FakeRelay {
++        fn calls(&self) -> Vec<String> {
++            self.calls.lock().unwrap().clone()
++        }
++    }
++
++    impl Registry for FakeRelay {
++        async fn register(&self, key: &str, name: &str) -> anyhow::Result<()> {
++            self.calls
++                .lock()
++                .unwrap()
++                .push(format!("register {key} {name}"));
++            if let Some(meanwhile) = &self.meanwhile {
++                meanwhile();
++            }
++            if self.refuse {
++                bail!("the relay said no");
++            }
++            Ok(())
++        }
++
++        async fn unregister(&self, key: &str) -> anyhow::Result<()> {
++            self.calls.lock().unwrap().push(format!("unregister {key}"));
++            Ok(())
++        }
++    }
++
++    fn owned_home(name: &str, address: &str) -> Home {
++        let home = temp_home(name);
++        home.save_owner(Some(&Owner {
++            owner: address.to_string(),
++            since: 0,
++            sub3: "https://sub3.dev".into(),
++            token: None,
++        }))
++        .unwrap();
++        home
++    }
++
++    fn test_sub3() -> Sub3 {
++        Sub3 {
++            rpc: "http://127.0.0.1:9".into(),
++            ..Sub3::production()
++        }
++    }
++
++    /// A program key's permission, signed now (`ago` seconds back) for `days`.
++    fn program_grant_for(
++        wallet_key: &k256::ecdsa::SigningKey,
++        address: &str,
++        origin: &str,
++        key: &str,
++        ago: u64,
++        days: u64,
++    ) -> Value {
++        let issued = now_ms() / 1000 - ago;
++        let message = use_message(
++            address,
++            origin,
++            key,
++            &program_use(DEVICE),
++            &format_time(issued),
++            &format_time(issued + days * 86_400),
++        );
++        json!({ "message": message, "signature": sign(wallet_key, &message) })
++    }
++
++    #[test]
++    fn keys_with_a_use_label_are_sub3s_general_form() {
++        let (_, address) = wallet();
++        let origin = "https://app.example";
++        let text = use_message(
++            &address,
++            origin,
++            KEY,
++            "program",
++            "2026-12-11T10:00:00Z",
++            "2027-01-10T10:00:00Z",
++        );
++        // The statement exactly as the contract writes it.
++        assert!(text.contains("\n\nSign in to https://app.example with sub3, and let its \"program\" key, which may be used outside this browser, act for you there until 2027-01-10T10:00:00Z.\n\nURI: https://sub3.dev/login\n"));
++        assert!(text.ends_with(&format!(
++            "Resources:\n- https://app.example\n- urn:sub3:key:ed25519:{KEY}\n- urn:sub3:key-use:program"
++        )));
++        let sign_in = parse(&text).unwrap();
++        assert_eq!(sign_in.form(), Form::Use);
++        assert_eq!(sign_in.key(), Some(KEY));
++        assert_eq!(sign_in.key_use(), Some("program"));
++        assert_eq!(sign_in.audience(), origin);
++
++        // Any label sub3 takes parses; WebACP requires its own elsewhere.
++        for label in [
++            "ci",
++            "a",
++            "x9",
++            "build-bot",
++            "program",
++            &program_use(DEVICE),
++            &"a".repeat(32),
++        ] {
++            let other = use_message(
++                &address,
++                origin,
++                KEY,
++                label,
++                "2026-12-11T10:00:00Z",
++                "2027-01-10T10:00:00Z",
++            );
++            assert_eq!(parse(&other).unwrap().key_use(), Some(label), "{label}");
++        }
++        // Labels sub3 does not take.
++        for label in ["", "-ci", "ci-", "CI", "a_b", "a b", "é", &"a".repeat(33)] {
++            let other = use_message(
++                &address,
++                origin,
++                KEY,
++                label,
++                "2026-12-11T10:00:00Z",
++                "2027-01-10T10:00:00Z",
++            );
++            assert!(parse(&other).is_none(), "{label:?}");
++        }
++        // The statement must name the label of the resource.
++        assert!(parse(&text.replace("urn:sub3:key-use:program", "urn:sub3:key-use:ci")).is_none());
++        assert!(parse(&text.replace("its \"program\" key", "its \"ci\" key")).is_none());
++        // A browser key's statement with a use resource, and the other way round.
++        let browser = grant_message(
++            &address,
++            origin,
++            KEY,
++            "2026-12-11T10:00:00Z",
++            "2027-01-10T10:00:00Z",
++        );
++        assert!(parse(&format!("{browser}\n- urn:sub3:key-use:program")).is_none());
++        assert!(parse(&text.replace("\n- urn:sub3:key-use:program", "")).is_none());
++        assert_eq!(parse(&browser).unwrap().form(), Form::Browser);
++        // A fourth resource, a line more, no end, another third resource.
++        assert!(parse(&format!("{text}\n- urn:sub3:key-use:program")).is_none());
++        assert!(parse(&format!("{text}\n")).is_none());
++        assert!(parse(&text.replace("Expiration Time: 2027-01-10T10:00:00Z\n", "")).is_none());
++        assert!(parse(&text.replace("urn:sub3:key-use:program", "urn:sub3:key-use")).is_none());
++        assert!(
++            parse(&text.replace("urn:sub3:key-use:program", "https://other.example")).is_none()
++        );
++    }
++
++    #[tokio::test]
++    async fn a_signature_for_one_purpose_never_passes_for_another() {
++        let (wallet_key, address) = wallet();
++        let sub3 = test_sub3();
++        let origin = "https://app.example";
++        let home = owned_home("purposes", &address);
++        let relay = FakeRelay::default();
++        let key = ed_key(5);
++        let now = now_ms() / 1000;
++
++        // A program key's permission is not a browser's: the e2e offer refuses it.
++        let program = program_grant_for(&wallet_key, &address, origin, &key, 60, 30);
++        let refused = admit(&home, &sub3, origin, &key, Some(&program), "")
++            .await
++            .unwrap_err();
++        assert!(
++            refused.contains("does not let this browser's key"),
++            "{refused}"
++        );
++        // Nor any other use label.
++        let ci = use_message(
++            &address,
++            origin,
++            &key,
++            "ci",
++            &format_time(now - 60),
++            &format_time(now + 86_400),
++        );
++        let ci = json!({ "message": ci, "signature": sign(&wallet_key, &ci) });
++        assert!(
++            admit(&home, &sub3, origin, &key, Some(&ci), "")
++                .await
++                .is_err()
++        );
++
++        // A browser key's permission (a sub3 that knows no `use`) is not a program key's.
++        let browser = grant_message(
++            &address,
++            origin,
++            &key,
++            &format_time(now - 60),
++            &format_time(now - 60 + KEY_LIFETIME_S),
++        );
++        let browser = json!({ "message": browser, "signature": sign(&wallet_key, &browser) });
++        let refused = add_program_key(&home, &sub3, DEVICE, origin, "bot", &browser, &relay)
++            .await
++            .unwrap_err();
++        assert!(refused.contains("cannot make program keys"), "{refused}");
++        // A validly signed key for another use ("ci") is not a program key.
++        let refused = add_program_key(&home, &sub3, DEVICE, origin, "bot", &ci, &relay)
++            .await
++            .unwrap_err();
++        assert!(refused.contains("not for a program"), "{refused}");
++        // A plain sign-in names no key.
++        let plain = SignIn {
++            statement: format!("Sign in to {origin} with sub3."),
++            expiration: None,
++            resources: vec![origin.into()],
++            ..parse(browser["message"].as_str().unwrap()).unwrap()
++        }
++        .text();
++        let plain = json!({ "message": plain, "signature": sign(&wallet_key, &plain) });
++        assert!(
++            add_program_key(&home, &sub3, DEVICE, origin, "bot", &plain, &relay)
++                .await
++                .is_err()
++        );
++        // Nothing reached the relay, nothing was kept.
++        assert!(relay.calls().is_empty());
++        assert!(home.grants().unwrap().is_empty());
++
++        // The program key made, a browser cannot use it, even with a browser permission for it.
++        add_program_key(&home, &sub3, DEVICE, origin, "bot", &program, &relay)
++            .await
++            .unwrap();
++        let browser_for_it = grant_message(
++            &address,
++            origin,
++            &key,
++            &format_time(now - 60),
++            &format_time(now - 60 + KEY_LIFETIME_S),
++        );
++        let browser_for_it =
++            json!({ "message": browser_for_it, "signature": sign(&wallet_key, &browser_for_it) });
++        let refused = admit(&home, &sub3, origin, &key, Some(&browser_for_it), "")
++            .await
++            .unwrap_err();
++        assert!(refused.contains("made for a program"), "{refused}");
++        assert!(admit(&home, &sub3, origin, &key, None, "").await.is_err());
++    }
++
++    #[tokio::test]
++    async fn making_a_program_key() {
++        let (wallet_key, address) = wallet();
++        let sub3 = test_sub3();
++        let origin = "https://app.example";
++        let relay = FakeRelay::default();
++        let key = ed_key(6);
++        let grant = program_grant_for(&wallet_key, &address, origin, &key, 60, 90);
++
++        // No owner.
++        let home = temp_home("keys-no-owner");
++        let refused = add_program_key(&home, &sub3, DEVICE, origin, "bot", &grant, &relay)
++            .await
++            .unwrap_err();
++        assert!(refused.contains("no owner"), "{refused}");
++
++        let home = owned_home("keys", &address);
++        let refuses = async |name: &str, grant: &Value, words: &str| {
++            let refused = add_program_key(&home, &sub3, DEVICE, origin, name, grant, &relay)
++                .await
++                .unwrap_err();
++            assert!(refused.contains(words), "{words:?} not in {refused:?}");
++        };
++        // The name: a label, 1 to 80 characters, no control characters.
++        refuses("", &grant, "name").await;
++        refuses(" \n\t\u{1b} ", &grant, "name").await;
++        refuses(&"x".repeat(81), &grant, "name").await;
++        // Not from this sub3; another wallet; another site.
++        let sandbox = Sub3 {
++            rpc: "http://127.0.0.1:9".into(),
++            ..Sub3::at("https://sub3.dev/sandbox", 5042, "")
++        };
++        let refused = add_program_key(&home, &sandbox, DEVICE, origin, "bot", &grant, &relay)
++            .await
++            .unwrap_err();
++        assert!(refused.contains("not from"), "{refused}");
++        let stranger = k256::ecdsa::SigningKey::from_bytes(&[0x22u8; 32].into()).unwrap();
++        let stranger_address = format!(
++            "0x{}",
++            hex(&Keccak256::digest(
++                &stranger.verifying_key().to_encoded_point(false).as_bytes()[1..]
++            )[12..])
++        );
++        let theirs = program_grant_for(&stranger, &stranger_address, origin, &key, 60, 30);
++        refuses("bot", &theirs, "not from this computer's owner").await;
++        // A page of origin A cannot make a key for origin B.
++        let for_b = program_grant_for(&wallet_key, &address, "https://b.example", &key, 60, 30);
++        refuses("bot", &for_b, "another website").await;
++        // The owner's address on a message signed by someone else.
++        let forged = json!({ "message": grant["message"], "signature": sign(&stranger, grant["message"].as_str().unwrap()) });
++        refuses("bot", &forged, "signature").await;
++        // Not a usable key.
++        let zero = program_grant_for(&wallet_key, &address, origin, &"A".repeat(43), 60, 30);
++        refuses("bot", &zero, "usable Ed25519").await;
++        // Too old (a replayed signature), from the future, too long, expired.
++        refuses(
++            "bot",
++            &program_grant_for(&wallet_key, &address, origin, &key, 11 * 60, 30),
++            "fresh",
++        )
++        .await;
++        let now = now_ms() / 1000;
++        let future = use_message(
++            &address,
++            origin,
++            &key,
++            &program_use(DEVICE),
++            &format_time(now + 3600),
++            &format_time(now + 7200),
++        );
++        refuses(
++            "bot",
++            &json!({ "message": future, "signature": sign(&wallet_key, &future) }),
++            "fresh",
++        )
++        .await;
++        refuses(
++            "bot",
++            &program_grant_for(&wallet_key, &address, origin, &key, 60, 367),
++            "366 days",
++        )
++        .await;
++        let ended = use_message(
++            &address,
++            origin,
++            &key,
++            &program_use(DEVICE),
++            &format_time(now - 120),
++            &format_time(now - 60),
++        );
++        refuses(
++            "bot",
++            &json!({ "message": ended, "signature": sign(&wallet_key, &ended) }),
++            "expired",
++        )
++        .await;
++        // Before "everything before".
++        revoke_before(&home, now_ms()).unwrap();
++        refuses("bot", &grant, "before a revocation").await;
++        home.save_revoked(&Revoked::default()).unwrap();
++        // The relay was never asked.
++        assert!(relay.calls().is_empty());
++
++        // 366 days is allowed; the name is cleaned.
++        let year = program_grant_for(&wallet_key, &address, origin, &key, 60, 366);
++        let made = add_program_key(
++            &home,
++            &sub3,
++            DEVICE,
++            origin,
++            "  \u{1b}[31mbuild\u{202e} bot\n",
++            &year,
++            &relay,
++        )
++        .await
++        .unwrap();
++        assert_eq!(made.name, "[31mbuild bot");
++        assert_eq!(
++            (made.kind, made.origin.as_str(), made.key.as_str()),
++            (Kind::Program, origin, key.as_str())
++        );
++        assert_eq!(made.expires - made.issued, 366 * 86_400 * 1000);
++        assert_eq!((made.first_used, made.last_used), (0, 0));
++        assert_eq!(relay.calls(), vec![format!("register {key} [31mbuild bot")]);
++        assert_eq!(home.grants().unwrap(), vec![made.clone()]);
++        assert_eq!(program_grant(&home, &key), Some(made.clone()));
++
++        // The same key again (a replay within the ten minutes), or one already paired or revoked.
++        refuses("bot", &year, "already known").await;
++        let paired = ed_key(7);
++        home.save_pairings(&[crate::home::Pairing {
++            key: paired.clone(),
++            origin: None,
++            name: "p".into(),
++            created: 0,
++        }])
++        .unwrap();
++        refuses(
++            "bot",
++            &program_grant_for(&wallet_key, &address, origin, &paired, 60, 30),
++            "already known",
++        )
++        .await;
++        let gone = ed_key(8);
++        revoke_key(&home, &gone).unwrap();
++        refuses(
++            "bot",
++            &program_grant_for(&wallet_key, &address, origin, &gone, 60, 30),
++            "revoked",
++        )
++        .await;
++
++        // At most 20 live keys per origin; other origins are counted apart.
++        let mut grants = home.grants().unwrap();
++        for i in 0..19u8 {
++            grants.push(Grant {
++                key: format!("k{i}"),
++                ..made.clone()
++            });
++        }
++        home.save_grants(&grants).unwrap();
++        refuses(
++            "bot",
++            &program_grant_for(&wallet_key, &address, origin, &ed_key(9), 60, 30),
++            "20 program keys",
++        )
++        .await;
++        let other = program_grant_for(
++            &wallet_key,
++            &address,
++            "https://other.example",
++            &ed_key(9),
++            60,
++            30,
++        );
++        add_program_key(
++            &home,
++            &sub3,
++            DEVICE,
++            "https://other.example",
++            "bot",
++            &other,
++            &relay,
++        )
++        .await
++        .unwrap();
++        // An expired one does not count.
++        grants[1].expires = 1;
++        home.save_grants(&grants).unwrap();
++        add_program_key(
++            &home,
++            &sub3,
++            DEVICE,
++            origin,
++            "bot",
++            &program_grant_for(&wallet_key, &address, origin, &ed_key(10), 60, 30),
++            &relay,
++        )
++        .await
++        .unwrap();
++    }
++
++    #[tokio::test]
++    async fn nothing_is_kept_unless_the_relay_has_it() {
++        let (wallet_key, address) = wallet();
++        let sub3 = test_sub3();
++        let origin = "https://app.example";
++        let key = ed_key(11);
++        let grant = program_grant_for(&wallet_key, &address, origin, &key, 60, 30);
++
++        // The relay refuses or cannot be reached: nothing kept, and in case
++        // it registered the key before its answer was lost, it is asked to
++        // forget it.
++        let home = owned_home("relay-no", &address);
++        let relay = FakeRelay {
++            refuse: true,
++            ..FakeRelay::default()
++        };
++        let refused = add_program_key(&home, &sub3, DEVICE, origin, "bot", &grant, &relay)
++            .await
++            .unwrap_err();
++        assert!(refused.contains("relay did not take"), "{refused}");
++        assert_eq!(
++            relay.calls(),
++            vec![format!("register {key} bot"), format!("unregister {key}")]
++        );
++        assert!(home.grants().unwrap().is_empty());
++
++        // The relay took it, then the owner signed out meanwhile: undone at the relay, nothing kept.
++        let home = std::sync::Arc::new(owned_home("relay-then", &address));
++        let during = home.clone();
++        let relay = FakeRelay {
++            meanwhile: Some(Box::new(move || during.save_owner(None).unwrap())),
++            ..FakeRelay::default()
++        };
++        let refused = add_program_key(&home, &sub3, DEVICE, origin, "bot", &grant, &relay)
++            .await
++            .unwrap_err();
++        assert!(refused.contains("nothing was kept"), "{refused}");
++        assert_eq!(
++            relay.calls(),
++            vec![format!("register {key} bot"), format!("unregister {key}")]
++        );
++        assert!(home.grants().unwrap().is_empty());
++
++        // The relay took it, then grants.json could not be written: the same.
++        let home = std::sync::Arc::new(owned_home("relay-unwritable", &address));
++        let during = home.clone();
++        let relay = FakeRelay {
++            meanwhile: Some(Box::new(move || {
++                std::fs::create_dir_all(during.dir().join("grants.json")).unwrap()
++            })),
++            ..FakeRelay::default()
++        };
++        assert!(
++            add_program_key(&home, &sub3, DEVICE, origin, "bot", &grant, &relay)
++                .await
++                .is_err()
++        );
++        assert_eq!(
++            relay.calls(),
++            vec![format!("register {key} bot"), format!("unregister {key}")]
++        );
++    }
++
++    #[tokio::test]
++    async fn program_keys_end_and_are_revoked() {
++        let (wallet_key, address) = wallet();
++        let sub3 = test_sub3();
++        let origin = "https://app.example";
++        let home = owned_home("program-end", &address);
++        let relay = FakeRelay::default();
++        let (a, b, c) = (ed_key(12), ed_key(13), ed_key(14));
++        for key in [&a, &b, &c] {
++            let grant = program_grant_for(&wallet_key, &address, origin, key, 60, 90);
++            add_program_key(&home, &sub3, DEVICE, origin, "bot", &grant, &relay)
++                .await
++                .unwrap();
++        }
++        let made = program_grant(&home, &a).unwrap();
++        assert!(program_still_allowed(&home, &made).is_ok());
++        assert!(note_program_use(&home, &a).is_some());
++        let used = program_grant(&home, &a).unwrap();
++        assert!(used.first_used > 0 && used.last_used >= used.first_used);
++
++        // Expired: not let in, and the channel's check says so.
++        let mut grants = home.grants().unwrap();
++        grants.iter_mut().find(|g| g.key == a).unwrap().expires = now_ms() - 1;
++        home.save_grants(&grants).unwrap();
++        assert_eq!(program_grant(&home, &a), None);
++        let expired = Grant {
++            expires: now_ms() - 1,
++            ..made.clone()
++        };
++        assert!(
++            program_still_allowed(&home, &expired)
++                .unwrap_err()
++                .contains("expired")
++        );
++        assert_eq!(
++            ended_program_keys(&home)
++                .iter()
++                .map(|g| &g.key)
++                .collect::<Vec<_>>(),
++            vec![&a]
++        );
++        forget(&home, &a, made.issued).unwrap();
++        assert!(home.grants().unwrap().iter().all(|g| g.key != a));
++
++        // Revoked by key: gone, refused for at least as long as it would have lasted.
++        let b_grant = program_grant(&home, &b).unwrap();
++        let gone = revoke_key(&home, &b).unwrap();
++        assert_eq!(gone, vec![b_grant.clone()]);
++        assert_eq!(program_grant(&home, &b), None);
++        assert!(
++            program_still_allowed(&home, &b_grant)
++                .unwrap_err()
++                .contains("revoked")
++        );
++        assert!(home.revoked().unwrap().keys[&b] >= b_grant.expires);
++
++        // "Everything before now": program keys go too.
++        let c_grant = program_grant(&home, &c).unwrap();
++        assert_eq!(
++            revoke_before(&home, now_ms()).unwrap(),
++            vec![c_grant.clone()]
++        );
++        assert_eq!(program_grant(&home, &c), None);
++
++        // Another owner: none of the old owner's keys count.
++        let d = ed_key(15);
++        let grant = program_grant_for(&wallet_key, &address, origin, &d, 0, 90);
++        home.save_revoked(&Revoked::default()).unwrap();
++        add_program_key(&home, &sub3, DEVICE, origin, "bot", &grant, &relay)
++            .await
++            .unwrap();
++        let d_grant = program_grant(&home, &d).unwrap();
++        home.save_owner(Some(&Owner {
++            owner: "0x1111111111111111111111111111111111111111".into(),
++            since: 0,
++            sub3: sub3.base.clone(),
++            token: None,
++        }))
++        .unwrap();
++        assert_eq!(program_grant(&home, &d), None);
++        assert!(program_still_allowed(&home, &d_grant).is_err());
++        home.save_owner(None).unwrap();
++        assert_eq!(program_grant(&home, &d), None);
++    }
++
++    #[test]
++    fn grants_files_from_before_program_keys_load() {
++        let home = temp_home("old-grants");
++        std::fs::write(
++            home.dir().join("grants.json"),
++            r#"[{"key":"k","origin":"https://a.example","owner":"0xab","issued":1,"expires":2,"label":"Chrome","first_used":1,"last_used":2}]"#,
++        )
++        .unwrap();
++        let grants = home.grants().unwrap();
++        assert_eq!(grants[0].kind, Kind::Browser);
++        assert_eq!(grants[0].name, "");
++        // Written back, a browser grant says what it is and has no name.
++        home.save_grants(&grants).unwrap();
++        let text = std::fs::read_to_string(home.dir().join("grants.json")).unwrap();
++        assert!(
++            text.contains("\"kind\": \"browser\"") && !text.contains("\"name\""),
++            "{text}"
++        );
++    }
++
++    #[tokio::test]
++    async fn a_program_key_is_for_this_computer_only() {
++        let (wallet_key, address) = wallet();
++        let sub3 = test_sub3();
++        let origin = "https://app.example";
++        let home = owned_home("this-computer", &address);
++        let relay = FakeRelay::default();
++        let now = now_ms() / 1000;
++        let signed = |key: &str, label: &str| {
++            let message = use_message(
++                &address,
++                origin,
++                key,
++                label,
++                &format_time(now - 60),
++                &format_time(now + 86_400),
++            );
++            json!({ "message": message, "signature": sign(&wallet_key, &message) })
++        };
++        let refused = async |grant: &Value, words: &str| {
++            let reason = add_program_key(&home, &sub3, DEVICE, origin, "bot", grant, &relay)
++                .await
++                .unwrap_err();
++            assert!(reason.contains(words), "{words:?} not in {reason:?}");
++        };
++        let key = ed_key(20);
++        // Plain `program` names no computer; another computer's id; another use.
++        refused(&signed(&key, "program"), "without a computer").await;
++        refused(
++            &signed(&key, &program_use("aaaaaaaaaaaaaaaaaaaaaaaa")),
++            "another computer",
++        )
++        .await;
++        refused(&signed(&key, "ci"), "not for a program key").await;
++        assert!(relay.calls().is_empty() && home.grants().unwrap().is_empty());
++        // The same signature, valid for the other computer, is refused here
++        // even though that computer would take it.
++        let for_other = signed(&key, &program_use("aaaaaaaaaaaaaaaaaaaaaaaa"));
++        assert!(
++            add_program_key(
++                &home,
++                &sub3,
++                "aaaaaaaaaaaaaaaaaaaaaaaa",
++                origin,
++                "bot",
++                &for_other,
++                &relay
++            )
++            .await
++            .is_ok()
++        );
++        // This computer's own id: taken.
++        let made = add_program_key(
++            &home,
++            &sub3,
++            DEVICE,
++            origin,
++            "bot",
++            &signed(&ed_key(21), &program_use(DEVICE)),
++            &relay,
++        )
++        .await
++        .unwrap();
++        assert_eq!(made.kind, Kind::Program);
++    }
++
++    #[tokio::test]
++    async fn the_first_use_of_a_program_key_is_told_once() {
++        let (wallet_key, address) = wallet();
++        let sub3 = test_sub3();
++        let origin = "https://app.example";
++        let home = owned_home("first-use", &address);
++        let relay = FakeRelay::default();
++        let key = ed_key(22);
++        let grant = program_grant_for(&wallet_key, &address, origin, &key, 60, 30);
++        add_program_key(
++            &home,
++            &sub3,
++            DEVICE,
++            origin,
++            "night\u{1b}[2Jly",
++            &grant,
++            &relay,
++        )
++        .await
++        .unwrap();
++        // First use: the grant, for the notice.
++        let first = note_program_use(&home, &key).expect("the first use is told");
++        assert!(first.first_used > 0);
++        assert_eq!(
++            first_use_notice(&first),
++            format!(
++                "A program started using the key \"night[2Jly\" of {origin}. Revoke: webacp revoke {}",
++                &key[..8]
++            )
++        );
++        // Later uses: nothing to tell; the last use still moves.
++        let before = program_grant(&home, &key).unwrap();
++        std::thread::sleep(std::time::Duration::from_millis(5));
++        assert_eq!(note_program_use(&home, &key), None);
++        assert_eq!(note_program_use(&home, &key), None);
++        let after = program_grant(&home, &key).unwrap();
++        assert_eq!(after.first_used, before.first_used);
++        assert!(after.last_used > before.last_used);
++        // Not a program key: nothing.
++        assert_eq!(note_program_use(&home, &ed_key(23)), None);
++    }
++
++    #[test]
++    fn labels_are_shown_without_escapes() {
++        assert_eq!(clean_label("\u{1b}]0;owned\u{7}build"), "]0;ownedbuild");
++        assert_eq!(clean_label(" a\u{202e}b\u{2066} "), "ab");
++        assert_eq!(clean_label("机器人 🤖"), "机器人 🤖");
++    }
+ }
+diff --git a/crates/webacp-cli/src/channel.rs b/crates/webacp-cli/src/channel.rs
+index 4bbda24..07bdeb7 100644
+--- a/crates/webacp-cli/src/channel.rs
++++ b/crates/webacp-cli/src/channel.rs
+@@ -37,6 +37,7 @@ use tokio::sync::{mpsc, oneshot};
+ use webacp_proto as proto;
+ 
+ use crate::Config;
++use crate::account::Grant;
+ use crate::agents::MODE_CONFIG_ID;
+ use crate::e2e;
+ use crate::mcp::{ToolCall, valid_tool_name};
+@@ -67,21 +68,27 @@ impl ChannelHandle {
+ }
+ 
+ /// Start the channel's task. Dropping the handle ends the channel; its run
+-/// is parked for the page to resume, or ended.
++/// is parked for the page to resume, or ended. `program`: the channel came
++/// in with a program key the owner made (`relay::authorized`).
+ pub fn spawn(
+     cfg: Arc<Config>,
+     info: proto::ChannelInfo,
++    program: Option<Grant>,
+     out: mpsc::UnboundedSender<String>,
+ ) -> ChannelHandle {
+     let (tx, rx) = mpsc::unbounded_channel();
+     tokio::spawn(async move {
+         let channel = info.channel;
++        let origin = channel_origin(&info, program.as_ref());
+         tracing::info!(
+             channel,
+-            origin = info.origin.as_deref().unwrap_or("-"),
++            origin = origin.as_deref().unwrap_or("-"),
++            program = program.as_ref().map_or("-", |g| g.name.as_str()),
+             "page connected"
+         );
+-        cfg.status.open(channel, info.origin.clone());
++        // A program key's channel shows as its app (an export checks this).
++        cfg.status
++            .open(channel, origin, program.as_ref().map(|g| g.name.clone()));
+         let (cancels_tx, cancels) = mpsc::unbounded_channel();
+         let (late_tx, late) = mpsc::unbounded_channel();
+         let (push_tx, push) = mpsc::unbounded_channel();
+@@ -100,6 +107,7 @@ pub fn spawn(
+             after_reply: Vec::new(),
+             e2e: None,
+             admitted: None,
++            program,
+             terms: HashMap::new(),
+             next_term: 0,
+             push_tx,
+@@ -147,7 +155,11 @@ struct Channel {
+     e2e: Option<e2e::Session>,
+     /// For a page that came in as an account: the owner's permission it
+     /// showed. Until then it may only offer end-to-end keys with one.
+-    admitted: Option<crate::account::Grant>,
++    admitted: Option<Grant>,
++    /// For a connection made with a program key the owner made (§2.10): its
++    /// grant. The channel is then the app of the grant's origin, never a
++    /// manager, and encrypted end to end.
++    program: Option<Grant>,
+     /// Terminals this page opened (§16.6), by id.
+     terms: HashMap<String, crate::terminal::Terminal>,
+     next_term: u64,
+@@ -274,6 +286,110 @@ enum RunEvent {
+     Call(ToolCall),
+ }
+ 
++// What a channel is decides what it may do. These are the decisions, apart
++// from the channel, so that they can be tested.
++
++/// The origin a channel works as: the page's, or for a program key the
++/// origin it was made from. Never a manager's origin for a program key:
++/// [`manage_allowed`] does not use it.
++fn channel_origin(info: &proto::ChannelInfo, program: Option<&Grant>) -> Option<String> {
++    info.origin
++        .clone()
++        .or_else(|| program.map(|g| g.origin.clone()))
++}
++
++/// A channel's app: (folder name, origin, name). `paired_name`: the name a
++/// program paired by code gave (looked up only for one).
++fn app_of(
++    info: &proto::ChannelInfo,
++    program: Option<&Grant>,
++    paired_name: impl FnOnce() -> Option<String>,
++) -> Option<(String, Option<String>, String)> {
++    let origin = channel_origin(info, program);
++    let label = match &origin {
++        Some(origin) => origin.clone(),
++        None => paired_name()?,
++    };
++    let name = crate::workspace::dir_name(origin.as_deref(), &label)?;
++    Some((name, origin, label))
++}
++
++/// Whether the page is one this device trusts with the owner's things:
++/// paired, or admitted with the owner's permission. Never a program key.
++fn trusted_page(info: &proto::ChannelInfo, program: bool, admitted: bool) -> bool {
++    if program || info.origin.is_none() {
++        return false;
++    }
++    if info.account.is_some() {
++        admitted
++    } else {
++        info.key.is_some()
++    }
++}
++
++/// Whether a channel may manage the computer (§16): a management site's
++/// page, encrypted end to end, paired or signed in as the owner. A program
++/// key never may, whatever origin it was made from.
++fn manage_allowed(
++    info: &proto::ChannelInfo,
++    program: bool,
++    admitted: bool,
++    e2e: bool,
++    managers: &[String],
++) -> bool {
++    let Some(origin) = &info.origin else {
++        return false;
++    };
++    e2e && trusted_page(info, program, admitted) && managers.iter().any(|o| o == origin)
++}
++
++/// Whether a channel may make program keys (`_webacp/account/keys/add`):
++/// a trusted page, encrypted end to end. The page's origin.
++fn may_add_keys(
++    info: &proto::ChannelInfo,
++    program: bool,
++    admitted: bool,
++    e2e: bool,
++) -> Result<String, Refusal> {
++    if program {
++        return Err((
++            POLICY_DENIED,
++            "A program's key cannot make keys: make them from the web page".into(),
++        ));
++    }
++    let Some(origin) = info.origin.clone() else {
++        return Err((
++            POLICY_DENIED,
++            "Only a web page can make keys for programs".into(),
++        ));
++    };
++    if !e2e {
++        return Err((
++            POLICY_DENIED,
++            "Keys for programs are made only over an end-to-end encrypted connection".into(),
++        ));
++    }
++    if !trusted_page(info, program, admitted) {
++        return Err((
++            POLICY_DENIED,
++            "Only a paired page, or one signed in as the owner, can make keys for programs".into(),
++        ));
++    }
++    Ok(origin)
++}
++
++/// Whether `_webacp/account/revoke` with these params may be asked on this
++/// channel: a program key may revoke itself, nothing else.
++fn may_revoke(program: Option<&Grant>, params: &Value) -> Result<(), Refusal> {
++    match program {
++        Some(own) if params["key"].as_str() != Some(own.key.as_str()) => Err((
++            POLICY_DENIED,
++            "A program's key can revoke only itself (`key`: its own)".into(),
++        )),
++        _ => Ok(()),
++    }
++}
++
+ impl Channel {
+     fn channel(&self) -> u32 {
+         self.info.channel
+@@ -326,7 +442,19 @@ impl Channel {
+                     Ok(result) => self.reply(&id, result),
+                     Err((code, text)) => self.reply_error(&id, code, &text),
+                 },
+-                _ = sweep.tick() => self.expire_permissions(),
++                _ = sweep.tick() => {
++                    self.expire_permissions();
++                    // A program key ends by itself (it expires) with no file
++                    // changing to ring `revoked`: look again now and then.
++                    if self.program.is_some()
++                        && let Err(reason) = self.still_allowed()
++                    {
++                        tracing::info!(channel = self.channel(), "{reason}");
++                        let close = proto::Control::Close { channel: self.channel(), reason: Some(reason) };
++                        let _ = self.out.send(close.frame());
++                        return;
++                    }
++                }
+             }
+         }
+     }
+@@ -384,24 +512,21 @@ impl Channel {
+     }
+ 
+     /// This page's app: (folder name, origin, name). Pages by their
+-    /// origin, programs by the name they paired with.
++    /// origin, a program key by the origin it was made from, programs paired
++    /// by code by the name they paired with.
+     fn app(&self) -> Option<(String, Option<String>, String)> {
+-        let origin = self.info.origin.clone();
+-        let label = match &origin {
+-            Some(origin) => origin.clone(),
+-            None => {
+-                let key = self.info.key.as_deref()?;
++        app_of(&self.info, self.program.as_ref(), || {
++            let key = self.info.key.as_deref()?;
++            Some(
+                 self.cfg
+                     .home
+                     .pairings()
+                     .ok()?
+                     .into_iter()
+                     .find(|p| p.key == key)?
+-                    .name
+-            }
+-        };
+-        let name = crate::workspace::dir_name(origin.as_deref(), &label)?;
+-        Some((name, origin, label))
++                    .name,
++            )
++        })
+     }
+ 
+     /// This page's app folder, if it exists (resolved).
+@@ -503,7 +628,8 @@ impl Channel {
+             );
+             return;
+         }
+-        if self.cfg.require_e2e {
++        // A program key's channel is always encrypted (§2.10).
++        if self.cfg.require_e2e || self.program.is_some() {
+             if let Some(id) = message.get("id") {
+                 let id = id.clone();
+                 self.reply_error(&id, E2E_REQUIRED, "This device accepts only end-to-end encrypted connections (`_webacp/e2e/offer`)");
+@@ -525,6 +651,26 @@ impl Channel {
+             None => Err("this channel has no paired key".to_string()),
+             Some(key) => e2e::accept(&self.cfg.identity, key, &message["params"]),
+         };
++        // A program key: the device holds its grant already (no `grant` in
++        // the offer); the offer, signed with the key, is its use.
++        if outcome.is_ok()
++            && let Some(program) = &self.program
++        {
++            match crate::account::program_still_allowed(&self.cfg.home, program) {
++                Ok(()) => {
++                    // Its first use is told once, as its making was (§2.10).
++                    if let Some(first) =
++                        crate::account::note_program_use(&self.cfg.home, &program.key)
++                    {
++                        crate::status::notify_desktop(
++                            "webacp",
++                            &crate::account::first_use_notice(&first),
++                        );
++                    }
++                }
++                Err(reason) => outcome = Err(reason),
++            }
++        }
+         if outcome.is_ok() && self.info.account.is_some() {
+             let params = &message["params"];
+             let label = params["label"].as_str().unwrap_or_default();
+@@ -748,6 +894,9 @@ impl Channel {
+     /// owner's permission for its key, not revoked or ended.
+     fn still_allowed(&self) -> Result<(), String> {
+         let key = self.info.key.as_deref().unwrap_or_default();
++        if let Some(program) = &self.program {
++            return crate::account::program_still_allowed(&self.cfg.home, program);
++        }
+         if self.info.account.is_none() {
+             let paired = self
+                 .cfg
+@@ -779,9 +928,10 @@ impl Channel {
+     }
+ 
+     /// `_webacp/account*` (§14.4): the owner's account on this device, and
+-    /// the browsers it let in. Only for a page this device trusts: paired,
+-    /// or admitted as the owner.
+-    fn account_method(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
++    /// the browsers and program keys it let in. Only for a page this device
++    /// trusts: paired, or admitted as the owner; a program key may list them
++    /// and revoke itself.
++    async fn account_method(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
+         use crate::account;
+         let home = &self.cfg.home;
+         let owner = home.owner().map_err(|e| (POLICY_DENIED, e.to_string()))?;
+@@ -796,21 +946,24 @@ impl Channel {
+         };
+         let changed = match method {
+             "_webacp/account" => false,
++            "_webacp/account/keys/add" => return self.add_program_key(params).await,
+             "_webacp/account/revoke" => {
+-                if let Some(key) = params["key"].as_str() {
++                may_revoke(self.program.as_ref(), params)?;
++                let gone = if let Some(key) = params["key"].as_str() {
+                     if !webacp_proto::auth::valid_key(key) {
+                         return Err((INVALID_PARAMS, "`key` is not a browser key".into()));
+                     }
+-                    account::revoke_key(home, key).map_err(|e| (POLICY_DENIED, e.to_string()))?;
++                    account::revoke_key(home, key).map_err(|e| (POLICY_DENIED, e.to_string()))?
+                 } else if let Some(before) = params["before"].as_u64() {
+                     account::revoke_before(home, before)
+-                        .map_err(|e| (POLICY_DENIED, e.to_string()))?;
++                        .map_err(|e| (POLICY_DENIED, e.to_string()))?
+                 } else {
+                     return Err((
+                         INVALID_PARAMS,
+                         "Say which `key` to revoke, or `before` when (Unix ms)".into(),
+                     ));
+-                }
++                };
++                self.unregister_programs(gone);
+                 true
+             }
+             _ => return Err((METHOD_NOT_FOUND, format!("Unknown method {method}"))),
+@@ -824,17 +977,112 @@ impl Channel {
+             .unwrap_or_default()
+             .into_iter()
+             .filter(|g| g.expires > now)
+-            .map(|g| json!({
+-                "key": g.key, "origin": g.origin, "label": g.label, "issued": g.issued, "expires": g.expires,
+-                "firstUsed": g.first_used, "lastUsed": g.last_used,
+-                "this": self.info.key.as_deref() == Some(g.key.as_str()),
+-            }))
++            .map(|g| {
++                let mut entry = json!({
++                    "key": g.key, "origin": g.origin, "label": g.label, "issued": g.issued, "expires": g.expires,
++                    "firstUsed": g.first_used, "lastUsed": g.last_used,
++                    "this": self.info.key.as_deref() == Some(g.key.as_str()),
++                    "kind": g.kind,
++                });
++                if g.kind == account::Kind::Program {
++                    entry["name"] = json!(g.name);
++                }
++                entry
++            })
+             .collect();
+         Ok(
+             json!({ "owner": owner.owner, "since": owner.since, "grants": grants, "revokedBefore": home.revoked().unwrap_or_default().before }),
+         )
+     }
+ 
++    /// `_webacp/account/keys/add {name, grant}` → `{key, name, origin,
++    /// issued, expires}` (§2.10): a key for a program of the owner's, made
++    /// from this page with a fresh wallet signature.
++    async fn add_program_key(&mut self, params: &Value) -> Result<Value, Refusal> {
++        let origin = may_add_keys(
++            &self.info,
++            self.program.is_some(),
++            self.admitted.is_some(),
++            self.e2e.is_some(),
++        )?;
++        let name = params["name"]
++            .as_str()
++            .ok_or((INVALID_PARAMS, "`name` is required".to_string()))?;
++        let length = crate::account::clean_label(name).chars().count();
++        if length == 0 || length > crate::account::MAX_PROGRAM_NAME {
++            return Err((
++                INVALID_PARAMS,
++                format!(
++                    "Give the key a name of 1 to {} characters",
++                    crate::account::MAX_PROGRAM_NAME
++                ),
++            ));
++        }
++        let grant = params.get("grant").filter(|g| g.is_object()).ok_or((
++            INVALID_PARAMS,
++            "`grant: {message, signature}` is required".to_string(),
++        ))?;
++        let registry = crate::pairing::Registry {
++            relay: &self.cfg.relay,
++            identity: &self.cfg.identity,
++            device_name: &self.cfg.name,
++        };
++        let made = crate::account::add_program_key(
++            &self.cfg.home,
++            &self.cfg.sub3,
++            &self.cfg.device,
++            &origin,
++            name,
++            grant,
++            &registry,
++        )
++        .await
++        .map_err(|reason| (POLICY_DENIED, reason))?;
++        tracing::info!(channel = self.channel(), origin = %made.origin, name = %made.name, "made a key for programs");
++        crate::status::notify_desktop(
++            "webacp",
++            &format!(
++                "{} made a key for programs: {}. Revoke: webacp revoke {}",
++                made.origin,
++                crate::account::clean_label(&made.name),
++                &made.key[..8]
++            ),
++        );
++        Ok(json!({
++            "key": made.key, "name": made.name, "origin": made.origin,
++            "issued": made.issued, "expires": made.expires,
++        }))
++    }
++
++    /// Remove the program keys among `gone` from the relay too, in the
++    /// background: this device refuses them already.
++    fn unregister_programs(&self, gone: Vec<Grant>) {
++        let keys: Vec<String> = gone
++            .into_iter()
++            .filter(|g| g.kind == crate::account::Kind::Program)
++            .map(|g| g.key)
++            .collect();
++        if keys.is_empty() {
++            return;
++        }
++        let cfg = self.cfg.clone();
++        tokio::spawn(async move {
++            use crate::account::Registry as _;
++            let registry = crate::pairing::Registry {
++                relay: &cfg.relay,
++                identity: &cfg.identity,
++                device_name: &cfg.name,
++            };
++            for key in keys {
++                if let Err(e) = registry.unregister(&key).await {
++                    tracing::warn!(
++                        "could not remove a revoked program key from the relay (this computer refuses it anyway): {e:#}"
++                    );
++                }
++            }
++        });
++    }
++
+     /// `_webacp/manage/terminal/*` (§16.6): open, input, resize, close.
+     fn terminal(&mut self, action: &str, origin: &str, params: &Value) -> Result<Value, Refusal> {
+         let dim = |name: &str, default: u16| {
+@@ -897,26 +1145,21 @@ impl Channel {
+     }
+ 
+     /// Whether this page may manage the computer (§16): a management site,
+-    /// encrypted end to end, paired or signed in as the owner.
++    /// encrypted end to end, paired or signed in as the owner; never a
++    /// program key.
+     fn may_manage(&self) -> bool {
+-        let Some(origin) = &self.info.origin else {
+-            return false;
+-        };
+-        let trusted = if self.info.account.is_some() {
+-            self.admitted.is_some()
+-        } else {
+-            self.info.key.is_some()
+-        };
+-        self.e2e.is_some()
+-            && trusted
+-            && crate::manage::manager_origins(&self.cfg)
+-                .iter()
+-                .any(|o| o == origin)
++        manage_allowed(
++            &self.info,
++            self.program.is_some(),
++            self.admitted.is_some(),
++            self.e2e.is_some(),
++            &crate::manage::manager_origins(&self.cfg),
++        )
+     }
+ 
+     async fn local(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
+         if method == "_webacp/account" || method.starts_with("_webacp/account/") {
+-            return self.account_method(method, params);
++            return self.account_method(method, params).await;
+         }
+         if method == "_webacp/manage" || method.starts_with("_webacp/manage/") {
+             if !self.may_manage() {
+@@ -935,30 +1178,7 @@ impl Channel {
+             return crate::manage::handle(&self.cfg, &origin, method, params).await;
+         }
+         match method {
+-            "_webacp/info" => Ok(json!({
+-                "device": self.cfg.device,
+-                "name": self.cfg.name,
+-                "version": env!("CARGO_PKG_VERSION"),
+-                "agents": self.cfg.agents.iter().map(|spec| {
+-                    let mut entry = serde_json::to_value(spec).unwrap_or_default();
+-                    entry["available"] = json!(spec.available(&self.cfg.env.path));
+-                    entry
+-                }).collect::<Vec<_>>(),
+-                "roots": self.cfg.roots(),
+-                "lockRoots": self.cfg.lock_roots,
+-                // This page may install agents, sign them in, set keys (§16).
+-                "manage": self.may_manage(),
+-                "autoUpdate": self.cfg.auto_update,
+-                "running": self.run.as_ref().map(AgentRun::summary),
+-                "parked": self.info.key.as_deref().map(|key| self.cfg.lot.list(key)).unwrap_or_default(),
+-                "limits": { "agents": self.cfg.max_agents, "runningAgents": self.cfg.running.count() },
+-                // No speech of its own since 0.7: pages read aloud and hear voice messages.
+-                "speech": { "engine": null },
+-                "workspace": self.workspace(),
+-                "memory": self.cfg.memory.as_ref().map(|m| json!({
+-                    "updating": m.updating().is_some_and(|dir| Some(dir) == self.workspace()),
+-                })),
+-            })),
++            "_webacp/info" => Ok(self.info_answer()),
+             "_webacp/workspace" => self.open_workspace(),
+             // The app's own rules and files for its folder (`workspace::app`).
+             // The app writes a text file of its own folder (`workspace::app::write`, 0.8).
+@@ -1068,6 +1288,41 @@ impl Channel {
+         }
+     }
+ 
++    /// `_webacp/info`.
++    fn info_answer(&self) -> Value {
++        let mut info = json!({
++            "device": self.cfg.device,
++            "name": self.cfg.name,
++            "version": env!("CARGO_PKG_VERSION"),
++            "agents": self.cfg.agents.iter().map(|spec| {
++                let mut entry = serde_json::to_value(spec).unwrap_or_default();
++                entry["available"] = json!(spec.available(&self.cfg.env.path));
++                entry
++            }).collect::<Vec<_>>(),
++            "roots": self.cfg.roots(),
++            "lockRoots": self.cfg.lock_roots,
++            // This page may install agents, sign them in, set keys (§16).
++            "manage": self.may_manage(),
++            "autoUpdate": self.cfg.auto_update,
++            "running": self.run.as_ref().map(AgentRun::summary),
++            "parked": self.info.key.as_deref().map(|key| self.cfg.lot.list(key)).unwrap_or_default(),
++            "limits": { "agents": self.cfg.max_agents, "runningAgents": self.cfg.running.count() },
++            // No speech of its own since 0.7: pages read aloud and hear voice messages.
++            "speech": { "engine": null },
++            "workspace": self.workspace(),
++            "memory": self.cfg.memory.as_ref().map(|m| json!({
++                "updating": m.updating().is_some_and(|dir| Some(dir) == self.workspace()),
++            })),
++            // Pages can make keys for programs (`_webacp/account/keys/add`, §2.10).
++            "programKeys": true,
++        });
++        // On a program key's channel: which key it is.
++        if let Some(g) = &self.program {
++            info["program"] = json!({ "origin": g.origin, "name": g.name, "expires": g.expires });
++        }
++        info
++    }
++
+     /// `_webacp/file/read {path, preview?}` → `{path, name, mime, size, modified, text?|base64?}`:
+     /// a file the agent named, inside the shared folders (or this app's own),
+     /// for the page to show or download. Read-only; nothing outside them, and
+@@ -1772,4 +2027,157 @@ mod tests {
+             assert!(!sensitive(Path::new(path)), "{path} should be allowed");
+         }
+     }
++
++    fn info(origin: Option<&str>, account: Option<&str>) -> proto::ChannelInfo {
++        proto::ChannelInfo {
++            channel: 1,
++            origin: origin.map(str::to_owned),
++            key: Some("K".repeat(43)),
++            account: account.map(str::to_owned),
++        }
++    }
++
++    fn program_key(origin: &str) -> Grant {
++        Grant {
++            key: "K".repeat(43),
++            origin: origin.into(),
++            owner: "0xab".into(),
++            issued: 1,
++            expires: u64::MAX,
++            label: String::new(),
++            kind: crate::account::Kind::Program,
++            name: "nightly build".into(),
++            first_used: 0,
++            last_used: 0,
++        }
++    }
++
++    #[test]
++    fn a_program_key_is_the_app_of_its_origin() {
++        let origin = "https://notes.example.com";
++        let page = app_of(&info(Some(origin), None), None, || unreachable!());
++        let program = program_key(origin);
++        let as_program = app_of(&info(None, None), Some(&program), || unreachable!());
++        // The same folder, origin and name as the page of that origin.
++        assert_eq!(as_program, page);
++        assert_eq!(
++            as_program,
++            Some((
++                "notes.example.com".into(),
++                Some(origin.into()),
++                origin.into()
++            ))
++        );
++        // A program paired by code, as before: its own folder, by its name.
++        assert_eq!(
++            app_of(&info(None, None), None, || Some("billing".into())),
++            Some(("program-billing".into(), None, "billing".into()))
++        );
++    }
++
++    #[test]
++    fn a_program_key_never_manages() {
++        let managers = vec!["https://webacp.dev".to_string()];
++        // Made from the management site itself (the grant's origin is
++        // https://webacp.dev), encrypted: still no. The channel's origin is
++        // the relay's `Origin`, none for a program key.
++        assert!(!manage_allowed(
++            &info(None, None),
++            true,
++            false,
++            true,
++            &managers
++        ));
++        // Even if the relay claimed the management site's origin for it.
++        assert!(!manage_allowed(
++            &info(Some("https://webacp.dev"), None),
++            true,
++            false,
++            true,
++            &managers
++        ));
++        assert!(!manage_allowed(
++            &info(Some("https://webacp.dev"), Some("0xab")),
++            true,
++            true,
++            true,
++            &managers
++        ));
++        // The management site's own page, paired or admitted, encrypted: yes, as before.
++        assert!(manage_allowed(
++            &info(Some("https://webacp.dev"), None),
++            false,
++            false,
++            true,
++            &managers
++        ));
++        assert!(manage_allowed(
++            &info(Some("https://webacp.dev"), Some("0xab")),
++            false,
++            true,
++            true,
++            &managers
++        ));
++        assert!(!manage_allowed(
++            &info(Some("https://webacp.dev"), Some("0xab")),
++            false,
++            false,
++            true,
++            &managers
++        ));
++        assert!(!manage_allowed(
++            &info(Some("https://webacp.dev"), None),
++            false,
++            false,
++            false,
++            &managers
++        ));
++        assert!(!manage_allowed(
++            &info(Some("https://other.example"), None),
++            false,
++            false,
++            true,
++            &managers
++        ));
++        // A program paired by code, as before: no.
++        assert!(!manage_allowed(
++            &info(None, None),
++            false,
++            false,
++            true,
++            &managers
++        ));
++    }
++
++    #[test]
++    fn who_may_make_program_keys() {
++        let origin = "https://app.example";
++        // A paired page, or one admitted as the owner, encrypted.
++        assert_eq!(
++            may_add_keys(&info(Some(origin), None), false, false, true).unwrap(),
++            origin
++        );
++        assert_eq!(
++            may_add_keys(&info(Some(origin), Some("0xab")), false, true, true).unwrap(),
++            origin
++        );
++        // Not a program key, whatever it claims; not a program paired by code.
++        assert!(may_add_keys(&info(None, None), true, false, true).is_err());
++        assert!(may_add_keys(&info(Some(origin), None), true, false, true).is_err());
++        assert!(may_add_keys(&info(None, None), false, false, true).is_err());
++        // Not in plaintext; not an account's page before the owner's permission.
++        assert!(may_add_keys(&info(Some(origin), None), false, false, false).is_err());
++        assert!(may_add_keys(&info(Some(origin), Some("0xab")), false, false, true).is_err());
++    }
++
++    #[test]
++    fn a_program_key_revokes_only_itself() {
++        let own = program_key("https://app.example");
++        assert!(may_revoke(Some(&own), &json!({ "key": own.key })).is_ok());
++        assert!(may_revoke(Some(&own), &json!({ "key": "B".repeat(43) })).is_err());
++        assert!(may_revoke(Some(&own), &json!({ "before": 5 })).is_err());
++        // Pages: as before.
++        assert!(may_revoke(None, &json!({ "key": "B".repeat(43) })).is_ok());
++        assert!(may_revoke(None, &json!({ "before": 5 })).is_ok());
++    }
+ }
+diff --git a/crates/webacp-cli/src/main.rs b/crates/webacp-cli/src/main.rs
+index 07529e0..0e05b25 100644
+--- a/crates/webacp-cli/src/main.rs
++++ b/crates/webacp-cli/src/main.rs
+@@ -114,9 +114,11 @@ enum Cmd {
+     Update,
+     /// List the agents this computer can serve
+     Agents,
+-    /// List the web apps paired with this device
++    /// List the web apps paired with this device, and the browsers and
++    /// program keys its owner let in
+     Apps,
+-    /// Unpair a web app (by its origin, or the start of its key)
++    /// Unpair a web app (by its origin, or the start of its key), or revoke
++    /// a browser or a program key (also by the program key's name)
+     Revoke {
+         app: String,
+         #[arg(long, env = "WEBACP_RELAY")]
+@@ -413,7 +415,13 @@ async fn run() -> anyhow::Result<()> {
+                         println!();
+                     }
+                     for ch in channels {
+-                        let page = ch["origin"].as_str().unwrap_or("a program");
++                        let page = match (ch["origin"].as_str(), ch["program"].as_str()) {
++                            (Some(origin), Some(name)) => {
++                                format!("{origin} (program {:?})", account::clean_label(name))
++                            }
++                            (Some(origin), None) => origin.to_string(),
++                            (None, _) => "a program".to_string(),
++                        };
+                         let agent = ch["agent"]
+                             .as_str()
+                             .and_then(|id| agents.iter().find(|a| a.id == id))
+@@ -445,12 +453,19 @@ async fn run() -> anyhow::Result<()> {
+             };
+             println!("{}", p.row("Folders", &folders, W));
+             let apps = home.pairings()?.len();
+-            let signed_in = home.grants().map(|g| g.len()).unwrap_or(0);
+-            let apps = if signed_in > 0 {
+-                format!("{apps} paired, {signed_in} signed in")
+-            } else {
+-                format!("{apps} paired")
+-            };
++            let grants = home.grants().unwrap_or_default();
++            let programs = grants
++                .iter()
++                .filter(|g| g.kind == account::Kind::Program)
++                .count();
++            let signed_in = grants.len() - programs;
++            let mut apps = format!("{apps} paired");
++            if signed_in > 0 {
++                apps.push_str(&format!(", {signed_in} signed in"));
++            }
++            if programs > 0 {
++                apps.push_str(&format!(", {programs} program key(s)"));
++            }
+             println!(
+                 "{}",
+                 p.row("Apps", &format!("{apps}  {}", p.dim("webacp apps")), W)
+@@ -532,32 +547,58 @@ async fn run() -> anyhow::Result<()> {
+             let relay = relay
+                 .or(home.config()?.relay)
+                 .or_else(|| Some(DEFAULT_RELAY.to_string()));
+-            // A browser the owner signed in from (by origin or key), else a pairing.
++            // A browser the owner signed in from (by origin or key), or a
++            // program key (also by its name), else a pairing.
+             let grants: Vec<account::Grant> = home
+                 .grants()?
+                 .into_iter()
+-                .filter(|g| g.origin == app || (app.len() >= 6 && g.key.starts_with(&app)))
++                .filter(|g| {
++                    g.origin == app
++                        || (app.len() >= 6 && g.key.starts_with(&app))
++                        || (g.kind == account::Kind::Program && g.name == app)
++                })
+                 .collect();
+             if grants.is_empty() {
+                 return pairing::revoke(&home, relay.as_deref(), &app).await;
+             }
++            let mut programs = Vec::new();
+             for g in &grants {
+                 account::revoke_key(&home, &g.key)?;
++                if g.kind == account::Kind::Program {
++                    eprintln!(
++                        "Revoked the program key {:?} of {} (key {}…, made {}).",
++                        account::clean_label(&g.name),
++                        g.origin,
++                        &g.key[..8],
++                        ui::date(g.issued)
++                    );
++                    programs.push(g.key.clone());
++                } else {
++                    eprintln!(
++                        "Revoked {} (key {}…, signed in {}).",
++                        g.origin,
++                        &g.key[..8],
++                        ui::date(g.issued)
++                    );
++                }
++            }
++            if programs.len() < grants.len() {
+                 eprintln!(
+-                    "Revoked {} (key {}…, signed in {}).",
+-                    g.origin,
+-                    &g.key[..8],
+-                    ui::date(g.issued)
++                    "A running `webacp up` disconnects it now. Revoke it at the relay too from the web app (Devices), so a computer that is off refuses it as well."
+                 );
+             }
+-            eprintln!(
+-                "A running `webacp up` disconnects it now. Revoke it at the relay too from the web app (Devices), so a computer that is off refuses it as well."
+-            );
+-            if !home
+-                .pairings()?
++            if let Some(relay) = relay.as_deref() {
++                unregister_programs(&home, relay, &programs).await;
++            }
++            // A pairing of the same origin goes too, as before; and a program
++            // paired by code with the name a program key was revoked by.
++            let by_name = grants
+                 .iter()
+-                .any(|p| p.origin.as_deref() == Some(app.as_str()))
+-            {
++                .any(|g| g.kind == account::Kind::Program && g.name == app);
++            if !home.pairings()?.iter().any(|p| {
++                p.origin.as_deref() == Some(app.as_str())
++                    || (by_name && p.origin.is_none() && p.name == app)
++            }) {
+                 return Ok(());
+             }
+             pairing::revoke(&home, relay.as_deref(), &app).await
+@@ -658,7 +699,20 @@ pub const DEFAULT_RELAY: &str = "wss://relay.webacp.dev";
+ async fn login(home: &Home, relay: &str) -> anyhow::Result<()> {
+     let p = ui::Paint::err();
+     let sub3 = account::Sub3::from_config(&home.config()?.account);
++    let before = home.owner()?.map(|o| o.owner);
++    let programs: Vec<String> = home
++        .grants()
++        .unwrap_or_default()
++        .into_iter()
++        .filter(|g| g.kind == account::Kind::Program)
++        .map(|g| g.key)
++        .collect();
+     let (mut owner, token) = account::login(home, &sub3).await?;
++    // A new owner: what the old one allowed went (`account::login`), and
++    // the old owner's program keys go from the relay too.
++    if before.is_some_and(|b| b != owner.owner) {
++        unregister_programs(home, relay, &programs).await;
++    }
+     let shown = account::checksum(&owner.owner).unwrap_or_else(|| owner.owner.clone());
+     eprintln!(
+         "  {} This computer now belongs to {}",
+@@ -707,6 +761,15 @@ async fn logout(home: &Home, relay: &str) -> anyhow::Result<()> {
+         eprintln!("  This computer is not signed in.");
+         return Ok(());
+     };
++    // The program keys the owner made go with the owner: here first, then
++    // their registrations at the relay.
++    let programs: Vec<String> = home
++        .grants()
++        .unwrap_or_default()
++        .into_iter()
++        .filter(|g| g.kind == account::Kind::Program)
++        .map(|g| g.key)
++        .collect();
+     home.save_owner(None)?;
+     home.save_grants(&[])?;
+     if let Err(e) = account::tell_relay(relay, &home.identity()?, &hostname(), None).await {
+@@ -715,11 +778,52 @@ async fn logout(home: &Home, relay: &str) -> anyhow::Result<()> {
+             p.yellow("!")
+         );
+     }
++    unregister_programs(home, relay, &programs).await;
+     eprintln!("  {} Signed out of {}.", p.green("✓"), owner.owner);
+     restart_if_sharing(home);
+     Ok(())
+ }
+ 
++/// Remove program keys from the relay (§2.10), best effort: this computer
++/// refuses them already. One that stays registered there only gets as far
++/// as the relay; the relay tells it whether this computer is online.
++async fn unregister_programs(home: &Home, relay: &str, keys: &[String]) {
++    use account::Registry as _;
++    if keys.is_empty() {
++        return;
++    }
++    let Ok(identity) = home.identity() else {
++        return;
++    };
++    let name = hostname();
++    let registry = pairing::Registry {
++        relay,
++        identity: &identity,
++        device_name: &name,
++    };
++    let mut failed = 0;
++    for key in keys {
++        if let Err(e) = registry.unregister(key).await {
++            failed += 1;
++            tracing::debug!("removing a program key from the relay: {e:#}");
++        }
++    }
++    let p = ui::Paint::err();
++    if failed == 0 {
++        eprintln!(
++            "  {} {} program key(s) removed here and at the relay.",
++            p.green("✓"),
++            keys.len()
++        );
++    } else {
++        eprintln!(
++            "  {} {failed} of {} program key(s) could not be removed at the relay (offline?); this computer refuses them anyway.",
++            p.yellow("!"),
++            keys.len()
++        );
++    }
++}
++
+ /// The first time webacp is used on a computer (no owner, no pairing), and
+ /// someone is at the terminal: sign in first.
+ async fn first_login(home: &Home, relay: &str) -> anyhow::Result<()> {
+@@ -787,6 +891,7 @@ fn account_watch(cfg: Arc<Config>) {
+             })
+         };
+         let mut last = stamp(&cfg.home);
++        let mut ticks: u32 = 0;
+         loop {
+             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+             let now = stamp(&cfg.home);
+@@ -794,10 +899,38 @@ fn account_watch(cfg: Arc<Config>) {
+                 last = now;
+                 let _ = cfg.revoked.send(());
+             }
++            // Hourly: program keys that ended by themselves (expired, or an
++            // old owner's) leave the relay, then this list (§2.10).
++            ticks = ticks.wrapping_add(1);
++            if ticks % 1800 == 1 {
++                sweep_program_keys(&cfg).await;
++            }
+         }
+     });
+ }
+ 
++/// Remove program keys that ended by themselves from the relay, and then
++/// from grants.json; one the relay could not be told about stays listed
++/// (not usable) for the next try.
++async fn sweep_program_keys(cfg: &Config) {
++    use account::Registry as _;
++    let registry = pairing::Registry {
++        relay: &cfg.relay,
++        identity: &cfg.identity,
++        device_name: &cfg.name,
++    };
++    for g in account::ended_program_keys(&cfg.home) {
++        match registry.unregister(&g.key).await {
++            Ok(()) => {
++                let _ = account::forget(&cfg.home, &g.key, g.issued);
++            }
++            Err(e) => {
++                tracing::debug!("could not remove an ended program key from the relay: {e:#}")
++            }
++        }
++    }
++}
++
+ /// The `Account` row of `webacp status`.
+ async fn account_line(home: &Home, p: &ui::Paint) -> String {
+     let Ok(Some(owner)) = home.owner() else {
+@@ -832,18 +965,19 @@ async fn account_line(home: &Home, p: &ui::Paint) -> String {
+     format!("{shown}  {}", p.dim(&state))
+ }
+ 
+-/// The browsers the owner signed in from, for `webacp apps`.
++/// The browsers the owner signed in from, and the keys the owner made for
++/// programs, for `webacp apps`.
+ fn list_grants(home: &Home) -> anyhow::Result<()> {
+     let p = ui::Paint::out();
+     let Some(owner) = home.owner()? else {
+         return Ok(());
+     };
+     let now = home::now_ms();
+-    let grants: Vec<_> = home
++    let (programs, grants): (Vec<_>, Vec<_>) = home
+         .grants()?
+         .into_iter()
+         .filter(|g| g.expires > now)
+-        .collect();
++        .partition(|g| g.kind == account::Kind::Program);
+     println!(
+         "  {}",
+         p.bold(&format!(
+@@ -859,10 +993,12 @@ fn list_grants(home: &Home) -> anyhow::Result<()> {
+         );
+     }
+     for g in &grants {
+-        let label = if g.label.is_empty() {
++        // What a page says it is: shown, never obeyed (no terminal escapes).
++        let label = account::clean_label(&g.label);
++        let label = if label.is_empty() {
+             String::new()
+         } else {
+-            format!("{} · ", g.label)
++            format!("{label} · ")
+         };
+         println!(
+             "  {} {:<34} {}",
+@@ -876,10 +1012,33 @@ fn list_grants(home: &Home) -> anyhow::Result<()> {
+             ))
+         );
+     }
++    if !programs.is_empty() {
++        println!();
++        println!("  {}", p.bold("Keys for programs"));
++        println!();
++    }
++    for g in &programs {
++        let used = if g.last_used == 0 {
++            "not used yet".to_string()
++        } else {
++            format!("last used {}", ui::date(g.last_used))
++        };
++        println!(
++            "  {} {:<34} {}",
++            p.cyan("◆"),
++            g.origin,
++            p.dim(&format!(
++                "program {:?} · key {}… · {used} · until {}",
++                account::clean_label(&g.name),
++                &g.key[..8],
++                ui::date(g.expires)
++            ))
++        );
++    }
+     println!();
+     println!(
+         "  {}",
+-        p.dim("Revoke one with `webacp revoke <origin or key>`; sign out with `webacp logout`.")
++        p.dim("Revoke one with `webacp revoke <origin, key or program key name>`; sign out with `webacp logout`.")
+     );
+     println!();
+     Ok(())
+diff --git a/crates/webacp-cli/src/pairing.rs b/crates/webacp-cli/src/pairing.rs
+index 4e97b3c..a15f1a7 100644
+--- a/crates/webacp-cli/src/pairing.rs
++++ b/crates/webacp-cli/src/pairing.rs
+@@ -411,6 +411,73 @@ fn app_folder(
+     dir.join(".webacp").is_dir().then_some(dir)
+ }
+ 
++/// The relay, for program keys (`account::Registry`, `docs/PROTOCOL.md`
++/// §2.10): the device registers a key the owner made for a program as a
++/// program pairing of its own, through the endpoints a program pairing uses,
++/// and removes it with the device-signed revocation. The relay sees a
++/// program pairing; only the device knows whose key it is and for which
++/// origin.
++pub struct Registry<'a> {
++    pub relay: &'a str,
++    pub identity: &'a crate::home::Identity,
++    /// This computer's name, as `webacp pair` gives it.
++    pub device_name: &'a str,
++}
++
++impl crate::account::Registry for Registry<'_> {
++    async fn register(&self, key: &str, name: &str) -> anyhow::Result<()> {
++        let base = http_base(self.relay);
++        let http = client();
++        // As a program asks: no `Origin`, with a name.
++        let response = http
++            .post(format!("{base}/v1/pair"))
++            .json(&json!({ "key": key, "name": name }))
++            .send()
++            .await
++            .with_context(|| format!("cannot reach the relay at {base}"))?;
++        if !response.status().is_success() {
++            bail!("{}", failure(response).await);
++        }
++        let created: serde_json::Value = response.json().await?;
++        let code = created["code"]
++            .as_str()
++            .and_then(code::normalize)
++            .context("the relay sent no pairing code")?;
++        let identity = self.identity;
++        let ts = now_ms();
++        let sig = identity.sign(&auth::approve_text(&code, &identity.device, ts));
++        let response = http
++            .post(format!("{base}/v1/pair/approve"))
++            .json(&json!({ "code": code, "device": identity.device, "pub": identity.public, "name": self.device_name, "ts": ts, "sig": sig }))
++            .send()
++            .await?;
++        if !response.status().is_success() {
++            bail!("{}", failure(response).await);
++        }
++        let approved: Approved = response.json().await?;
++        if approved.key != key || approved.origin.is_some() {
++            bail!("the relay approved another key than the one asked for");
++        }
++        Ok(())
++    }
++
++    async fn unregister(&self, key: &str) -> anyhow::Result<()> {
++        let identity = self.identity;
++        let ts = now_ms();
++        let sig = identity.sign(&auth::revoke_text(&identity.device, key, ts));
++        let response = client()
++            .post(format!("{}/v1/revoke", http_base(self.relay)))
++            .json(&json!({ "device": identity.device, "pub": identity.public, "key": key, "ts": ts, "sig": sig }))
++            .send()
++            .await
++            .context("cannot reach the relay")?;
++        if !response.status().is_success() {
++            bail!("{}", failure(response).await);
++        }
++        Ok(())
++    }
++}
++
+ /// Remove the pairings matching `which` (an origin, a program's name, or
+ /// the start of a key) here and at the relay, which disconnects their pages
+ /// at once.
+diff --git a/crates/webacp-cli/src/relay.rs b/crates/webacp-cli/src/relay.rs
+index 014b743..d1c5738 100644
+--- a/crates/webacp-cli/src/relay.rs
++++ b/crates/webacp-cli/src/relay.rs
+@@ -41,26 +41,37 @@ fn signed_url(cfg: &Config) -> String {
+ /// A page that came in as an account (`info.account`) is let through to its
+ /// channel only when that is this device's owner; the channel then admits
+ /// nothing but the owner's signed permission for the page's key (§14).
+-fn authorized(cfg: &Config, info: &ChannelInfo) -> Result<(), &'static str> {
++///
++/// A connection with neither an `Origin` nor an account whose key is not a
++/// pairing may be a program key the owner made (`docs/PROTOCOL.md` §2.10):
++/// its grant is returned, and the channel is the app of the grant's origin.
++/// A program key is never let in with an `Origin` or as an account, whatever
++/// the relay says.
++pub fn authorized(
++    home: &crate::home::Home,
++    info: &ChannelInfo,
++) -> Result<Option<crate::account::Grant>, &'static str> {
+     let Some(key) = &info.key else {
+         return Err("no browser key");
+     };
+-    let pairings = cfg
+-        .home
++    let pairings = home
+         .pairings()
+         .map_err(|_| "cannot read this device's pairings")?;
+     match pairings.iter().find(|p| &p.key == key) {
+         Some(p) if info.origin != p.origin => Err("the pairing belongs to another website"),
+-        Some(_) => Ok(()),
+-        None => match (&info.account, cfg.home.owner()) {
++        Some(_) => Ok(None),
++        None => match (&info.account, home.owner()) {
+             (Some(account), Ok(Some(owner)))
+                 if *account == owner.owner && info.origin.is_some() =>
+             {
+-                Ok(())
++                Ok(None)
+             }
+             (Some(_), Ok(Some(_))) => Err("this computer belongs to another account"),
+             (Some(_), _) => Err("this computer is not signed in to an account"),
+-            (None, _) => Err("this browser is not paired with the device"),
++            (None, _) => match crate::account::program_grant(home, key) {
++                Some(grant) if info.origin.is_none() => Ok(Some(grant)),
++                _ => Err("this browser is not paired with the device"),
++            },
+         },
+     }
+ }
+@@ -154,22 +165,25 @@ where
+         if channels.contains_key(&info.channel) {
+             return;
+         }
+-        if let Err(reason) = authorized(cfg, &info) {
+-            tracing::warn!(
+-                channel = info.channel,
+-                origin = info.origin.as_deref().unwrap_or("-"),
+-                "refused a browser: {reason}"
+-            );
+-            let close = Control::Close {
+-                channel: info.channel,
+-                reason: Some(reason.into()),
+-            };
+-            let _ = out_tx.send(close.frame());
+-            return;
+-        }
++        let program = match authorized(&cfg.home, &info) {
++            Ok(program) => program,
++            Err(reason) => {
++                tracing::warn!(
++                    channel = info.channel,
++                    origin = info.origin.as_deref().unwrap_or("-"),
++                    "refused a browser: {reason}"
++                );
++                let close = Control::Close {
++                    channel: info.channel,
++                    reason: Some(reason.into()),
++                };
++                let _ = out_tx.send(close.frame());
++                return;
++            }
++        };
+         channels.insert(
+             info.channel,
+-            channel::spawn(cfg.clone(), info, out_tx.clone()),
++            channel::spawn(cfg.clone(), info, program, out_tx.clone()),
+         );
+     };
+     match serde_json::from_str::<Control>(payload) {
+@@ -187,3 +201,116 @@ where
+     }
+     Ok(())
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::account::{Grant, Kind, Owner};
++    use crate::home::{Home, Pairing, now_ms};
++
++    fn home(name: &str) -> Home {
++        let dir = std::env::temp_dir().join(format!("webacp-relay-{name}-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        std::fs::create_dir_all(&dir).unwrap();
++        Home::at(dir)
++    }
++
++    fn info(key: &str, origin: Option<&str>, account: Option<&str>) -> ChannelInfo {
++        ChannelInfo {
++            channel: 1,
++            origin: origin.map(str::to_owned),
++            key: Some(key.into()),
++            account: account.map(str::to_owned),
++        }
++    }
++
++    const OWNER: &str = "0x00000000000000000000000000000000000000ab";
++
++    #[test]
++    fn programs_paired_by_code_are_as_before() {
++        let home = home("paired");
++        let key = "P".repeat(43);
++        home.save_pairings(&[Pairing {
++            key: key.clone(),
++            origin: None,
++            name: "billing".into(),
++            created: 1,
++        }])
++        .unwrap();
++        assert_eq!(authorized(&home, &info(&key, None, None)), Ok(None));
++        assert_eq!(
++            authorized(&home, &info(&key, Some("https://a.example"), None)),
++            Err("the pairing belongs to another website")
++        );
++        assert_eq!(
++            authorized(&home, &info(&"Q".repeat(43), None, None)),
++            Err("this browser is not paired with the device")
++        );
++    }
++
++    #[test]
++    fn program_keys_connect_only_as_programs() {
++        let home = home("program");
++        let key = "R".repeat(43);
++        home.save_owner(Some(&Owner {
++            owner: OWNER.into(),
++            since: 0,
++            sub3: String::new(),
++            token: None,
++        }))
++        .unwrap();
++        let grant = Grant {
++            key: key.clone(),
++            origin: "https://app.example".into(),
++            owner: OWNER.into(),
++            issued: now_ms() - 1000,
++            expires: now_ms() + 60_000,
++            label: String::new(),
++            kind: Kind::Program,
++            name: "bot".into(),
++            first_used: 0,
++            last_used: 0,
++        };
++        home.save_grants(std::slice::from_ref(&grant)).unwrap();
++        // No Origin, no account: the program key, as the app of its origin.
++        assert_eq!(
++            authorized(&home, &info(&key, None, None)),
++            Ok(Some(grant.clone()))
++        );
++        // With an Origin (a relay that lies, or a page using the key): no.
++        assert!(authorized(&home, &info(&key, Some("https://app.example"), None)).is_err());
++        // As an account without an Origin: no. (With one it reaches the
++        // channel as an account's page, whose offer `admit` refuses: the key
++        // is a program's.)
++        assert!(authorized(&home, &info(&key, None, Some(OWNER))).is_err());
++        // Expired, of another owner, revoked: no.
++        home.save_grants(&[Grant {
++            expires: now_ms() - 1,
++            ..grant.clone()
++        }])
++        .unwrap();
++        assert!(authorized(&home, &info(&key, None, None)).is_err());
++        home.save_grants(&[Grant {
++            owner: "0xcd".into(),
++            ..grant.clone()
++        }])
++        .unwrap();
++        assert!(authorized(&home, &info(&key, None, None)).is_err());
++        home.save_grants(std::slice::from_ref(&grant)).unwrap();
++        crate::account::revoke_key(&home, &key).unwrap();
++        assert!(authorized(&home, &info(&key, None, None)).is_err());
++        // A browser grant for that key never makes it a program.
++        home.save_grants(&[Grant {
++            kind: Kind::Browser,
++            ..grant.clone()
++        }])
++        .unwrap();
++        home.save_revoked(&crate::account::Revoked::default())
++            .unwrap();
++        assert!(authorized(&home, &info(&key, None, None)).is_err());
++        // No owner: no.
++        home.save_grants(std::slice::from_ref(&grant)).unwrap();
++        home.save_owner(None).unwrap();
++        assert!(authorized(&home, &info(&key, None, None)).is_err());
++    }
++}
+diff --git a/crates/webacp-cli/src/status.rs b/crates/webacp-cli/src/status.rs
+index 9546356..e995c1b 100644
+--- a/crates/webacp-cli/src/status.rs
++++ b/crates/webacp-cli/src/status.rs
+@@ -19,6 +19,9 @@ const STALE_AFTER_MS: u64 = 10_000;
+ #[derive(Debug, Clone, Serialize)]
+ pub struct ChannelStatus {
+     pub origin: Option<String>,
++    /// A program key's name (§2.10); its `origin` is the app it works as.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub program: Option<String>,
+     pub agent: Option<String>,
+     pub since: u64,
+ }
+@@ -34,11 +37,12 @@ impl Status {
+         self.connected.store(connected, Ordering::SeqCst);
+     }
+ 
+-    pub fn open(&self, channel: u32, origin: Option<String>) {
++    pub fn open(&self, channel: u32, origin: Option<String>, program: Option<String>) {
+         self.channels.lock().unwrap().insert(
+             channel,
+             ChannelStatus {
+                 origin,
++                program,
+                 agent: None,
+                 since: now_ms(),
+             },
+diff --git a/docs/DESIGN.md b/docs/DESIGN.md
+index 0ac1c66..de8c28f 100644
+--- a/docs/DESIGN.md
++++ b/docs/DESIGN.md
+@@ -516,7 +516,7 @@ sub3（sub3.dev）是钱包登录和 USDC 会员服务：签名的私钥在用
+ 
+ - 设备上的 `grants.json` 就是"哪些设备连到了我的 agent"：每条有 origin、钥匙指纹、浏览器说明、首次和最近使用时间、到期时间。
+ - 页面里（任何已授权的浏览器）可以列出所有电脑上的授权并吊销：`_webacp/account/grants`、`_webacp/account/revoke {key}` 或 `{before}`（某时间之前签发的全部作废，丢了手机时用）。吊销立即断开那把钥匙的连接，并同时告诉 relay，离线的电脑由 relay 先挡住，上线后再由页面补发。
+-- 电脑上：`webacp apps` 同时列出配对和账号授权，`webacp revoke` 两种都能吊销，`webacp logout` 解除主人（所有账号授权随之失效，配对不受影响）。
++- 电脑上：`webacp apps` 同时列出配对和账号授权，`webacp revoke` 两种都能吊销，`webacp logout` 解除主人（所有账号授权随之失效，配对不受影响）。程序钥匙（14.8）同样列出、同样能吊销，`logout` 时一起删掉。
+ - 被偷的浏览器钥匙最多用到过期（30 天），所以 relay 扣住吊销消息也只能拖到那时。
+ 
+ ### 14.5 试用和会员
+@@ -536,10 +536,29 @@ sub3（sub3.dev）是钱包登录和 USDC 会员服务：签名的私钥在用
+ |---|---|---|
+ | relay | 断开连接、不转发；知道哪个地址有哪几台电脑 | 伪造钱包签名，所以调用不了 agent；看到对话内容 |
+ | sub3 | 伪造它签发的登录凭证，从 relay 查到电脑列表 | 伪造钱包签名，所以还是连不上 |
+-| 网页应用 | 在用户签过名的 30 天里，用自己那把钥匙使用 agent（这正是用户同意的） | 用别的网站的授权；把钥匙拿到别的浏览器 |
++| 网页应用 | 在用户签过名的 30 天里，用自己那把钥匙使用 agent（这正是用户同意的）；用户为程序签名时（14.8），拿到那把程序钥匙的私钥，可以在浏览器之外用它，直到它到期（最长 366 天） | 用别的网站的授权；把浏览器钥匙拿到别的浏览器；不经用户现签名就做程序钥匙；让程序钥匙管理电脑 |
++
++**这一点因程序钥匙（14.8）而变**：以前"网页应用拿不走钥匙"是绝对的；有了程序钥匙，网页在用户为它签名的那一刻拿得到一把可导出的私钥。变的只有这一处，边界是：每一把都要用户在钱包里现签一句写明"可以在这个浏览器之外使用"、并写着是哪台电脑的话，签名 10 分钟内有效、只对那一台电脑有效；第一次被用时电脑会弹通知；钥匙只属于签名时那个 origin 的应用，不能管理电脑，不能再做钥匙；有效期写在签名里，最长 366 天；每个 origin 最多 20 把；电脑上弹通知、`webacp apps` 列出、随时可以吊销，`logout` 全部作废。
+ 
+ **已知的界限**：电脑列表来自 relay。relay 作恶时可以把一台不属于你的电脑塞进列表，你若连上它，泄露的是你发给它的内容（拿不到你电脑上的东西）。页面会显示每台电脑的名字和登录时间，新电脑出现时提示。第一次登录那一刻是信任的起点：如果当时打开的 sub3 页面本身被篡改，挡不住（和配对一样）。
+ 
++### 14.8 程序钥匙（所有者，2026-12-11；未发布）
++
++用户用钱包登录过的网页，可以给用户**自己的程序**（没有浏览器、没有界面）做一把钥匙：程序拿着它连到这台电脑，身份就是这个网页应用、这个账号，能做网页能做的事。做一把要用钱包现签一次名；默认 30 天，可选 90、365 天，最长 366 天，没有永久的。协议见 PROTOCOL.md 2.10。
++
++**为什么在核心里**：按第 13 节的问题，"用本地 agent、或跨 agent，是不是离不开它"：是。没有它，想在浏览器之外（定时任务、脚本、自己的服务）用本地 agent，只能走配对码，而配对出来的程序是另一个应用（`program-<名字>` 目录），看不到网页应用的目录、对话记录和记忆，跨 agent 积累的东西就断成了两份。程序钥匙让同一个应用的家在网页和程序之间是同一个；而决定"这把钥匙算谁、能做什么"的只能是电脑自己（relay 和 sub3 都不该被信任），所以检查必须在核心里。页面怎么展示、程序怎么写，不在核心里。
++
++**怎么做**：
++
++- **签名**：sub3 只加一种通用的形式，"带用途标签的钥匙"（`use=<标签>`，第三个资源 `urn:sub3:key-use:<标签>`，那句话写明"可以在这个浏览器之外使用"）。sub3 不管标签的意思；WebACP 用 `program-<设备 ID>`，每台电脑只认带自己 ID 的标签。把电脑写进签名，是为了一个签名只做一台电脑的钥匙：否则网页拿着同一个签名，10 分钟内就能把这把钥匙装到主人的每一台电脑上，而用户以为只给了一台。浏览器钥匙的签名不能当程序钥匙用，带用途标签的签名也不能当浏览器钥匙用：同一个签名永远只算一种用途。
++- **电脑核对**：和 14.3 一样逐项核对，另外：消息必须是 10 分钟内签的（防止旧签名被重放），有效期不超过 366 天，钥匙没出现过，这个 origin 活着的程序钥匙少于 20 把。
++- **relay 不用改**：电脑把钥匙当成自己的一条程序配对登记到 relay（配对用的两个接口，设备签名），吊销时用设备签名撤掉。relay 只看到一条程序配对；它是谁的、属于哪个 origin，只有电脑知道（存在 `grants.json`，`kind: "program"`）。先登记 relay 再存本机：relay 不收就什么都不存；relay 收了而本机没存成，撤掉 relay 上的登记。
++- **连上以后**：不带 `Origin`、不带 `token`，必须端到端加密。它是签发它的 origin 的应用：同一个应用目录、对话、记忆、规矩、文件。例外只有两个：永远不能管理电脑（第 16 节），哪怕是从管理页面做的；不能再做钥匙，`revoke` 只能吊销它自己。
++- **第一次用**：电脑弹一条通知（"A program started using the key …"），每把钥匙一次，所以钥匙被人拿去用了，用户在电脑上看得到。
++- **结束**：到期（运行中的连接最迟 10 秒内关掉）、吊销、电脑换主人或退出登录。`webacp apps` 单列，`webacp revoke` 能吊销一把，`webacp logout` 全部删掉并撤掉 relay 上的登记。
++
++**离线时剩下什么**：`logout` 或 `revoke` 时连不上 relay，relay 上的程序配对会留着。它只能让那把钥匙连到 relay、问到电脑在不在线（2.7）；电脑看不到对应的授权，每次都关掉它，碰不到 agent。所以是无害的残留，下次联网时撤掉即可（到期的由 `webacp up` 每小时清理）。反过来，电脑离线时页面吊销了程序钥匙，只有 relay 知道：relay 上可选的一处改动（不带 `Origin` 的配对连接也查账号的吊销列表）能先挡住它，最长 31 天；没有这处改动，电脑重新上线后、在有页面再把吊销发给它之前，仍会接受这把钥匙。
++
+ ## 16. 远程管理电脑（所有者，2026-12-10）
+ 
+ "用户一旦在自己电脑装好 webacp cli 后，并且登陆账号后，用户就可以做到不需要在登陆这台电脑了，哪怕是安装各种 agent 也能通过连接到 webacp cli 的网页或其他应用远程帮助安装，并且可以在远程帮助启动、登陆对应的 agent。""官方控制台在 console.webacp.dev 域名下专门做一个，包括会员续费、登录、购买，管理电脑等等。"随后改为："console 放到 webacp.dev/console 这个下面简单一点。""cursor 可以砍掉了，OpenCode、goose 不能像 Codex、Claude Code 一样吗？""在 console 中可以执行命令……相当于 console 中远程登录了这台电脑。"
+diff --git a/docs/PROTOCOL.md b/docs/PROTOCOL.md
+index 13c4292..2a8d0bd 100644
+--- a/docs/PROTOCOL.md
++++ b/docs/PROTOCOL.md
+@@ -199,6 +199,8 @@ relay 默认只是转发，但它能看到明文。加密之后，relay 只能
+ 
+ 密钥由你的服务器自己保管。用户在设备上可以按名字撤销：`webacp revoke <name>`。
+ 
++用户自己的程序（不是某个应用的后端）还有一条路：在登录过账号的网页上做一把程序钥匙（2.10），不用配对码，程序就是那个网页应用。
++
+ ### 2.7 设备是否在线
+ 
+ 在不建立连接的情况下查询，比如给设备列表画在线状态：
+@@ -243,8 +245,9 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
+ 
+ | 方法 | 用途 |
+ |---|---|
+-| `_webacp/account` | `{owner, since, grants: [{key, origin, label, issued, expires, firstUsed, lastUsed, this}], revokedBefore}` |
+-| `_webacp/account/revoke {key}` 或 `{before}` | 吊销一把钥匙，或某时间（Unix 毫秒）之前签的全部；用这把钥匙的连接立即断开。回答同上 |
++| `_webacp/account` | `{owner, since, grants: [{key, origin, label, issued, expires, firstUsed, lastUsed, this, kind, name?}], revokedBefore}`；`kind` 是 `"browser"` 或 `"program"`（未发布，2.10），程序钥匙还有 `name` |
++| `_webacp/account/revoke {key}` 或 `{before}` | 吊销一把钥匙，或某时间（Unix 毫秒）之前签的全部（程序钥匙也算在内）；用这把钥匙的连接立即断开。回答同上 |
++| `_webacp/account/keys/add {name, grant}` | 给程序做一把钥匙（未发布，2.10） |
+ 
+ 吊销也要告诉 relay，这样不在线的电脑也挡得住：`POST https://<relay>/v1/account/revoke`，带同样的 `Authorization`，body `{key}` 或 `{before}`。被吊销的钥匙不能再用，页面要换一把新钥匙重新登录。
+ 
+@@ -274,6 +277,87 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
+ 
+ 页面轮询 `_webacp/manage/job` 看进度：`url` 让人打开，`code` 显示给人，`prompt: "code"` 时让人把网页上拿到的代码粘贴进来。
+ 
++### 2.10 程序钥匙（未发布）
++
++用户在网页上（用账号登录过的电脑，2.8）可以给**自己的一个程序**做一把钥匙：没有浏览器、没有界面的脚本或服务，拿着它连到这台电脑，身份就是这个网页应用、这个账号，能做网页能做的事（管理这台电脑除外）。做一把钥匙要用钱包现签一次名；钥匙最长 366 天，没有永久的。设计和理由见 DESIGN.md 14.8。
++
++**谁能做**：只有网页，而且要同时满足：端到端加密（2.5）；配对过，或者出示过主人许可（2.8）；这台电脑有主人。程序钥匙连进来的连接不能再做钥匙。
++
++**1. 页面生成钥匙。** 一把新的 Ed25519 密钥，这次**可导出**（`crypto.subtle.generateKey({name:"Ed25519"}, true, ["sign","verify"])`），因为私钥要交给程序。
++
++**2. 主人签名。** 用 sub3 的通用形式"带用途标签的钥匙"，WebACP 用的标签是 `program-<设备 ID>`：`program-` 后面接这把钥匙要用的那台电脑的 24 位设备 ID（2.2），一共 32 个字符，正好是标签的上限。弹窗打开：
++
++```
++https://sub3.dev/login?key=ed25519:<钥匙公钥>&use=program-<设备 ID>&days=<1..366>
++```
++
++回答和带 `key` 登录时一样，多一个 `keyUse`：`{address, token, expiresAt, siwe: {message, signature}, keyExpiresAt, keyUse}`。页面只用 `siwe` 和 `address`，**不要**拿它替换自己保存的登录和浏览器许可。消息还是 sub3 的登录消息（行和顺序都不变），只是：
++
++- 那句话一字不差是 `Sign in to {origin} with sub3, and let its "program-<设备 ID>" key, which may be used outside this browser, act for you there until {到期时间}.`，例如 `… let its "program-mzuhvlpymk6xo3epygfy5h4o" key, …`
++- 有 `Expiration Time`，最多在 `Issued At` 之后 366 天；
++- 正好三个资源，按顺序：`{origin}`、`urn:sub3:key:ed25519:<钥匙公钥>`、`urn:sub3:key-use:program-<设备 ID>`。
++
++为什么把电脑写进标签：签名的话里要是没有电脑，同一个签名（10 分钟内）就能在主人的每一台电脑上各做一把同样的钥匙，用户以为给这台电脑做了一把，网页却可以把它装到所有电脑上。写进签名以后，一个签名只对一台电脑有效，别的电脑会拒绝。
++
++标签的格式是 `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`；sub3 不管它是什么意思，用签名的一方只认自己要的标签。不认识 `use` 的 sub3 会回一条浏览器钥匙的消息（两个资源，没有 `keyUse`）：页面要看出来，告诉用户这个 sub3 还做不了程序钥匙，**不要**把它发给电脑（发了也会被拒）。
++
++**3. 交给电脑。** 在已经加密的连接上：
++
++```json
++→ {"jsonrpc":"2.0","id":30,"method":"_webacp/account/keys/add","params":{"name":"夜间构建","grant":{"message":"<siwe.message>","signature":"<siwe.signature>"}}}
++← {"jsonrpc":"2.0","id":30,"result":{"key":"<钥匙公钥>","name":"夜间构建","origin":"https://app.example","issued":1797000000000,"expires":1799592000000}}
++```
++
++电脑逐项核对，全部通过才收下：
++
++- 消息逐字是上面的形式（按字段重新拼一遍比对），用途标签正好是 `program-` 加**这台电脑自己的**设备 ID：只写 `program`、别的电脑的 ID、别的标签，都拒绝；`domain`、`URI`、`Chain ID` 是这台电脑认的 sub3；
++- 签名人是主人（普通钱包、ERC-1271、ERC-6492，同 2.8）；
++- 消息里的 origin 就是这条连接的 origin；
++- 钥匙是可用的 Ed25519 公钥，而且不是已有的配对、许可，也没被吊销过；
++- `Issued At` 不超过 10 分钟前、不在未来（允许 5 分钟的时钟误差），不早于"之前的一律作废"；
++- 有效期不超过 366 天，而且还没到期；
++- 这个 origin 在这台电脑上活着的程序钥匙少于 20 把；
++- `name` 去掉控制字符、双向文字控制符和首尾空白后是 1 到 80 个字符（只是个标签，电脑不核对）。
++
++然后电脑按顺序：把钥匙登记到 relay（第 4 步）；存进 `grants.json`（`kind: "program"`，带 `name`）；在电脑上弹一条不打断的通知（"{origin} made a key for programs: {name}"）；回答。relay 不收或连不上时什么都不存，调用失败。relay 收了而后面出了错（比如这期间主人退出了登录），电脑会把 relay 上的登记撤掉（尽力而为），同样什么都不存。
++
++**错误**：参数缺失或不对（没有 `name`、没有 `grant`，名字为空或超过 80 个字符）是 `-32602`；其余的拒绝（不是可信的加密网页、程序钥匙的连接、没有主人、消息不对、签名人不对、太旧、太长、超过 20 把、relay 不收）都是 `-32001`。`message` 是写给人看的原因。
++
++**4. relay 上的登记。** relay 不需要改：电脑用程序配对的那两个接口登记这把钥匙（`POST /v1/pair`，不带 `Origin`，带 `name`；再 `POST /v1/pair/approve`，用设备钥匙签名，2.2、2.6），撤销用设备签名的 `POST /v1/revoke`。所以 relay 看到的是一条程序配对；只有电脑知道它是主人给某个 origin 的程序做的钥匙。电脑有主人时，relay 对每条连接照常检查免费期和会员。
++
++**5. 交给程序的东西。** 页面只显示一次（之后电脑和页面都拿不出私钥），程序把它当唯一的输入：
++
++```
++wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
++
++{"relay":"wss://relay.webacp.dev","device":"<设备 ID>","devicePub":"<设备 Ed25519 公钥>",
++ "seed":"<钥匙的 32 字节私钥种子，base64url>","key":"<钥匙公钥>",
++ "origin":"https://app.example","name":"<名字>","expires":<Unix 毫秒>}
++```
++
++这串字符就是这个账号在这台电脑上的权限，像密码一样保管。
++
++**6. 程序怎么连。**
++
++1. 解开字符串，核对 `devicePub` 和 `device` 对得上（2.2 的算法：SHA-256 前 15 字节的小写 base32）。
++2. 种子变成 Ed25519 私钥：PKCS#8 就是 16 个字节 `302e020100300506032b657004220420` 后面接 32 字节种子。
++3. 连接 `{relay}/v1/connect?device&key&ts&sig`，**不带 `Origin`、不带 `token`**，签名同 2.3。
++4. 收到 `_webacp/status` 的 `online` 后做端到端握手（2.5），offer 用这把钥匙签，**不带** `grant`（电脑已经有了），用 `devicePub` 核对电脑的 `accept`。没加密的请求一律收到 `-32004`。
++5. 之后像网页一样说 JSON-RPC：`_webacp/info`（多了 `program: {origin, name, expires}`）、`_webacp/tools/register`、`initialize`、`session/*`、权限请求、`_webacp/resume`、`_webacp/workspace/*`、`_webacp/conversations*`、`_webacp/file/read`、`_webacp/folders*` 等等。
++
++**程序钥匙的连接是什么**：
++
++- 它就是签发它的那个 origin 的应用：同一个应用目录、对话记录、记忆、规矩、文件，和那个网页看到的一样（3.11）。
++- 它**永远不能**管理这台电脑（2.9），哪怕钥匙是从管理页面做的；`_webacp/info` 的 `manage` 总是 `false`。
++- `_webacp/account` 能列；`_webacp/account/revoke` 只能吊销它自己（`{key: 自己}`），`{before}` 和别的钥匙都拒绝；`keys/add` 不能用。
++- 钥匙到期、被吊销、电脑换了主人或退出登录后，连接被拒，已经开着的会被关掉（到期最迟 10 秒内）。每次握手更新 `firstUsed` / `lastUsed`。
++- 一把钥匙**第一次**被用时（`firstUsed` 从无到有），电脑弹一条和做钥匙时一样的通知（"A program started using the key {name} of {origin}"），每把钥匙只弹一次。
++- 带着 `Origin`，或者以账号的身份（`token`）用这把钥匙，都会被拒：relay 按程序配对拒绝带 `Origin` 的连接（2.6），电脑自己也拒。
++
++**吊销和收回**：页面用 `_webacp/account/revoke {key}`（或 `{before}`），电脑删掉它、关掉它的连接、记进吊销列表，并在后台撤掉 relay 上的登记；也要像 2.8 那样告诉 relay（`POST /v1/account/revoke`）。电脑上：`webacp apps` 单列"Keys for programs"（origin、名字、到期时间），`webacp revoke <origin、钥匙开头或名字>` 吊销，`webacp logout` 把它们全部删掉，并逐个撤掉 relay 上的登记。到期的程序钥匙，运行中的 `webacp up` 每小时从 relay 和列表里清掉。
++
++**离线时的界限**：电脑离线时撤不掉 relay 上的登记（`logout`、`revoke` 时没网）。本机照样立刻拒绝，所以剩下的登记只能让那把钥匙走到 relay：它连得上 relay、能问到这台电脑在不在线（2.7），但每次都会被电脑关掉，碰不到 agent；下次联网时 `webacp revoke` 或到期清理可以再撤。反过来，电脑离线时页面吊销了一把程序钥匙（只告诉了 relay），relay 上可选的一处改动（`crates/webacp-relay`：不带 `Origin` 的配对连接也查账号的吊销列表）会在 relay 上先挡住它，最长 31 天（relay 记吊销的时长）；没有这处改动，电脑重新上线后、在有页面再把吊销发给它之前，仍会接受这把钥匙。
++
+ ## 3. 一次完整的会话
+ 
+ ```
+@@ -317,6 +401,7 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
+ - `name`：设备的名字。
+ - `lockRoots`、`autoUpdate`（0.1.2 起）：页面能否增删共享目录（3.9）、设备是否自动更新（3.10）。
+ - `speech`（0.1.1 起）：0.7 起总是 `{"engine": null}`：设备不再朗读，语音由页面自己做（3.8）。
++- `programKeys`（未发布）：为 `true` 时可以给程序做钥匙（2.10）；程序钥匙的连接上还有 `program: {origin, name, expires}`。
+ 
+ ### 3.2 注册页面提供的工具（可选）
+ 
+@@ -609,7 +694,8 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成
+ | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
+ | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
+ | `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |
+-| `_webacp/account` / `account/revoke` | 浏览器 → 设备 | 请求 | 主人的账号、用账号进来的浏览器，以及吊销（2.8，0.4 起） |
++| `_webacp/account` / `account/revoke` | 浏览器 → 设备 | 请求 | 主人的账号、用账号进来的浏览器和程序钥匙，以及吊销（2.8，0.4 起） |
++| `_webacp/account/keys/add` | 浏览器 → 设备 | 请求 | 主人签名后，给自己的程序做一把钥匙：`{name, grant}` → `{key, name, origin, issued, expires}`（2.10，未发布） |
+ | `_webacp/manage` / `manage/*` | 浏览器 → 设备 | 请求 | 管理页面：装 agent、给 agent 登录、设 Key、重启（2.9，0.5 起） |
+ | `_webacp/permission_expired` | 设备 → 浏览器 | 通知 | 某个权限请求已由设备代答 `cancelled` |
+ | `_webacp/agent_exited` | 设备 → 浏览器 | 通知 | agent 进程退出：`{agent, code, stderr}`（`stderr` 为最后 20 行）。所有未完成的请求都不会再有回答；再发一次 `initialize` 可以重新启动 |
+@@ -625,6 +711,8 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成
+ | `-32002` | 没有可用的 agent：没先 `initialize`、找不到 agent 的命令、启动失败、设备同时运行的 agent 已达上限、没有可以续接的 agent |
+ | `-32004` | 设备只接受端到端加密的连接（`require_e2e`），或者加密握手失败 |
+ | `-32005` | 用账号连进来的页面还没出示主人的许可（2.8） |
++
++`_webacp/account/keys/add`（2.10）：参数不对是 `-32602`，其余拒绝是 `-32001`。程序钥匙的连接上没加密的请求是 `-32004`。
+ | `-32601` / `-32602` | JSON-RPC 标准错误：方法不存在 / 参数不对 |
+ 
+ `message` 字段是写给人看的说明，可以直接展示给用户。agent 自己返回的错误原样转发。
+diff --git a/tests/e2e/README.md b/tests/e2e/README.md
+index 9a55385..833c240 100644
+--- a/tests/e2e/README.md
++++ b/tests/e2e/README.md
+@@ -51,6 +51,15 @@ node tests/e2e/files.mjs target/debug/webacp /tmp/webacp-e2e
+ node --experimental-strip-types tests/e2e/account.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
+ ```
+ 
++```sh
++# program keys (PROTOCOL.md §2.10, not released yet): a page signed in as the owner makes a key
++# for a program; the program connects with it (no Origin, no token) as the page's app, never
++# manages, and is cut off when the page, `webacp revoke` or `webacp logout` revokes it. The
++# same relay and stand-in sub3 as account.mjs (any free membership settings); WEBACP_E2E_RELAY
++# and WEBACP_E2E_SUB3_PORT move them off 8787 / 8799.
++node --experimental-strip-types tests/e2e/program-key.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
++```
++
+ ```sh
+ # managing the computer from a page (DESIGN.md §16): install, sign in with a
+ # link, a code and a pasted code, API keys, refusals (a fake agent and login)
+diff --git a/tests/e2e/program-key.mjs b/tests/e2e/program-key.mjs
+new file mode 100644
+index 0000000..166b183
+--- /dev/null
++++ b/tests/e2e/program-key.mjs
+@@ -0,0 +1,284 @@
++// Program keys (docs/PROTOCOL.md §2.10, DESIGN.md §14.8): a page signed in as
++// the owner makes a key for a program with a fresh wallet signature; the
++// program connects with it, no Origin and no token, as the page's app; it
++// never manages the computer; revoking it (from the page, `webacp revoke`,
++// `webacp logout`) cuts it off. A stand-in sub3 and the fake agent: no quota
++// spent. Wallet signatures by Foundry's `cast`.
++//
++// A relay that trusts the stand-in sub3 (as for account.mjs). The relay and
++// the stand-in sub3 are on 8787 and 8799 unless WEBACP_E2E_RELAY
++// (ws://127.0.0.1:<port>) and WEBACP_E2E_SUB3_PORT say otherwise:
++//   (cd crates/webacp-relay && npm run dev -- --var SUB3:http://127.0.0.1:8799)
++// node --experimental-strip-types tests/e2e/program-key.mjs <webacp> <root> <web/src/lib/e2e.ts>
++import { spawn, spawnSync, execFileSync } from "node:child_process";
++import crypto from "node:crypto";
++import fs from "node:fs";
++import http from "node:http";
++import os from "node:os";
++import path from "node:path";
++import { fileURLToPath } from "node:url";
++
++const [bin, root, e2ePath] = process.argv.slice(2);
++const E2E = await import(e2ePath);
++const RELAY = process.env.WEBACP_E2E_RELAY ?? "ws://127.0.0.1:8787";
++const HTTP = RELAY.replace(/^ws/, "http");
++const SUB3_PORT = Number(process.env.WEBACP_E2E_SUB3_PORT ?? 8799);
++const SUB3 = `http://127.0.0.1:${SUB3_PORT}`;
++const ORIGIN = "https://books.example";
++let failures = 0;
++const check = (ok, what, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${what}${!ok && extra !== "" ? `  (${extra})` : ""}`); if (!ok) failures++; };
++const b64 = (buf) => Buffer.from(buf).toString("base64url");
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const within = (p, ms) => Promise.race([p, sleep(ms).then(() => "timeout")]);
++const str = JSON.stringify;
++
++// --- the stand-in sub3: its token keys; everyone is a member ---
++const tokenKey = crypto.generateKeyPairSync("ed25519");
++const sub3 = http.createServer((req, res) => {
++  const url = new URL(req.url, SUB3);
++  res.setHeader("content-type", "application/json");
++  if (url.pathname === "/.well-known/jwks.json") {
++    const x = tokenKey.publicKey.export({ format: "jwk" }).x;
++    return res.end(str({ keys: [{ kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig", kid: "test", x }] }));
++  }
++  if (url.pathname === "/v1/access") {
++    return res.end(str({ membership: { active: true, end: Math.floor(Date.now() / 1000) + 86400 }, lifetime: [] }));
++  }
++  res.statusCode = 404; res.end("{}");
++}).listen(SUB3_PORT, "127.0.0.1");
++
++function token(owner, audience, issued = Math.floor(Date.now() / 1000)) {
++  const enc = (o) => b64(Buffer.from(str(o)));
++  const input = `${enc({ alg: "EdDSA", typ: "JWT", kid: "test" })}.${enc({ iss: SUB3, sub: owner, aud: audience, iat: issued, exp: issued + 7 * 86400 })}`;
++  return `${input}.${b64(crypto.sign(null, Buffer.from(input), tokenKey.privateKey))}`;
++}
++
++// --- wallets and sub3's messages ---
++const wallet = () => {
++  const key = `0x${crypto.randomBytes(32).toString("hex")}`;
++  return { key, address: execFileSync("cast", ["wallet", "address", "--private-key", key], { encoding: "utf8" }).trim() };
++};
++const signWith = (w, message) => execFileSync("cast", ["wallet", "sign", "--private-key", w.key, message], { encoding: "utf8" }).trim();
++const iso = (s) => new Date(s * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
++// kind: "plain", "browser", or a use label ("program-<device id>", "ci", …): sub3's general form (contract §2).
++function signIn(w, audience, key, { kind = "browser", issued = Math.floor(Date.now() / 1000), days = 30 } = {}) {
++  const until = issued + days * 86400;
++  const statement = kind === "plain" ? `Sign in to ${audience} with sub3.`
++    : kind === "browser" ? `Sign in to ${audience} with sub3, and let the key it keeps in this browser act for you there until ${iso(until)}.`
++    : `Sign in to ${audience} with sub3, and let its "${kind}" key, which may be used outside this browser, act for you there until ${iso(until)}.`;
++  const lines = [
++    `127.0.0.1:${SUB3_PORT} wants you to sign in with your Ethereum account:`, w.address, "", statement, "",
++    `URI: ${SUB3}/login`, "Version: 1", "Chain ID: 5042", `Nonce: ${crypto.randomBytes(32).toString("hex")}`, `Issued At: ${iso(issued)}`,
++    ...(kind === "plain" ? [] : [`Expiration Time: ${iso(until)}`]),
++    "Resources:", `- ${audience}`, ...(kind === "plain" ? [] : [`- urn:sub3:key:ed25519:${key}`]),
++    ...(kind === "plain" || kind === "browser" ? [] : [`- urn:sub3:key-use:${kind}`]),
++  ];
++  const message = lines.join("\n");
++  return { message, signature: signWith(w, message) };
++}
++
++// --- the computer ---
++const home = fs.mkdtempSync(path.join(os.tmpdir(), "webacp-program-key-"));
++const fake = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-agent.mjs");
++fs.writeFileSync(path.join(home, "config.toml"), `apps_dir = ${str(path.join(home, "apps"))}
++[[agents]]
++id = "fake"
++name = "Fake"
++command = "node"
++args = [${str(fake)}]
++env = { FAKE_AGENT_LOG = ${str(path.join(home, "agent.jsonl"))} }
++[account]
++sub3 = ${str(SUB3)}
++chain_id = 5042
++rpc = "http://127.0.0.1:9"
++`);
++const env = { ...process.env, WEBACP_HOME: home, RUST_LOG: "webacp=info", WEBACP_NO_BROWSER: "1" };
++const owner = wallet(), stranger = wallet();
++const ownerLower = owner.address.toLowerCase();
++const cli = (...args) => spawnSync(bin, args, { env, encoding: "utf8" });
++
++async function login(w) {
++  const p = spawn(bin, ["login", "--relay", RELAY], { env, stdio: ["ignore", "ignore", "pipe"] });
++  let log = ""; p.stderr.on("data", (d) => (log += d));
++  for (let i = 0; i < 100 && !log.includes("/login?"); i++) await sleep(100);
++  const loopback = new URL(decodeURIComponent(/return=([^\s]+)/.exec(log)?.[1] ?? "")).origin;
++  const siwe = signIn(w, loopback, null, { kind: "plain" });
++  const result = { address: w.address, token: token(w.address.toLowerCase(), loopback), expiresAt: 0, siwe };
++  await fetch(`${loopback}/result`, { method: "POST", body: b64(Buffer.from(str(result))) });
++  const code = await new Promise((r) => p.on("exit", r));
++  return { code, log };
++}
++
++async function newKey(extractable = false) {
++  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, extractable, ["sign", "verify"]);
++  return { pair, pub: b64(await crypto.subtle.exportKey("raw", pair.publicKey)) };
++}
++
++// A page, or a program: `origin: null` and no token is how a program connects.
++class Conn {
++  constructor(privateKey, pub, device, devicePub, { origin = ORIGIN, token: t } = {}) {
++    Object.assign(this, { privateKey, pub, device, devicePub, origin, token: t, nextId: 1, pending: new Map(), session: null, chain: Promise.resolve() });
++  }
++  async open() {
++    const ts = Date.now();
++    const sig = b64(await crypto.subtle.sign("Ed25519", this.privateKey, new TextEncoder().encode(`webacp/connect/v1\n${this.device}\n${ts}`)));
++    const q = this.token ? `&token=${this.token}` : "";
++    const opts = this.origin ? { headers: { Origin: this.origin } } : undefined;
++    this.ws = new WebSocket(`${RELAY}/v1/connect?device=${this.device}&key=${this.pub}&ts=${ts}&sig=${sig}${q}`, opts);
++    this.closed = new Promise((r) => {
++      this.ws.addEventListener("close", (e) => r({ code: e.code, reason: e.reason }));
++      this.ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.method === "_webacp/closed") r(m.params); });
++    });
++    let online; const isOnline = new Promise((r) => (online = r));
++    this.accepted = new Promise((r) => (this.accept = r));
++    this.ws.addEventListener("message", async (e) => {
++      const m = JSON.parse(e.data);
++      if (m.method === "_webacp/status") { if (m.params.device === "online") online(true); return; }
++      if (m.method === "_webacp/e2e/accept") return this.accept(m.params);
++      if (m.method === "_webacp/e2e/refused") return this.accept({ refused: m.params.reason });
++      const inner = m.method === "_webacp/e2e" ? JSON.parse(await this.session.open(m.params)) : m;
++      if (inner.id !== undefined && !inner.method) { this.pending.get(inner.id)?.(inner); this.pending.delete(inner.id); }
++    });
++    const first = await within(Promise.race([isOnline, this.closed]), 8000);
++    return first === true ? this : first;
++  }
++  async offer(grant, label = "test browser") {
++    const offer = await E2E.makeOffer(this.privateKey, this.device);
++    this.ws.send(str({ jsonrpc: "2.0", method: "_webacp/e2e/offer", params: { ...offer.params, ...(grant ? { grant, label } : {}) } }));
++    const acc = await within(Promise.race([this.accepted, this.closed.then((c) => ({ refused: c.reason }))]), 10000);
++    if (acc === "timeout" || acc.refused !== undefined) return acc;
++    this.session = await E2E.finish(offer, acc, this.device, this.devicePub); // checks the device's signature
++    return "ok";
++  }
++  request(method, params = {}) {
++    const id = this.nextId++;
++    const answer = new Promise((r) => this.pending.set(id, r));
++    const text = str({ jsonrpc: "2.0", id, method, params });
++    this.chain = this.chain.then(async () => this.ws.send(this.session ? await this.session.seal(text) : text));
++    return within(answer, 20000);
++  }
++}
++
++// What the page shows once (contract §6), and how a program reads it.
++const secretOf = (o) => `wacp_sk_1_${b64(Buffer.from(str(o)))}`;
++async function programFrom(secret) {
++  const o = JSON.parse(Buffer.from(secret.slice("wacp_sk_1_".length), "base64url").toString("utf8"));
++  const pkcs8 = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(o.seed, "base64url")]);
++  const privateKey = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, ["sign"]);
++  return { o, privateKey, idOk: (await E2E.deviceIdOf(o.devicePub)) === o.device };
++}
++
++let up;
++try {
++  check((await login(owner)).code === 0, "the computer signs in");
++  up = spawn(bin, ["up", "--relay", RELAY, "--root", root], { env, stdio: ["ignore", "ignore", "pipe"] });
++  let upLog = ""; up.stderr.on("data", (d) => (upLog += d));
++  for (let i = 0; i < 200 && !upLog.includes("connected to the relay"); i++) await sleep(100);
++  check(upLog.includes("connected to the relay"), "the computer shares", upLog.slice(-1500));
++
++  const pageToken = token(ownerLower, ORIGIN);
++  const deviceId = cli("status").stdout.match(/Device\s+(\S+)/)?.[1];
++  const listed = await (await fetch(`${HTTP}/v1/devices`, { headers: { Authorization: `Bearer ${pageToken}`, Origin: ORIGIN } })).json();
++  const device = listed.devices?.find((d) => d.id === deviceId);
++  check(device?.online === true, "the page finds the computer", str(listed));
++
++  // 1. The page, signed in as the owner.
++  const browser = await newKey();
++  const page = await new Conn(browser.pair.privateKey, browser.pub, device.id, device.pub, { token: pageToken }).open();
++  check((await page.offer(signIn(owner, ORIGIN, browser.pub))) === "ok", "the owner's page is let in");
++  let r = await page.request("_webacp/info");
++  check(r?.result?.programKeys === true && r.result.program === undefined, "`_webacp/info` says program keys can be made", str(r?.result));
++  const pageFolder = (await page.request("_webacp/workspace"))?.result?.path;
++
++  // 2. Making a key: every refusal, then a good one.
++  const progKey = await newKey(true);
++  const kind = `program-${device.id}`; // a program key is for one computer
++  const add = (grant, name = "nightly build") => page.request("_webacp/account/keys/add", { name, grant });
++  const refusals = [
++    ["plain \"program\" (no computer)", signIn(owner, ORIGIN, progKey.pub, { kind: "program" })],
++    ["another computer's key", signIn(owner, ORIGIN, progKey.pub, { kind: "program-aaaaaaaaaaaaaaaaaaaaaaaa" })],
++    ["a browser key's permission (a sub3 that knows no `use`)", signIn(owner, ORIGIN, progKey.pub)],
++    ["a key for another use (\"ci\")", signIn(owner, ORIGIN, progKey.pub, { kind: "ci" })],
++    ["a permission for another site", signIn(owner, "https://other.example", progKey.pub, { kind })],
++    ["a stranger's wallet", signIn(stranger, ORIGIN, progKey.pub, { kind })],
++    ["a signature older than ten minutes", signIn(owner, ORIGIN, progKey.pub, { kind, issued: Math.floor(Date.now() / 1000) - 11 * 60 })],
++    ["more than 366 days", signIn(owner, ORIGIN, progKey.pub, { kind, days: 367 })],
++  ];
++  for (const [what, grant] of refusals) {
++    r = await add(grant);
++    check(r?.error?.code === -32001, `refused: ${what}`, str(r));
++  }
++  r = await add(signIn(owner, ORIGIN, progKey.pub, { kind }), " \u001b[2J ");
++  check(r?.error?.code === -32602, "refused: a name that is only control characters", str(r));
++  const grant = signIn(owner, ORIGIN, progKey.pub, { kind, days: 90 });
++  r = await add(grant);
++  const made = r?.result;
++  check(made?.key === progKey.pub && made.origin === ORIGIN && made.name === "nightly build" && made.expires - made.issued === 90 * 86400 * 1000, "the owner's fresh signature makes a key for programs", str(r));
++  check((await add(grant))?.error?.code === -32001, "the same signature again is refused (the key is known)");
++  const apps = cli("apps").stdout;
++  check(apps.includes("Keys for programs") && apps.includes('program "nightly build"'), "`webacp apps` lists it as a program key", apps);
++
++  // 3. The secret string, and the program connecting with it.
++  const seed = Buffer.from((await crypto.subtle.exportKey("jwk", progKey.pair.privateKey)).d, "base64url");
++  const secret = secretOf({ relay: RELAY, device: device.id, devicePub: device.pub, seed: b64(seed), key: progKey.pub, origin: ORIGIN, name: made.name, expires: made.expires });
++  const { o, privateKey, idOk } = await programFrom(secret);
++  check(idOk, "the program checks the device's key against its id");
++  const program = await new Conn(privateKey, o.key, o.device, o.devicePub, { origin: null }).open();
++  check(program instanceof Conn, "the program connects with no Origin and no token", str(program));
++  r = await program.request("_webacp/info");
++  check(r?.error?.code === -32004, "in plaintext it gets nothing", str(r));
++  check((await program.offer(null)) === "ok", "it encrypts end to end with its key, no grant needed");
++  r = await program.request("_webacp/info");
++  check(r?.result?.program?.origin === ORIGIN && r.result.program.name === "nightly build" && r.result.manage === false, "`_webacp/info` names the key; no managing", str(r?.result));
++  r = await program.request("_webacp/workspace");
++  check(r?.result?.path === pageFolder && pageFolder?.endsWith("books.example"), "it is the page's app: the same folder", str(r));
++  r = await program.request("_webacp/manage");
++  check(r?.error?.code === -32001, "manage methods are refused", str(r));
++  r = await program.request("_webacp/account/keys/add", { name: "x", grant });
++  check(r?.error?.code === -32001, "it cannot make keys", str(r));
++  r = await program.request("_webacp/account/revoke", { key: browser.pub });
++  check(r?.error?.code === -32001, "it cannot revoke another key", str(r));
++  r = await program.request("_webacp/account");
++  const mine = r?.result?.grants?.find((g) => g.this);
++  check(mine?.kind === "program" && mine.name === "nightly build" && mine.firstUsed > 0 && mine.lastUsed >= mine.firstUsed, "it lists the grants, itself as a program key, used", str(r?.result));
++  r = await program.request("initialize", { protocolVersion: 1, clientCapabilities: {}, _meta: { webacp: { agent: "fake" } } });
++  check(r?.result !== undefined, "it starts an agent as a page does", str(r));
++  const withOrigin = await new Conn(privateKey, o.key, o.device, o.devicePub, { origin: ORIGIN }).open();
++  check(!(withOrigin instanceof Conn) || (await within(withOrigin.closed, 5000)) !== "timeout", "the key is refused with an Origin");
++
++  // 4. The page revokes it: cut off at once, refused after.
++  r = await page.request("_webacp/account/revoke", { key: progKey.pub });
++  check(r?.result !== undefined && !r.result.grants.some((g) => g.key === progKey.pub), "the page revokes the program key", str(r));
++  check((await within(program.closed, 8000)) !== "timeout", "the program is disconnected at once");
++  await sleep(1000);
++  const again = await new Conn(privateKey, o.key, o.device, o.devicePub, { origin: null }).open();
++  check(!(again instanceof Conn) || (await again.offer(null)) !== "ok", "and refused afterwards (by the relay, whose registration went, or by the device)", str(again));
++
++  // 5. `webacp revoke <name>`.
++  const second = await newKey(true);
++  r = await add(signIn(owner, ORIGIN, second.pub, { kind }), "backup job");
++  check(r?.result?.key === second.pub, "a second program key");
++  const p2 = await new Conn(second.pair.privateKey, second.pub, device.id, device.pub, { origin: null }).open();
++  check(p2 instanceof Conn && (await p2.offer(null)) === "ok", "it connects");
++  const revoked = cli("revoke", "backup job", "--relay", RELAY);
++  check(revoked.status === 0 && /program key/.test(revoked.stderr), "`webacp revoke <name>` revokes it", revoked.stderr);
++  check((await within(p2.closed, 8000)) !== "timeout", "and cuts it off");
++
++  // 6. `webacp logout`: every program key goes, here and at the relay.
++  const third = await newKey(true);
++  r = await add(signIn(owner, ORIGIN, third.pub, { kind }), "third");
++  const p3 = await new Conn(third.pair.privateKey, third.pub, device.id, device.pub, { origin: null }).open();
++  check(p3 instanceof Conn && (await p3.offer(null)) === "ok", "a third program key connects");
++  const out = cli("logout", "--relay", RELAY);
++  check(out.status === 0 && /program key\(s\) removed here and at the relay/.test(out.stderr), "`webacp logout` removes the program keys at the relay too", out.stderr);
++  check((await within(p3.closed, 8000)) !== "timeout", "and cuts them off");
++  const p3again = await new Conn(third.pair.privateKey, third.pub, device.id, device.pub, { origin: null }).open();
++  check(!(p3again instanceof Conn), "the relay no longer lets it through", str(p3again));
++} finally {
++  up?.kill("SIGINT");
++  sub3.close();
++  await sleep(500);
++  fs.rmSync(home, { recursive: true, force: true });
++}
++console.log(failures ? `${failures} FAILED` : "all passed");
++process.exit(failures ? 1 : 0);

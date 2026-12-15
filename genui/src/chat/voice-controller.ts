@@ -1,0 +1,601 @@
+// Voice in one conversation: recording a voice message (the composer's mic
+// button) and the continuous voice conversation (the demo's VoiceBar): listen,
+// send what was said when the person pauses, read the reply aloud as it
+// streams, listen again; talking over the agent takes the floor back
+// (docs/voice-interruption.md).
+import { computed, effect, signal, type ReadonlySignal } from '../signal.ts';
+import type { ConversationImpl } from './conversation.ts';
+import { fill } from './strings.ts';
+import type { CallPlayer, MicLike, Recording, RecorderLike, Voice, VoiceConversationState, VoiceMessageState } from './types.ts';
+import { message } from './util.ts';
+import {
+	Barge,
+	DUCK,
+	ECHO_TAIL_MS,
+	FORCE_SEND_SECONDS,
+	MAX_SECONDS,
+	SOFT_SECONDS,
+	SPLIT_PAUSE_SECONDS,
+	PREFIX_SECONDS,
+	END_SILENCE_MS,
+	MIN_SPEECH_MS,
+	PAUSE_KEPT_SECONDS,
+	PAUSE_OVER_SECONDS,
+	type Patience,
+	patienceFor,
+	SETTLE_STEP_MS,
+	SUFFIX_SECONDS,
+	SpeechGate,
+	Turns,
+	VOICE_IN,
+	base64,
+} from './voice-base.ts';
+
+const LEVELS = 48;
+/**
+ * The meters publish about 14 times a second: the mic is still read every
+ * frame (the turn detector and barge-in see every sample), but a view redrawn
+ * on every frame is wasteful.
+ */
+export const METER_MS = 70;
+/** A voice conversation republishes its smoothed level only after it moved this much. */
+export const LEVEL_STEP = 0.02;
+const WORK: Record<string, string> = { execute: 'execute', read: 'read', edit: 'edit', delete: 'edit', move: 'edit', search: 'search', fetch: 'fetch', think: 'think' };
+
+/** A voice call on the computer: its voice's player, the microphone's samples not sent yet, whether the computer has the call. */
+type DeviceCall = { player: CallPlayer | null; pending: Int16Array[]; size: number; live: boolean; muted: boolean; unwatch?: () => void };
+
+export class VoiceController implements Voice {
+	readonly message = signal<VoiceMessageState | null>(null);
+	readonly conversation = signal<VoiceConversationState | null>(null);
+	readonly conversing: ReadonlySignal<boolean>;
+	readonly working: ReadonlySignal<string>;
+	readonly needsChat: ReadonlySignal<boolean>;
+
+	#c: ConversationImpl;
+	// The voice message: `#take` is set from the tap until it is sent or dropped.
+	#take: object | null = null;
+	#mic: MicLike | null = null;
+	#recorder: RecorderLike | null = null;
+	#stopFrame: (() => void) | null = null;
+	#unwatch: (() => void) | null = null;
+	// The voice conversation.
+	#talkMic: MicLike | null = null;
+	#talk: RecorderLike | null = null;
+	#turns = new Turns();
+	#barge = new Barge();
+	/** The person took the floor (talked over the agent): only their turn's end is watched until it is sent. */
+	#person = false;
+	/** Where the person's words start in the recording (seconds). */
+	#from = 0;
+	/** When the agent last held the floor (its voice may still ring in the room). */
+	#agentAt = -Infinity;
+	/** Only a person's voice counts: not keys, clicks, hum or the room (§4.1). */
+	#gate = new SpeechGate();
+	#frameAt = 0;
+	/** How much of a person's voice this recording holds (ms), and where it last was (recorder seconds). */
+	#speechMs = 0;
+	#lastSpeech = 0;
+	/** The long pauses between their words (recorder seconds): cut short in what is sent (§4.5). */
+	#cuts: [number, number][] = [];
+	/** How long a pause ends the person's turn: learned from their cut-offs (R9). */
+	#learned = 0;
+	/** When their last words went out, while the agent has not answered aloud yet (0: it has). */
+	#sentAt = 0;
+	#talkFrame: (() => void) | null = null;
+	/** The microphone's VAD beat drives the loop once it runs (it goes on in a background tab; animation frames do not). */
+	#untick: (() => void) | null = null;
+	#ticking = false;
+	#run = 0;
+	/** The smoothed level, every frame (the published one lags behind). */
+	#level = 0;
+	#shownAt = 0;
+
+	constructor(c: ConversationImpl) {
+		this.#c = c;
+		this.conversing = computed(() => c.hub.voiceActive.get() === c);
+		this.working = computed(() => {
+			const items = c.items.get();
+			let tool: (typeof items)[number] | undefined;
+			for (let i = items.length - 1; i >= 0 && !tool; i--) if (items[i]!.kind === 'tool') tool = items[i];
+			if (tool?.kind !== 'tool' || tool.status === 'completed' || tool.status === 'failed' || !c.busy.get()) return '';
+			return WORK[tool.toolKind ?? ''] ?? 'other';
+		});
+		this.needsChat = computed(() => c.items.get().some((i) => (i.kind === 'form' && i.values === undefined) || (i.kind === 'device' && !i.outcome)));
+	}
+
+	get #env() {
+		return this.#c.env;
+	}
+
+	// ---- A voice message ------------------------------------------------------------
+	async record() {
+		if (this.#take || this.message.peek()) return;
+		const take = {};
+		this.#take = take;
+		// Another conversation shown: the recording is dropped (never left running unseen).
+		this.#unwatch = effect(() => {
+			if (this.#c.hub.current.get() !== this.#c) queueMicrotask(() => this.#take === take && !this.message.peek()?.preparing && this.discard());
+		});
+		let opened: MicLike | null = null;
+		let recorder: RecorderLike;
+		try {
+			opened = await this.#env.openMic();
+			if (this.#take !== take) return opened.close();
+			this.#mic = opened;
+			recorder = this.#recorder = opened.record();
+		} catch (error) {
+			if (this.#take !== take) return opened?.close();
+			this.#closeMessageMic();
+			this.#c.notice(fill(this.#c.s.microphone, { error: message(error) }), 'error');
+			return;
+		}
+		const mic = opened;
+		this.message.set({ seconds: 0, levels: [], preparing: false });
+		let peak = 0;
+		let due = this.#env.now() + METER_MS;
+		const tick = () => {
+			const state = this.message.peek();
+			if (this.#take !== take || !state || state.preparing) return;
+			peak = Math.max(peak, mic.level());
+			const seconds = recorder.seconds;
+			const now = this.#env.now();
+			// One bar per publish: the loudest frame since the last one.
+			if (now >= due) {
+				due = Math.max(due + METER_MS, now);
+				this.message.set({ seconds, levels: [...state.levels.slice(-(LEVELS - 1)), peak], preparing: false });
+				peak = 0;
+			}
+			if (seconds >= MAX_SECONDS) return void this.finish();
+			this.#stopFrame = this.#env.frame(tick);
+		};
+		tick();
+	}
+
+	/** Stop and send, with `text` and the draft's attachments. */
+	async finish(text = '') {
+		const recorder = this.#recorder;
+		const take = this.#take;
+		const state = this.message.peek();
+		if (!recorder || !state || state.preparing) return;
+		this.#stopFrame?.();
+		this.#stopFrame = null;
+		this.message.set({ ...state, preparing: true });
+		let recording: Recording;
+		try {
+			recording = await recorder.finish();
+		} catch (error) {
+			if (this.#take !== take) return;
+			this.#closeMessageMic();
+			this.#c.notice(fill(this.#c.s.recordingFailed, { error: message(error) }), 'error');
+			return;
+		}
+		// Dropped meanwhile (the conversation was closed).
+		if (this.#take !== take) return;
+		// The row goes and the mic is released now: sending waits for the whole turn.
+		this.#closeMessageMic();
+		if (recording.seconds < 0.5) return;
+		try {
+			await this.#c.send(text, { recording });
+		} catch (error) {
+			this.#c.notice(fill(this.#c.s.recordingFailed, { error: message(error) }), 'error');
+		}
+	}
+
+	discard() {
+		try {
+			this.#recorder?.cancel();
+		} finally {
+			this.#closeMessageMic();
+		}
+	}
+
+	#closeMessageMic() {
+		this.#take = null;
+		this.#unwatch?.();
+		this.#unwatch = null;
+		this.#stopFrame?.();
+		this.#stopFrame = null;
+		const mic = this.#mic;
+		this.#mic = null;
+		this.#recorder = null;
+		this.message.set(null);
+		mic?.close();
+	}
+
+	// ---- The voice conversation ---------------------------------------------------------
+	async converse(on: boolean) {
+		const c = this.#c;
+		if (!on) return this.stop();
+		if (this.conversing.peek()) return;
+		// The computer takes calls: it listens, the page only sends the microphone (docs/webacp/voice-call.md).
+		const onDevice = c.callsOnDevice;
+		// Each turn would wait for the agent to run a transcriber (and, unattended, allow it to): said, not started (§3.8).
+		const info = c.hub.info?.peek();
+		if (!onDevice && info && c.hearing === 'files') return void c.notice(fill(c.s.voiceConversationUnavailable, { computer: info.name }), 'info');
+		c.hub.voiceActive.set(c);
+		c.onVoiceMode(true);
+		const run = ++this.#run;
+		this.#level = 0;
+		this.conversation.set({ phase: 'starting', level: 0, heard: false, problem: '' });
+		if (onDevice) return this.#callOnDevice(run);
+		try {
+			// The voice chunk (the speaker, read-along), when not here yet, comes with the microphone.
+			const mic = await (c.hub.speechLoaded() ? this.#env.openMic() : Promise.all([this.#env.openMic(), c.hub.speech()]).then(([m]) => m));
+			if (run !== this.#run) return mic.close();
+			this.#talkMic = mic;
+			this.#listen();
+			this.#ticking = false;
+			this.#untick =
+				mic.tick?.(() => {
+					if (!this.#ticking) {
+						this.#ticking = true;
+						this.#talkFrame?.();
+						this.#talkFrame = null;
+					}
+					this.#loop();
+				}) ?? null;
+			this.#loop();
+		} catch (error) {
+			if (run === this.#run) this.conversation.set({ phase: 'error', level: 0, heard: false, problem: message(error) });
+		}
+	}
+
+	// ---- A voice call on the computer (docs/webacp/voice-call.md) ---------------------------
+	// The page is only the microphone and the speaker: every 64 ms of the microphone goes to the
+	// computer, which notices the person's turns, prompts the agent and reads its reply aloud;
+	// its voice plays here, lowered or stopped when it says someone talks over it.
+
+	#call: DeviceCall | null = null;
+
+	/** A voice call on the computer is on: it reads the reply aloud, not the page. */
+	get onDevice(): boolean {
+		return this.#call !== null;
+	}
+
+	async #callOnDevice(run: number) {
+		const c = this.#c;
+		const call: DeviceCall = { player: null, pending: [], size: 0, live: false, muted: false };
+		this.#call = call;
+		const fail = (error: unknown) => {
+			if (run !== this.#run) return;
+			this.conversation.set({ phase: 'error', level: 0, heard: false, problem: message(error) });
+		};
+		try {
+			const player = await this.#env.callPlayer!();
+			call.player = player;
+			if (run !== this.#run) return player.close();
+			const mic = await this.#env.openMic({ pcm: (samples) => this.#callSamples(call, samples), failed: fail });
+			if (run !== this.#run) return mic.close();
+			this.#talkMic = mic;
+			await c.startCall(this.#callSettings());
+			if (run !== this.#run) return;
+			call.live = true;
+			this.#patch({ phase: 'listening', heard: false });
+			// The pause chosen (or tap-to-send) during the call: the computer waits accordingly.
+			let first = true;
+			call.unwatch = effect(() => {
+				const settings = this.#callSettings(true);
+				if (first) return void (first = false);
+				c.startCall(settings).catch(fail);
+			});
+			this.#callMeter(run);
+		} catch (error) {
+			fail(error);
+		}
+	}
+
+	/** How long a pause ends their turn, and whether only a tap does. `track`: read as signals (an effect). */
+	#callSettings(track = false) {
+		const hub = this.#c.hub;
+		const pause = (track ? hub.voicePause?.get() : hub.voicePause?.peek()) ?? END_SILENCE_MS / 1000;
+		const send = track ? hub.voiceSend.get() : hub.voiceSend.peek();
+		return { pause, endOn: send === 'tap' ? ('tap' as const) : ('pause' as const) };
+	}
+
+	/** 32 ms of the microphone (16 kHz): sent two at a time, with the piece of the computer's voice playing meanwhile. */
+	#callSamples(call: DeviceCall, samples: Int16Array) {
+		if (!call.live || call.muted || this.#call !== call) return;
+		call.pending.push(samples);
+		call.size += samples.length;
+		if (call.size < 1024) return;
+		const bytes = new Uint8Array(call.size * 2);
+		let at = 0;
+		for (const p of call.pending.splice(0)) {
+			bytes.set(new Uint8Array(p.buffer, p.byteOffset, p.byteLength), at);
+			at += p.byteLength;
+		}
+		call.size = 0;
+		const playing = call.player?.playing();
+		this.#c.callNotify('_webacp/voice/hear', { data: base64(bytes), ...(playing ? { playing } : {}) });
+	}
+
+	/** The meter: the microphone's level, published at a calm rate. */
+	#callMeter(run: number) {
+		const mic = this.#talkMic;
+		if (!mic || run !== this.#run) return;
+		const at = this.#env.now();
+		this.#level = this.#level * 0.6 + mic.level() * 0.4;
+		const state = this.conversation.peek();
+		if (state && Math.abs(this.#level - state.level) >= LEVEL_STEP && at - this.#shownAt >= METER_MS) {
+			this.#shownAt = at;
+			this.#patch({ level: this.#level });
+		}
+		this.#talkFrame = this.#env.frame(() => this.#callMeter(run));
+	}
+
+	/** What the computer says about the call: the person talking, their words, its voice, talking over it. */
+	callNote(method: string, params: any) {
+		const call = this.#call;
+		if (!call) return;
+		const player = call.player;
+		switch (method) {
+			case '_webacp/speech/audio':
+				if (typeof params?.stream === 'string' && params.stream.startsWith('call-') && typeof params.data === 'string')
+					player?.play(params.stream, Number(params.seq) || 0, params.data, Number(params.rate) || 24_000);
+				return;
+			case '_webacp/voice/barge':
+				if (params?.action === 'duck') player?.duck(DUCK);
+				else if (params?.action === 'release') player?.duck(1);
+				// Stopped: what plays and what waits (the computer stopped saying it).
+				else if (params?.action === 'interrupt') player?.flush();
+				return;
+			case '_webacp/voice/hearing':
+				return this.#patch({ heard: params?.on === true });
+			case '_webacp/voice/heard':
+				return this.#patch({ heard: false });
+			case '_webacp/voice/error':
+				return this.#patch({ problem: typeof params?.message === 'string' ? params.message.slice(0, 300) : '' });
+			case '_webacp/voice/ended':
+				return this.stop();
+		}
+	}
+
+	#listen() {
+		if (!this.#talkMic) return;
+		this.#talk = this.#talkMic.record();
+		const patience = this.#patience();
+		this.#turns = new Turns(undefined, this.#endWait(patience), patience);
+		this.#person = false;
+		this.#from = 0;
+		this.#speechMs = 0;
+		this.#lastSpeech = 0;
+		this.#cuts = [];
+		this.#patch({ phase: 'listening', heard: false });
+	}
+
+	#patch(changes: Partial<VoiceConversationState>) {
+		const state = this.conversation.peek();
+		if (state) this.conversation.set({ ...state, ...changes });
+	}
+
+	async #sendTalk() {
+		const current = this.#talk;
+		if (!current || !this.#talkMic) return;
+		const from = this.#from;
+		const to = this.#lastSpeech + SUFFIX_SECONDS;
+		const cuts = this.#cuts;
+		// No person's voice in it (a cough, a door, a voice from the next room): nothing goes out (§4.4).
+		if (this.#speechMs < MIN_SPEECH_MS) {
+			current.cancel();
+			this.#listen();
+			return;
+		}
+		this.#sentAt = this.#env.now();
+		// Keep listening right away: the person can go on, or talk over the reply.
+		this.#listen();
+		try {
+			// Only the person's words (and a moment around them): not the agent's voice before, not the quiet after (§4.4).
+			const recording = await current.finish(from, Math.max(from + 0.5, to), cuts);
+			if (recording.seconds >= 0.5) await this.#c.send('', { attachments: [], recording });
+		} catch (error) {
+			this.#patch({ problem: message(error) });
+		}
+	}
+
+	#loop() {
+		const mic = this.#talkMic;
+		if (!mic) return;
+		const now = mic.level();
+		const at = this.#env.now();
+		this.#level = this.#level * 0.6 + now * 0.4;
+		// The meter shows every sound; the detectors hear only a person's voice.
+		const speech = this.#gate.feed(now, mic.voicing?.() ?? 1, at, mic.speech?.() ?? NaN);
+		const dt = this.#frameAt ? Math.min(100, at - this.#frameAt) : 0;
+		this.#frameAt = at;
+		if (this.#talk) {
+			if (speech > VOICE_IN) {
+				const at = this.#talk.seconds;
+				// Talking again after a long pause: most of the pause need not be sent.
+				if (this.#speechMs && at - this.#lastSpeech > PAUSE_OVER_SECONDS) this.#cuts.push([this.#lastSpeech + PAUSE_KEPT_SECONDS / 2, at - PAUSE_KEPT_SECONDS / 2]);
+				this.#speechMs += dt;
+				this.#lastSpeech = at;
+			}
+			this.#hear(speech, at);
+		} else this.#unduck();
+		const state = this.conversation.peek();
+		if (state) {
+			const heard = this.#talk ? this.#turns.heard : state.heard;
+			if (heard !== state.heard || (Math.abs(this.#level - state.level) >= LEVEL_STEP && at - this.#shownAt >= METER_MS)) {
+				this.#shownAt = at;
+				this.#patch({ level: this.#level, heard });
+			}
+		}
+		if (!this.#ticking) this.#talkFrame = this.#env.frame(() => this.#loop());
+	}
+
+	/**
+	 * The agent holds the floor (§3): its voice is on (or waiting for the next
+	 * sentence), or it prepares its reply. Working with a tool it does not: what
+	 * the person says then waits for the turn to end.
+	 */
+	#agentFloor(): boolean {
+		const c = this.#c;
+		if (c.hub.speaker.busy) return true;
+		if (!c.busy.peek()) return false;
+		const work = this.working.peek();
+		return !work || work === 'think';
+	}
+
+	/** One frame of the mic while listening: talking over the agent, or the end of the person's turn. */
+	#hear(level: number, at: number) {
+		const c = this.#c;
+		const talk = this.#talk!;
+		const playing = c.hub.speaker.state.status === 'playing';
+		// Answered aloud without the person going on: their turns may end a little sooner again.
+		if (playing && this.#sentAt) {
+			this.#sentAt = 0;
+			this.#learned = Math.max(0, this.#learned - SETTLE_STEP_MS);
+		}
+		if (!this.#person && this.#agentFloor()) {
+			this.#agentAt = at;
+			// The agent's own voice never counts as the person's turn: only a confirmed barge-in does (§4.1).
+			const verdict = this.#barge.feed(level, at, playing);
+			if (verdict === 'duck') c.hub.speaker.duck(DUCK);
+			else if (verdict === 'release') c.hub.speaker.duck(1);
+			else if (verdict === 'interrupt') this.#takeFloor(at);
+			return;
+		}
+		this.#unduck();
+		// Chosen meanwhile (in the settings): the turn under way waits as long as the next ones will.
+		const patience = this.#patience();
+		if (this.#turns.patience !== patience) {
+			this.#turns.patience = patience;
+			this.#turns.silenceMs = Math.max(this.#turns.silenceMs, this.#endWait(patience));
+		}
+		// Its voice still rings in the room for a moment.
+		if (!this.#person && at - this.#agentAt < ECHO_TAIL_MS) return;
+		const before = this.#turns.heard;
+		const over = this.#turns.feed(level, at);
+		// Sent on their tap (the default): a pause is never taken for the end, however long (R9).
+		const auto = c.hub.voiceSend.peek() !== 'tap';
+		if (!before && this.#turns.heard) {
+			this.#from = Math.max(0, talk.seconds - (at - this.#turns.startedAt) / 1000 - PREFIX_SECONDS);
+			this.#continued(this.#turns.startedAt);
+		}
+		if (over && auto) return void this.#sendTalk();
+		if (!this.#turns.heard) {
+			// Nobody talking: start again rather than keep minutes of silence.
+			if (talk.seconds > FORCE_SEND_SECONDS) {
+				talk.cancel();
+				this.#listen();
+			}
+		} else {
+			// One telling at most MAX_SECONDS (one message's size), sent at a pause near the end if there is one.
+			const length = talk.seconds - this.#from;
+			const pause = talk.seconds - this.#lastSpeech;
+			if (length > MAX_SECONDS || (length > SOFT_SECONDS && pause >= SPLIT_PAUSE_SECONDS)) void this.#sendTalk();
+		}
+	}
+
+	/** The person talked over the agent: it stops (voice and turn), their turn is under way (§4.2). */
+	#takeFloor(at: number) {
+		const talk = this.#talk!;
+		const c = this.#c;
+		c.voiceInterrupted(this.#continued(this.#barge.startedAt));
+		c.hub.speaker.duck(1);
+		this.#person = true;
+		const patience = this.#patience();
+		this.#turns = new Turns(undefined, this.#endWait(patience), patience);
+		this.#turns.heard = true;
+		this.#turns.startedAt = this.#barge.startedAt;
+		this.#from = Math.max(0, talk.seconds - (at - this.#barge.startedAt) / 1000 - PREFIX_SECONDS);
+		this.#patch({ heard: true });
+	}
+
+	/**
+	 * The person started talking at `at`: soon after their last words went out
+	 * and before the agent answered aloud, they are going on with them. Their
+	 * turn was ended too early: the next ones wait longer for their end (R9).
+	 */
+	#continued(at: number): boolean {
+		const sent = this.#sentAt;
+		if (!sent) return false;
+		this.#sentAt = 0;
+		const patience = this.#patience();
+		if (at - sent > patience.resumeMs) return false;
+		this.#learned += patience.cutOffStepMs;
+		this.#turns.silenceMs = Math.max(this.#turns.silenceMs, this.#endWait(patience));
+		return true;
+	}
+
+	#patienceOf = { pause: NaN, patience: patienceFor() };
+
+	/**
+	 * How patient to be (R9): from the pause the person chose. Some think slowly,
+	 * in a language not their own, on a topic new to them: they know best.
+	 */
+	#patience(): Patience {
+		const pause = (this.#c.hub.voicePause?.peek() ?? END_SILENCE_MS / 1000) * 1000;
+		if (pause !== this.#patienceOf.pause) this.#patienceOf = { pause, patience: patienceFor(pause) };
+		return this.#patienceOf.patience;
+	}
+
+	/** The pause that ends a turn at first: the kind of speaker's, plus what their cut-offs taught. */
+	#endWait(p: Patience): number {
+		return Math.min(p.maxEndMs, p.endSilenceMs + this.#learned);
+	}
+
+	#unduck() {
+		if (!this.#barge.ducked) return;
+		this.#barge.reset();
+		this.#c.hub.speaker.duck(1);
+	}
+
+	tap() {
+		if (this.#call) return this.#c.callNotify('_webacp/voice/tap');
+		const c = this.#c;
+		// What they said goes out (it waits if the agent works with a tool) …
+		if (this.#talk && this.#turns.heard) void this.#sendTalk();
+		// … else the agent's voice and turn stop, and it keeps listening (the same as talking over it).
+		else if (c.hub.speaker.busy || c.busy.peek()) c.voiceInterrupted();
+	}
+
+	toggleMute() {
+		const state = this.conversation.peek();
+		if (!state) return;
+		if (this.#call) {
+			const on = state.phase !== 'muted';
+			this.#call.muted = on;
+			this.#c.callNotify('_webacp/voice/mute', { on });
+			return this.#patch({ phase: on ? 'muted' : 'listening', heard: false });
+		}
+		if (state.phase === 'muted') return this.#listen();
+		this.#talk?.cancel();
+		this.#talk = null;
+		this.#unduck();
+		this.#patch({ phase: 'muted', heard: false });
+	}
+
+	/** Ends the voice conversation and any recording. */
+	stop() {
+		this.#run++;
+		const call = this.#call;
+		this.#call = null;
+		if (call) {
+			if (call.live) this.#c.callNotify('_webacp/voice/hangup');
+			call.unwatch?.();
+			call.player?.close();
+		}
+		this.#talkFrame?.();
+		this.#talkFrame = null;
+		this.#untick?.();
+		this.#untick = null;
+		this.#ticking = false;
+		this.#barge = new Barge();
+		this.#gate = new SpeechGate();
+		this.#frameAt = 0;
+		this.#person = false;
+		this.#talk?.cancel();
+		this.#talk = null;
+		this.#talkMic?.close();
+		this.#talkMic = null;
+		this.conversation.set(null);
+		const c = this.#c;
+		if (c.hub.voiceActive.peek() === c) {
+			c.hub.voiceActive.set(null);
+			c.onVoiceMode(false);
+		}
+		if (this.#take) this.discard();
+	}
+}

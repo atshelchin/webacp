@@ -1,0 +1,515 @@
+// The conversation's thread. Items are immutable objects with stable ids, so
+// the thread diffs `items` by id and object identity: an unchanged item keeps
+// its view untouched, a changed one is patched in place (`view.update`), a new
+// one gets a view, a removed one is disposed. Nodes are moved only when out of
+// order. Scrolling sticks to the bottom while the reader is there (within
+// 48 px) and never moves them when they scrolled up; a button jumps back.
+//
+// What a person's action in a block led to is folded by one rule (../chat/fold.ts): the
+// block answers in place; the thread shows an origin row only when the turn has something
+// to read here (or did silent work), and never the steps one by one. Such a turn never
+// moves the reader: sticking to the bottom stops where the block that started it would
+// leave the top of the view, and the jump button says more came below.
+//
+// Long conversations: only the most recent part is rendered (a window, by items
+// and turns); earlier parts come in as the reader scrolls near the top or asks
+// for them, prepended without moving what is on screen. The engine keeps the
+// whole conversation (blocks outside the window stay alive, unmounted, and take
+// patches). CSS lets the browser skip items far from the viewport (chat.css).
+//
+// While the conversation is on its way (`c.loading`) the thread shows grey
+// shapes of messages, a caption once the wait is noticeable, and an honest note
+// with Retry when it fails or the computer is away.
+import { type ThreadRow, foldThread, groupStart } from '../chat/fold.ts';
+import type { Conversation, Item } from '../chat/types.ts';
+import { t } from '../i18n.ts';
+import { computed, signal } from '../signal.ts';
+import type { Ctx } from './context.ts';
+import { Scope, type View, dots, gButton, h, icon, iconButton, placeInOrder } from './dom.ts';
+import { ITEM_VIEWS, type ItemPlace, type ItemView } from './items/index.ts';
+import { type OriginRow, type OriginView, originView } from './items/origin.ts';
+
+const STICK_PX = 48;
+/** Rendered when a conversation opens: this many items, or the last WINDOW_TURNS turns if that is more. */
+export const WINDOW_ITEMS = 60;
+const WINDOW_TURNS = 15;
+/** Items added per step up. */
+const PAGE = 60;
+/** Earlier items load this far before the reader reaches the top. */
+const NEAR_TOP = '600px 0px 0px 0px';
+/** A caption appears only for waits longer than this (fast loads never flash one). */
+const CAPTION_MS = 400;
+/** A wait longer than this says so, with Retry. */
+const SLOW_MS = 8000;
+
+interface Entry {
+	view: ItemView | OriginView;
+	/** The item it shows (an origin row: its first action). */
+	item: Item;
+	/** An origin row (../chat/fold.ts), or null for an item shown as itself. */
+	row: OriginRow | null;
+	place: string;
+}
+
+export interface ThreadOptions {
+	/** Items rendered when a conversation opens (Infinity: all of them). */
+	window?: number;
+}
+
+export interface ThreadView extends View {
+	/** Scroll to the latest (smoothly unless asked not to). */
+	toBottom(smooth?: boolean): void;
+	/** Bring an item into view (loading the part of the conversation it is in). */
+	reveal(itemId: number): boolean;
+	/** Bring the latest item containing `text` into view; false when there is none. */
+	revealText(text: string): boolean;
+}
+
+const startsTurn = (item: Item) => item.kind === 'user' || item.kind === 'action';
+
+/** `at`, moved back to the start of its turn (not further than one page), and never inside an
+ * action's group (../chat/fold.ts groupStart, however far back it began). Every window start (the
+ * first one, earlier parts, a reveal) comes from here. */
+function turnStart(items: readonly Item[], at: number): number {
+	let start = at < PAGE ? 0 : at;
+	for (let i = at; i > 0 && at - i < PAGE; i--) {
+		if (startsTurn(items[i]!)) {
+			start = i;
+			break;
+		}
+	}
+	return groupStart(items, start);
+}
+
+/** Where the window starts when a conversation opens. */
+export function windowStart(items: readonly Item[], limit: number): number {
+	if (!Number.isFinite(limit) || items.length <= limit) return 0;
+	let turns = 0;
+	let at = items.length - limit;
+	for (let i = items.length - 1; i >= 0; i--) {
+		if (startsTurn(items[i]!) && ++turns === WINDOW_TURNS) {
+			at = Math.min(at, i);
+			break;
+		}
+	}
+	return turnStart(items, at);
+}
+
+/** Grey shapes of a few messages, and a caption slot (shared with the frame before the engine is ready). */
+export function threadSkeleton(label: string): { el: HTMLElement; caption: HTMLElement } {
+	const el = h('div', 'c-skel c-skel-in');
+	el.setAttribute('aria-busy', 'true');
+	el.setAttribute('aria-label', label);
+	const bar = (cls = '') => h('i', `c-skel-bar ${cls}`.trim());
+	for (const lines of [3, 4]) {
+		const turn = h('div', 'c-skel-turn', bar('c-skel-user'));
+		for (let i = 0; i < lines; i++) turn.append(bar());
+		el.append(turn);
+	}
+	const caption = h('div', 'c-skel-caption');
+	caption.setAttribute('role', 'status');
+	caption.setAttribute('aria-live', 'polite');
+	caption.hidden = true;
+	el.append(caption);
+	return { el, caption };
+}
+
+export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions = {}): ThreadView {
+	const { s } = ctx;
+	const scope = new Scope();
+	const limit = options.window ?? WINDOW_ITEMS;
+	const el = h('div', 'c-thread-view');
+	const scroller = h('div', 'c-scroller');
+	scroller.tabIndex = -1;
+	const top = h('div', 'c-thread-top');
+	const content = h('div', 'c-thread');
+	content.setAttribute('role', 'log');
+	content.setAttribute('aria-label', s.threadLabel);
+	// Diagrams and highlighting in messages do their work only near the viewport (rich/near.ts).
+	content.dataset.lazyRich = '';
+	const earlierButton = h('button', 'c-earlier-btn', icon('chevron-up', { size: 15 }), h('span', '', s.earlier));
+	earlierButton.type = 'button';
+	const earlier = h('div', 'c-earlier', earlierButton);
+	earlier.hidden = true;
+	const footer = h('div', 'c-thread-foot');
+	const status = h('div', 'c-sr');
+	status.setAttribute('role', 'status');
+	status.setAttribute('aria-live', 'polite');
+	content.append(earlier, footer);
+	scroller.append(top, content);
+	const jump = iconButton('arrow-down', s.jumpLatest, () => toBottom(true), 'c-jump');
+	el.append(scroller, jump, status);
+
+	/** Views by row key (`i<item id>`, `o<action id>`, see foldThread). */
+	const entries = new Map<string, Entry>();
+	/** Which row shows an item (folded steps and actions: their origin row), from the last paint. */
+	let owner = new Map<number, string>();
+	const atBottom = signal(true);
+	const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+	/** The first rendered item (null: the window is not chosen yet). */
+	let firstId: number | null = null;
+	/** The block a turn in progress was started from: following the bottom stops where it would leave the view's top. */
+	let anchor: HTMLElement | null = null;
+
+	function toBottom(smooth = false) {
+		anchor = null;
+		atBottom.set(true);
+		const top = scroller.scrollHeight;
+		if (smooth && !reduced) scroller.scrollTo({ top, behavior: 'smooth' });
+		else scroller.scrollTop = top;
+	}
+	/** A pointer is down in the thread: nothing moves under it until it is up (a press lands where it began). */
+	let held = false;
+	const release = () => {
+		if (!held) return;
+		held = false;
+		requestAnimationFrame(stick);
+	};
+	const stick = () => {
+		if (held || !atBottom.peek()) return;
+		const bottom = scroller.scrollHeight - scroller.clientHeight;
+		let top = bottom;
+		if (anchor?.isConnected) {
+			// Where the block's top would reach the top of the view: no further.
+			const limit = scroller.scrollTop + anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8;
+			top = Math.min(bottom, Math.max(scroller.scrollTop, limit));
+		}
+		if (Math.abs(scroller.scrollTop - top) >= 1) scroller.scrollTop = top;
+		// Held back by the block: more is below, the jump button says so.
+		if (bottom - top >= STICK_PX) atBottom.set(false);
+	};
+	scope.on(scroller, 'scroll', () => atBottom.set(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < STICK_PX), { passive: true });
+	scope.on(content, 'pointerdown', () => (held = true));
+	scope.on(window, 'pointerup', release);
+	scope.on(window, 'pointercancel', release);
+	const mutations = new MutationObserver(stick);
+	mutations.observe(content, { childList: true, subtree: true, characterData: true });
+	const sizes = new ResizeObserver(stick);
+	sizes.observe(content);
+	sizes.observe(scroller);
+	scope.add(() => (mutations.disconnect(), sizes.disconnect()));
+	scope.effect(() => {
+		jump.hidden = atBottom.get();
+	});
+
+	/** Which agent items end a reply: the last agent text before the person's next turn (or the end, once the turn is over). Only from `from` on. */
+	function places(items: readonly Item[], busy: boolean, from: number): ItemPlace[] {
+		const out: ItemPlace[] = new Array(items.length);
+		let boundary = !busy;
+		let latest = true;
+		for (let i = items.length - 1; i >= from; i--) {
+			const item = items[i]!;
+			out[i] = { streaming: busy && i === items.length - 1, replyEnd: false, latest: false };
+			if (item.kind === 'user' || item.kind === 'action') boundary = true;
+			// Quiet rows and the blocks a reply ends with keep the text above them its reply's end.
+			else if ((item.kind === 'tool' && item.own) || item.kind === 'ui' || item.kind === 'form') continue;
+			else if (item.kind !== 'agent') boundary = false;
+			else {
+				out[i]!.replyEnd = boundary;
+				out[i]!.latest = boundary && latest;
+				if (boundary) latest = false;
+				boundary = false;
+			}
+		}
+		return out;
+	}
+
+	/** The element that shows item `id` now (its own view, or the origin row it is folded into). */
+	const viewOf = (id: number): HTMLElement | undefined => {
+		const key = owner.get(id);
+		return key === undefined ? undefined : entries.get(key)?.view.el;
+	};
+
+	const indexOf = (items: readonly Item[], id: number | null) => {
+		if (id === null) return -1;
+		for (let i = 0; i < items.length; i++) if (items[i]!.id === id) return i;
+		return -1;
+	};
+
+	let lastUser = -1;
+	function paint() {
+		const items = c.items.peek();
+		const busy = c.busy.peek();
+		let start = indexOf(items, firstId);
+		// A new window when the conversation's content was replaced (another one opened here).
+		if (start < 0) start = windowStart(items, limit);
+		firstId = items[start]?.id ?? null;
+		earlier.hidden = start === 0;
+		const where = places(items, busy, start);
+		const live = busy ? (items.at(-1)?.id ?? 0) : 0;
+		const rows: ThreadRow[] = foldThread(items, start);
+		const seen = new Set<string>();
+		const nodes: HTMLElement[] = [earlier];
+		owner = new Map();
+		const drop = (key: string, entry: Entry) => {
+			entry.view.dispose();
+			entry.view.el.remove();
+			entries.delete(key);
+		};
+		for (const row of rows) {
+			seen.add(row.key);
+			let entry = entries.get(row.key);
+			if (row.kind === 'origin') {
+				owner.set(row.action.id, row.key);
+				for (const step of row.steps) owner.set(step.id, row.key);
+				if (row.last !== row.action) owner.set(row.last.id, row.key);
+				if (!entry || !entry.row) {
+					if (entry) drop(row.key, entry);
+					entry = { view: originView(row, live, ctx, c, revealBlock), item: row.action, row, place: '' };
+					entry.view.el.dataset.itemId = String(row.action.id);
+					entries.set(row.key, entry);
+				} else {
+					entry.row = row;
+					(entry.view as OriginView).update(row, live);
+				}
+				nodes.push(entry.view.el);
+				continue;
+			}
+			const item = row.item;
+			owner.set(item.id, row.key);
+			const place = where[row.at]!;
+			const key = `${place.streaming ? 1 : 0}${place.replyEnd ? 1 : 0}${place.latest ? 1 : 0}`;
+			if (entry && (entry.row || entry.item.kind !== item.kind)) {
+				drop(row.key, entry);
+				entry = undefined;
+			}
+			if (!entry) {
+				const factory = ITEM_VIEWS[item.kind] as (item: Item, place: ItemPlace, ctx: Ctx, c: Conversation) => ItemView;
+				entry = { view: factory(item, place, ctx, c), item, row: null, place: key };
+				entry.view.el.dataset.itemId = String(item.id);
+				entries.set(row.key, entry);
+			} else if (entry.item !== item || entry.place !== key) {
+				entry.item = item;
+				entry.place = key;
+				(entry.view as ItemView).update(item, place);
+			}
+			nodes.push(entry.view.el);
+		}
+		for (const [key, entry] of entries) if (!seen.has(key)) drop(key, entry);
+		placeInOrder(content, nodes, footer);
+		// A new message from the person brings the latest into view. An action in a block does
+		// not: the block answers in place, and the view stays where the person works.
+		let turn: Item | undefined;
+		for (let i = items.length - 1; i >= start && !turn; i--) if (startsTurn(items[i]!)) turn = items[i];
+		if (turn && turn.id !== lastUser) {
+			if (lastUser !== -1) {
+				if (turn.kind === 'user') queueMicrotask(() => toBottom());
+				else anchor = blockOf(turn);
+			}
+			lastUser = turn.id;
+		}
+	}
+
+	/** The view of the block an action came from (or, for an inline block, the item holding the focus). */
+	function blockOf(action: Item): HTMLElement | null {
+		if (action.kind !== 'action') return null;
+		const items = c.items.peek();
+		const block = action.documentId === null ? undefined : items.find((i) => (i.kind === 'ui' || i.kind === 'form') && i.documentId === action.documentId);
+		const key = block && owner.get(block.id);
+		const el = key ? entries.get(key)?.view.el : undefined;
+		if (el) return el;
+		const focused = document.activeElement;
+		return focused && content.contains(focused) ? (focused.closest<HTMLElement>('.c-item') ?? null) : null;
+	}
+
+	/** Brings the block `documentId` into view (an origin row's link). */
+	function revealBlock(documentId: string) {
+		const block = c.items.peek().find((i) => (i.kind === 'ui' || i.kind === 'form') && i.documentId === documentId);
+		if (block) reveal(block.id);
+	}
+	scope.effect(() => {
+		c.items.get();
+		c.busy.get();
+		paint();
+	});
+
+	/** Moves the window's start to `next` and renders, keeping `anchor` where it is on screen. */
+	function extendTo(next: number) {
+		const items = c.items.peek();
+		const at = indexOf(items, firstId);
+		if (at <= 0 || next >= at) return;
+		let anchor: HTMLElement | undefined;
+		for (let i = at; i < items.length && !anchor; i++) anchor = viewOf(items[i]!.id);
+		const before = anchor?.getBoundingClientRect().top ?? 0;
+		atBottom.set(false);
+		firstId = items[next]!.id;
+		paint();
+		// Laid out once at their real size (not skipped by content-visibility), so their
+		// remembered sizes are true when the reader scrolls up to them.
+		const fresh = new Set<HTMLElement>();
+		for (let i = next; i < at; i++) {
+			const view = viewOf(items[i]!.id);
+			if (view) (view.toggleAttribute('data-fresh', true), fresh.add(view));
+		}
+		if (anchor) scroller.scrollTop += anchor.getBoundingClientRect().top - before;
+		requestAnimationFrame(() => requestAnimationFrame(() => fresh.forEach((v) => v.removeAttribute('data-fresh'))));
+	}
+	const showEarlier = () => {
+		const items = c.items.peek();
+		const at = indexOf(items, firstId);
+		if (at > 0) extendTo(turnStart(items, Math.max(0, at - PAGE)));
+	};
+	earlierButton.addEventListener('click', showEarlier);
+	let armed = false;
+	const near = new IntersectionObserver(
+		(seen) => {
+			if (!armed || earlier.hidden || !seen.some((e) => e.isIntersecting)) return;
+			showEarlier();
+			// Still near the top (short messages): the next part too, a frame later.
+			requestAnimationFrame(() => {
+				const r = earlier.getBoundingClientRect();
+				if (!earlier.hidden && r.bottom > scroller.getBoundingClientRect().top - 600) showEarlier();
+			});
+		},
+		{ root: scroller, rootMargin: NEAR_TOP },
+	);
+	near.observe(earlier);
+	scope.add(() => near.disconnect());
+
+	let revealed = false;
+	function reveal(itemId: number): boolean {
+		revealed = true;
+		const items = c.items.peek();
+		const at = indexOf(items, itemId);
+		if (at < 0) return false;
+		const start = indexOf(items, firstId);
+		if (start > 0 && at < start) extendTo(turnStart(items, at));
+		// Folded into an origin row: that row; an action that left no row: its block.
+		const item = items[at]!;
+		const block = item.kind === 'action' && item.documentId !== null ? items.find((i) => (i.kind === 'ui' || i.kind === 'form') && i.documentId === item.documentId) : undefined;
+		const view = viewOf(itemId) ?? (block && viewOf(block.id));
+		if (!view) return false;
+		atBottom.set(false);
+		view.toggleAttribute('data-fresh', true);
+		view.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+		view.classList.remove('c-reveal');
+		void view.offsetWidth;
+		view.classList.add('c-reveal');
+		setTimeout(() => (view.classList.remove('c-reveal'), view.removeAttribute('data-fresh')), 1700);
+		return true;
+	}
+	function revealText(text: string): boolean {
+		const q = text.trim().toLowerCase();
+		if (!q) return false;
+		const items = c.items.peek();
+		for (let i = items.length - 1; i >= 0; i--) {
+			const item = items[i]!;
+			const words = item.kind === 'user' || item.kind === 'agent' ? item.text : item.kind === 'action' ? (item.label ?? '') : '';
+			if (words.toLowerCase().includes(q)) return reveal(item.id);
+		}
+		return false;
+	}
+
+	/** The turn under way was started by an action in a block: that block shows it works, not the thread's foot. */
+	const inPlace = computed(() => {
+		const items = c.items.get();
+		for (let i = items.length - 1; i >= 0; i--) if (startsTurn(items[i]!)) return items[i]!.kind === 'action';
+		return false;
+	});
+	// The footer: working dots, starting, updating; and what a screen reader hears.
+	scope.effect(() => {
+		const busy = c.busy.get();
+		const quiet = inPlace.get();
+		const waiting = !!c.waitingItem.get();
+		const starting = c.phase.get() === 'starting' && !c.warming.get();
+		const updating = c.updating.get();
+		const agent = c.agentName.get() || c.agent.get()?.name || s.theAgent;
+		const computer = ctx.hub.info.get()?.name ?? s.yourComputer;
+		const rows: HTMLElement[] = [];
+		let said = '';
+		if (updating) rows.push(h('div', 'c-working', dots(), h('span', '', (said = t(s.updatingOn, { computer })))));
+		if (starting) rows.push(h('div', 'c-working', dots(), h('span', '', (said = t(s.starting, { agent })))));
+		else if (busy && !waiting) {
+			if (!quiet) rows.push(h('div', 'c-working', dots()));
+			said = s.working;
+		} else if (waiting) said = s.statWaiting;
+		footer.replaceChildren(...rows);
+		if (status.textContent !== said) status.textContent = said;
+	});
+
+	// ---- on its way: grey shapes, a caption, an honest note --------------------------------
+	const hasItems = computed(() => c.items.get().length > 0);
+	let loadScope = new Scope();
+	scope.add(() => loadScope.dispose());
+	let shownLoad = '';
+	let caption: HTMLElement = h('div');
+	let captionText: HTMLElement = h('span');
+	scope.effect(() => {
+		const load = c.loading.get();
+		const empty = !hasItems.get();
+		const offline = c.indicator.get() === 'offline';
+		const computer = ctx.hub.info.get()?.name ?? ctx.hub.device.get()?.label ?? s.yourComputer;
+		content.toggleAttribute('aria-busy', !!load && !load.failed);
+		const key = !empty ? (offline ? 'offline' : '') : !load ? '' : load.failed ? `failed:${load.failed}:${load.error ?? ''}` : 'loading';
+		if (key === 'loading' && shownLoad === 'loading') return updateCaption(load!, computer);
+		if (key === shownLoad) return;
+		shownLoad = key;
+		loadScope.dispose();
+		loadScope = new Scope();
+		top.replaceChildren();
+		top.hidden = !key;
+		if (key === 'offline') {
+			const note = h('div', 'c-offline-note', icon('laptop', { size: 16 }), h('span', '', s.offlineLocal));
+			note.setAttribute('role', 'status');
+			top.append(note);
+		} else if (key === 'loading') {
+			const skel = threadSkeleton(s.threadLoading);
+			top.append(skel.el);
+			caption = skel.caption;
+			updateCaption(load!, computer);
+			const timer = setTimeout(() => (caption.hidden = false), CAPTION_MS);
+			const slow = setTimeout(() => {
+				if (shownLoad !== 'loading') return;
+				caption.append(h('span', '', t(s.loadingSlow, { computer })), gButton(s.retry, 'secondary', () => c.reconnect(true)));
+				caption.hidden = false;
+			}, SLOW_MS);
+			loadScope.add(() => (clearTimeout(timer), clearTimeout(slow)));
+		} else if (key.startsWith('failed:')) {
+			const note = h('div', 'c-load-note');
+			note.setAttribute('role', 'alert');
+			if (load!.failed === 'offline') note.append(h('div', 'c-load-row', icon('laptop', { size: 16 }), h('span', '', s.offlineNothing)));
+			else {
+				const alert = h('div', 'g-alert');
+				alert.dataset.tone = 'error';
+				const mark = h('span', 'g-alert-icon');
+				mark.setAttribute('aria-hidden', 'true');
+				const body = h('div', 'g-alert-body', h('div', 'g-alert-title', s.loadFailed));
+				if (load!.error) body.append(h('div', 'g-alert-text', load!.error));
+				alert.append(mark, body);
+				note.append(alert);
+			}
+			note.append(gButton(s.retry, 'secondary', () => c.retryLoad()));
+			top.append(h('div', 'c-skel', note));
+		}
+	});
+	function updateCaption(load: NonNullable<ReturnType<typeof c.loading.peek>>, computer: string) {
+		const words = load.from === 'browser' ? s.loadingLocal : t(s.loadingFrom, { computer });
+		const count = load.read > 0 ? t(s.loadingRead, { count: load.read.toLocaleString(ctx.lang === 'zh' ? 'zh-CN' : 'en') }) : '';
+		const next = count ? `${words} · ${count}` : words;
+		if (!captionText.isConnected || captionText.parentNode !== caption) {
+			captionText = h('span', 'c-skel-count');
+			const spin = h('span', 'c-spin');
+			spin.setAttribute('aria-hidden', 'true');
+			caption.prepend(spin, captionText);
+		}
+		if (captionText.textContent !== next) captionText.textContent = next;
+	}
+
+	requestAnimationFrame(() => {
+		if (!revealed) toBottom();
+		// Earlier parts load when the reader scrolls up, not while the view settles.
+		requestAnimationFrame(() => (armed = true));
+	});
+
+	return {
+		el,
+		toBottom,
+		reveal,
+		revealText,
+		dispose() {
+			scope.dispose();
+			for (const entry of entries.values()) entry.view.dispose();
+			entries.clear();
+		},
+	};
+}

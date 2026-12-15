@@ -1,0 +1,18 @@
+{
+	"version": 1,
+	"id": "sample",
+	"revision": 1,
+	"title": "Sample",
+	"state": { "name": "" },
+	"root": {
+		"id": "root",
+		"type": "card",
+		"children": [
+			{ "id": "title", "type": "heading", "text": "A sample document" },
+			{ "id": "intro", "type": "text", "text": "Drop showcase documents into tests/docs/ and open demo.html?doc=<name>." },
+			{ "id": "name", "type": "input", "bind": "name", "label": "Your name", "placeholder": "Ada" },
+			{ "id": "hello", "type": "text", "text": { "text": "Hello, {name}!" }, "visible": { "ne": [{ "bind": "name" }, ""] } },
+			{ "id": "send", "type": "button", "text": "Send", "action": { "type": "dispatch", "name": "send_name", "payload": { "name": { "bind": "name" } }, "label": { "text": "Sent the name {name}" } } }
+		]
+	}
+}

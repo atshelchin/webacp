@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<!-- The app's own policy has frame-src 'self' (src/csp.ts): a widget frame can then only
+		     navigate to this origin. The tests check that with the same directive here. -->
+		<meta http-equiv="Content-Security-Policy" content="frame-src 'self'" />
+		<title>GenUI browser tests: widget</title>
+		<link rel="icon" href="data:," />
+		<link rel="stylesheet" href="../src/styles.css" />
+	</head>
+	<body>
+		<script type="module" src="./browser-widget.ts"></script>
+	</body>
+</html>

@@ -1,0 +1,145 @@
+{
+	"version": 1,
+	"id": "rich",
+	"revision": 1,
+	"title": "Rich content",
+	"root": {
+		"id": "root",
+		"type": "column",
+		"gap": "lg",
+		"children": [
+			{
+				"id": "article",
+				"type": "markdown",
+				"text": "# How a request finds its answer\n\nA cache sits between your app and a slow service. This note walks through **what happens on each request**, how to *measure* it, and what to change first. It mixes prose, a table, formulas, code and two diagrams — the way an agent would explain it in a chat.\n\n> A cache does not make anything faster. It makes the *common case* skip the slow part.\n> — every performance review, eventually\n\n## The flow\n\nOn every request the app asks the cache first and only goes to the origin on a miss:\n\n```mermaid\nflowchart LR\n  R[Request] --> C{In cache?}\n  C -->|hit| A[Answer]\n  C -->|miss| O[Ask origin] --> S[Store] --> A\n```\n\nThe same exchange, as messages between the three parties:\n\n```mermaid\nsequenceDiagram\n  participant App\n  participant Cache\n  participant Origin\n  App->>Cache: GET /user/42\n  Cache-->>App: miss\n  App->>Origin: GET /user/42\n  Origin-->>App: 200 OK (120 ms)\n  App->>Cache: SET /user/42, ttl 60 s\n```\n\n## What it buys you\n\nWith a hit ratio $h$, a cache latency $t_c$ and an origin latency $t_o$, the expected latency is\n\n$$\n\\bar t = h\\,t_c + (1 - h)\\,(t_c + t_o)\n$$\n\nso every point of hit ratio saves $t_o / 100$ on average. For $t_c = 2\\,\\text{ms}$ and $t_o = 120\\,\\text{ms}$:\n\n| Hit ratio | Mean latency | Origin load |\n|:----------|-------------:|:-----------:|\n| 0 %       | 122 ms       | 100 %       |\n| 80 %      | 26 ms        | 20 %        |\n| 95 %      | 8 ms         | 5 %         |\n| 99 %      | 3.2 ms       | 1 %         |\n\n```chart\n{\"kind\":\"line\",\"title\":\"Mean latency by hit ratio\",\"categories\":[\"0%\",\"50%\",\"80%\",\"90%\",\"95%\",\"99%\"],\"series\":[{\"name\":\"Latency\",\"data\":[122,62,26,14,8,3.2]}],\"y\":{\"label\":\"ms\",\"min\":0}}\n```\n\n## The code\n\nA minimal read-through cache in TypeScript:\n\n```ts\nexport async function cached<T>(key: string, load: () => Promise<T>, ttl = 60_000): Promise<T> {\n\tconst hit = store.get(key);\n\tif (hit && hit.expires > Date.now()) return hit.value as T; // fast path\n\tconst value = await load();\n\tstore.set(key, { value, expires: Date.now() + ttl });\n\treturn value;\n}\n```\n\nThe same idea in Python, with a decorator:\n\n```python\nfrom functools import wraps\nimport time\n\ndef cached(ttl: float = 60):\n    def wrap(fn):\n        store = {}\n        @wraps(fn)\n        def inner(*args):\n            hit = store.get(args)\n            if hit and hit[1] > time.time():\n                return hit[0]\n            value = fn(*args)\n            store[args] = (value, time.time() + ttl)\n            return value\n        return inner\n    return wrap\n```\n\nAnd how to watch it from a shell:\n\n```bash\n# hit ratio over the last minute\nredis-cli info stats | grep -E 'keyspace_(hits|misses)'\ncurl -s -o /dev/null -w '%{time_total}\\n' https://api.example.com/user/42\n```\n\n## Checklist\n\n- [x] Measure the hit ratio before tuning anything\n- [x] Put a TTL on every key\n- [ ] Add jitter to TTLs so keys do not expire together\n- [ ] Alert when the hit ratio drops below 90 %\n\n## What it looks like\n\n![A video still used as a sample image](/assets/poster.jpg \"Sample image\")\n\nInline math such as $e^{i\\pi} + 1 = 0$ sits on the baseline, `inline code` stays legible, and long words like *Donaudampfschifffahrtsgesellschaftskapitän* wrap instead of overflowing. Links go [to the docs](https://example.com/docs); a file on your computer like [cache.ts](src/cache.ts:12) opens in your editor when the chat provides a handler.\n\n---\n\n1. Start with the measurement.\n2. Fix the biggest miss first.\n3. Repeat.\n"
+			},
+			{
+				"id": "icons",
+				"type": "card",
+				"title": "Icons",
+				"children": [
+					{
+						"id": "icon-row",
+						"type": "row",
+						"gap": "md",
+						"children": [
+							{
+								"id": "i1",
+								"type": "icon",
+								"name": "house",
+								"label": "Home"
+							},
+							{
+								"id": "i2",
+								"type": "icon",
+								"name": "rocket",
+								"tone": "primary"
+							},
+							{
+								"id": "i3",
+								"type": "icon",
+								"name": "circle-check",
+								"tone": "success",
+								"size": "lg"
+							},
+							{
+								"id": "i4",
+								"type": "icon",
+								"name": "triangle-alert",
+								"tone": "warning",
+								"size": "lg"
+							},
+							{
+								"id": "i5",
+								"type": "icon",
+								"name": "chart-line",
+								"tone": "muted"
+							},
+							{
+								"id": "b1",
+								"type": "button",
+								"text": "Save",
+								"icon": "save"
+							},
+							{
+								"id": "b2",
+								"type": "button",
+								"text": "Settings",
+								"icon": "settings",
+								"iconOnly": true,
+								"variant": "secondary"
+							},
+							{
+								"id": "bd",
+								"type": "badge",
+								"text": "New",
+								"icon": "sparkles",
+								"tone": "primary"
+							}
+						]
+					},
+					{
+						"id": "al",
+						"type": "alert",
+						"tone": "success",
+						"icon": "rocket",
+						"title": "Deployed",
+						"text": "Version 2.4 is live."
+					},
+					{
+						"id": "stats",
+						"type": "grid",
+						"children": [
+							{
+								"id": "s1",
+								"type": "statistic",
+								"label": "Users",
+								"value": "1,284",
+								"icon": "users",
+								"change": "+12%",
+								"trend": "up"
+							},
+							{
+								"id": "s2",
+								"type": "statistic",
+								"label": "Revenue",
+								"value": "$48k",
+								"icon": "dollar-sign"
+							}
+						]
+					},
+					{
+						"id": "li",
+						"type": "list",
+						"items": [
+							{
+								"title": "Inbox",
+								"description": "3 unread",
+								"icon": "inbox",
+								"badge": "3"
+							},
+							{
+								"title": "Calendar",
+								"description": "Next: standup at 10:00",
+								"icon": "calendar"
+							}
+						]
+					},
+					{
+						"id": "code",
+						"type": "code",
+						"language": "json",
+						"label": "cache.json",
+						"text": "{\n  \"ttl\": 60,\n  \"jitter\": 0.1\n}"
+					},
+					{
+						"id": "dg",
+						"type": "diagram",
+						"caption": "A state diagram as a component",
+						"source": "stateDiagram-v2\n  [*] --> Cold\n  Cold --> Warm: first hit\n  Warm --> Cold: expired\n  Warm --> [*]"
+					}
+				]
+			}
+		]
+	}
+}

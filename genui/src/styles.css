@@ -1,0 +1,9 @@
+/* The app's one stylesheet: Bun inlines these imports into a single hashed CSS file.
+   Each area owns its file; add rules there, not here. */
+@import './theme.css';
+@import './rich.css';
+@import './figures.css';
+@import './widget.css';
+@import './codes.css';
+@import './chat.css';
+@import './identity.css';

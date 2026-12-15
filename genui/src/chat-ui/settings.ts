@@ -1,0 +1,315 @@
+// Settings, in a dialog: appearance, language, the voice that reads replies,
+// notifications, scheduled tasks, what the agent may use in this page, allowed widget domains,
+// recent activity, and (advanced) the relay and forgetting this computer.
+import { t } from '../i18n.ts';
+import type { AppearanceMode } from '../theme.ts';
+import { listAllowedDomains, onAllowedDomainsChange, revokeDomain } from '../widget/consent.ts';
+import type { Ctx, LanguagePref } from './context.ts';
+import { Scope, gButton, h, modal } from './dom.ts';
+import { tasksSection } from './tasks.ts';
+import { voiceSettings } from './voice-settings.ts';
+import { PAUSE_CHOICES } from '../chat/voice-base.ts';
+import { computerVoice as deviceVoice, readsAloudWith } from '../chat/device-voice.ts';
+import '../i18n-more.ts';
+
+let open: ReturnType<typeof modal> | null = null;
+
+export function openSettings(ctx: Ctx): void {
+	if (open) return;
+	const { s, hub } = ctx;
+	const scope = new Scope();
+	const m = modal(s.settingsTitle, { size: 'md', closeLabel: s.close, cls: 'c-settings', onClose: () => (scope.dispose(), (open = null)) });
+	open = m;
+
+	const section = (title: string, ...body: (HTMLElement | string)[]) => h('section', 'c-set', h('h3', 'c-set-title', title), ...body);
+	const segmented = <T extends string>(label: string, choices: [T, string][], current: () => T, set: (v: T) => void) => {
+		const seg = h('div', 'c-segmented');
+		seg.setAttribute('role', 'radiogroup');
+		seg.setAttribute('aria-label', label);
+		const paint = () => {
+			for (const b of seg.children) {
+				const on = (b as HTMLElement).dataset.value === current();
+				b.setAttribute('aria-checked', String(on));
+				(b as HTMLElement).tabIndex = on ? 0 : -1;
+			}
+		};
+		for (const [value, words] of choices) {
+			const b = h('button', 'c-seg', words);
+			b.type = 'button';
+			b.dataset.value = value;
+			b.setAttribute('role', 'radio');
+			b.addEventListener('click', () => (set(value), paint()));
+			b.addEventListener('keydown', (e) => {
+				if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+				e.preventDefault();
+				const i = choices.findIndex(([v]) => v === current());
+				const next = choices[(i + (e.key === 'ArrowRight' ? 1 : choices.length - 1)) % choices.length]![0];
+				set(next);
+				paint();
+				(seg.querySelector(`[data-value="${next}"]`) as HTMLElement).focus();
+			});
+			seg.append(b);
+		}
+		paint();
+		return seg;
+	};
+
+	// appearance + language
+	const appearance = segmented<AppearanceMode>(
+		s.appearance,
+		[
+			['system', s.system],
+			['light', s.light],
+			['dark', s.dark],
+		],
+		() => ctx.appearance.peek(),
+		(v) => ctx.setAppearance(v),
+	);
+	const language = segmented<LanguagePref>(
+		s.language,
+		[
+			['auto', s.langAuto],
+			['en', 'English'],
+			['zh', '中文'],
+		],
+		() => ctx.language,
+		(v) => v !== ctx.language && ctx.setLanguage(v),
+	);
+
+	// voice: this browser's; the computer's is a choice only where it has one (WebACP before 0.7, and 0.10+ with speech installed)
+	const voice = h('select', 'g-input g-select c-set-select');
+	voice.setAttribute('aria-label', s.readAloudBy);
+	const computerVoice = h('option');
+	computerVoice.value = 'computer';
+	const browserVoice = h('option', '', s.browserVoice);
+	browserVoice.value = 'browser';
+	voice.append(computerVoice, browserVoice);
+	voice.addEventListener('change', () => hub.setVoiceOut(voice.value as 'computer' | 'browser'));
+	const voiceRow = h('label', 'c-field', h('span', 'c-field-label', s.readAloudBy), voice);
+	scope.effect(() => {
+		const engine = deviceVoice(hub.info.get());
+		voiceRow.hidden = !engine;
+		if (engine) computerVoice.textContent = t(s.computerVoiceNamed, { engine });
+		voice.value = readsAloudWith(hub.info.get(), hub.voiceOut.get(), hub.voiceOutChosen.get());
+	});
+
+	// notifications
+	const notify = h('div', 'c-set-row');
+	let answer: string | null = null;
+	const paintNotify = (on: boolean) => {
+		const state = on || answer === 'granted' ? s.notifyStateOn : answer === 'denied' ? s.notifyStateBlocked : answer === 'unsupported' ? s.notifyStateUnsupported : '';
+		const turnOn = gButton(s.turnOn, 'secondary', async () => {
+			answer = await hub.enableNotifications();
+			paintNotify(hub.notifyOn.peek());
+		});
+		notify.replaceChildren(h('span', 'c-set-text', s.notifyText), state ? h('span', 'c-set-state', state) : turnOn);
+	};
+	scope.effect(() => paintNotify(hub.notifyOn.get()));
+
+	// agent access
+	const tools = h('div', 'c-tools');
+	scope.effect(() => {
+		const list = hub.tools.get();
+		tools.replaceChildren(
+			...hub.toolGroups
+				.filter((g) => list.some((x) => x.group === g.id))
+				.map((g) =>
+					h(
+						'div',
+						'c-tool-group',
+						h('h4', 'c-tool-group-title', g.title),
+						h('p', 'c-tool-group-note', g.description),
+						...list
+							.filter((x) => x.group === g.id)
+							.map((x) => {
+								const sw = h('input', 'g-switch');
+								sw.type = 'checkbox';
+								sw.setAttribute('role', 'switch');
+								sw.checked = x.enabled;
+								sw.setAttribute('aria-label', x.label);
+								sw.addEventListener('change', () => void hub.setToolEnabled(x.name, sw.checked));
+								const row = h('label', 'c-switch-row', h('span', 'c-switch-words', h('span', 'c-switch-label', x.label)), sw);
+								// The description is written for the agent (in English): the person sees the tool's name.
+								row.title = x.name;
+								return row;
+							}),
+					),
+				),
+		);
+	});
+
+	// allowed widget domains (the widget package keeps the list)
+	const domains = h('div', 'c-domains');
+	const paintDomains = () => {
+		const list = listAllowedDomains();
+		if (!list.length) return domains.replaceChildren(h('p', 'c-set-text', s.widgetDomainsNone));
+		domains.replaceChildren(
+			...list.map((origin) => {
+				const revoke = h('button', 'c-link', s.revoke);
+				revoke.type = 'button';
+				revoke.setAttribute('aria-label', `${s.revoke}: ${origin}`);
+				revoke.addEventListener('click', () => revokeDomain(origin));
+				return h('div', 'c-domain', h('code', 'c-code', origin), revoke);
+			}),
+		);
+	};
+	paintDomains();
+	scope.add(onAllowedDomainsChange(paintDomains));
+
+	// activity
+	const activity = h('ol', 'c-activity');
+	scope.effect(() => {
+		const log = hub.toolLog.get();
+		if (!log.length) return activity.replaceChildren(h('li', 'c-set-text', s.activityEmpty));
+		const time = (at: number) => new Date(at).toLocaleTimeString(ctx.lang === 'zh' ? 'zh-CN' : [], { hour: '2-digit', minute: '2-digit' });
+		const tools = hub.tools.peek();
+		activity.replaceChildren(
+			// The engine keeps the newest first: the most recent 30.
+			...log.slice(0, 30).map((e) => {
+				const tool = tools.find((x) => x.name === e.name);
+				const what = h('span', 'c-activity-what', tool?.label ?? e.name);
+				if (tool) what.title = tool.name;
+				return h('li', 'c-activity-row', h('span', 'c-activity-time', time(e.at)), what, h('span', 'c-activity-detail', e.detail));
+			}),
+		);
+	});
+
+	// signed-in browsers (WebACP accounts, §2.8): who may use the computer connected by account
+	const browsers = h('div', 'c-browsers');
+	const browsersSection = section(s.signedInTitle);
+	browsersSection.hidden = true;
+	const when = (ms: number) => (ms ? new Date(ms).toLocaleString(ctx.lang === 'zh' ? 'zh-CN' : [], { dateStyle: 'medium', timeStyle: 'short' }) : '');
+	const paintBrowsers = async () => {
+		const device = hub.device.peek();
+		browsersSection.hidden = device?.via !== 'account' && hub.accountView.peek().state !== 'ready';
+		if (browsersSection.hidden) return;
+		const list = await hub.signedInBrowsers();
+		if (scope.disposed) return;
+		const computer = device?.label ?? s.yourComputer;
+		if (!list) return browsers.replaceChildren(h('p', 'c-set-text', s.signedInUnavailable));
+		const rows = list.map((g) => {
+			const name = g.label || g.origin;
+			const meta = [g.origin !== location.origin ? g.origin : '', t(s.usedAt, { time: when(g.lastUsed) })].filter(Boolean).join(' · ');
+			const row = h('div', 'c-browser', h('span', 'c-browser-name', g.self ? `${name} · ${s.thisBrowser}` : name), h('span', 'c-browser-meta', meta));
+			if (!g.self) {
+				const revoke = h('button', 'c-link', s.revokeBrowser);
+				revoke.type = 'button';
+				revoke.setAttribute('aria-label', `${s.revokeBrowser}: ${name}`);
+				revoke.addEventListener('click', async () => {
+					if (!(await ctx.confirm(t(s.revokeConfirm, { label: name }), { ok: s.revokeBrowser, danger: true }))) return;
+					await hub.revokeBrowser(g.key).catch((e) => ctx.toast(e instanceof Error ? e.message : String(e), 'error'));
+					void paintBrowsers();
+				});
+				row.append(revoke);
+			}
+			return row;
+		});
+		const others = list.filter((g) => !g.self).length;
+		const all = gButton(s.revokeOthers, 'secondary', async () => {
+			const n = await hub.revokeOtherBrowsers();
+			ctx.toast(t(s.revokedOthers, { n }));
+			void paintBrowsers();
+		});
+		all.disabled = !others;
+		browsers.replaceChildren(h('p', 'c-set-text', t(s.signedInNote, { computer })), ...(rows.length ? rows : [h('p', 'c-set-text', s.signedInNone)]), h('div', 'c-set-actions', all));
+	};
+	browsersSection.append(browsers);
+	scope.effect(() => {
+		hub.device.get();
+		hub.accountView.get();
+		void paintBrowsers();
+	});
+
+	// keys for programs (./programs.ts, a chunk of its own): absent when the app turned them off
+	let programsSection: HTMLElement | null = null;
+	if (ctx.app.chat?.programKeys !== false) {
+		const section_ = section(s.programsTitle);
+		programsSection = section_;
+		section_.hidden = true;
+		import('./programs.ts').then(
+			(p) => {
+				if (scope.disposed) return;
+				section_.append(p.programsSummary(ctx, scope));
+				section_.hidden = false;
+			},
+			() => section_.remove(),
+		);
+	}
+
+	// scheduled tasks and push (./tasks.ts): shown only on a computer that has them
+	const tasksSection_ = section(s.tasksTitle);
+	tasksSection_.hidden = true;
+	tasksSection_.append(tasksSection(ctx, scope, () => m.close(), (visible) => void (tasksSection_.hidden = !visible)));
+
+	// advanced: a relay only among the app's (agent.relay, agent.relays); none to choose when it has one
+	const relay = h('select', 'g-input g-select c-set-select c-relay');
+	relay.setAttribute('aria-label', s.relay);
+	for (const url of hub.relays) {
+		const option = h('option', '', url);
+		option.value = url;
+		relay.append(option);
+	}
+	scope.effect(() => {
+		relay.value = hub.relay.get();
+	});
+	relay.addEventListener('change', async () => {
+		try {
+			await hub.setRelay(relay.value);
+		} catch (e) {
+			relay.value = hub.relay.peek();
+			ctx.toast(t(s.relayFailed, { error: e instanceof Error ? e.message : String(e) }), 'error');
+		}
+	});
+	const relayRow = h('label', 'c-field', h('span', 'c-field-label', s.relay), relay, h('span', 'c-switch-hint', s.relayHint));
+	relayRow.hidden = hub.relays.length < 2;
+	const forget = gButton(s.forgetComputer, 'danger', async () => {
+		const name = hub.device.peek()?.label ?? s.yourComputer;
+		if (!(await ctx.confirm(t(s.forgetConfirm, { name }), { ok: s.forgetComputer, danger: true }))) return;
+		await hub.forgetDevice();
+		m.close();
+	});
+	scope.effect(() => {
+		forget.hidden = !hub.device.get();
+	});
+	const advanced = h(
+		'details',
+		'c-advanced',
+		h('summary', '', s.advanced),
+		relayRow,
+		h('div', 'c-set-actions', forget),
+	);
+
+	m.body.append(
+		section(s.appearance, appearance),
+		section(s.language, language, h('p', 'c-set-text', s.langNote)),
+		section(
+			s.voiceTitle,
+			voiceRow,
+			segmented<'auto' | 'tap'>(
+				s.voiceSendBy,
+				[
+					['auto', s.voiceSendAuto],
+					['tap', s.voiceSendTap],
+				],
+				() => hub.voiceSend.peek(),
+				(v) => hub.setVoiceSend(v),
+			),
+			segmented<string>(
+				s.voicePauseBy,
+				PAUSE_CHOICES.map((n) => [String(n), t(s.voicePauseSeconds, { n })] as [string, string]),
+				() => String(hub.voicePause.peek()),
+				(v) => hub.setVoicePause(Number(v)),
+			),
+			...voiceSettings(ctx, scope, segmented),
+		),
+		section(s.notifications, notify),
+		tasksSection_,
+		section(s.agentAccess, h('p', 'c-set-text', s.agentAccessNote), tools),
+		section(s.widgetDomains, h('p', 'c-set-text', s.widgetDomainsNote), domains),
+		section(s.activity, h('p', 'c-set-text', s.activityNote), activity),
+		browsersSection,
+		...(programsSection ? [programsSection] : []),
+		advanced,
+	);
+	m.show();
+}

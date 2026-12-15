@@ -1,0 +1,42 @@
+{
+	"name": "genui-runtime",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "bun dev.ts",
+		"build": "bun build.ts",
+		"preview": "bun preview.ts",
+		"test": "bun test",
+		"typecheck": "tsc --noEmit -p .",
+		"e2e": "bun tests/e2e.ts",
+		"test:browser": "bun tests/browser-run.ts",
+		"program": "bun headless/cli.ts"
+	},
+	"dependencies": {
+		"@nimiq/identicons": "1.6.2",
+		"@noble/curves": "1.9.1",
+		"@noble/hashes": "1.8.0",
+		"@noble/post-quantum": "0.8.0",
+		"@scure/base": "1.2.6",
+		"d3": "7.9.2",
+		"highlight.js": "11.12.0",
+		"jsqr": "1.4.0",
+		"katex": "0.19.1",
+		"lucide": "1.88.0",
+		"markdown-it": "15.0.3",
+		"markdown-it-texmath": "1.0.0",
+		"matter-js": "0.20.0",
+		"mermaid": "11.17.2",
+		"ox": "0.14.67",
+		"three": "0.187.0",
+		"viem": "2.58.10"
+	},
+	"devDependencies": {
+		"@types/bun": "1.4.5",
+		"@types/d3": "7.4.3",
+		"@types/matter-js": "0.20.2",
+		"@types/three": "0.187.0",
+		"typescript": "7.0.2"
+	}
+}

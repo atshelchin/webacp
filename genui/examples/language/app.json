@@ -1,0 +1,80 @@
+{
+	"id": "language-studio",
+	"brand": {
+		"name": "Language Studio",
+		"logo": "./logo.svg",
+		"favicon": "./favicon.svg",
+		"primaryColor": "#2563EB",
+		"accentColor": "#0EA5E9"
+	},
+	"appearance": {
+		"mode": "system"
+	},
+	"locale": "auto",
+	"agent": {
+		"e2e": true,
+		"instructions": "./instructions.md"
+	},
+	"chat": {
+		"greeting": {
+			"en": "What shall we practise today?",
+			"zh": "今天想练点什么？"
+		},
+		"placeholder": {
+			"en": "Ask about a word, a phrase or your plan…",
+			"zh": "问个词、问个句子，或者聊聊学习计划……"
+		},
+		"suggestions": [
+			{
+				"icon": "languages",
+				"text": {
+					"en": "I'm new: set up what I want to learn",
+					"zh": "第一次来：定下我要学什么"
+				},
+				"prompt": {
+					"en": "I'm new here. Ask me which language I want to learn, my level and my goal, then give me a short placement check.",
+					"zh": "我第一次来。先问我想学哪种语言、现在什么水平、学习目标是什么，再给我做个简短的水平测试。"
+				}
+			},
+			{
+				"icon": "play",
+				"text": {
+					"en": "Start a 10-minute lesson",
+					"zh": "来一节 10 分钟的课"
+				},
+				"prompt": {
+					"en": "Start a 10-minute lesson at my level, picking up from your notes. If you have no notes about me yet, ask my language, level and goal first.",
+					"zh": "接着你的记录，按我的水平上一节 10 分钟的课。如果你还没有关于我的记录，就先问我学哪种语言、什么水平、什么目标。"
+				}
+			},
+			{
+				"icon": "book-open",
+				"text": {
+					"en": "Review my weak words",
+					"zh": "复习我老记错的单词"
+				},
+				"prompt": {
+					"en": "Review the words I keep getting wrong, with a short quiz.",
+					"zh": "把我老是记错的单词拿出来复习一遍，最后做个小测验。"
+				}
+			},
+			{
+				"icon": "coffee",
+				"text": {
+					"en": "Role-play ordering in a café",
+					"zh": "模拟在咖啡馆点单"
+				},
+				"prompt": {
+					"en": "Role-play ordering in a café in the language I'm learning. You are the waiter; correct me gently.",
+					"zh": "用我正在学的语言模拟在咖啡馆点单：你当店员，我说错了就温和地纠正我。"
+				}
+			}
+		]
+	},
+	"account": {
+		"provider": "sub3",
+		"product": "sub3/test-item",
+		"sandbox": true,
+		"gate": "login"
+	}
+}

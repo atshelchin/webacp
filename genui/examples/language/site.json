@@ -1,0 +1,210 @@
+{
+	"languages": ["en", "zh"],
+	"nav": [
+		{ "label": { "en": "Features", "zh": "功能" }, "href": "/#features" },
+		{ "label": { "en": "How it works", "zh": "使用步骤" }, "href": "/#steps" },
+		{ "label": { "en": "FAQ", "zh": "常见问题" }, "href": "/#faq" },
+		{ "label": { "en": "Docs", "zh": "文档" }, "href": "/docs/" }
+	],
+	"cta": { "label": { "en": "Start learning", "zh": "开始学习" }, "href": "/app/" },
+	"seo": {
+		"title": {
+			"en": "Language Studio: learn a language by using it",
+			"zh": "Language Studio：在真正的使用中学会一门语言"
+		},
+		"description": {
+			"en": "Short daily language sessions with an AI coach that runs on your own computer: spaced review, texts at your level and specific feedback on every answer.",
+			"zh": "每天一小段语言练习，AI 教练运行在你自己的电脑上：间隔复习、难度合适的阅读材料，每次作答都有具体的反馈。"
+		},
+		"image": { "en": "./og.en.png", "zh": "./og.zh.png" }
+	},
+	"docs": {
+		"description": {
+			"en": "Set up Language Studio, see what happens during a session, and learn how your data is protected.",
+			"zh": "如何开始使用 Language Studio、一节课里发生了什么，以及你的数据如何受到保护。"
+		}
+	},
+	"sections": [
+		{
+			"type": "hero",
+			"eyebrow": { "en": "Your AI coach, on your own computer", "zh": "AI 教练，就在你自己的电脑上" },
+			"title": { "en": "Learn a language by actually using it", "zh": "在真正的使用中，学会一门语言" },
+			"subtitle": {
+				"en": "Short daily sessions built around what you want to say. Every exercise adapts to your last answer, and your progress stays in files on your computer.",
+				"zh": "每天一小段练习，围绕你真正想说的话展开。每道题都会根据你上一次的回答调整，学习进度就保存在你自己电脑上的文件里。"
+			},
+			"primary": { "label": { "en": "Start learning", "zh": "开始学习" }, "href": "/app/" },
+			"secondary": { "label": { "en": "How it works", "zh": "了解原理" }, "href": "/docs/how-it-works/" },
+			"image": { "en": "./hero.en.svg", "zh": "./hero.zh.svg" },
+			"imagePhone": { "en": "./hero-phone.en.svg", "zh": "./hero-phone.zh.svg" },
+			"imageAlt": {
+				"en": "A Language Studio session: the coach asks for a German translation, the learner types an answer into a card in the conversation and gets feedback right away.",
+				"zh": "Language Studio 的一节课：教练请学习者把一句话翻译成德语，学习者在对话中的卡片里输入答案，并马上得到反馈。"
+			}
+		},
+		{
+			"type": "features",
+			"id": "features",
+			"eyebrow": { "en": "Why it works", "zh": "为什么有效" },
+			"title": { "en": "A coach, not a course", "zh": "是教练，而不是一门课" },
+			"subtitle": {
+				"en": "Every session is put together for you, from your goal, your level and the words you keep forgetting.",
+				"zh": "每一节课都为你单独安排：看你的目标、你的水平，还有那些总也记不住的单词。"
+			},
+			"items": [
+				{
+					"icon": "repeat",
+					"title": { "en": "Spaced review", "zh": "间隔复习" },
+					"text": {
+						"en": "Words come back just before you would forget them. A right answer pushes a word further out; a miss brings it back tomorrow.",
+						"zh": "单词总在你快要忘记的时候回来。答对了，下次复习往后推；答错了，明天再见。"
+					}
+				},
+				{
+					"icon": "book-open-text",
+					"title": { "en": "Input at the right level", "zh": "难度刚刚好的输入" },
+					"text": {
+						"en": "Short dialogues and texts on the topic you chose, a step above your level, with the key words explained.",
+						"zh": "围绕你选的话题，给你略高于当前水平的短对话和短文，关键词都附上解释。"
+					}
+				},
+				{
+					"icon": "pen-line",
+					"title": { "en": "You speak up, it corrects", "zh": "你来开口，它来纠正" },
+					"text": {
+						"en": "Translate, answer, retell. Feedback fits in one line: what was right, the corrected sentence, at most one grammar note.",
+						"zh": "翻译、回答、复述。反馈一句话说清：哪里对了，改好的句子，外加最多一条语法提示。"
+					}
+				},
+				{
+					"icon": "mouse-pointer-click",
+					"title": { "en": "An interface, not a wall of text", "zh": "是界面，不是一大段文字" },
+					"text": {
+						"en": "Exercises arrive as cards, fields and progress bars right in the conversation. Simple checks happen instantly in the page.",
+						"zh": "练习以卡片、输入框和进度条的形式直接出现在对话里，简单的判断在页面上立刻完成。"
+					}
+				},
+				{
+					"icon": "folder-open",
+					"title": { "en": "Your progress, your files", "zh": "进度就是你自己的文件" },
+					"text": {
+						"en": "Your word list, sessions and profile are plain files in a folder on your computer. Clearing the browser loses nothing.",
+						"zh": "单词表、学习记录和个人设置都是你电脑上的普通文件，清空浏览器也不会丢任何东西。"
+					}
+				},
+				{
+					"icon": "shield-check",
+					"title": { "en": "You stay in control", "zh": "一切由你做主" },
+					"text": {
+						"en": "The coach runs on your own agent. The page asks before any command or file change, and the connection is end-to-end encrypted.",
+						"zh": "教练用的是你自己的智能体。执行命令或修改文件之前，页面都会先问你；连接全程端到端加密。"
+					}
+				}
+			]
+		},
+		{
+			"type": "steps",
+			"id": "steps",
+			"eyebrow": { "en": "Getting started", "zh": "开始使用" },
+			"title": { "en": "From zero to your first session", "zh": "三步开始第一节课" },
+			"items": [
+				{
+					"title": { "en": "Sign in and connect your computer", "zh": "登录并连接你的电脑" },
+					"text": {
+						"en": "Sign in with your wallet, then connect a computer with Claude Code, Codex or goose once: run the one-line command the app shows and approve it in the terminal, or pick the computer if it is signed in to WebACP with the same wallet.",
+						"zh": "用钱包登录，再把装有 Claude Code、Codex 或 goose 的电脑连接一次：运行应用给出的一行命令并在终端里批准；如果这台电脑已用同一个钱包登录 WebACP，直接选它即可。"
+					}
+				},
+				{
+					"title": { "en": "Tell the coach what to learn", "zh": "告诉教练你想学什么" },
+					"text": {
+						"en": "Pick a suggestion or just write. The first time, the coach asks your language, level and goal in a short form, then gives you a three-question placement check.",
+						"zh": "点一条建议，或者直接输入。第一次时，教练会用一个简短的表单问你学哪种语言、什么水平、什么目标，再做一个三道题的水平测试。"
+					}
+				},
+				{
+					"title": { "en": "Practise a little every day", "zh": "每天练一点" },
+					"text": {
+						"en": "A quick review, a short text, a few tasks and a summary of what comes back tomorrow, right in the conversation. Each lesson is its own conversation; Next lesson starts a fresh one.",
+						"zh": "快速复习、读一段短文、做几道练习，最后看看明天要复习什么，全都在对话里完成。每节课是一个单独的对话，点“下一节”就开始新的一节。"
+					}
+				}
+			]
+		},
+		{
+			"type": "faq",
+			"id": "faq",
+			"title": { "en": "Questions, answered", "zh": "常见问题" },
+			"subtitle": {
+				"en": "Short answers here; the docs go into more detail.",
+				"zh": "这里是简短的回答，更详细的说明请看文档。"
+			},
+			"items": [
+				{
+					"q": { "en": "Which languages can I learn?", "zh": "可以学哪些语言？" },
+					"a": {
+						"en": "The one you tell the coach. The first time, it asks which language, your level and your goal, then gives you a short placement check. How well it teaches a language depends on the model behind your agent.",
+						"zh": "你告诉教练学哪种，就学哪种。第一次时，它会问你学哪种语言、现在什么水平、想达到什么目标，再做一个简短的水平测试。教得好不好，取决于你的智能体背后的模型。"
+					}
+				},
+				{
+					"q": { "en": "What do I need?", "zh": "需要准备什么？" },
+					"a": {
+						"en": "A browser, a wallet to sign in with (one signature, no password or email), and a computer with a coding agent such as Claude Code, Codex or goose. You connect that computer once: run the one-line command the app shows, scan the QR code from `webacp link`, or pick it under **Your computers** if it is signed in to WebACP with the same wallet. After that the app reconnects by itself. See [Getting started](/docs/getting-started/).",
+						"zh": "一个浏览器、一个用来登录的钱包（签一次名，不需要密码和邮箱），再加一台装有 Claude Code、Codex 或 goose 等编程智能体的电脑。这台电脑只需连接一次：运行应用给出的一行命令，或扫描 `webacp link` 显示的二维码；如果它已用同一个钱包登录 WebACP，在“你的电脑”里选它即可。之后应用会自动重新连接。详见[快速开始](/docs/getting-started/)。"
+					}
+				},
+				{
+					"q": { "en": "Where is my progress stored?", "zh": "学习进度存在哪里？" },
+					"a": {
+						"en": "In this app's folder on your computer: your profile, your word list with the next review dates, and a log of your sessions. Nothing depends on the chat history.",
+						"zh": "存在这个应用在你电脑上的文件夹里：个人设置、带下次复习日期的单词表，以及每节课的记录。这些都不依赖聊天记录。"
+					}
+				},
+				{
+					"q": { "en": "Can the agent do things on my computer without asking?", "zh": "智能体会不会擅自在我的电脑上做事？" },
+					"a": {
+						"en": "No. Before it runs a command or changes a file, it asks you in the conversation; it acts without asking only if you choose a permission mode that allows that. To cut the connection, open **Settings → Advanced → Forget this computer**.",
+						"zh": "不会。它要执行命令或修改文件之前，会先在对话里征求你的同意；只有你选了允许它直接动手的权限模式，它才会不问就做。想断开连接，打开“设置 → 高级 → 忘记这台电脑”。"
+					}
+				},
+				{
+					"q": { "en": "Who can read my sessions?", "zh": "谁能看到我的学习内容？" },
+					"a": {
+						"en": "The page and your computer talk end-to-end encrypted, so the relay between them only passes on ciphertext. The model behind your agent processes the conversation under that agent's own terms.",
+						"zh": "页面和你的电脑之间端到端加密，中间的转发服务器只能经手密文。至于对话内容，由你所用智能体背后的模型按照该智能体自己的条款处理。"
+					}
+				},
+				{
+					"q": { "en": "Does a session use my agent's quota?", "zh": "练习会消耗我的智能体用量吗？" },
+					"a": {
+						"en": "Yes. The coach is your own agent at work, so a session counts toward that agent's plan or API usage like any other task. Simple checks in the page use none.",
+						"zh": "会。教练就是你自己的智能体在工作，所以和其他任务一样计入该智能体的套餐或 API 用量。页面上的简单判断不消耗用量。"
+					}
+				}
+			]
+		},
+		{
+			"type": "cta",
+			"title": { "en": "Ready for today's session?", "zh": "准备好今天的练习了吗？" },
+			"text": {
+				"en": "Sign in, connect your computer and tell the coach what you want to learn. It takes it from there.",
+				"zh": "登录、连上你的电脑，再告诉教练你想学什么，剩下的交给它。"
+			},
+			"primary": { "label": { "en": "Start learning", "zh": "开始学习" }, "href": "/app/" },
+			"secondary": { "label": { "en": "Read the guide", "zh": "阅读入门指南" }, "href": "/docs/getting-started/" }
+		}
+	],
+	"footer": {
+		"text": {
+			"en": "A language coach that runs on your own computer, built on GenUI Runtime.",
+			"zh": "运行在你自己电脑上的语言教练，基于 GenUI Runtime 构建。"
+		},
+		"links": [
+			{ "label": { "en": "Docs", "zh": "文档" }, "href": "/docs/" },
+			{ "label": { "en": "Getting started", "zh": "快速开始" }, "href": "/docs/getting-started/" },
+			{ "label": { "en": "Privacy and security", "zh": "隐私与安全" }, "href": "/docs/privacy-security/" },
+			{ "label": { "en": "Open the app", "zh": "打开应用" }, "href": "/app/" }
+		]
+	}
+}

@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="650" viewBox="0 0 390 650" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+<style>.bg{fill:#ffffff}.chrome{fill:#f4f4f5}.page{fill:#f7f7f8}.line{stroke:#e4e4e7}.linef{fill:#e4e4e7}.text{fill:#18181b}.muted{fill:#63636e}.soft{fill:#ececef}.card{fill:#ffffff;stroke:#e4e4e7}.field{fill:#ffffff;stroke:#d4d4d8}.primary{fill:#ea580c}.ptext{fill:#111114}.link{fill:#c2490a}.user{fill:#fdeee7}.tint{fill:#fcebe2}.okbg{fill:#effbf3;stroke:#bfe8cc}.ok{fill:#15803d}.okline{stroke:#15803d}.warnbg{fill:#fff7ed;stroke:#fbd7ae}.warn{fill:#b45309}.warnline{stroke:#b45309}.dot{fill:#d4d4d8}.shadow{fill:#000;opacity:.035}@media (prefers-color-scheme: dark){.bg{fill:#18181b}.chrome{fill:#111113}.page{fill:#0e0e10}.line{stroke:#2c2c32}.linef{fill:#2c2c32}.text{fill:#ededf0}.muted{fill:#a1a1aa}.soft{fill:#232328}.card{fill:#18181b;stroke:#2c2c32}.field{fill:#111113;stroke:#3a3a42}.primary{fill:#ea580c}.ptext{fill:#111114}.link{fill:#ea580c}.user{fill:#532a17}.tint{fill:#4d2817}.okbg{fill:#0f2318;stroke:#1d4a2e}.ok{fill:#4ade80}.okline{stroke:#4ade80}.warnbg{fill:#2a1c0c;stroke:#5a3a12}.warn{fill:#fbbf24}.warnline{stroke:#fbbf24}.dot{fill:#3a3a42}.shadow{fill:#000;opacity:.25}}</style>
+<rect class="page" width="390" height="650"/>
+<rect class="bg" width="390" height="56"/>
+<path class="line" d="M0 56.5H390" fill="none"/>
+<g transform="translate(16 14)"><rect width="28" height="28" rx="7" class="primary"/><circle cx="13" cy="15" r="7.5" fill="none" stroke="#fff" stroke-width="2.2"/><circle cx="13" cy="15" r="2.6" fill="#fff"/><path d="M14 14 22 6" stroke="#99F6E4" stroke-width="2.2" stroke-linecap="round"/></g>
+<text class="text" x="52" y="33" font-size="16" font-weight="650">Campaign Coach</text>
+<rect class="okbg" x="276.5" y="14.5" width="98" height="27" rx="13.5" stroke-width="1"/>
+<circle class="ok" cx="291" cy="28" r="4"/>
+<text class="ok" x="302" y="32.5" font-size="12" font-weight="600">Connected</text>
+<rect class="user" x="109" y="74" width="265" height="41" rx="16"/>
+<text class="text" x="125" y="99" font-size="15">Critique my landing page headline</text>
+<text class="text" x="16" y="145" font-size="16">Scored against the copy checklist.</text>
+<text class="text" x="16" y="168" font-size="16">The biggest fix: name the outcome.</text>
+<rect class="shadow" x="17" y="194" width="357" height="372" rx="16"/>
+<rect class="card" x="16.5" y="190.5" width="357" height="372" rx="14" stroke-width="1"/>
+<text class="text" x="36" y="224" font-size="18" font-weight="680">Headline critique</text>
+<text class="muted" x="36" y="246" font-size="13">Draft: “Revolutionizing financial</text>
+<text class="muted" x="36" y="264" font-size="13">workflows for modern teams”</text>
+<text class="text" x="36" y="304" font-size="15" font-weight="600">Specific</text>
+<rect class="primary" x="224" y="296" width="14" height="7" rx="3.5"/>
+<rect class="soft" x="243" y="296" width="14" height="7" rx="3.5"/>
+<rect class="soft" x="262" y="296" width="14" height="7" rx="3.5"/>
+<rect class="soft" x="281" y="296" width="14" height="7" rx="3.5"/>
+<rect class="soft" x="300" y="296" width="14" height="7" rx="3.5"/>
+<text class="text" x="354" y="304" font-size="13" font-weight="650" text-anchor="end">1/5</text>
+<text class="muted" x="36" y="325" font-size="14">No number, no name, no concrete result</text>
+<path class="line" d="M36 340.5H354" fill="none"/>
+<text class="text" x="36" y="368" font-size="15" font-weight="600">Clear outcome</text>
+<rect class="primary" x="224" y="360" width="14" height="7" rx="3.5"/>
+<rect class="primary" x="243" y="360" width="14" height="7" rx="3.5"/>
+<rect class="soft" x="262" y="360" width="14" height="7" rx="3.5"/>
+<rect class="soft" x="281" y="360" width="14" height="7" rx="3.5"/>
+<rect class="soft" x="300" y="360" width="14" height="7" rx="3.5"/>
+<text class="text" x="354" y="368" font-size="13" font-weight="650" text-anchor="end">2/5</text>
+<text class="muted" x="36" y="389" font-size="14">What changes for the reader?</text>
+<path class="line" d="M36 404.5H354" fill="none"/>
+<text class="text" x="36" y="432" font-size="15" font-weight="600">One audience</text>
+<rect class="primary" x="224" y="424" width="14" height="7" rx="3.5"/>
+<rect class="primary" x="243" y="424" width="14" height="7" rx="3.5"/>
+<rect class="primary" x="262" y="424" width="14" height="7" rx="3.5"/>
+<rect class="soft" x="281" y="424" width="14" height="7" rx="3.5"/>
+<rect class="soft" x="300" y="424" width="14" height="7" rx="3.5"/>
+<text class="text" x="354" y="432" font-size="13" font-weight="650" text-anchor="end">3/5</text>
+<text class="muted" x="36" y="453" font-size="14">“Modern teams” fits almost anyone</text>
+<path class="line" d="M36 468.5H354" fill="none"/>
+<rect class="warnbg" x="36.5" y="484.5" width="317" height="58" rx="9" stroke-width="1"/>
+<path class="warnline" d="M54 499v9m0 4.5v.5" fill="none" stroke-width="2.2" stroke-linecap="round"/>
+<text class="warn" x="70" y="513" font-size="14" font-weight="600">Try: “Send an invoice in under</text>
+<text class="warn" x="70" y="533" font-size="14" font-weight="600">a minute, from your phone”</text>
+<rect class="field" x="16.5" y="584.5" width="357" height="50" rx="16" stroke-width="1"/>
+<text class="muted" x="34" y="615" font-size="14">Paste a headline or an ad for feedback…</text>
+<circle class="primary" cx="349" cy="609" r="15"/>
+<path class="ptext" d="M349 602l-6 6h4v7h4v-7h4z"/>
+</svg>

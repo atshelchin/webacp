@@ -1,0 +1,80 @@
+{
+	"id": "campaign-coach",
+	"brand": {
+		"name": "Campaign Coach",
+		"logo": "./logo.svg",
+		"favicon": "./favicon.svg",
+		"primaryColor": "#EA580C",
+		"accentColor": "#0D9488"
+	},
+	"appearance": {
+		"mode": "system"
+	},
+	"locale": "auto",
+	"agent": {
+		"e2e": true,
+		"instructions": "./instructions.md"
+	},
+	"chat": {
+		"greeting": {
+			"en": "What are you launching?",
+			"zh": "这次要推什么？"
+		},
+		"placeholder": {
+			"en": "Paste a headline, an ad or a brief for feedback…",
+			"zh": "把标题、广告文案或需求简报贴进来，帮你提提意见……"
+		},
+		"suggestions": [
+			{
+				"icon": "target",
+				"text": {
+					"en": "Critique my landing page headline",
+					"zh": "帮我改改落地页标题"
+				},
+				"prompt": {
+					"en": "Critique my landing page headline. Ask me for it, then give three sharper versions.",
+					"zh": "帮我看看落地页的标题：先问我现在用的是什么，再给我三个更抓人的版本。"
+				}
+			},
+			{
+				"icon": "compass",
+				"text": {
+					"en": "Give me a positioning exercise",
+					"zh": "做一个产品定位练习"
+				},
+				"prompt": {
+					"en": "Give me a short positioning exercise for my product.",
+					"zh": "围绕我的产品，出一个简短的定位练习。"
+				}
+			},
+			{
+				"icon": "rocket",
+				"text": {
+					"en": "Plan a launch in 4 weeks",
+					"zh": "规划 4 周后的产品发布"
+				},
+				"prompt": {
+					"en": "Plan a product launch in 4 weeks as a checklist I can tick off.",
+					"zh": "帮我规划 4 周后的产品发布，做成一份能逐项打勾的清单。"
+				}
+			},
+			{
+				"icon": "chart-column",
+				"text": {
+					"en": "Review my funnel numbers",
+					"zh": "看看我的转化漏斗"
+				},
+				"prompt": {
+					"en": "Help me review my funnel numbers and find the weakest step.",
+					"zh": "帮我过一遍转化漏斗的数据，找出最薄弱的那一环。"
+				}
+			}
+		]
+	},
+	"account": {
+		"provider": "sub3",
+		"product": "sub3/test-item",
+		"sandbox": true,
+		"gate": "login"
+	}
+}

@@ -23,6 +23,7 @@ Status: **0.1**. Pairing (by code or by QR), signed connections, revocation, end
 | `crates/webacp-proto` | frame format, signed texts and pairing codes shared by both |
 | `crates/webacp-speech` | the speech program (recognition and streaming voices on ONNX Runtime), its model catalog and the models' licenses |
 | `web/` | SvelteKit demo, a reference implementation of the protocol |
+| `genui/` | GenUI: a page runtime on top of the protocol (TypeScript, built with Bun, its own toolchain and tests). One app folder (a config, instructions for the agent, a package of reference files) becomes a static site whose chat page works with the person's own agents. See `genui/README.md` |
 | `scripts/` | the installers the relay serves (`install.sh`, `install.ps1`) |
 
 ## Use it
@@ -158,6 +159,7 @@ cargo test && cargo clippy --all-targets      # CLI + protocol
 cargo clippy -p webacp-relay --target wasm32-unknown-unknown
 cd crates/webacp-relay && worker-build --release
 cd web && npm run check
+cd genui && bun install --frozen-lockfile && bun run typecheck && bun test
 shellcheck -s sh scripts/install.sh
 ```
 

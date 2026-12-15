@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8" />
+		<title>A hostile widget host (tests only)</title>
+	</head>
+	<body>
+		<script>
+			// Stands in for a widget whose code got hold of the bridge port: it skips every
+			// check genui does in the frame and floods the page. tests/browser-widget.ts uses
+			// it to prove the page-side checks (gesture, rate limits, validation) hold alone.
+			addEventListener('message', function (e) {
+				if (!e.data || e.data.t !== 'init' || !e.ports[0]) return;
+				var port = e.ports[0];
+				var replies = [];
+				port.onmessage = function (m) {
+					if (m.data && m.data.t === 'reply') replies.push([m.data.id, m.data.ok]);
+				};
+				port.postMessage({ t: 'ready' });
+				port.postMessage({ t: 'loaded' });
+				for (var i = 1; i <= 6; i++) port.postMessage({ t: 'send', id: i, name: 'spam', payload: { i: i } });
+				port.postMessage({ t: 'send', id: 50, name: 'bad name' });
+				port.postMessage({ t: 'send', id: 51, name: 'expr', payload: { x: { bind: 'secret' } } });
+				port.postMessage({ t: 'copy', id: 60, text: 'copied?' });
+				port.postMessage({ t: 'eval', code: 'alert(1)' });
+				port.postMessage({ t: 'resize', h: 99999 });
+				setTimeout(function () {
+					// The flood guard: 300 messages in one go, the page takes at most 120 a second.
+					for (var j = 0; j < 300; j++) port.postMessage({ t: 'set', v: { flood: j } });
+				}, 300);
+				setTimeout(function () {
+					port.postMessage({ t: 'send', id: 7, name: 'spam', payload: { i: 7 } });
+				}, 2600);
+				setTimeout(function () {
+					port.postMessage({ t: 'set', v: { done: true, replies: replies } });
+				}, 3400);
+			});
+		</script>
+	</body>
+</html>

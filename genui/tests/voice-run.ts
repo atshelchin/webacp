@@ -1,0 +1,343 @@
+// Real input on the chat page in real Chrome: `bun tests/voice-run.ts [--shots <dir>]`.
+// Runs tests/voice-browser.html (the app against the in-page fake device) in
+// headless Chrome with a fake microphone (Chrome's capture device beeps) and
+// drives it only with CDP input: Input.dispatchMouseEvent press → a few frames →
+// release at an element's coordinates (never element.click()), and real keys.
+// Checks: the calm composer bar and the options popover / phone sheets; a voice
+// message (non-flat meter, send and discard by real clicks, the WAV that reaches
+// the device, the microphone released); the voice-conversation bar (mute, end);
+// no button under the composer replaced while a pointer is down on it.
+// With --shots <dir>: screenshots of the bar, popover, badge and phone sheets.
+// Ports 48860 (page) and 48861 (DevTools). Only the server and the Chrome process
+// started here are stopped; the temporary directory is removed.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, normalize, sep } from 'node:path';
+import { buildVendor } from '../build.ts';
+import { jsqrFix } from '../src/scan/jsqr-fix.ts';
+import { type Chrome, type Page, launchChrome } from './cdp.ts';
+
+const TESTS = import.meta.dir;
+const args = process.argv.slice(2);
+const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1]! : '';
+const work = mkdtempSync(join(process.env.VOICE_TMP ?? tmpdir(), 'genui-voice-'));
+const site = join(work, 'site');
+let chrome: Chrome | null = null;
+let server: ReturnType<typeof Bun.serve> | null = null;
+/** ms the voice chunk is held back (0: served at once). */
+let slowVoice = 0;
+async function cleanup() {
+	await chrome?.close().catch(() => {});
+	server?.stop(true);
+	rmSync(work, { recursive: true, force: true });
+}
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void cleanup().then(() => process.exit(130)));
+
+const results: { name: string; ok: boolean; detail: string }[] = [];
+async function check(name: string, fn: () => Promise<string | void>) {
+	try {
+		const detail = (await fn()) ?? '';
+		results.push({ name, ok: true, detail });
+		console.log(`PASS  ${name}${detail ? `  (${detail})` : ''}`);
+	} catch (e) {
+		results.push({ name, ok: false, detail: e instanceof Error ? e.message : String(e) });
+		console.log(`FAIL  ${name}\n      ${e instanceof Error ? e.message : String(e)}`);
+	}
+}
+function assert(condition: unknown, message: string): asserts condition {
+	if (!condition) throw new Error(message);
+}
+
+/** A real press-and-release at the element's centre, `hold` ms apart (several frames). */
+async function press(page: Page, selector: string, hold = 120) {
+	const box = await page.waitFor<{ x: number; y: number }>(`T.box(${JSON.stringify(selector)})`, `visible ${selector}`, 8000);
+	await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
+	await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', buttons: 1, clickCount: 1 });
+	await Bun.sleep(hold);
+	await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', buttons: 0, clickCount: 1 });
+	await Bun.sleep(60);
+}
+const t = (page: Page) => <T = any>(expr: string) => page.eval<T>(`(async () => (${expr}))()`);
+
+let code = 1;
+try {
+	const r = await Bun.build({ entrypoints: [join(TESTS, 'voice-browser.html')], outdir: site, target: 'browser', plugins: [jsqrFix], splitting: true, naming: { entry: '[name].[ext]', chunk: '[name]-[hash].[ext]', asset: '[name]-[hash].[ext]' } });
+	if (!r.success) throw new AggregateError(r.logs, r.logs.join('\n'));
+	await buildVendor(site);
+	server = Bun.serve({
+		port: 48860,
+		hostname: 'localhost',
+		async fetch(req) {
+			let path = decodeURIComponent(new URL(req.url).pathname);
+			if (path.endsWith('/')) path += 'index.html';
+			const file = normalize(join(site, path));
+			if (!file.startsWith(site + sep) || !(await Bun.file(file).exists())) return new Response('Not found', { status: 404 });
+			// The voice chunk, late on request: its import then happens after the tap that needs it.
+			if (slowVoice && /\/voice-kit-[\w]+\.js$/.test(path)) await Bun.sleep(slowVoice);
+			return new Response(Bun.file(file), { headers: { 'cache-control': 'no-store' } });
+		},
+	});
+	chrome = await launchChrome(48861, work, ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']);
+	console.log(`Chrome pid ${chrome.pid}, page http://localhost:48860/voice-browser.html`);
+	const page = await chrome.page();
+	const T = t(page);
+	const open = async (query = '', width = 1024, height = 800, dark = false) => {
+		await page.viewport(width, height, dark);
+		await page.goto(`http://localhost:48860/voice-browser.html${query}`);
+		await page.waitFor('window.T && T.ready()', 'online with options', 15_000);
+	};
+
+	// ---- the composer bar and its options --------------------------------------------
+	await open();
+	// The microphone's code is in the voice chunk (src/chat/voice-kit.ts). Served 400 ms late, it
+	// arrives after the tap: the microphone still opens (getUserMedia after the import) and records.
+	await check('voice message, first use: the voice chunk arrives after the tap (served late); the microphone opens after the import and records', async () => {
+		slowVoice = 400;
+		try {
+			await T('(window.__atClick = null, document.addEventListener("click", () => { window.__atClick ??= T.c().hub.speechLoaded(); }, true), 1)');
+			await press(page, '.c-mic');
+			await page.waitFor('T.visible(".c-recording") === 1', 'recording row', 8000);
+			assert((await T<boolean | null>('window.__atClick')) === false, 'the voice chunk was already there at the tap');
+			await Bun.sleep(1000);
+			const levels = await T<number[]>('T.levels()');
+			assert(levels.some((l) => l > 0.05), `levels flat: ${levels.slice(-8).join(',')}`);
+			const ctx = await T<any[]>('T.contexts()');
+			assert(ctx.at(-1)?.now === 'running', `AudioContext ${JSON.stringify(ctx)}`);
+			await press(page, '.c-rec-discard', 150);
+			await page.waitFor('T.visible(".c-recording") === 0', 'row gone');
+			await page.waitFor('T.liveTracks() === 0', 'mic tracks stopped', 3000);
+			return `not loaded at the tap; AudioContext ${ctx.at(-1).created}→${ctx.at(-1).now}; levels up to ${Math.max(...levels).toFixed(2)}`;
+		} finally {
+			slowVoice = 0;
+		}
+	});
+	await open();
+	await check('the bar: attach, options, mic, voice; no pickers, no chips', async () => {
+		const buttons = await T<string[]>('T.barButtons()');
+		const names = buttons.map((b) => (b.includes('c-attach') ? 'attach' : b.includes('c-options-btn') ? 'options' : b.includes('c-mic') ? 'mic' : b.includes('c-talk') ? 'voice' : b));
+		assert(JSON.stringify(names) === JSON.stringify(['attach', 'options', 'mic', 'voice']), `bar: ${names.join(', ')}`);
+		assert((await T<number>('document.querySelectorAll(".c-composer .c-chip, .c-composer .c-pickers").length')) === 0, 'a chip or the pickers are still in the bar');
+		await T(`T.fill('a draft')`);
+		const withDraft = (await T<string[]>('T.barButtons()')).map((b) => (b.includes('c-attach') ? 'attach' : b.includes('c-options-btn') ? 'options' : b.includes('c-send') ? 'send' : b));
+		assert(JSON.stringify(withDraft) === JSON.stringify(['attach', 'options', 'send']), `with a draft: ${withDraft.join(', ')}`);
+		await T(`T.fill('')`);
+		return names.join(' / ');
+	});
+	if (shots) await page.screenshot(join(shots, 'desktop-en-light-bar.png'));
+
+	await check('options popover: a real click opens it with the four rows; a model choice applies, the popover stays open; Esc closes', async () => {
+		await press(page, '.c-options-btn');
+		await page.waitFor('T.visible(".c-options .c-opt-row") > 0', 'popover rows');
+		const rows = await T<string[]>('T.rows()');
+		assert(rows.length === 4 && rows[0]!.startsWith('Folder=') && rows[1] === 'Model=Model 1' && rows[2] === 'Thinking effort=Medium' && rows[3] === 'Permissions=Ask', `rows: ${rows.join(' | ')}`);
+		if (shots) await page.screenshot(join(shots, 'desktop-en-light-popover.png'));
+		await press(page, '.c-opt-row[data-key="option:model"]');
+		await page.waitFor('T.choices().length === 12', '12 model choices');
+		const choices = await T<{ name: string; checked: boolean }[]>('T.choices()');
+		assert(choices[0]!.name === 'Model 1' && choices[0]!.checked && choices.filter((x) => x.checked).length === 1, 'the current model first and checked');
+		const list = await T<any>('T.rect(".c-options-choices")');
+		assert(list.scrollHeight > list.clientHeight && list.bottom <= list.vh, `bounded, scrolling list (${list.clientHeight}/${list.scrollHeight}, bottom ${list.bottom})`);
+		if (shots) await page.screenshot(join(shots, 'desktop-en-light-models.png'));
+		await press(page, '.c-opt-choice:nth-child(3)');
+		await page.waitFor('T.modelValue() === "m2"', 'the engine took the model');
+		await page.waitFor('T.rows()[1] === "Model=Model 3"', 'the row shows it');
+		assert((await T<number>('T.visible(".c-options")')) === 1, 'the popover stays open after a choice');
+		await page.key('Escape');
+		await page.waitFor('T.visible(".c-options") === 0', 'Esc closes');
+		const focus = await T<string>('T.active()');
+		assert(focus.includes('c-options-btn'), `focus back on the button, not ${focus}`);
+		return `${rows.join(' | ')}; model m0 → m2`;
+	});
+
+	await check('the badge: a mode that acts without asking shows it (with a tooltip); back to Ask hides it', async () => {
+		const pick = async (name: string) => {
+			await press(page, '.c-options-btn');
+			await press(page, '.c-opt-row[data-key="mode"]');
+			await page.waitFor(`T.choices().some((x) => x.name === ${JSON.stringify(name)})`, 'mode choices');
+			const at = await T<number>(`T.choices().findIndex((x) => x.name === ${JSON.stringify(name)})`);
+			await press(page, `.c-options-choices .c-opt-choice:nth-child(${at + 1})`);
+		};
+		await pick('Accept edits');
+		await page.waitFor('T.mode() === "acceptEdits" && T.visible(".c-options-btn .c-opt-badge") === 1', 'badge shown');
+		await page.key('Escape');
+		const title = await T<string>('document.querySelector(".c-options-btn").title');
+		assert(title.includes('Accept edits'), `tooltip: ${title}`);
+		if (shots) await page.screenshot(join(shots, 'desktop-en-light-badge.png'));
+		await pick('Ask');
+		await page.waitFor('T.mode() === "default" && T.visible(".c-options-btn .c-opt-badge") === 0', 'badge hidden');
+		await page.key('Escape');
+		return title;
+	});
+
+	// ---- a voice message ---------------------------------------------------------------
+	await check('voice message: the row appears, the meter moves (fake beep), the send button survives 30 frames and a held real click sends a 16 kHz WAV; mic released', async () => {
+		const before = await T<number>('T.prompts()');
+		await press(page, '.c-mic');
+		await page.waitFor('T.visible(".c-recording") === 1', 'recording row');
+		await Bun.sleep(1500);
+		const ctx = await T<any[]>('T.contexts()');
+		const levels = await T<number[]>('T.levels()');
+		const heights = await T<number[]>('T.barHeights()');
+		assert(levels.some((l) => l > 0.05), `levels flat: ${levels.slice(-8).join(',')}`);
+		assert(heights.some((h) => h > 3), `bars flat: ${heights.slice(-8).join(',')}`);
+		const same = await T<string>('T.sameFor(".c-rec-send", 30)');
+		assert(same === 'same', `send button ${same}`);
+		await press(page, '.c-rec-send', 150);
+		await page.waitFor('T.visible(".c-recording") === 0', 'row gone', 8000);
+		await page.waitFor(`T.prompts() > ${before}`, 'the prompt reached the device', 8000);
+		const audio = await T<any>('T.lastAudio()');
+		assert(audio && audio.mime === 'audio/wav' && audio.riff === 'RIFFWAVE' && audio.rate === 16000 && audio.channels === 1, `audio ${JSON.stringify(audio)}`);
+		assert(audio.seconds > 1.2 && audio.seconds < 4, `duration ${audio.seconds}`);
+		assert(audio.peak > 500, `the WAV is silent (peak ${audio.peak})`);
+		await page.waitFor('document.querySelector(".c-thread .c-user .c-voice-play")', 'a user item with the voice message', 5000);
+		await page.waitFor('T.liveTracks() === 0', 'mic tracks stopped', 3000);
+		const removed = await T<string[]>('T.removedWhilePressed()');
+		assert(!removed.length, `replaced while pressed: ${removed.join(', ')}`);
+		await page.waitFor('T.idle()', 'idle', 10_000);
+		return `AudioContext ${ctx.map((x) => `${x.created}→${x.now}`).join(', ')}; levels up to ${Math.max(...levels).toFixed(2)}; WAV ${audio.rate} Hz ${audio.seconds.toFixed(2)} s peak ${audio.peak}`;
+	});
+
+	await check('voice message: a held real click on discard drops it; nothing sent; mic released', async () => {
+		const before = await T<number>('T.prompts()');
+		await press(page, '.c-mic');
+		await page.waitFor('T.visible(".c-recording") === 1', 'recording row');
+		await Bun.sleep(800);
+		await press(page, '.c-rec-discard', 150);
+		await page.waitFor('T.visible(".c-recording") === 0', 'row gone');
+		await page.waitFor('T.liveTracks() === 0', 'mic tracks stopped', 3000);
+		await Bun.sleep(400);
+		assert((await T<number>('T.prompts()')) === before, 'something was sent');
+		assert(!(await T<string[]>('T.removedWhilePressed()')).length, 'a node was replaced while pressed');
+		assert((await T<string>('T.active()')).length > 0, 'focus');
+	});
+
+	// ---- the voice conversation ----------------------------------------------------------
+	await check('voice conversation: mute (held real click) flips, unmute, end removes the bar and releases the mic', async () => {
+		await press(page, '.c-talk');
+		await page.waitFor('T.visible(".c-voicebar .c-voice-mute") === 1 && T.c().voice.conversation.peek()?.phase === "listening"', 'listening', 8000);
+		await Bun.sleep(600);
+		const same = await T<string>('T.sameFor(".c-voice-mute", 30)');
+		assert(same === 'same', `mute button ${same}`);
+		await press(page, '.c-voice-mute', 150);
+		await page.waitFor('T.c().voice.conversation.peek()?.phase === "muted" && document.querySelector(".c-voice-mute").getAttribute("aria-pressed") === "true"', 'muted');
+		await press(page, '.c-voice-mute', 150);
+		await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'unmuted');
+		await press(page, '.c-voice-end', 150);
+		await page.waitFor('T.visible(".c-voicebar") === 0 && !T.c().voice.conversing.peek()', 'bar gone');
+		await page.waitFor('T.liveTracks() === 0', 'mic tracks stopped', 3000);
+		assert(!(await T<string[]>('T.removedWhilePressed()')).length, 'a node was replaced while pressed');
+		await page.waitFor('T.idle()', 'idle', 15_000);
+	});
+
+	await check('while a reply streams: holding the stop button for 300 ms, nothing under the composer is replaced', async () => {
+		await T(`void T.c().send('!say ' + 'Streaming words arrive one chunk after another. '.repeat(120))`);
+		await page.waitFor('T.c().busy.peek() && T.visible(".c-stop") > 0', 'streaming', 8000);
+		const same = await T<string>('T.sameFor(".c-actions .c-stop", 20)');
+		assert(same === 'same', `stop button ${same}`);
+		await press(page, '.c-actions .c-stop', 300);
+		await page.waitFor('!T.c().busy.peek()', 'stopped', 8000);
+		assert(!(await T<string[]>('T.removedWhilePressed()')).length, 'a node was replaced while pressed');
+	});
+
+	await check('the history list while a reply streams and the list keeps changing: held real clicks open, rename and remove; no row replaced under the pointer', async () => {
+		await T('T.seedHistory(6)');
+		await page.waitFor('document.querySelectorAll(".c-hist").length >= 6', 'six rows');
+		await T(`void T.c().send('!say ' + 'Streaming words arrive one chunk after another. '.repeat(120))`);
+		await page.waitFor('T.c().busy.peek()', 'streaming', 8000);
+		await T('T.churn(true)');
+		await Bun.sleep(150);
+		await press(page, '.c-hist[data-session="h1"] .c-hist-open', 250);
+		await page.waitFor('T.c().conversationId.peek() === "h1" && document.querySelector(".c-user .c-bubble")?.textContent === "Question 1"', 'opened by a held click', 8000);
+		await press(page, '.c-hist[data-session="h2"] .c-hist-act:first-child', 200);
+		await page.waitFor('document.activeElement?.classList.contains("c-rename")', 'renaming');
+		await Bun.sleep(200); // the list keeps changing: the field stays
+		assert(await T<boolean>('document.activeElement?.classList.contains("c-rename")'), 'the rename field was pulled away');
+		await page.key('Escape');
+		await press(page, '.c-hist[data-session="h4"] .c-hist-act:last-child', 200);
+		await page.waitFor('!T.listed().includes("h4")', 'removed by a held click');
+		await T('T.churn(false)');
+		const removed = await T<string[]>('T.removedWhilePressed()');
+		assert(!removed.length, `replaced while pressed: ${removed.join(', ')}`);
+	});
+
+	// ---- phones (390 × 844) ----------------------------------------------------------------
+	for (const [lang, dark] of [['en', false], ['zh', false], ['zh', true]] as const) {
+		const tag = `phone-${lang}-${dark ? 'dark' : 'light'}`;
+		await open(`?lang=${lang}`, 390, 844, dark);
+		await check(`${tag}: "+" opens a short attach-only sheet`, async () => {
+			const bar = await T<string[]>('T.barButtons()');
+			assert(bar.some((b) => b.includes('c-more')) && bar.some((b) => b.includes('c-options-btn')) && !bar.some((b) => b.includes('c-attach')), `bar: ${bar.join(', ')}`);
+			if (shots) await page.screenshot(join(shots, `${tag}-bar.png`));
+			await press(page, '.c-more');
+			await page.waitFor('T.visible(".c-attach-sheet") === 1', 'attach sheet');
+			await Bun.sleep(400); // the opening animation
+			const r = await T<any>('T.rect(".c-attach-sheet")');
+			assert(r.height <= r.vh * 0.35, `sheet ${r.height}px of ${r.vh}`);
+			const tiles = await T<number>('document.querySelectorAll(".c-attach-sheet .c-tile").length');
+			const other = await T<number>('document.querySelectorAll(".c-attach-sheet .c-opt-row, .c-attach-sheet .c-choice, .c-attach-sheet .c-sheet-group").length');
+			assert(tiles >= 2 && tiles <= 3 && other === 0, `tiles ${tiles}, other ${other}`);
+			assert((await T<number>('T.lowest(".c-attach-sheet")')) <= r.vh + 0.5, 'below the viewport');
+			if (shots) await page.screenshot(join(shots, `${tag}-attach-sheet.png`));
+			await page.key('Escape');
+			await page.waitFor('T.visible(".c-attach-sheet") === 0', 'closed');
+			return `${Math.round(r.height)} px of ${r.vh}`;
+		});
+		await check(`${tag}: the options sheet shows the four rows without scrolling; 12 models in a bounded list; a pick updates row and engine`, async () => {
+			await press(page, '.c-options-btn');
+			await page.waitFor('T.visible(".c-options-sheet .c-opt-row") === 4', 'four rows');
+			await Bun.sleep(400);
+			const sheet = await T<any>('T.rect(".c-options-sheet")');
+			assert(sheet.scrollHeight <= sheet.clientHeight && sheet.height <= sheet.vh * 0.7, `sheet ${sheet.height}/${sheet.vh}, scroll ${sheet.scrollHeight}/${sheet.clientHeight}`);
+			const rows = await T<string[]>('T.rows()');
+			const value = await T<string>('T.c().configOptions.peek().find((o) => o.category === "model").options.find((x) => x.value === T.modelValue()).name');
+			assert(rows[1]!.endsWith(`=${value}`), `model row ${rows[1]} (current ${value})`);
+			const lowest = await T<number>('T.lowest(".c-options-sheet")');
+			assert(lowest <= sheet.vh + 0.5, `below the viewport: ${lowest} > ${sheet.vh}`);
+			if (shots) await page.screenshot(join(shots, `${tag}-options-sheet.png`));
+			await press(page, '.c-opt-row[data-key="option:model"]');
+			await page.waitFor('T.choices().length === 12', '12 models');
+			await Bun.sleep(100);
+			const list = await T<any>('T.rect(".c-options-sheet .c-options-choices")');
+			const choices = await T<{ name: string; checked: boolean }[]>('T.choices()');
+			assert(choices[0]!.checked && choices[0]!.name === value, 'the current model first and checked');
+			assert(list.scrollHeight > list.clientHeight && list.bottom <= list.vh, `bounded scrolling list ${list.clientHeight}/${list.scrollHeight}`);
+			const lowestList = await T<number>('T.lowest(".c-options-sheet")');
+			assert(lowestList <= list.vh + 0.5, `below the viewport: ${lowestList} > ${list.vh}`);
+			if (shots) await page.screenshot(join(shots, `${tag}-models.png`));
+			await press(page, '.c-options-choices .c-opt-choice:nth-child(2)');
+			const picked = choices[1]!.name;
+			await page.waitFor(`T.rows()[1]?.endsWith(${JSON.stringify(`=${picked}`)})`, 'the row shows the pick');
+			const engine = await T<string>('T.c().configOptions.peek().find((o) => o.category === "model").options.find((x) => x.value === T.modelValue()).name');
+			assert(engine === picked, `engine ${engine}, picked ${picked}`);
+			await page.key('Escape');
+			await page.waitFor('T.visible(".c-options-sheet") === 0', 'closed');
+			const focus = await T<string>('T.active()');
+			assert(focus.includes('c-options-btn'), `focus back on the button, not ${focus}`);
+			return `sheet ${Math.round(sheet.height)} px; list ${list.clientHeight}/${list.scrollHeight}; ${value} → ${picked}`;
+		});
+	}
+	if (shots) {
+		// Desktop, Chinese, dark: the bar, the popover and the badge.
+		await open('?lang=zh', 1024, 800, true);
+		await page.screenshot(join(shots, 'desktop-zh-dark-bar.png'));
+		await press(page, '.c-options-btn');
+		await page.waitFor('T.visible(".c-options .c-opt-row") > 0', 'popover');
+		await page.screenshot(join(shots, 'desktop-zh-dark-popover.png'));
+		await press(page, '.c-opt-row[data-key="mode"]');
+		await page.waitFor('T.choices().length > 1', 'modes');
+		await press(page, '.c-options-choices .c-opt-choice:nth-child(2)');
+		await page.key('Escape');
+		await page.waitFor('T.visible(".c-options-btn .c-opt-badge") === 1', 'badge');
+		await page.screenshot(join(shots, 'desktop-zh-dark-badge.png'));
+	}
+	const problems = page.problems.filter((p) => p.kind !== 'csp' || !/favicon/.test(p.text));
+	if (problems.length) console.log(`page problems:\n${problems.map((p) => `  [${p.kind}] ${p.text}`).join('\n')}`);
+	const failed = results.filter((r) => !r.ok).length;
+	console.log(`${failed ? 'FAIL' : 'PASS'} ${results.length - failed}/${results.length}`);
+	code = failed ? 1 : 0;
+} catch (e) {
+	console.error(e instanceof Error ? (e.stack ?? e.message) : String(e));
+} finally {
+	await cleanup();
+}
+process.exit(code);

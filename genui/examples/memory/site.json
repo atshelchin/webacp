@@ -1,0 +1,199 @@
+{
+	"languages": ["en", "zh"],
+	"nav": [
+		{ "label": { "en": "Techniques", "zh": "方法" }, "href": "/#techniques" },
+		{ "label": { "en": "A session", "zh": "训练流程" }, "href": "/#session" },
+		{ "label": { "en": "FAQ", "zh": "常见问题" }, "href": "/#faq" }
+	],
+	"cta": { "label": { "en": "Start training", "zh": "开始训练" }, "href": "/app/" },
+	"seo": {
+		"title": {
+			"en": "Memory Gym: train a memory you can rely on",
+			"zh": "Memory Gym：练就靠得住的好记性"
+		},
+		"description": {
+			"en": "Learn the memory palace, the Major system and more in short, timed drills, coached by an AI agent that runs on your own computer.",
+			"zh": "在简短的计时训练中学会记忆宫殿、Major 数字记忆法等技巧，由运行在你自己电脑上的 AI 教练全程指导。"
+		},
+		"image": { "en": "./og.en.png", "zh": "./og.zh.png" }
+	},
+	"sections": [
+		{
+			"type": "hero",
+			"eyebrow": { "en": "Memory training with an AI coach", "zh": "AI 教练陪你练记忆" },
+			"title": { "en": "Train a memory you can rely on", "zh": "练就一副靠得住的好记性" },
+			"subtitle": {
+				"en": "Memory athletes are not born different; they use techniques. Learn them in short, timed drills with a coach that runs on your own computer.",
+				"zh": "记忆高手并不是天生与众不同，他们靠的是方法。跟着运行在你自己电脑上的教练，在简短的计时训练中把这些方法学到手。"
+			},
+			"primary": { "label": { "en": "Start training", "zh": "开始训练" }, "href": "/app/" },
+			"secondary": { "label": { "en": "See the techniques", "zh": "看看有哪些方法" }, "href": "#techniques" },
+			"image": { "en": "./hero.en.svg", "zh": "./hero.zh.svg" },
+			"imagePhone": { "en": "./hero-phone.en.svg", "zh": "./hero-phone.zh.svg" },
+			"imageAlt": {
+				"en": "A Memory Gym drill: a five-room memory palace for a shopping list, three items recalled, the fourth being typed, with the score and streak below.",
+				"zh": "Memory Gym 的一次训练：为购物清单搭建的五个房间的记忆宫殿，已回忆出三项，正在输入第四项，下方是得分和连续打卡天数。"
+			}
+		},
+		{
+			"type": "features",
+			"id": "techniques",
+			"eyebrow": { "en": "Techniques", "zh": "方法" },
+			"title": { "en": "Methods that work, practised properly", "zh": "真正管用的方法，用对的方式练" },
+			"subtitle": {
+				"en": "Each one comes with a worked example, then a drill on material you actually want to remember.",
+				"zh": "每种方法都先给一个完整示例，再用你真正想记住的内容来练。"
+			},
+			"items": [
+				{
+					"icon": "castle",
+					"title": { "en": "Memory palace", "zh": "记忆宫殿" },
+					"text": {
+						"en": "Place what you need to remember along a route through somewhere you know well, then walk it again in your mind.",
+						"zh": "把要记的东西沿着一条你非常熟悉的路线逐个安放，回忆时在脑海里再走一遍。"
+					}
+				},
+				{
+					"icon": "binary",
+					"title": { "en": "The Major system", "zh": "Major 数字记忆法" },
+					"text": {
+						"en": "Turn digits into sounds and sounds into words you can picture. PINs, dates and phone numbers stop slipping away.",
+						"zh": "把数字变成发音，再把发音变成能想象出画面的词。密码、日期、电话号码从此不再转眼就忘。"
+					}
+				},
+				{
+					"icon": "contact",
+					"title": { "en": "Names and faces", "zh": "记住人名和面孔" },
+					"text": {
+						"en": "Tie each name to a vivid image on the person's face, so you still know it at the end of the evening.",
+						"zh": "把每个名字和对方脸上的一个鲜明画面联系起来，聚会散场时你依然叫得出来。"
+					}
+				},
+				{
+					"icon": "layers",
+					"title": { "en": "Chunking", "zh": "组块" },
+					"text": {
+						"en": "Group digits and items into a few meaningful pieces: 491 738 is far easier to hold than 491738.",
+						"zh": "把数字和条目归成几个有意义的小块：491 738 比 491738 好记得多。"
+					}
+				},
+				{
+					"icon": "calendar-clock",
+					"title": { "en": "Spaced retrieval", "zh": "间隔提取" },
+					"text": {
+						"en": "What you learn comes back after 1, 3, 7, 14 and 30 days, while recalling it still takes a little effort.",
+						"zh": "学过的内容会在 1、3、7、14、30 天后回来考你，正好赶在回忆还需要费点劲的时候。"
+					}
+				},
+				{
+					"icon": "timer",
+					"title": { "en": "Short, timed drills", "zh": "简短的计时训练" },
+					"text": {
+						"en": "Encode, then recall without looking. Every session ends with an honest score, not a pat on the back.",
+						"zh": "先编码，再不看材料地回忆。每节训练都以一个真实的分数收尾，而不是一句客套的鼓励。"
+					}
+				}
+			]
+		},
+		{
+			"type": "steps",
+			"id": "session",
+			"eyebrow": { "en": "A session", "zh": "训练流程" },
+			"title": { "en": "Ten focused minutes", "zh": "专注的十分钟" },
+			"subtitle": {
+				"en": "The coach builds each step as a screen in the conversation and adapts the next one to how you did.",
+				"zh": "教练把每一步做成对话里的一个界面，并根据你的表现调整下一步。"
+			},
+			"items": [
+				{
+					"title": { "en": "Recall check", "zh": "回忆检查" },
+					"text": { "en": "Items due from earlier sessions: the cue, your answer, then the reveal.", "zh": "之前到期的内容：先看提示、写出答案，再揭晓。" }
+				},
+				{
+					"title": { "en": "One technique", "zh": "学一个方法" },
+					"text": { "en": "One idea and one worked example, never a lecture.", "zh": "一个要点，一个完整的示例，绝不长篇大论。" }
+				},
+				{
+					"title": { "en": "Encode", "zh": "编码" },
+					"text": {
+						"en": "Build your own images, item by item. Feedback is on how vivid they are, not on your taste.",
+						"zh": "逐条构建你自己的画面。教练只点评画面是否鲜明，不评判你的品味。"
+					}
+				},
+				{
+					"title": { "en": "Retrieve", "zh": "提取" },
+					"text": { "en": "Everything hidden: recall it in order, then see your score and streak.", "zh": "隐藏所有材料，按顺序回忆，然后查看得分和连续训练天数。" }
+				}
+			]
+		},
+		{
+			"type": "faq",
+			"id": "faq",
+			"title": { "en": "Questions, answered", "zh": "常见问题" },
+			"items": [
+				{
+					"q": { "en": "Do I need a special talent?", "zh": "需要有特别的天赋吗？" },
+					"a": {
+						"en": "No. Memory athletes rely on techniques anyone can learn. The coach starts where you are and keeps every drill short.",
+						"zh": "不需要。记忆高手靠的是人人都能学会的方法。教练会从你现在的水平开始，每次训练都很短。"
+					}
+				},
+				{
+					"q": { "en": "What can I practise on?", "zh": "可以拿什么来练？" },
+					"a": {
+						"en": "Whatever you want to remember. A speech becomes a palace route of its key points; numbers become Major-system words. Without a goal, you start with a ten-word list in a five-room palace of your own home.",
+						"zh": "任何你想记住的东西。一篇演讲可以变成一条串起要点的宫殿路线，数字可以变成 Major 记忆法里的词。如果暂时没有目标，就从“用自己家里五个房间记住十个词”开始。"
+					}
+				},
+				{
+					"q": { "en": "Can I try it before connecting anything?", "zh": "不连接电脑能先试试吗？" },
+					"a": {
+						"en": "No. The coach is the agent on your own computer, so every drill needs it connected. You connect it once; after that the app reconnects by itself.",
+						"zh": "不能。教练就是你自己电脑上的智能体，所以每次训练都需要先连上它。只需连接一次，之后应用会自动重新连接。"
+					}
+				},
+				{
+					"q": { "en": "What do I need?", "zh": "需要准备什么？" },
+					"a": {
+						"en": "A browser, a wallet to sign in with (one signature, no password or email), and a computer with a coding agent such as Claude Code, Codex or goose. You connect that computer once: run the one-line command the app shows, scan the QR code from `webacp link`, or pick it under **Your computers** if it is signed in to WebACP with the same wallet.",
+						"zh": "一个浏览器、一个用来登录的钱包（签一次名，不需要密码和邮箱），再加一台装有 Claude Code、Codex 或 goose 等编程智能体的电脑。这台电脑只需连接一次：运行应用给出的一行命令，或扫描 `webacp link` 显示的二维码；如果它已用同一个钱包登录 WebACP，在“你的电脑”里选它即可。"
+					}
+				},
+				{
+					"q": { "en": "Where are my palaces and scores kept?", "zh": "我的记忆宫殿和成绩存在哪里？" },
+					"a": {
+						"en": "In this app's folder on your computer: your palaces and what is stored where, the items to review with their due dates, and a log of your sessions.",
+						"zh": "存在这个应用在你电脑上的文件夹里：你的记忆宫殿以及每个位置放了什么、带复习日期的条目，还有每次训练的记录。"
+					}
+				},
+				{
+					"q": { "en": "Who can see what I practise?", "zh": "谁能看到我练了什么？" },
+					"a": {
+						"en": "The page and your computer talk end-to-end encrypted; the relay between them only passes on ciphertext. The model behind your agent processes the conversation under that agent's own terms.",
+						"zh": "页面和你的电脑之间端到端加密，中间的转发服务器只经手密文。对话内容由你所用智能体背后的模型按照该智能体自己的条款处理。"
+					}
+				}
+			]
+		},
+		{
+			"type": "cta",
+			"title": { "en": "Ready for your first drill?", "zh": "准备好第一次训练了吗？" },
+			"text": {
+				"en": "Sign in, connect your computer and tell the coach what you want to remember. No goal yet? You start with ten words in a palace of your own home.",
+				"zh": "登录、连上你的电脑，再告诉教练你想记住什么。还没有目标？就从用自己家当记忆宫殿记住十个词开始。"
+			},
+			"primary": { "label": { "en": "Start training", "zh": "开始训练" }, "href": "/app/" }
+		}
+	],
+	"footer": {
+		"text": {
+			"en": "A memory coach that runs on your own computer, built on GenUI Runtime.",
+			"zh": "运行在你自己电脑上的记忆教练，基于 GenUI Runtime 构建。"
+		},
+		"links": [
+			{ "label": { "en": "Techniques", "zh": "方法" }, "href": "/#techniques" },
+			{ "label": { "en": "FAQ", "zh": "常见问题" }, "href": "/#faq" },
+			{ "label": { "en": "Open the app", "zh": "打开应用" }, "href": "/app/" }
+		]
+	}
+}

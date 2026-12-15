@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>GenUI browser tests: codes</title>
+		<!-- bun run test:browser starts this page in its own Chrome with these switches and query (tests/browser-run.ts). -->
+		<meta name="test-chrome-switches" content="--use-fake-ui-for-media-stream --use-fake-device-for-media-stream --use-file-for-fake-video-capture={qr-y4m}" />
+		<meta name="test-query" content="camera=fake&amp;expect={qr-text}" />
+		<link rel="icon" href="data:," />
+		<link rel="stylesheet" href="../src/styles.css" />
+	</head>
+	<body>
+		<script type="module" src="./browser-codes.ts"></script>
+	</body>
+</html>

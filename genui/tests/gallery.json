@@ -1,0 +1,1372 @@
+{
+	"version": 1,
+	"id": "gallery",
+	"revision": 1,
+	"title": "Component gallery",
+	"state": {
+		"form": {
+			"name": "",
+			"email": "",
+			"age": null,
+			"plan": "pro",
+			"frequency": "weekly",
+			"notes": "",
+			"volume": 40,
+			"notify": true,
+			"terms": false
+		},
+		"submitted": false,
+		"tab": "tab-activity",
+		"ui": {
+			"dialog": false
+		},
+		"people": [
+			{
+				"name": "Ada Lovelace",
+				"role": "Engineering",
+				"city": "London",
+				"score": 98,
+				"joined": "2021-03-14"
+			},
+			{
+				"name": "Grace Hopper",
+				"role": "Engineering",
+				"city": "New York",
+				"score": 95,
+				"joined": "2019-07-01"
+			},
+			{
+				"name": "Hedy Lamarr",
+				"role": "Research",
+				"city": "Vienna",
+				"score": 91,
+				"joined": "2022-01-20"
+			},
+			{
+				"name": "Alan Turing",
+				"role": "Research",
+				"city": "Manchester",
+				"score": 97,
+				"joined": "2020-11-05"
+			},
+			{
+				"name": "Katherine Johnson",
+				"role": "Analytics",
+				"city": "Hampton",
+				"score": 99,
+				"joined": "2018-04-23"
+			},
+			{
+				"name": "Margaret Hamilton",
+				"role": "Engineering",
+				"city": "Boston",
+				"score": 96,
+				"joined": "2017-09-12"
+			},
+			{
+				"name": "Claude Shannon",
+				"role": "Research",
+				"city": "Cambridge",
+				"score": 94,
+				"joined": "2023-02-28"
+			},
+			{
+				"name": "Radia Perlman",
+				"role": "Networking",
+				"city": "Seattle",
+				"score": 92,
+				"joined": "2021-08-16"
+			}
+		],
+		"monthly": [
+			{
+				"label": "Jan",
+				"value": 42
+			},
+			{
+				"label": "Feb",
+				"value": 51
+			},
+			{
+				"label": "Mar",
+				"value": 48
+			},
+			{
+				"label": "Apr",
+				"value": 63
+			},
+			{
+				"label": "May",
+				"value": 71
+			},
+			{
+				"label": "Jun",
+				"value": 68
+			},
+			{
+				"label": "Jul",
+				"value": 79
+			},
+			{
+				"label": "Aug",
+				"value": 85
+			},
+			{
+				"label": "Sep",
+				"value": 82
+			},
+			{
+				"label": "Oct",
+				"value": 94
+			},
+			{
+				"label": "Nov",
+				"value": 101
+			},
+			{
+				"label": "Dec",
+				"value": 118
+			}
+		]
+	},
+	"root": {
+		"id": "root",
+		"type": "column",
+		"gap": "xl",
+		"children": [
+			{
+				"id": "intro",
+				"type": "column",
+				"gap": "sm",
+				"children": [
+					{
+						"id": "title",
+						"type": "heading",
+						"text": "Component gallery",
+						"level": 1
+					},
+					{
+						"id": "lede",
+						"type": "text",
+						"tone": "muted",
+						"size": "lg",
+						"text": "Every built-in GenUI component, rendered from one declarative JSON document. Everything here works locally: no agent is connected."
+					},
+					{
+						"id": "badges",
+						"type": "row",
+						"gap": "sm",
+						"children": [
+							{
+								"id": "b1",
+								"type": "badge",
+								"text": "v1"
+							},
+							{
+								"id": "b2",
+								"type": "badge",
+								"text": "Primary",
+								"tone": "primary"
+							},
+							{
+								"id": "b3",
+								"type": "badge",
+								"text": "Stable",
+								"tone": "success"
+							},
+							{
+								"id": "b4",
+								"type": "badge",
+								"text": "Beta",
+								"tone": "warning"
+							},
+							{
+								"id": "b5",
+								"type": "badge",
+								"text": "Deprecated",
+								"tone": "error"
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "stats",
+				"type": "grid",
+				"columns": 4,
+				"children": [
+					{
+						"id": "stat-1",
+						"type": "statistic",
+						"label": "Active learners",
+						"value": "1,284",
+						"change": "+12% vs last week",
+						"trend": "up"
+					},
+					{
+						"id": "stat-2",
+						"type": "statistic",
+						"label": "Lessons completed",
+						"value": "9,431",
+						"change": "+4.1%",
+						"trend": "up"
+					},
+					{
+						"id": "stat-3",
+						"type": "statistic",
+						"label": "Avg. session",
+						"value": "18 min",
+						"change": "−2 min",
+						"trend": "down"
+					},
+					{
+						"id": "stat-4",
+						"type": "statistic",
+						"label": "Retention",
+						"value": "92%",
+						"change": "No change",
+						"trend": "neutral"
+					}
+				]
+			},
+			{
+				"id": "pair-1",
+				"type": "grid",
+				"minWidth": "lg",
+				"children": [
+					{
+						"id": "signup",
+						"type": "card",
+						"title": "Create an account",
+						"description": "Native validation: required, length and number ranges, email type.",
+						"children": [
+							{
+								"id": "signup-form",
+								"type": "form",
+								"submit": [
+									{
+										"type": "setState",
+										"path": "submitted",
+										"value": true
+									},
+									{
+										"type": "toast",
+										"text": {
+											"text": "Welcome aboard, {form.name}!"
+										},
+										"tone": "success"
+									}
+								],
+								"children": [
+									{
+										"id": "f-row",
+										"type": "row",
+										"align": "start",
+										"children": [
+											{
+												"id": "f-name",
+												"type": "input",
+												"label": "Full name",
+												"bind": "form.name",
+												"placeholder": "Ada Lovelace",
+												"required": true,
+												"min": 2
+											},
+											{
+												"id": "f-age",
+												"type": "input",
+												"label": "Age",
+												"bind": "form.age",
+												"inputType": "number",
+												"min": 13,
+												"max": 120,
+												"placeholder": "13–120"
+											}
+										]
+									},
+									{
+										"id": "f-email",
+										"type": "input",
+										"label": "Email",
+										"bind": "form.email",
+										"inputType": "email",
+										"placeholder": "ada@example.com",
+										"required": true
+									},
+									{
+										"id": "f-plan",
+										"type": "select",
+										"label": "Plan",
+										"bind": "form.plan",
+										"options": [
+											{
+												"value": "free",
+												"label": "Free"
+											},
+											{
+												"value": "pro",
+												"label": "Pro — $12/month"
+											},
+											{
+												"value": "team",
+												"label": "Team — $40/month"
+											}
+										]
+									},
+									{
+										"id": "f-freq",
+										"type": "radio",
+										"label": "Practice reminders",
+										"bind": "form.frequency",
+										"inline": true,
+										"options": [
+											{
+												"value": "daily",
+												"label": "Daily"
+											},
+											{
+												"value": "weekly",
+												"label": "Weekly"
+											},
+											{
+												"value": "never",
+												"label": "Never"
+											}
+										]
+									},
+									{
+										"id": "f-notes",
+										"type": "textarea",
+										"label": "Learning goals",
+										"bind": "form.notes",
+										"rows": 3,
+										"max": 280,
+										"placeholder": "What do you want to achieve?"
+									},
+									{
+										"id": "f-volume",
+										"type": "slider",
+										"label": "Daily goal (minutes)",
+										"bind": "form.volume",
+										"min": 5,
+										"max": 120,
+										"step": 5
+									},
+									{
+										"id": "f-notify",
+										"type": "switch",
+										"label": "Email me a weekly summary",
+										"bind": "form.notify"
+									},
+									{
+										"id": "f-terms",
+										"type": "checkbox",
+										"label": "I agree to the terms of service",
+										"bind": "form.terms",
+										"required": true
+									},
+									{
+										"id": "f-actions",
+										"type": "row",
+										"gap": "sm",
+										"children": [
+											{
+												"id": "f-submit",
+												"type": "button",
+												"text": "Create account",
+												"submit": true
+											},
+											{
+												"id": "f-reset",
+												"type": "button",
+												"text": "Reset",
+												"variant": "ghost",
+												"action": [
+													{
+														"type": "setState",
+														"path": "form.name",
+														"value": ""
+													},
+													{
+														"type": "setState",
+														"path": "form.email",
+														"value": ""
+													},
+													{
+														"type": "setState",
+														"path": "submitted",
+														"value": false
+													}
+												]
+											}
+										]
+									},
+									{
+										"id": "f-done",
+										"type": "alert",
+										"tone": "success",
+										"title": "Account created",
+										"text": {
+											"text": "Signed up {form.email} on the {form.plan} plan."
+										},
+										"visible": {
+											"bind": "submitted"
+										}
+									}
+								]
+							}
+						]
+					},
+					{
+						"id": "type",
+						"type": "card",
+						"title": "Typography",
+						"description": "Headings, text tones, captions, code and safe Markdown.",
+						"children": [
+							{
+								"id": "h2",
+								"type": "heading",
+								"text": "Heading level 2",
+								"level": 2
+							},
+							{
+								"id": "h3",
+								"type": "heading",
+								"text": "Heading level 3",
+								"level": 3
+							},
+							{
+								"id": "h4",
+								"type": "heading",
+								"text": "Heading level 4",
+								"level": 4
+							},
+							{
+								"id": "t1",
+								"type": "text",
+								"text": "Body text is set in the system font at a comfortable size and line height."
+							},
+							{
+								"id": "t-tones",
+								"type": "row",
+								"gap": "md",
+								"children": [
+									{
+										"id": "t2",
+										"type": "text",
+										"text": "Muted",
+										"tone": "muted"
+									},
+									{
+										"id": "t3",
+										"type": "text",
+										"text": "Primary",
+										"tone": "primary",
+										"weight": "medium"
+									},
+									{
+										"id": "t4",
+										"type": "text",
+										"text": "Success",
+										"tone": "success"
+									},
+									{
+										"id": "t5",
+										"type": "text",
+										"text": "Warning",
+										"tone": "warning"
+									},
+									{
+										"id": "t6",
+										"type": "text",
+										"text": "Error",
+										"tone": "error"
+									},
+									{
+										"id": "t7",
+										"type": "text",
+										"text": "Bold",
+										"weight": "bold"
+									}
+								]
+							},
+							{
+								"id": "cap",
+								"type": "caption",
+								"text": "Captions carry hints and metadata — updated 2 minutes ago."
+							},
+							{
+								"id": "div",
+								"type": "divider",
+								"label": "Markdown"
+							},
+							{
+								"id": "md",
+								"type": "markdown",
+								"text": "## Markdown, safely\n\nSupports **bold**, *italic*, `inline code`, [links](https://example.com) and lists:\n\n- Headings, paragraphs and quotes\n- Ordered and unordered lists\n  - nested one level\n- Fenced code blocks\n\n1. First\n2. Second\n\n> Raw HTML and unsafe links are shown as text:\n\n<script>alert('xss')</script> <img src=x onerror=\"alert(1)\"> [click me](javascript:alert(1))\n\n```\nconst greeting = \"hello\";\n```\n\n---\n\nA single line break\njoins the lines; a blank line starts a new paragraph."
+							},
+							{
+								"id": "code",
+								"type": "code",
+								"label": "lesson.json",
+								"text": "{\n  \"version\": 1,\n  \"id\": \"lesson\",\n  \"root\": { \"id\": \"root\", \"type\": \"column\" }\n}"
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "team",
+				"type": "card",
+				"title": "Team",
+				"description": "Click a column header to sort; type to filter. Rows are bound to state.",
+				"children": [
+					{
+						"id": "people",
+						"type": "table",
+						"filter": true,
+						"rows": {
+							"bind": "people"
+						},
+						"columns": [
+							{
+								"key": "name",
+								"label": "Name"
+							},
+							{
+								"key": "role",
+								"label": "Team"
+							},
+							{
+								"key": "city",
+								"label": "City"
+							},
+							{
+								"key": "score",
+								"label": "Score",
+								"align": "end"
+							},
+							{
+								"key": "joined",
+								"label": "Joined",
+								"align": "end"
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "charts",
+				"type": "grid",
+				"columns": 2,
+				"children": [
+					{
+						"id": "c-bar-card",
+						"type": "card",
+						"children": [
+							{
+								"id": "c-bar",
+								"type": "chart",
+								"kind": "bar",
+								"title": "Monthly active learners (k)",
+								"data": {
+									"bind": "monthly"
+								}
+							}
+						]
+					},
+					{
+						"id": "c-line-card",
+						"type": "card",
+						"children": [
+							{
+								"id": "c-line",
+								"type": "chart",
+								"kind": "line",
+								"title": "Words learned per day",
+								"data": [
+									{
+										"label": "Mon",
+										"value": 12
+									},
+									{
+										"label": "Tue",
+										"value": 18
+									},
+									{
+										"label": "Wed",
+										"value": 15
+									},
+									{
+										"label": "Thu",
+										"value": 24
+									},
+									{
+										"label": "Fri",
+										"value": 21
+									},
+									{
+										"label": "Sat",
+										"value": 30
+									},
+									{
+										"label": "Sun",
+										"value": 27
+									}
+								]
+							}
+						]
+					},
+					{
+						"id": "c-area-card",
+						"type": "card",
+						"children": [
+							{
+								"id": "c-area",
+								"type": "chart",
+								"kind": "area",
+								"title": "Net balance",
+								"data": [
+									{
+										"label": "Q1",
+										"value": -8
+									},
+									{
+										"label": "Q2",
+										"value": 4
+									},
+									{
+										"label": "Q3",
+										"value": 16
+									},
+									{
+										"label": "Q4",
+										"value": 11
+									},
+									{
+										"label": "Q5",
+										"value": 23
+									},
+									{
+										"label": "Q6",
+										"value": 31
+									}
+								]
+							}
+						]
+					},
+					{
+						"id": "c-pie-card",
+						"type": "card",
+						"children": [
+							{
+								"id": "c-pie",
+								"type": "chart",
+								"kind": "pie",
+								"title": "Time spent by skill",
+								"data": [
+									{
+										"label": "Reading",
+										"value": 38
+									},
+									{
+										"label": "Listening",
+										"value": 24
+									},
+									{
+										"label": "Speaking",
+										"value": 18
+									},
+									{
+										"label": "Writing",
+										"value": 12
+									},
+									{
+										"label": "Grammar",
+										"value": 8
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "pair-2",
+				"type": "grid",
+				"columns": 2,
+				"children": [
+					{
+						"id": "tasks",
+						"type": "card",
+						"title": "Today",
+						"children": [
+							{
+								"id": "task-list",
+								"type": "list",
+								"ordered": true,
+								"items": [
+									{
+										"title": "Review 20 flashcards",
+										"description": "Spaced repetition — 6 due now",
+										"badge": "5 min"
+									},
+									{
+										"title": "Listening drill",
+										"description": "Podcast episode 12, first half",
+										"badge": "15 min"
+									},
+									{
+										"title": "Write a short paragraph",
+										"description": "Describe your weekend",
+										"badge": "10 min"
+									}
+								]
+							},
+							{
+								"id": "plain-list",
+								"type": "list",
+								"items": [
+									"Plain string items render as a simple list",
+									"Use objects for titles, descriptions and badges"
+								]
+							}
+						]
+					},
+					{
+						"id": "status",
+						"type": "card",
+						"title": "Progress and loading",
+						"children": [
+							{
+								"id": "p1",
+								"type": "progress",
+								"label": "Course progress",
+								"value": 0.64
+							},
+							{
+								"id": "p2",
+								"type": "progress",
+								"label": "Quiz accuracy",
+								"value": 0.92,
+								"tone": "success"
+							},
+							{
+								"id": "p3",
+								"type": "progress",
+								"label": "Storage used",
+								"value": 0.81,
+								"tone": "warning"
+							},
+							{
+								"id": "p4",
+								"type": "progress",
+								"label": "Syncing…"
+							},
+							{
+								"id": "loading",
+								"type": "row",
+								"gap": "lg",
+								"children": [
+									{
+										"id": "sp1",
+										"type": "spinner",
+										"size": "sm"
+									},
+									{
+										"id": "sp2",
+										"type": "spinner",
+										"label": "Generating your next lesson…"
+									}
+								]
+							},
+							{
+								"id": "sk-row",
+								"type": "row",
+								"align": "start",
+								"children": [
+									{
+										"id": "sk1",
+										"type": "skeleton",
+										"shape": "circle"
+									},
+									{
+										"id": "sk2",
+										"type": "skeleton",
+										"lines": 3
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "nav",
+				"type": "grid",
+				"minWidth": "lg",
+				"children": [
+					{
+						"id": "nav-tabs",
+						"type": "card",
+						"title": "Tabs",
+						"description": "Arrow keys move between tabs; the selection is bound to state.",
+						"children": [
+							{
+								"id": "tabs",
+								"type": "tabs",
+								"bind": "tab",
+								"label": "Learning views",
+								"children": [
+									{
+										"id": "tab-activity",
+										"type": "tab",
+										"label": "Activity",
+										"children": [
+											{
+												"id": "tab-a-text",
+												"type": "text",
+												"text": "You practised 5 days in a row. Keep the streak going!"
+											},
+											{
+												"id": "tab-a-prog",
+												"type": "progress",
+												"label": "Weekly goal",
+												"value": 0.71
+											}
+										]
+									},
+									{
+										"id": "tab-goals",
+										"type": "tab",
+										"label": "Goals",
+										"children": [
+											{
+												"id": "tab-g-list",
+												"type": "list",
+												"items": [
+													"Reach B1 by June",
+													"Read one article a day"
+												]
+											}
+										]
+									},
+									{
+										"id": "tab-settings",
+										"type": "tab",
+										"label": "Settings",
+										"children": [
+											{
+												"id": "tab-s-switch",
+												"type": "switch",
+												"label": "Daily reminders",
+												"bind": "form.notify"
+											}
+										]
+									}
+								]
+							},
+							{
+								"id": "tab-echo",
+								"type": "caption",
+								"text": {
+									"text": "Selected tab id: {tab}"
+								}
+							}
+						]
+					},
+					{
+						"id": "nav-acc",
+						"type": "card",
+						"title": "Accordion",
+						"description": "Native disclosure; exclusive mode keeps one section open.",
+						"children": [
+							{
+								"id": "acc",
+								"type": "accordion",
+								"exclusive": true,
+								"children": [
+									{
+										"id": "acc-1",
+										"type": "section",
+										"label": "How is my level assessed?",
+										"open": true,
+										"children": [
+											{
+												"id": "acc-1-t",
+												"type": "text",
+												"text": "A short adaptive test places you on the CEFR scale. It takes about ten minutes."
+											}
+										]
+									},
+									{
+										"id": "acc-2",
+										"type": "section",
+										"label": "Can I change my daily goal?",
+										"children": [
+											{
+												"id": "acc-2-t",
+												"type": "text",
+												"text": "Yes — adjust the slider in your account settings at any time."
+											}
+										]
+									},
+									{
+										"id": "acc-3",
+										"type": "section",
+										"label": "Is my data private?",
+										"children": [
+											{
+												"id": "acc-3-t",
+												"type": "text",
+												"text": "Your progress is stored by the app you use, never by the runtime."
+											}
+										]
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "feedback",
+				"type": "card",
+				"title": "Feedback",
+				"children": [
+					{
+						"id": "alerts",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "a1",
+								"type": "alert",
+								"title": "New lesson available",
+								"text": "Unit 4 — travelling by train."
+							},
+							{
+								"id": "a2",
+								"type": "alert",
+								"tone": "success",
+								"title": "Saved",
+								"text": "Your answers were saved."
+							},
+							{
+								"id": "a3",
+								"type": "alert",
+								"tone": "warning",
+								"title": "Streak at risk",
+								"text": "Practise today to keep your 5-day streak."
+							},
+							{
+								"id": "a4",
+								"type": "alert",
+								"tone": "error",
+								"title": "Could not sync",
+								"text": "Check your connection and try again."
+							}
+						]
+					},
+					{
+						"id": "fb-row",
+						"type": "row",
+						"gap": "sm",
+						"children": [
+							{
+								"id": "open-dialog",
+								"type": "button",
+								"text": "Open dialog",
+								"action": {
+									"type": "setState",
+									"path": "ui.dialog",
+									"value": true
+								}
+							},
+							{
+								"id": "toast-btn",
+								"type": "button",
+								"text": "Show toast",
+								"variant": "secondary",
+								"action": {
+									"type": "toast",
+									"text": "Lesson saved for later",
+									"tone": "info"
+								}
+							},
+							{
+								"id": "tip",
+								"type": "tooltip",
+								"text": "Tooltips appear on hover and keyboard focus",
+								"children": [
+									{
+										"id": "tip-btn",
+										"type": "button",
+										"text": "Hover me",
+										"variant": "ghost"
+									}
+								]
+							},
+							{
+								"id": "danger",
+								"type": "button",
+								"text": "Delete progress",
+								"variant": "danger",
+								"action": {
+									"type": "toast",
+									"text": "Nothing was deleted (demo)",
+									"tone": "warning"
+								}
+							},
+							{
+								"id": "disabled-btn",
+								"type": "button",
+								"text": "Disabled",
+								"disabled": true
+							}
+						]
+					},
+					{
+						"id": "dlg",
+						"type": "dialog",
+						"open": "ui.dialog",
+						"title": "Finish today's session?",
+						"children": [
+							{
+								"id": "dlg-text",
+								"type": "text",
+								"text": "You have 2 exercises left. Finishing now keeps your streak but skips them.",
+								"tone": "muted"
+							},
+							{
+								"id": "dlg-actions",
+								"type": "row",
+								"justify": "end",
+								"gap": "sm",
+								"children": [
+									{
+										"id": "dlg-cancel",
+										"type": "button",
+										"text": "Keep going",
+										"variant": "secondary",
+										"action": {
+											"type": "setState",
+											"path": "ui.dialog",
+											"value": false
+										}
+									},
+									{
+										"id": "dlg-ok",
+										"type": "button",
+										"text": "Finish",
+										"action": [
+											{
+												"type": "setState",
+												"path": "ui.dialog",
+												"value": false
+											},
+											{
+												"type": "toast",
+												"text": "Session finished",
+												"tone": "success"
+											}
+										]
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "media",
+				"type": "card",
+				"title": "Media",
+				"children": [
+					{
+						"id": "media-grid",
+						"type": "grid",
+						"minWidth": "md",
+						"children": [
+							{
+								"id": "img",
+								"type": "image",
+								"src": "data:image/png;base64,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",
+								"alt": "Mountains at sunset",
+								"ratio": "wide",
+								"caption": "Image (data: URL, lazy-loaded)"
+							},
+							{
+								"id": "stack",
+								"type": "stack",
+								"align": "start",
+								"justify": "end",
+								"children": [
+									{
+										"id": "stack-img",
+										"type": "image",
+										"src": "data:image/png;base64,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",
+										"alt": "",
+										"ratio": "wide"
+									},
+									{
+										"id": "stack-badge",
+										"type": "badge",
+										"text": "Stack overlay",
+										"tone": "primary"
+									}
+								]
+							}
+						]
+					},
+					{
+						"id": "players",
+						"type": "grid",
+						"minWidth": "lg",
+						"children": [
+							{
+								"id": "vid",
+								"type": "video",
+								"src": "assets/clip.mp4",
+								"poster": "assets/poster.jpg",
+								"captions": "assets/clip.vtt",
+								"caption": "Video with captions (never autoplays)"
+							},
+							{
+								"id": "audios",
+								"type": "column",
+								"children": [
+									{
+										"id": "aud",
+										"type": "audio",
+										"src": "assets/speech.wav",
+										"title": "Generation 1",
+										"download": true
+									},
+									{
+										"id": "aud-plain",
+										"type": "audio",
+										"src": "assets/speech.wav",
+										"caption": "Pronunciation — “Guten Morgen”"
+									},
+									{
+										"id": "aud-err",
+										"type": "audio",
+										"src": "assets/missing.wav",
+										"title": "Unavailable"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "layout",
+				"type": "card",
+				"title": "Layout helpers",
+				"children": [
+					{
+						"id": "lay-row",
+						"type": "row",
+						"children": [
+							{
+								"id": "lay-a",
+								"type": "text",
+								"text": "Left"
+							},
+							{
+								"id": "lay-div",
+								"type": "divider"
+							},
+							{
+								"id": "lay-b",
+								"type": "text",
+								"text": "Spacer pushes the button right"
+							},
+							{
+								"id": "lay-sp",
+								"type": "spacer"
+							},
+							{
+								"id": "lay-btn",
+								"type": "button",
+								"text": "Action",
+								"variant": "secondary"
+							}
+						]
+					},
+					{
+						"id": "lay-scroll",
+						"type": "scroll",
+						"maxHeight": "sm",
+						"label": "Changelog",
+						"children": [
+							{
+								"id": "log-0",
+								"type": "text",
+								"size": "sm",
+								"text": "v0.12.0 — improvements to lessons, review and streaks (1)"
+							},
+							{
+								"id": "log-1",
+								"type": "text",
+								"size": "sm",
+								"text": "v0.11.0 — improvements to lessons, review and streaks (2)"
+							},
+							{
+								"id": "log-2",
+								"type": "text",
+								"size": "sm",
+								"text": "v0.10.0 — improvements to lessons, review and streaks (3)"
+							},
+							{
+								"id": "log-3",
+								"type": "text",
+								"size": "sm",
+								"text": "v0.9.0 — improvements to lessons, review and streaks (4)"
+							},
+							{
+								"id": "log-4",
+								"type": "text",
+								"size": "sm",
+								"text": "v0.8.0 — improvements to lessons, review and streaks (5)"
+							},
+							{
+								"id": "log-5",
+								"type": "text",
+								"size": "sm",
+								"text": "v0.7.0 — improvements to lessons, review and streaks (6)"
+							},
+							{
+								"id": "log-6",
+								"type": "text",
+								"size": "sm",
+								"text": "v0.6.0 — improvements to lessons, review and streaks (7)"
+							},
+							{
+								"id": "log-7",
+								"type": "text",
+								"size": "sm",
+								"text": "v0.5.0 — improvements to lessons, review and streaks (8)"
+							},
+							{
+								"id": "log-8",
+								"type": "text",
+								"size": "sm",
+								"text": "v0.4.0 — improvements to lessons, review and streaks (9)"
+							},
+							{
+								"id": "log-9",
+								"type": "text",
+								"size": "sm",
+								"text": "v0.3.0 — improvements to lessons, review and streaks (10)"
+							},
+							{
+								"id": "log-10",
+								"type": "text",
+								"size": "sm",
+								"text": "v0.2.0 — improvements to lessons, review and streaks (11)"
+							},
+							{
+								"id": "log-11",
+								"type": "text",
+								"size": "sm",
+								"text": "v0.1.0 — improvements to lessons, review and streaks (12)"
+							}
+						]
+					},
+					{
+						"id": "lay-space",
+						"type": "spacer",
+						"size": "sm"
+					},
+					{
+						"id": "hidden",
+						"type": "text",
+						"text": "You should not see this",
+						"visible": false
+					}
+				]
+			},
+			{
+				"id": "more",
+				"type": "card",
+				"title": "Figures, codes and sandboxed blocks",
+				"children": [
+					{
+						"id": "more-row",
+						"type": "row",
+						"children": [
+							{
+								"id": "more-icon",
+								"type": "icon",
+								"name": "rocket",
+								"tone": "primary",
+								"label": "Launch"
+							},
+							{
+								"id": "more-identicon",
+								"type": "identicon",
+								"value": "0x52908400098527886E0F7030069857D2E4169EE7",
+								"size": "sm"
+							},
+							{
+								"id": "more-qr",
+								"type": "qrcode",
+								"value": "https://example.com",
+								"size": "sm",
+								"caption": "example.com"
+							}
+						]
+					},
+					{
+						"id": "more-graph",
+						"type": "graph",
+						"functions": [
+							{
+								"fn": "a*x^2",
+								"label": "a·x²"
+							}
+						],
+						"params": [
+							{
+								"name": "a",
+								"min": -2,
+								"max": 2,
+								"value": 1
+							}
+						],
+						"caption": "A parabola with a slider"
+					},
+					{
+						"id": "more-diagram",
+						"type": "diagram",
+						"source": "flowchart LR\n  A[Ask] --> B[Answer]",
+						"caption": "A two-step flow"
+					},
+					{
+						"id": "more-lumen",
+						"type": "lumencode",
+						"text": "Hello from the gallery.",
+						"caption": "Press Start to send"
+					},
+					{
+						"id": "more-widget",
+						"type": "widget",
+						"title": "A tiny widget",
+						"html": "<p class=\"lead\">Hello from a sandboxed widget.</p>"
+					},
+					{
+						"id": "more-model",
+						"type": "model",
+						"src": "/assets/model.glb",
+						"title": "Vase",
+						"caption": "A 3D model"
+					}
+				]
+			}
+		]
+	}
+}

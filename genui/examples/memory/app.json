@@ -1,0 +1,99 @@
+{
+	"id": "memory-gym",
+	"brand": {
+		"name": "Memory Gym",
+		"logo": "./logo.svg",
+		"favicon": "./favicon.svg",
+		"primaryColor": "#7C3AED",
+		"accentColor": "#DB2777"
+	},
+	"appearance": {
+		"mode": "system"
+	},
+	"locale": "auto",
+	"agent": {
+		"e2e": true,
+		"instructions": "./instructions.md",
+		"package": "./package"
+	},
+	"chat": {
+		"greeting": {
+			"en": "What do you want to remember?",
+			"zh": "今天想记住什么？"
+		},
+		"placeholder": {
+			"en": "Ask for a drill, or tell the coach what you want to remember…",
+			"zh": "想练哪种方法，或者告诉教练你想记住什么……"
+		},
+		"suggestions": [
+			{
+				"icon": "house",
+				"text": {
+					"en": "Build a memory palace for a shopping list",
+					"zh": "用记忆宫殿记购物清单"
+				},
+				"prompt": {
+					"en": "Build me a memory palace for a 10-item shopping list and test me on it.",
+					"zh": "帮我用记忆宫殿记一份 10 样东西的购物清单，记完考考我。"
+				}
+			},
+			{
+				"icon": "calculator",
+				"text": {
+					"en": "Teach me the Major System",
+					"zh": "教我用数字编码记数字"
+				},
+				"prompt": {
+					"en": "Teach me the Major System for numbers, step by step.",
+					"zh": "一步步教我用数字编码（00–99 每个数对应一个形象）来记数字。"
+				}
+			},
+			{
+				"icon": "users",
+				"text": {
+					"en": "Remember names at a meetup",
+					"zh": "聚会上记住别人的名字"
+				},
+				"prompt": {
+					"en": "Help me practise remembering names and faces for a meetup.",
+					"zh": "陪我练练把名字和脸对上号，下次聚会能一口叫出别人的名字。"
+				}
+			},
+			{
+				"icon": "timer",
+				"text": {
+					"en": "A 5-minute warm-up drill",
+					"zh": "5 分钟记忆热身"
+				},
+				"prompt": {
+					"en": "Give me a 5-minute memory warm-up drill.",
+					"zh": "给我来一组 5 分钟的记忆热身练习。"
+				}
+			}
+		]
+	},
+	"tasks": [
+		{
+			"id": "daily-recall",
+			"title": {
+				"en": "Daily recall check",
+				"zh": "每日回忆检查"
+			},
+			"description": {
+				"en": "Each morning, lists the items due today in data/today.md, ready for your next drill.",
+				"zh": "每天早上把今天到期的条目列进 data/today.md，下次练习直接用。"
+			},
+			"prompt": "Read data/items.jsonl (one JSON object per line: cue, answer, technique, box, due). Write the items whose `due` date is today or earlier to data/today.md as a numbered list of cues, without the answers. If the file does not exist or nothing is due, write that in one line instead. End with one line saying how many items are due.",
+			"schedule": {
+				"kind": "daily",
+				"time": "08:00"
+			}
+		}
+	],
+	"account": {
+		"provider": "sub3",
+		"product": "sub3/test-item",
+		"sandbox": true,
+		"gate": "login"
+	}
+}

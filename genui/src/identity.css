@@ -1,0 +1,27 @@
+/* Owner: the "algorithms" package — the identicon component.
+   The box has its final size before the artwork loads (no layout shift); until then a
+   hexagon placeholder in the identicon's own outline shows. */
+.g-identicon {
+	--g-identicon-size: 40px;
+	position: relative;
+	display: inline-block;
+	flex: none;
+	inline-size: var(--g-identicon-size);
+	block-size: var(--g-identicon-size);
+	vertical-align: middle;
+}
+.g-identicon[data-size='sm'] { --g-identicon-size: 24px; }
+.g-identicon[data-size='lg'] { --g-identicon-size: 64px; }
+.g-identicon[data-size='xl'] { --g-identicon-size: 96px; }
+.g-identicon::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background: color-mix(in srgb, var(--color-foreground) 9%, transparent);
+	clip-path: polygon(2% 50%, 26% 5.5%, 74% 5.5%, 98% 50%, 74% 94.5%, 26% 94.5%);
+}
+.g-identicon[data-loaded]::before { display: none; }
+.g-identicon-img { display: block; inline-size: 100%; block-size: 100%; }
+.g-identicon:not([data-loaded]) .g-identicon-img { visibility: hidden; }
+.g-identicon[data-shape='circle']::before,
+.g-identicon[data-shape='circle'] .g-identicon-img { clip-path: circle(44.5% at 50% 50%); }

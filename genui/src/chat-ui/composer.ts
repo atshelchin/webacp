@@ -1,0 +1,480 @@
+// The composer: one element, placed centered in the empty state and docked
+// under a conversation (app.ts moves it). It follows the current conversation;
+// the unsent text is kept per conversation.
+//
+// Enter sends, Shift+Enter is a new line (on touch screens Enter is always a
+// new line); never while an IME composes. ↑ / ↓ at the first / last line walk
+// through earlier prompts, Esc returns to the draft. Long pastes and dropped or
+// picked files become attachments. While the agent works a message waits in the
+// queue. The bar is calm: attach (on phones "+", a short sheet of attach
+// actions: sheet.ts), the options button (folder, model, effort, permissions:
+// options.ts, a popover or on phones a bottom sheet), mic, voice conversation,
+// send / stop. A badge on the options button tells when the permission mode
+// lets the agent act without asking.
+import { usageLevel } from '../chat/context-use.ts';
+import { formatSize, lineCount } from '../chat/index.ts';
+import type { Attachment, Conversation } from '../chat/types.ts';
+import { localized } from '../config.ts';
+import { t } from '../i18n.ts';
+import { signal } from '../signal.ts';
+import type { Ctx } from './context.ts';
+import { Scope, type View, clock, h, icon, iconButton, placeInOrder, touchDevice } from './dom.ts';
+import { dataUrlBytes } from './data-url.ts';
+import { actsWithoutAsking, optionRows } from './pickers.ts';
+import { readAlongReady, warmReadAlong } from './reading.ts';
+import type { RecordingRow, VoiceBar, VoiceRowsCtx } from './composer-voice.ts';
+import { lazy } from './lazy.ts';
+import { openSheet } from './sheet.ts';
+import { openFolderPanel, openOptions, openOptionsPanel, showAsCode, warmOptions, warmShowAsCode } from './surfaces.ts';
+
+export interface ComposerView extends View {
+	fill(text: string): void;
+	focus(): void;
+	readonly input: HTMLTextAreaElement;
+}
+
+const MAX_HEIGHT = 240;
+
+/** The recording row and the voice-conversation bar (./composer-voice.ts): a chunk, loaded
+ * with the voice code (the mic and talk buttons warm it); `rowsReady` ticks when it came. */
+const voiceRows = lazy(() => import('./composer-voice.ts'));
+const rowsReady = signal(0);
+const loadRows = () =>
+	voiceRows.load().then(
+		() => rowsReady.update((n) => n + 1),
+		() => {}, // the row stays empty; the next update asks again
+	);
+
+export function createComposer(ctx: Ctx): ComposerView {
+	const { s, hub } = ctx;
+	const scope = new Scope();
+	const drafts = new Map<number, string>();
+	const el = h('div', 'c-composer');
+	el.setAttribute('role', 'group');
+	el.setAttribute('aria-label', s.messageLabel);
+
+	const queued = h('div', 'c-queue');
+	queued.setAttribute('aria-label', s.queuedLabel);
+	const meter = h('div', 'c-meter');
+	meter.hidden = true;
+	const chips = h('div', 'c-attachments');
+	const box = h('div', 'c-box');
+	const input = h('textarea', 'c-input');
+	input.rows = 1;
+	input.id = 'c-composer-input';
+	input.setAttribute('aria-label', s.messageLabel);
+	input.spellcheck = true;
+	const recordingRow = h('div', 'c-recording');
+	recordingRow.setAttribute('aria-live', 'polite');
+	const voiceRow = h('div', 'c-voicebar');
+	const bar = h('div', 'c-bar');
+	const drop = h('div', 'c-drop', icon('upload', { size: 18 }), h('span', '', s.dropFiles));
+	drop.hidden = true;
+	box.append(input, recordingRow, voiceRow, bar);
+	el.append(meter, queued, chips, box, drop);
+
+	const picker = h('input', 'c-hidden-input');
+	picker.type = 'file';
+	picker.multiple = true;
+	picker.hidden = true;
+	const camera = h('input', 'c-hidden-input');
+	camera.type = 'file';
+	camera.accept = 'image/*';
+	camera.setAttribute('capture', 'environment');
+	camera.hidden = true;
+	el.append(picker, camera);
+
+	// ---- the bar -----------------------------------------------------------------
+	const more = iconButton('plus', s.attach, () => openSheet(ctx, more, { files: () => picker.click(), camera: () => camera.click() }), 'c-round c-more');
+	const attach = iconButton('paperclip', s.attach, () => picker.click(), 'c-round c-attach');
+	const options = iconButton('sliders-horizontal', s.conversationOptions, () => {
+		const open = openOptionsPanel() ?? openFolderPanel();
+		if (open) return open.close(true);
+		openOptions(ctx, conv(), options);
+	}, 'c-round c-options-btn');
+	warmOptions(options);
+	options.setAttribute('aria-haspopup', 'dialog');
+	options.setAttribute('aria-expanded', 'false');
+	const optionsBadge = h('span', 'c-opt-badge', icon('shield', { size: 10 }));
+	optionsBadge.setAttribute('aria-hidden', 'true');
+	optionsBadge.hidden = true;
+	options.append(optionsBadge);
+	const actions = h('div', 'c-actions');
+	bar.append(more, attach, options, actions);
+	scope.add(() => (openOptionsPanel()?.close(), openFolderPanel()?.close()));
+	const send = iconButton('arrow-up', s.send, () => submit(), 'c-send');
+	const stop = iconButton('square', s.stop, () => conv().cancel(), 'c-send c-stop', 14);
+	const mic = iconButton('mic', s.record, () => void conv().voice.record(), 'c-round c-mic');
+	const talk = iconButton('audio-lines', s.voiceConversation, () => {
+		void conv().voice.converse(true);
+		// Its replies are read with the highlight: read-along's code comes now (usually already here).
+		void readAlongReady(ctx).catch(() => {});
+	}, 'c-send c-talk');
+	warmReadAlong(talk, hub);
+	// The microphone's code is in the voice chunk: on its way before the tap.
+	warmReadAlong(mic, hub);
+	voiceRows.warm(mic);
+	voiceRows.warm(talk);
+
+	const conv = () => hub.current.peek();
+	let c: Conversation = conv();
+	let inner = new Scope();
+	scope.add(() => inner.dispose());
+
+	const grow = () => {
+		input.style.height = 'auto';
+		input.style.height = `${Math.min(input.scrollHeight, MAX_HEIGHT)}px`;
+		input.style.overflowY = input.scrollHeight > MAX_HEIGHT ? 'auto' : 'hidden';
+	};
+	const draftText = new DraftSignal(input);
+
+	function setDraft(text: string, caret: 'start' | 'end' = 'end') {
+		input.value = text;
+		draftText.changed();
+		grow();
+		const at = caret === 'start' ? 0 : text.length;
+		input.setSelectionRange(at, at);
+	}
+
+	// Paired is enough: written before the computer answers, a message waits in the queue.
+	const canSend = () => c.indicator.peek() !== 'unpaired';
+	const hasDraft = () => !!input.value.trim() || c.draftAttachments.peek().length > 0;
+
+	function submit() {
+		if (!hasDraft() || !canSend()) return;
+		const text = input.value;
+		setDraft('');
+		c.recall.reset();
+		void c.send(text);
+		input.focus();
+	}
+
+	// ---- keys, paste, drop -------------------------------------------------------
+	const firstLine = () => input.selectionStart === input.selectionEnd && !input.value.slice(0, input.selectionStart).includes('\n');
+	const lastLine = () => input.selectionStart === input.selectionEnd && !input.value.slice(input.selectionEnd).includes('\n');
+	const plain = (e: KeyboardEvent) => !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
+	scope.on(input, 'keydown', (e: KeyboardEvent) => {
+		// keyCode 229: some browsers end an IME composition with an Enter whose isComposing is false.
+		if (e.isComposing || e.keyCode === 229) return;
+		if (e.key === 'Enter' && !e.shiftKey && !touchDevice()) {
+			e.preventDefault();
+			submit();
+		} else if (e.key === 'ArrowUp' && plain(e) && firstLine()) {
+			const prev = c.recall.step(-1, input.value);
+			if (prev !== null) {
+				e.preventDefault();
+				setDraft(prev, 'start');
+			}
+		} else if (e.key === 'ArrowDown' && plain(e) && lastLine()) {
+			const next = c.recall.step(1, input.value);
+			if (next !== null) {
+				e.preventDefault();
+				setDraft(next, 'end');
+			}
+		} else if (e.key === 'Escape') {
+			const back = c.recall.escape();
+			if (back !== null) {
+				e.preventDefault();
+				setDraft(back);
+			}
+		}
+	});
+	scope.on(input, 'input', () => {
+		grow();
+		draftText.changed();
+	});
+	scope.on(input, 'paste', (e: ClipboardEvent) => {
+		const files = [...(e.clipboardData?.files ?? [])];
+		if (files.length) {
+			e.preventDefault();
+			void c.addFiles(files);
+			return;
+		}
+		const text = e.clipboardData?.getData('text/plain') ?? '';
+		if (text && c.addPastedText(text)) e.preventDefault();
+	});
+	const pick = (target: HTMLInputElement) => {
+		if (target.files?.length) void c.addFiles([...target.files]);
+		target.value = '';
+		input.focus();
+	};
+	scope.on(picker, 'change', () => pick(picker));
+	scope.on(camera, 'change', () => pick(camera));
+	const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+	scope.on(el, 'dragover', (e: DragEvent) => {
+		if (!hasFiles(e)) return;
+		e.preventDefault();
+		drop.hidden = false;
+	});
+	scope.on(el, 'dragleave', (e: DragEvent) => {
+		if (!el.contains(e.relatedTarget as Node)) drop.hidden = true;
+	});
+	scope.on(el, 'drop', (e: DragEvent) => {
+		if (!hasFiles(e)) return;
+		e.preventDefault();
+		drop.hidden = true;
+		void c.addFiles([...e.dataTransfer!.files]);
+	});
+
+	// ---- per conversation --------------------------------------------------------
+	scope.effect(() => {
+		const next = hub.current.get();
+		if (next !== c) {
+			drafts.set(c.key, input.value);
+			c = next;
+			setDraft(drafts.get(c.key) ?? '');
+			openOptionsPanel()?.close();
+		}
+		inner.dispose();
+		inner = new Scope();
+		bind(inner, c);
+	});
+
+	function bind(sc: Scope, cv: Conversation) {
+		// placeholder
+		sc.effect(() => {
+			const indicator = cv.indicator.get();
+			const agent = cv.agentName.get() || cv.agent.get()?.name || s.yourAgent;
+			const words =
+				indicator === 'unpaired' ? s.placeholderUnpaired : indicator === 'offline' ? s.placeholderOffline : (localized(ctx.app.chat?.placeholder, ctx.lang) ?? t(s.placeholder, { agent }));
+			input.placeholder = words;
+		});
+		// attachments
+		sc.effect(() => {
+			const list = cv.draftAttachments.get();
+			chips.replaceChildren(...list.map((a) => attachmentChip(a, cv)));
+			chips.hidden = !list.length;
+			draftText.changed();
+		});
+		// queue: this page's, or the computer's (several browsers, the unreleased `terminals` patch). A row is made once per
+		// entry and patched: the queue changes while the pointer is on "Send now" (rebuilt buttons lose clicks).
+		const rows = new Map<number, { el: HTMLElement; words: HTMLElement; from: HTMLElement; now: HTMLElement }>();
+		const note = h('div', 'c-queue-note');
+		sc.add(() => rows.clear());
+		sc.effect(() => {
+			const list = cv.queued.get();
+			queued.hidden = !list.length;
+			const agent = cv.agentName.get() || cv.agent.get()?.name || s.yourAgent;
+			const waitsForComputer = cv.status.get() !== 'online';
+			const busy = cv.busy.get();
+			const computer = hub.info.peek()?.name ?? hub.device.peek()?.label ?? s.yourComputer;
+			const seen = new Set<number>();
+			const nodes: HTMLElement[] = [];
+			for (const q of list) {
+				seen.add(q.id);
+				let row = rows.get(q.id);
+				if (!row) {
+					const now = h('button', 'c-link c-queue-now', s.sendNow);
+					now.type = 'button';
+					now.title = s.sendNowHint;
+					now.addEventListener('click', () => cv.sendNow(q.id));
+					const words = h('span', 'c-queued-text');
+					const from = h('span', 'c-queued-from');
+					const el = h('div', 'c-queued', icon('clock', { size: 14 }), words, from, now, iconButton('x', s.unqueue, () => cv.unqueue(q.id), 'c-icon-btn c-tiny', 13));
+					row = { el, words, from, now };
+					rows.set(q.id, row);
+				}
+				const words = q.text || (q.recording ? t(s.queuedVoice, { time: clock(q.recording.seconds) }) : q.attachments.map((a) => a.name).join(', '));
+				if (row.words.textContent !== words) row.words.textContent = words;
+				const from = q.from ? t(s.queuedFrom, { device: q.from }) : '';
+				if (row.from.textContent !== from) row.from.textContent = from;
+				row.from.hidden = !from;
+				// Nothing to interrupt while the conversation is still connecting or starting.
+				row.now.hidden = !busy && !q.remote;
+				nodes.push(row.el);
+			}
+			for (const [id, row] of rows) if (!seen.has(id)) (row.el.remove(), rows.delete(id));
+			const words = waitsForComputer
+				? t(s.queuedOffline, { computer })
+				: list.some((q) => q.remote)
+					? t(s.queuedShared, { computer })
+					: busy
+						? t(s.queuedNote, { agent })
+						: t(s.queuedStarting, { agent });
+			if (note.textContent !== words) note.textContent = words;
+			if (list.length) placeInOrder(queued, [...nodes, note]);
+			else queued.replaceChildren();
+		});
+		// how full the agent's context is: nothing below chat.context.warnAt, then a quiet
+		// line with one action (tidy up where the agent can compact, else a fresh conversation)
+		sc.effect(() => renderMeter(cv));
+		// the options button: shown when there is something to choose; a badge when the agent acts without asking
+		sc.effect(() => {
+			const online = cv.status.get() === 'online';
+			options.hidden = !optionRows(ctx, cv).length;
+			const free = actsWithoutAsking(cv);
+			optionsBadge.hidden = !free;
+			const words = free ? `${s.conversationOptions} · ${t(s.permissionsNoAsk, { mode: free })}` : s.conversationOptions;
+			options.title = words;
+			options.setAttribute('aria-label', words);
+			options.toggleAttribute('data-free', !!free);
+			more.disabled = !online;
+			attach.disabled = !online;
+		});
+		// send / stop / mic / voice
+		sc.effect(() => {
+			draftText.read();
+			const busy = cv.busy.get();
+			const online = cv.status.get() === 'online';
+			const paired = cv.indicator.get() !== 'unpaired';
+			cv.draftAttachments.get();
+			const agent = cv.agentName.get() || s.theAgent;
+			const draft = hasDraft();
+			if (draft) {
+				send.disabled = !paired;
+				const label = busy ? t(s.sendQueued, { agent }) : s.send;
+				send.setAttribute('aria-label', label);
+				send.title = label;
+				setChildren(actions, [send]);
+			} else if (busy) setChildren(actions, [stop]);
+			else {
+				mic.disabled = talk.disabled = !online;
+				setChildren(actions, [mic, talk]);
+			}
+		});
+		// a voice message being recorded, and a voice conversation: their rows are
+		// built once when they start and only patched while they run. The engine
+		// publishes many times a second; a row rebuilt per update would replace
+		// its buttons between a press and its release, so no click would land.
+		let recording: RecordingRow | null = null;
+		let talking: VoiceBar | null = null;
+		const rowsCtx: VoiceRowsCtx = { s, hub, recordingRow, voiceRow, input, setDraft };
+		sc.add(() => {
+			recording = talking = null;
+			recordingRow.replaceChildren();
+			voiceRow.replaceChildren();
+		});
+		sc.effect(() => {
+			const rec = cv.voice.message.get();
+			const conversing = cv.voice.conversing.get();
+			setHidden(recordingRow, !rec);
+			setHidden(input, !!rec || conversing);
+			setHidden(bar, !!rec || conversing);
+			if (!rec) {
+				if (recording) (recording = null), recordingRow.replaceChildren();
+				return;
+			}
+			rowsReady.get(); // runs again when the rows' code has come
+			const rows = voiceRows.now();
+			if (!rows) return void loadRows();
+			recording ??= rows.recordingRowFor(rowsCtx, cv);
+			recording.update(rec);
+		});
+		sc.effect(() => {
+			const on = cv.voice.conversing.get();
+			setHidden(voiceRow, !on);
+			if (!on) {
+				if (talking) (talking = null), voiceRow.replaceChildren();
+				return;
+			}
+			rowsReady.get(); // runs again when the rows' code has come
+			const rows = voiceRows.now();
+			if (!rows) return void loadRows();
+			talking ??= rows.voiceBarFor(rowsCtx, cv, sc);
+			talking.update();
+		});
+	}
+
+	function renderMeter(cv: Conversation) {
+		const usage = cv.usage.get();
+		const level = usageLevel(usage, cv.contextPolicy);
+		const busy = cv.busy.get() || cv.tidying.get() || !!cv.waitingItem.get();
+		const canTidy = cv.canTidy.get();
+		meter.hidden = level === 'none';
+		if (!usage || level === 'none') return meter.replaceChildren();
+		const percent = `${Math.round(usage.fraction * 100)} %`;
+		const strong = level === 'strong';
+		const words = usage.estimated ? t(strong ? s.contextEstimateFull : s.contextEstimate, { percent }) : t(strong ? s.contextFull : s.contextLong, { percent });
+		const fill = h('div', 'c-meter-fill');
+		fill.style.width = `${Math.round(usage.fraction * 100)}%`;
+		const bar = h('div', 'c-meter-bar', fill);
+		bar.setAttribute('role', 'meter');
+		bar.setAttribute('aria-valuemin', '0');
+		bar.setAttribute('aria-valuemax', '100');
+		bar.setAttribute('aria-valuenow', String(Math.round(usage.fraction * 100)));
+		bar.setAttribute('aria-label', words);
+		const act = h('button', 'c-link c-meter-act', canTidy ? s.tidyUp : s.continueFresh);
+		act.type = 'button';
+		act.title = canTidy ? s.tidyUpHint : s.continueFreshHint;
+		act.disabled = busy;
+		act.addEventListener('click', () => void (canTidy ? cv.tidy() : cv.continueFresh()));
+		meter.dataset.level = level;
+		meter.replaceChildren(bar, h('span', 'c-meter-text', words), act);
+	}
+
+	function attachmentChip(a: Attachment, cv: Conversation): HTMLElement {
+		const wrap = h('div', 'c-att');
+		wrap.title = `${a.name} · ${formatSize(a.size)}`;
+		if (a.kind === 'image' && a.dataUrl) {
+			const thumb = h('button', 'c-att-thumb');
+			thumb.type = 'button';
+			thumb.setAttribute('aria-label', t(s.viewImage, { name: a.name }));
+			const img = h('img');
+			img.src = a.dataUrl;
+			img.alt = '';
+			thumb.append(img);
+			thumb.addEventListener('click', () => ctx.openImage(a.dataUrl!, a.name, thumb));
+			ctx.warm(thumb, 'viewer');
+			wrap.append(thumb);
+		} else wrap.append(h('span', 'c-att-icon', icon(a.pasted ? 'clipboard' : 'file-text', { size: 16 })));
+		const kind = a.pasted ? t(s.pastedText, { n: lineCount(a.text ?? '') }) : `${a.kind === 'image' ? s.kindImage : a.kind === 'text' ? s.kindText : s.kindFile} · ${formatSize(a.size)}`;
+		wrap.append(h('span', 'c-att-meta', h('span', 'c-att-name', a.name), h('span', 'c-att-kind', kind)));
+		wrap.append(iconButton('x', t(s.removeAttachment, { name: a.name }), () => cv.removeAttachment(a.id), 'c-att-x', 12));
+		// An image or a text file to another device through its camera (a Lumen Code).
+		const bytes = () => (a.kind === 'image' && a.dataUrl ? dataUrlBytes(a.dataUrl) : typeof a.text === 'string' ? new TextEncoder().encode(a.text) : null);
+		if ((a.kind === 'image' && a.dataUrl) || (typeof a.text === 'string' && !a.pasted)) {
+			const code = iconButton('qr-code', `${s.showAsCode}: ${a.name}`, () => showAsCode(ctx, code, () => {
+				const data = bytes();
+				return data ? { name: a.name, bytes: data } : null;
+			}), 'c-att-code', 12);
+			code.title = s.showAsCodeHint;
+			warmShowAsCode(code);
+			wrap.append(code);
+			wrap.toggleAttribute('data-code', true);
+		}
+		return wrap;
+	}
+
+	return {
+		el,
+		input,
+		fill(text: string) {
+			setDraft(text);
+			input.focus();
+		},
+		focus: () => input.focus(),
+		dispose: () => scope.dispose(),
+	};
+}
+
+/** Puts `nodes` in `parent` only when they are not there already (a button moved out and back loses a press). */
+function setChildren(parent: HTMLElement, nodes: HTMLElement[]) {
+	if (parent.children.length === nodes.length && nodes.every((n, i) => parent.children[i] === n)) return;
+	parent.replaceChildren(...nodes);
+}
+
+/** Sets `hidden` only when it changes (effects re-run many times a second while recording). */
+export function setHidden(el: HTMLElement, hidden: boolean) {
+	if (el.hidden !== hidden) el.hidden = hidden;
+}
+
+/** Whether the draft is empty, as something effects can depend on. */
+class DraftSignal {
+	#s = signal(0);
+	#input: HTMLTextAreaElement;
+	#empty = true;
+	constructor(input: HTMLTextAreaElement) {
+		this.#input = input;
+	}
+	/** Re-runs readers only when the draft turns empty or non-empty. */
+	changed() {
+		const empty = !this.#input.value.trim();
+		if (empty !== this.#empty) {
+			this.#empty = empty;
+			this.#s.update((n) => n + 1);
+		}
+	}
+	read() {
+		this.#s.get();
+	}
+}

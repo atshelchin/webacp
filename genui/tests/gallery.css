@@ -1,0 +1,11 @@
+/* Page frame for the gallery screenshots (not part of the design system). */
+#app {
+	max-width: 1080px;
+	margin: 0 auto;
+	padding: var(--space-xl) var(--space-lg) 96px;
+}
+#app.frame {
+	max-width: var(--frame);
+	margin: 0;
+	padding: var(--space-lg) 16px 96px;
+}
