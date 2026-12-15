@@ -2,13 +2,14 @@
 
 webacp lets a web page drive coding agents on your computer, and those agents can run shell commands. This page says
 who can do what, what the relay sees, and where the limits are. The full reasoning is in `docs/DESIGN.md` §3, §10,
-§14.7, §16 and §17 and in `docs/PROTOCOL.md` §6 and §8.
+§14.7, §16 and §17 and in `docs/PROTOCOL.md` §2.2, §2.5, §6 and §8.
 
 ## Reporting a vulnerability
 
 Please report privately through GitHub: **Security → Report a vulnerability** on
 [atshelchin/webacp](https://github.com/atshelchin/webacp/security/advisories/new). Do not open a public issue.
-Include the version (`webacp --version`), what an attacker needs, and what they get. Fixes for security issues are released on their own, outside the usual release batch.
+Include the version (`webacp --version`), what an attacker needs, and what they get. Fixes for security issues are
+released on their own, outside the usual release batch.
 
 Supported: the latest release. webacp updates itself by default (`auto_update`), so fixes reach devices without
 anyone reinstalling.
@@ -17,20 +18,24 @@ anyone reinstalling.
 
 | Party | Can | Cannot |
 |---|---|---|
-| **You, at the computer** | approve each web app once (its origin is shown, with a six-digit check code), revoke it at once (`webacp revoke <origin>`), choose the shared folders, forbid permission modes, require encryption | — |
-| **A paired web app** | start the agents webacp lists, in the shared folders or the app's own folder; ask you to approve tool calls in the page; switch an agent to a mode that does not ask | run a command of its own choosing on your computer (stdio MCP servers in `session/new` are dropped, `fs/*` and `terminal/*` are not offered); work outside the shared folders (paths are resolved through `..` and symlinks first); read `.env` files, SSH/GPG keys, cloud credentials, private keys, password stores, `.git/` or webacp's own settings; manage the computer (install agents, store keys, open a terminal): only `https://webacp.dev` can, see `manage_origins` |
-| **The relay** (`relay.webacp.dev`, or yours) | refuse or drop connections; know which keys are paired with which devices and when they are online; read messages of pages that do **not** encrypt | read or change messages of pages that encrypt end to end; connect to a device without a key the device approved (every connection is signed with the page's key and checked again on the device) |
-| **Another website** | — | use a pairing made by a different origin (the relay reads `Origin` from the browser, the device checks it again); copy a page's key to another browser (WebCrypto keys are non-extractable) |
+| **You, at the computer** | approve each web app once, after comparing a six-digit check code with the page (the origin is shown as the page claims it; an origin that may manage the computer is flagged); revoke it at once (`webacp revoke <origin>`); choose the shared folders; forbid permission modes | — |
+| **A paired web app** | start the agents webacp lists, in the shared folders or the app's own folder; hold a conversation with them (prompts, cancel, modes, models, options); ask you to approve tool calls in the page; switch an agent to a mode that does not ask | run a command of its own choosing: stdio MCP servers and every `_meta` but webacp's are dropped, `fs/*` and `terminal/*` are not offered, prompts that start setup commands (`/plugin`, `/mcp`, `/hooks`, `/permissions`, `/config`, `/login`…) are refused; send anything but a conversation's methods (no `session/options`, `providers/*`, `logout`, listing or reading other sessions); work outside the shared folders (paths are resolved through `..` and links, `additionalDirectories` included); read secrets by any route (`.env`, SSH/GPG and private keys, cloud and tool tokens such as `gh`, `gcloud`, Claude Code, cargo, npm, Docker, Kubernetes; keychains, browser cookies and saved logins, wallet keystores, shell histories, `.git/`, webacp's own settings); manage the computer (install agents, store keys, open a terminal): only the origins in `manage_origins` can, `https://webacp.dev` by default |
+| **The relay** (`relay.webacp.dev`, or yours) | refuse or drop connections; know which keys are paired with which devices and when they are online | read or change any page's messages (every page encrypts end to end); act as a page (the device refuses plaintext, and ends a channel whose encrypted frames do not open); swap keys at pairing unnoticed, except by guessing the check code once (1 in 10⁶) |
+| **Another website** | — | use a pairing made by a different origin (the relay reads `Origin` from the browser, the device checks it again); copy a page's key to another browser (WebCrypto keys are non-extractable); run script in a GenUI app's origin through its widget frame; take ownership of a computer during `webacp login` |
+| **Another user of the same computer** | — | swap a self-update or read voice messages (both live in your private data folder, 0700) |
 
 ## End-to-end encryption
 
-Pages can encrypt every message end to end (X25519 + HKDF-SHA256 + AES-256-GCM, with the device's key checked
-against the one approved at pairing: `docs/PROTOCOL.md` §2.5). The demo at webacp.dev always does. It is optional in
-the protocol: a device owner who wants it enforced sets `require_e2e = true` in `~/.config/webacp/config.toml`, and
-plain connections are refused.
+Every page encrypts every message end to end: X25519 + HKDF-SHA256 + AES-256-GCM, with the device's key checked
+against the one approved at pairing (`docs/PROTOCOL.md` §2.5). It is required, because the device can only take the
+relay's word for which key opened a connection: encryption is what proves it. A device refuses plaintext pages
+(`-32004`). The only exception is `allow_unencrypted_pages = true` in `~/.config/webacp/config.toml`, meant for local
+development; `webacp up` warns at every start while it is on.
 
-At pairing time you trust that the relay did not swap keys. The six-digit check code shown in the terminal and in the
-page is how you notice if it did: they must match.
+**Pairing.** The six-digit check code shown in the terminal and in the page is how you notice a relay swapping keys.
+It is commit-then-reveal (`docs/PROTOCOL.md` §2.2): the page commits to a secret nonce before it sees the device's,
+so a relay in the middle has to fix its own values before it can see what the code will be, and gets one guess. Compare
+the digits: `webacp pair --yes` approves without comparing and is meant for scripts.
 
 ## Known limits
 
@@ -41,20 +46,26 @@ page is how you notice if it did: they must match.
   Content-Security-Policy for this reason (`docs/DESIGN.md` §17).
 - **Agents that do not ask.** Every session starts in the agent's asking mode, but a page can switch modes, and your
   own "always allow" rules in an agent still apply.
-- **Prompt injection.** Content an agent reads (web pages, documents, issues) can carry instructions. webacp does
-  not filter prompts.
-- **Unencrypted pages and the relay operator.** Without end-to-end encryption, whoever runs the relay can read the
-  conversation. Run your own relay (`docs/SELF-HOSTING.md`) or set `require_e2e`.
+- **Prompt injection.** Content an agent reads (web pages, documents, issues) can carry instructions. Apart from the
+  setup commands above, webacp does not filter prompts.
+- **The setup-command check is a list.** It covers the commands agents have today; a new command an agent adds may
+  need adding.
+- **The origin of a pairing is as claimed.** Browsers cannot lie about it, but any program can. The terminal says so,
+  and says when the origin would also manage the computer: approve only codes you asked for.
+- **The secret-file list is a list.** It blocks known places; a secret kept under an unusual name in a shared folder
+  is readable like any other file there. Share project folders, not your home.
 - **Accounts.** When you sign in with a wallet instead of pairing, the list of your computers comes from the relay. A
   malicious relay could add a computer that is not yours; connecting to it leaks what you send to it, not what is on
   your computers. The page shows each computer's name and sign-in time (`docs/DESIGN.md` §14.7).
 - **Scheduled tasks** (unreleased) run with nobody watching: the device answers their permission requests and allows
   only reading the app's folder and changing files in it (`docs/PROTOCOL.md` §6).
+- **Someone who can write to your own files** (the webacp folder, your data folder, the binary) can change what
+  webacp runs. webacp does not defend against your own account.
 
 ## Installing
 
 The installer (`curl … | sh`, `irm … | iex`) downloads the binary from this repository's GitHub releases and checks
-its SHA-256 before installing. Release archives are built by GitHub Actions from the tagged commit; from the release after 0.10.4 on, with build
-provenance attestations: `gh attestation verify <archive> --repo atshelchin/webacp` shows which workflow run and
-commit produced it. To avoid piping a script to a shell, download the archive from the
+its SHA-256 before installing. Release archives are built by GitHub Actions from the tagged commit; from the release
+after 0.10.4 on, with build provenance attestations: `gh attestation verify <archive> --repo atshelchin/webacp` shows
+which workflow run and commit produced it. To avoid piping a script to a shell, download the archive from the
 [releases page](https://github.com/atshelchin/webacp/releases), verify it, and run `webacp pair <code>`.
