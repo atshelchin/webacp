@@ -59,18 +59,11 @@ use crate::config::Config;
 use crate::device::account::Grant;
 use crate::pages::e2e;
 
-/// JSON-RPC error codes.
-pub const INVALID_PARAMS: i64 = -32602;
-pub const METHOD_NOT_FOUND: i64 = -32601;
-/// Refused by the device's policy (cwd outside the roots, denied mode, …).
-pub const POLICY_DENIED: i64 = -32001;
-/// No agent: not started, failed to start, exited, or over the limit.
-pub const AGENT_UNAVAILABLE: i64 = -32002;
-/// This device requires end-to-end encryption, or the handshake failed.
-pub const E2E_REQUIRED: i64 = -32004;
-/// A page that came in as an account has not shown (or no longer has) the
-/// owner's permission (§14).
-pub const ACCOUNT_REFUSED: i64 = -32005;
+/// JSON-RPC error codes (`webacp_proto::codes`).
+pub use webacp_proto::codes::rpc::{
+    ACCOUNT_REFUSED, AGENT_UNAVAILABLE, E2E_REQUIRED, INVALID_PARAMS, METHOD_NOT_FOUND,
+    POLICY_DENIED,
+};
 
 /// The pages connected now, by channel: which app and which browser each
 /// is, and how to tell it what the device did by itself (a scheduled task
@@ -552,6 +545,7 @@ impl Channel {
             tools: (!self.tools.is_empty()).then(|| self.tools.clone()),
             instructions: self.instructions.clone(),
             sealed: self.e2e.is_some(),
+            channel: Some(self.channel()),
         }
     }
 

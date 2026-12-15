@@ -9,7 +9,7 @@ use anyhow::Context as _;
 use crate::admin::{manage, update};
 use crate::agents::{self, managed, mcp, run, shell_env};
 use crate::config::{Config, DEFAULT_MAX_AGENTS};
-use crate::device::home::Home;
+use crate::device::home::{Home, Identity};
 use crate::device::{account, hostname, pairing, status};
 use crate::pages::{channel, push, relay};
 use crate::{speech, ui, workspace};
@@ -142,8 +142,59 @@ pub async fn up(
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     let identity = home.identity()?;
+    // Reading the login shell's environment takes a second or more: the
+    // relay is connected to meanwhile, and what it sends waits until the
+    // device is ready to serve it.
+    let env = tokio::spawn(shell_env::capture());
+    let (device, ready) = tokio::sync::watch::channel(None);
+    let link = relay::Link {
+        relay: relay.clone(),
+        device: identity.device.clone(),
+        identity: home.identity()?,
+    };
+    let connection = relay::run(link, ready);
+    tokio::pin!(connection);
+    let cfg = tokio::select! {
+        cfg = start(home, relay, roots, identity, env, service) => cfg?,
+        result = &mut connection => return result,
+    };
+    let _ = device.send(Some(cfg.clone()));
+    let mut restarting = false;
+    let result = tokio::select! {
+        result = &mut connection => result,
+        signal = stop_signal() => {
+            tracing::info!("stopping ({signal})");
+            eprintln!("stopping");
+            Ok(())
+        }
+        _ = cfg.restart.notified() => {
+            restarting = true;
+            Ok(())
+        }
+    };
+    cfg.running.end_all();
+    status::remove(&cfg.home);
+    if restarting {
+        tracing::info!("restarting into the new version");
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await; // let the last replies out
+        update::restart()?;
+        return Ok(()); // Windows: the new process runs on its own
+    }
+    result
+}
+
+/// Everything but the connection: the device, ready to serve pages, its
+/// banner shown and its background work started.
+async fn start(
+    home: Home,
+    relay: String,
+    roots: Vec<PathBuf>,
+    identity: Identity,
+    env: tokio::task::JoinHandle<shell_env::ShellEnv>,
+    service: bool,
+) -> anyhow::Result<Arc<Config>> {
     let config = home.config()?;
-    let env = shell_env::capture().await;
+    let env = env.await?;
     update::use_shell_proxy(&env.extra);
     let agents = agents::all(&config.agents);
     let mcp = mcp::Hub::start().await?;
@@ -243,26 +294,5 @@ pub async fn up(
     workspace::memory::spawn(cfg.clone());
     workspace::tasks::spawn(cfg.clone());
     push::forget_revoked(&cfg);
-    let mut restarting = false;
-    let result = tokio::select! {
-        result = relay::run(cfg.clone()) => result,
-        signal = stop_signal() => {
-            tracing::info!("stopping ({signal})");
-            eprintln!("stopping");
-            Ok(())
-        }
-        _ = cfg.restart.notified() => {
-            restarting = true;
-            Ok(())
-        }
-    };
-    cfg.running.end_all();
-    status::remove(&cfg.home);
-    if restarting {
-        tracing::info!("restarting into the new version");
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await; // let the last replies out
-        update::restart()?;
-        return Ok(()); // Windows: the new process runs on its own
-    }
-    result
+    Ok(cfg)
 }

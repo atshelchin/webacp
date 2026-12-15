@@ -73,6 +73,9 @@ impl Status {
             "maxAgents": cfg.max_agents,
             "memory": cfg.memory.as_ref().map(|m| json!({ "updating": m.updating() })),
             "tasks": { "running": cfg.tasks.running() },
+            // Where agents are looked for: `webacp status` and `agents` show
+            // what this device sees without reading the login shell again.
+            "path": cfg.env.path.to_str(),
         })
     }
 }

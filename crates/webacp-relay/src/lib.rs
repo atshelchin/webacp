@@ -16,6 +16,7 @@ mod scripts;
 
 use serde::{Deserialize, Serialize};
 use webacp_proto::auth;
+use webacp_proto::codes::close;
 use webacp_proto::{self as proto, ChannelInfo, Control};
 use worker::*;
 
@@ -199,20 +200,20 @@ async fn connect_browser(req: Request, env: &Env, url: &Url) -> Result<Response>
         query(url, "ts"),
         query(url, "sig"),
     ) else {
-        return refuse_socket(4001, "device, key, ts and sig are required");
+        return refuse_socket(close::BAD_REQUEST, "device, key, ts and sig are required");
     };
     if !proto::valid_device_id(&device) || !auth::valid_key(&key) {
-        return refuse_socket(4001, "Malformed device id or key");
+        return refuse_socket(close::BAD_REQUEST, "Malformed device id or key");
     }
     let ts: u64 = ts.parse().unwrap_or(0);
     if !auth::fresh(ts, now_ms()) {
         return refuse_socket(
-            4002,
+            close::CLOCK_SKEW,
             "The timestamp is too far from the relay's clock: check this computer's clock",
         );
     }
     if !auth::verify(&key, &auth::browser_connect_text(&device, ts), &sig) {
-        return refuse_socket(4001, "Bad signature");
+        return refuse_socket(close::BAD_REQUEST, "Bad signature");
     }
     // Only the Worker says which account a page signed in as: whatever the
     // page sent under these names is dropped.
@@ -223,12 +224,15 @@ async fn connect_browser(req: Request, env: &Env, url: &Url) -> Result<Response>
     if let Some(token) = query(url, "token") {
         let Some(token) = account::verify_token(env, &token).await else {
             return refuse_socket(
-                4001,
+                close::BAD_REQUEST,
                 "The sub3 sign-in is not valid or has expired: sign in again",
             );
         };
         if headers.get("Origin")?.as_deref() != Some(token.audience.as_str()) {
-            return refuse_socket(4001, "The sub3 sign-in belongs to another website");
+            return refuse_socket(
+                close::BAD_REQUEST,
+                "The sub3 sign-in belongs to another website",
+            );
         }
         headers.set(OWNER_HEADER, &token.owner)?;
         headers.set(ISSUED_HEADER, &token.issued.to_string())?;
@@ -414,7 +418,7 @@ impl DurableObject for Device {
                 let key = body["key"].as_str().unwrap_or_default().to_string();
                 let existed = self.state.storage().delete(&format!("grant:{key}")).await?;
                 for ws in open_websockets(&self.state, &key_tag(&key)) {
-                    close_browser(&ws, 4003, "The device revoked this pairing");
+                    close_browser(&ws, close::NOT_PAIRED, "The device revoked this pairing");
                 }
                 Response::from_json(&serde_json::json!({ "revoked": existed }))
             }
@@ -497,7 +501,7 @@ impl Device {
         // A device that reconnects replaces its old socket.
         for old in open_websockets(&self.state, DEVICE_TAG) {
             let _ = old.serialize_attachment(Option::<Peer>::None);
-            let _ = old.close(Some(4000), Some("replaced by a new connection"));
+            let _ = old.close(Some(close::REPLACED), Some("replaced by a new connection"));
         }
         self.state.accept_websocket_with_tags(server, &[DEVICE_TAG]);
         server.serialize_attachment(Peer::Device)?;
@@ -523,18 +527,27 @@ impl Device {
             // A pairing comes first, as before accounts existed.
             (Some(grant), _) => {
                 if origin != grant.origin {
-                    return refuse_socket(4003, "The pairing belongs to another website");
+                    return refuse_socket(
+                        close::NOT_PAIRED,
+                        "The pairing belongs to another website",
+                    );
                 }
                 None
             }
             (None, Some(signed_in)) => {
                 if owner.as_deref() != Some(signed_in.as_str()) {
-                    return refuse_socket(4003, "This computer belongs to another account");
+                    return refuse_socket(
+                        close::NOT_PAIRED,
+                        "This computer belongs to another account",
+                    );
                 }
                 Some(signed_in.clone())
             }
             (None, None) => {
-                return refuse_socket(4003, "This browser is not paired with the device");
+                return refuse_socket(
+                    close::NOT_PAIRED,
+                    "This browser is not paired with the device",
+                );
             }
         };
         // A device with an owner serves pages while the account may: its
@@ -582,7 +595,7 @@ impl Device {
             if hit {
                 close_browser(
                     &ws,
-                    4003,
+                    close::NOT_PAIRED,
                     "This browser's permission was revoked or its account changed",
                 );
             }
@@ -609,7 +622,7 @@ impl Device {
             if let Ok(Control::Close { channel, reason }) = serde_json::from_str(payload) {
                 for browser in open_websockets(&self.state, &channel_tag(channel)) {
                     let reason = reason.as_deref().unwrap_or("closed by the device");
-                    close_browser(&browser, 4004, reason);
+                    close_browser(&browser, close::CLOSED_BY_DEVICE, reason);
                 }
             }
             return Ok(());

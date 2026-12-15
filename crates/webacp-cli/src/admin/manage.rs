@@ -24,8 +24,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::Context as _;
 use serde_json::{Value, json};
+use webacp_proto::codes::rpc::METHOD_NOT_FOUND;
 
 use crate::agents::{AgentSpec, find_command};
 use crate::config::Config;
@@ -502,46 +502,37 @@ fn run_in_terminal(
     env: Vec<(String, String)>,
     limit: Duration,
 ) -> anyhow::Result<()> {
-    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-    // Wide, so that long links are not wrapped.
-    let pair = native_pty_system()
-        .openpty(PtySize {
-            rows: 50,
-            cols: 4000,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .context("opening a terminal")?;
-    let mut cmd = CommandBuilder::new(program);
-    cmd.args(&args);
-    if let Some(home) = crate::device::home::home_dir() {
-        cmd.cwd(home);
-    }
-    for (name, value) in &cfg.env.extra {
-        cmd.env(name, value);
-    }
-    match no_browser(&cfg.home) {
-        // A login must not open a browser on a computer nobody may be at: the
-        // link goes to the page instead.
+    // A login must not open a browser on a computer nobody may be at: the
+    // link goes to the page instead.
+    let browserless = no_browser(&cfg.home);
+    let path = match &browserless {
         Some(dir) => {
             let mut path = OsString::from(dir.as_os_str());
             path.push(if cfg!(windows) { ";" } else { ":" });
             path.push(&cfg.env.path);
-            cmd.env("PATH", path);
-            cmd.env("BROWSER", dir.join("open").as_os_str());
+            path
         }
-        None => cmd.env("PATH", OsString::from(&cfg.env.path)),
+        None => OsString::from(&cfg.env.path),
+    };
+    let mut cmd = super::terminal::command(cfg, program, &args, path);
+    if let Some(dir) = browserless {
+        cmd.env("BROWSER", dir.join("open").as_os_str());
     }
-    cmd.env("TERM", "xterm-256color");
     for (name, value) in env {
         cmd.env(name, value);
     }
-    let mut child = pair.slave.spawn_command(cmd).context("starting it")?;
-    drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader()?;
+    // Wide, so that long links are not wrapped.
+    let size = portable_pty::PtySize {
+        rows: 50,
+        cols: 4000,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let (mut child, master) = super::terminal::spawn(size, cmd, "it")?;
+    let mut reader = master.try_clone_reader()?;
     {
         let mut j = job.lock().unwrap();
-        j.input = Some(pair.master.take_writer()?);
+        j.input = Some(master.take_writer()?);
         j.killer = Some(child.clone_killer());
     }
     let feed = job.clone();
@@ -554,7 +545,6 @@ fn run_in_terminal(
             feed.lock().unwrap().feed(&buf[..n]);
         }
     });
-    let master = pair.master;
     let killer = child.clone_killer();
     let timer = job.clone();
     std::thread::spawn(move || {
@@ -746,24 +736,38 @@ async fn probe(cfg: &Config, spec: &AgentSpec, prompt: Option<&str>) -> Value {
         macro_rules! ask {
             ($method:expr, $params:expr) => {{
                 next += 1;
-                let line = json!({ "jsonrpc": "2.0", "id": next, "method": $method, "params": $params }).to_string();
-                stdin.write_all(format!("{line}\n").as_bytes()).await.map_err(|e| e.to_string())?;
+                let line = crate::rpc::request(next, $method, $params).to_string();
+                stdin
+                    .write_all(format!("{line}\n").as_bytes())
+                    .await
+                    .map_err(|e| e.to_string())?;
                 loop {
                     let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? else {
                         return Err::<(), String>("it exited".into());
                     };
-                    let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
+                    let Ok(m) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
                     if m.get("method").is_some() {
-                        if m["method"] == "session/update" && m["params"]["update"]["sessionUpdate"] == "agent_message_chunk" {
-                            reply.push_str(m["params"]["update"]["content"]["text"].as_str().unwrap_or_default());
+                        if m["method"] == "session/update"
+                            && m["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+                        {
+                            reply.push_str(
+                                m["params"]["update"]["content"]["text"]
+                                    .as_str()
+                                    .unwrap_or_default(),
+                            );
                         }
                         if let Some(id) = m.get("id") {
                             let answer = if m["method"] == "session/request_permission" {
-                                json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "cancelled" } } })
+                                crate::rpc::cancelled_permission(id)
                             } else {
-                                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "not during a check" } })
+                                crate::rpc::error(id, METHOD_NOT_FOUND, "not during a check")
                             };
-                            stdin.write_all(format!("{answer}\n").as_bytes()).await.map_err(|e| e.to_string())?;
+                            stdin
+                                .write_all(format!("{answer}\n").as_bytes())
+                                .await
+                                .map_err(|e| e.to_string())?;
                         }
                         continue;
                     }

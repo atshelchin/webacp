@@ -29,11 +29,16 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot};
+use webacp_proto::codes::rpc::METHOD_NOT_FOUND;
+
+use crate::rpc;
 
 /// How long a page tool may run.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(600);
 /// Text results are cut to this many bytes (the agent's context is finite).
 pub const MAX_TEXT: usize = 100 * 1024;
+/// JSON-RPC's "the message is not JSON" (MCP's own, not the page protocol's).
+const PARSE_ERROR: i64 = -32700;
 const KEEPALIVE: Duration = Duration::from_secs(2);
 const PROGRESS_EVERY: Duration = Duration::from_secs(10);
 
@@ -245,7 +250,7 @@ async fn changes_stream(
             let chunk = tokio::select! {
                 change = changes.recv() => match change {
                     Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                        let note = json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" });
+                        let note = rpc::bare_notification("notifications/tools/list_changed");
                         format!("event: message\ndata: {note}\n\n")
                     }
                     Err(broadcast::error::RecvError::Closed) => return,
@@ -287,7 +292,7 @@ async fn handle(
         return StatusCode::NOT_FOUND.into_response();
     }
     let Ok(message) = serde_json::from_str::<Value>(&body) else {
-        return rpc_error(Value::Null, -32700, "Parse error");
+        return rpc_error(Value::Null, PARSE_ERROR, "Parse error");
     };
     let Some(method) = message.get("method").and_then(Value::as_str) else {
         // A response or something else this server never asked for.
@@ -354,9 +359,9 @@ async fn handle(
             }
             call_tool(&hub, slot, &id, &params).await
         }
-        _ => return rpc_error(id, -32601, "Method not found"),
+        _ => return rpc_error(id, METHOD_NOT_FOUND, "Method not found"),
     };
-    axum::Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response()
+    axum::Json(rpc::result(id, result)).into_response()
 }
 
 async fn call_tool(hub: &Hub, slot: u64, request: &Value, params: &Value) -> Value {
@@ -427,9 +432,9 @@ fn stream_call(hub: Arc<Hub>, slot: u64, id: Value, params: Value) -> Response {
                 _ = keepalive.tick() => ": keep-alive\n\n".to_string(),
                 _ = progress.tick(), if token.is_some() => {
                     beats += 1;
-                    let note = json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": {
+                    let note = rpc::notification("notifications/progress", json!({
                         "progressToken": token, "progress": beats,
-                        "message": "Waiting for the web page" } });
+                        "message": "Waiting for the web page" }));
                     format!("event: message\ndata: {note}\n\n")
                 }
             };
@@ -438,7 +443,7 @@ fn stream_call(hub: Arc<Hub>, slot: u64, id: Value, params: Value) -> Response {
                 return;
             }
         };
-        let answer = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+        let answer = rpc::result(&id, result);
         let _ = tx.send(format!("event: message\ndata: {answer}\n\n")).await;
     });
     sse(rx)
@@ -509,8 +514,7 @@ fn limit_text(mut result: Value) -> Value {
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Response {
-    axum::Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }))
-        .into_response()
+    axum::Json(rpc::error(id, code, message)).into_response()
 }
 
 pub fn random_hex(bytes: usize) -> String {

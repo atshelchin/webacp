@@ -10,6 +10,7 @@
 //   invitation.ts the invitation of `webacp link`, from a QR code or a link (§2.2.1)
 //   install.ts    the commands that install webacp and pair (§2.2)
 //   accounts.ts   the owner's computers, revoking, labels (§2.8)
+//   codes.ts      the protocol's close and error codes (§2.4, §5)
 //   rpc.ts        errors, ids, limits, close codes
 //   e2e.ts        the handshake and AES-GCM frames (§2.5)
 //   connection.ts the JSON-RPC connection (§2.3–2.5, §3)
@@ -21,6 +22,7 @@ export * from './pairing.ts';
 export * from './invitation.ts';
 export * from './install.ts';
 export * from './accounts.ts';
+export * from './codes.ts';
 export * from './rpc.ts';
 export * from './e2e.ts';
 export * from './connection.ts';

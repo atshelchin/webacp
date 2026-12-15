@@ -20,11 +20,13 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
+use webacp_proto::codes::rpc::{AGENT_UNAVAILABLE, METHOD_NOT_FOUND};
 
 use crate::agents::mcp::{SlotGuard, ToolCall};
 use crate::agents::shell_env::SCRUBBED_ENV;
 use crate::agents::{AgentSpec, find_command};
 use crate::config::Config;
+use crate::rpc;
 
 /// An unanswered `session/request_permission` is cancelled after this.
 pub const PERMISSION_TIMEOUT: Duration = Duration::from_secs(300);
@@ -46,7 +48,6 @@ const EXIT_GRACE: Duration = Duration::from_secs(5);
 #[cfg(unix)]
 const TERMINATE_GRACE: Duration = Duration::from_secs(2);
 const STDERR_TAIL: usize = 20;
-const METHOD_NOT_FOUND: i64 = -32601;
 
 static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
 
@@ -177,6 +178,32 @@ pub struct AgentRun {
     _using: Option<crate::agents::managed::InUse>,
 }
 
+/// The agent process's ends: what it is sent, what it says, the process,
+/// and the last lines of its stderr.
+struct Ends {
+    stdin: mpsc::UnboundedSender<String>,
+    lines: mpsc::UnboundedReceiver<String>,
+    child: Child,
+    stderr: Arc<Mutex<VecDeque<String>>>,
+}
+
+/// A run's MCP endpoint for page tools (`crate::agents::mcp`).
+struct PageTools {
+    slot: u64,
+    guard: SlotGuard,
+    calls: mpsc::UnboundedReceiver<ToolCall>,
+}
+
+impl PageTools {
+    /// A new endpoint, offering `tools`.
+    fn register(mcp: &Arc<crate::agents::mcp::Hub>, tools: Vec<Value>) -> PageTools {
+        let slot = mcp.new_slot();
+        let (guard, calls) = mcp.register(slot);
+        mcp.set_tools(slot, tools);
+        PageTools { slot, guard, calls }
+    }
+}
+
 impl AgentRun {
     /// Start `spec`'s process. `tools` are the page tools registered so far.
     /// `dir`: the folder its process starts in (checked by the caller),
@@ -279,21 +306,42 @@ impl AgentRun {
             }
         });
 
-        let agent_id = spec.id.clone();
-        let slot = cfg.mcp.new_slot();
-        let (slot_guard, calls) = cfg.mcp.register(slot);
-        cfg.mcp.set_tools(slot, tools);
-        Ok(AgentRun {
-            id,
-            spec,
-            owner,
+        let recorder =
+            crate::workspace::Recorder::new(&spec.id, cfg.memory.as_ref().map(|m| m.tx.clone()));
+        let ends = Ends {
             stdin: stdin_tx,
             lines,
             child,
             stderr,
-            slot,
-            calls,
-            _slot: slot_guard,
+        };
+        let page_tools = PageTools::register(&cfg.mcp, tools);
+        let mut run = AgentRun::assemble(id, spec, owner, ends, page_tools, running, recorder);
+        run._using = using;
+        Ok(run)
+    }
+
+    /// A run of `spec` over the process `ends`, before anything was said:
+    /// every run is put together here (tests' runs too).
+    fn assemble(
+        id: u64,
+        spec: AgentSpec,
+        owner: Option<String>,
+        ends: Ends,
+        page_tools: PageTools,
+        running: RunningGuard,
+        recorder: crate::workspace::Recorder,
+    ) -> AgentRun {
+        AgentRun {
+            id,
+            spec,
+            owner,
+            stdin: ends.stdin,
+            lines: ends.lines,
+            child: ends.child,
+            stderr: ends.stderr,
+            slot: page_tools.slot,
+            calls: page_tools.calls,
+            _slot: page_tools.guard,
             running,
             takes_options: false,
             mcp_http: false,
@@ -305,12 +353,9 @@ impl AgentRun {
             sessions: Vec::new(),
             pending_permissions: HashMap::new(),
             started: Instant::now(),
-            recorder: crate::workspace::Recorder::new(
-                &agent_id,
-                cfg.memory.as_ref().map(|m| m.tx.clone()),
-            ),
-            _using: using,
-        })
+            recorder,
+            _using: None,
+        }
     }
 
     /// Pass a message from the page to the agent.
@@ -395,8 +440,11 @@ impl AgentRun {
                 if method.starts_with("fs/") || method.starts_with("terminal/") =>
             {
                 // Not declared in `initialize`; never passed to the browser.
-                self.send(&json!({ "jsonrpc": "2.0", "id": id, "error": {
-                    "code": METHOD_NOT_FOUND, "message": format!("{method} is not offered by this client") } }));
+                self.send(&rpc::error(
+                    id,
+                    METHOD_NOT_FOUND,
+                    &format!("{method} is not offered by this client"),
+                ));
                 return false;
             }
             (None, Some(id)) => {
@@ -447,7 +495,7 @@ impl AgentRun {
         let mut ids = Vec::new();
         for key in expired {
             let (id, _) = self.pending_permissions.remove(&key).expect("listed");
-            self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "cancelled" } } }));
+            self.send(&rpc::cancelled_permission(&id));
             ids.push(id);
         }
         ids
@@ -499,7 +547,8 @@ pub const MAX_TERMINALS: usize = 8;
 /// Prompts that may wait for the current turn, at most, and their bytes.
 pub const MAX_QUEUED: usize = 16;
 const MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
-/// What may wait to be sent to one terminal: past it, that terminal is
+/// What may wait to be sent to one terminal, until the connection to the
+/// relay has written it (`crate::pages::uplink`): past it, that terminal is
 /// detached (too slow) rather than holding up the agent or the others.
 const TERMINAL_BACKLOG: usize = 64 * 1024 * 1024;
 /// Agent requests answered (or expired), remembered to drop late answers.
@@ -578,6 +627,9 @@ pub struct Joining {
     pub instructions: Option<String>,
     /// The channel is encrypted end to end (`_webacp/e2e`).
     pub sealed: bool,
+    /// The page's channel: what waits for it in the connection to the relay
+    /// counts toward its backlog too ([`Lot::sending`]).
+    pub channel: Option<u32>,
 }
 
 /// What the device notes about a setup request (`session/new`, `load`,
@@ -612,7 +664,11 @@ struct Terminal {
     number: u32,
     label: String,
     tx: mpsc::UnboundedSender<ToTerminal>,
+    /// What waits in `tx`.
     backlog: Arc<AtomicUsize>,
+    /// What waits for its page in the connection to the relay, once its
+    /// channel took it from `tx` ([`Lot::sending`]).
+    sending: Option<Arc<AtomicUsize>>,
     tools: Option<Vec<Value>>,
     instructions: Option<String>,
 }
@@ -630,11 +686,16 @@ impl Terminal {
             .is_none_or(|tools| tools.iter().any(|t| t["name"] == name))
     }
 
-    /// Hand `item` over; false if the terminal is gone or too far behind.
+    /// Hand `item` over; false if the terminal is gone or too far behind:
+    /// what waits for it here and what waits in the connection, together.
     fn push(&self, item: ToTerminal, limit: usize) -> bool {
         if let ToTerminal::Line(line) = &item {
-            let waiting = self.backlog.fetch_add(line.len(), Ordering::SeqCst) + line.len();
-            if waiting > limit {
+            let here = self.backlog.fetch_add(line.len(), Ordering::SeqCst) + line.len();
+            let sending = self
+                .sending
+                .as_ref()
+                .map_or(0, |s| s.load(Ordering::SeqCst));
+            if here + sending > limit {
                 return false;
             }
         }
@@ -729,7 +790,7 @@ pub struct Live {
 }
 
 fn notice(method: &str, params: Value) -> String {
-    json!({ "jsonrpc": "2.0", "method": method, "params": params }).to_string()
+    rpc::notification(method, params).to_string()
 }
 
 /// A queued prompt's blocks as shown to the terminals: without the bytes
@@ -1137,12 +1198,12 @@ impl State {
         for (key, id) in keys {
             let Some(run) = self.run.as_mut() else { return };
             run.pending_permissions.remove(&key);
-            run.send(&json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "cancelled" } } }));
+            run.send(&rpc::cancelled_permission(&id));
             self.open.retain(|(k, _)| *k != key);
             self.remember_answered(key);
             self.send_all(notice(
                 "_webacp/answered",
-                json!({ "id": id, "from": null, "result": { "outcome": { "outcome": "cancelled" } } }),
+                json!({ "id": id, "from": null, "result": rpc::cancelled_outcome() }),
             ));
         }
     }
@@ -1333,12 +1394,17 @@ impl Live {
     pub fn queue_remove(&self, id: &str) -> Result<Value, Refusal> {
         self.locked(|st| {
             let at = st.queue.iter().position(|q| q.id == id).ok_or_else(|| {
-                (crate::pages::channel::INVALID_PARAMS, format!("No prompt {id:?} is waiting"))
+                (
+                    crate::pages::channel::INVALID_PARAMS,
+                    format!("No prompt {id:?} is waiting"),
+                )
             })?;
             let item = st.queue.remove(at).expect("found");
             st.queued_bytes -= item.bytes;
-            let answer = json!({ "jsonrpc": "2.0", "id": item.message["id"],
-                "result": { "stopReason": "cancelled", "_meta": { "webacp": { "removed": true } } } });
+            let answer = rpc::result(
+                &item.message["id"],
+                json!({ "stopReason": "cancelled", "_meta": { "webacp": { "removed": true } } }),
+            );
             if st.terminal(item.terminal).is_some() {
                 st.send_one(item.terminal, answer.to_string());
             }
@@ -1352,7 +1418,10 @@ impl Live {
     pub fn queue_send_now(&self, id: &str) -> Result<Value, Refusal> {
         self.locked(|st| {
             let at = st.queue.iter().position(|q| q.id == id).ok_or_else(|| {
-                (crate::pages::channel::INVALID_PARAMS, format!("No prompt {id:?} is waiting"))
+                (
+                    crate::pages::channel::INVALID_PARAMS,
+                    format!("No prompt {id:?} is waiting"),
+                )
             })?;
             let item = st.queue.remove(at).expect("found");
             st.queue.push_front(item);
@@ -1360,7 +1429,10 @@ impl Live {
             if let Some(run) = st.run.as_mut()
                 && st.turn.is_some()
             {
-                run.send(&json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } }));
+                run.send(&rpc::notification(
+                    "session/cancel",
+                    json!({ "sessionId": session }),
+                ));
             }
             st.cancel_permissions(session.as_deref());
             st.queue_changed();
@@ -1382,8 +1454,10 @@ impl Live {
                     .queue
                     .iter()
                     .filter(|q| q.terminal == terminal)
-                    .map(|q| json!({ "jsonrpc": "2.0", "id": q.message["id"], "error": {
-                        "code": crate::pages::channel::AGENT_UNAVAILABLE, "message": "The agent was stopped" } }).to_string())
+                    .map(|q| {
+                        rpc::error(&q.message["id"], AGENT_UNAVAILABLE, "The agent was stopped")
+                            .to_string()
+                    })
                     .collect();
                 st.end = Some("stopped by the page");
                 st.wake_pump = true;
@@ -1405,14 +1479,22 @@ impl Live {
                 return;
             };
             st.terminals.remove(at);
-            let dropped: usize = st.queue.iter().filter(|q| q.terminal == terminal).map(|q| q.bytes).sum();
+            let dropped: usize = st
+                .queue
+                .iter()
+                .filter(|q| q.terminal == terminal)
+                .map(|q| q.bytes)
+                .sum();
             let before = st.queue.len();
             st.queue.retain(|q| q.terminal != terminal);
             st.queued_bytes -= dropped;
             if let Some(turn) = st.turn.as_ref().filter(|t| t.terminal == terminal) {
                 let session = turn.session.clone();
                 if let Some(run) = st.run.as_mut() {
-                    run.send(&json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } }));
+                    run.send(&rpc::notification(
+                        "session/cancel",
+                        json!({ "sessionId": session }),
+                    ));
                 }
                 st.cancel_permissions(session.as_deref());
             }
@@ -1446,6 +1528,9 @@ impl Live {
                 "That agent is no longer running (it ended, or is ending)".to_string(),
             )
         };
+        let sending = joining
+            .channel
+            .and_then(|channel| Some(self.lot.upgrade()?.sending(channel)));
         let (attached, answer, after) = self.locked(|st| {
             if st.end.is_some() {
                 return Err(gone());
@@ -1494,6 +1579,7 @@ impl Live {
                 label: joining.label,
                 tx,
                 backlog: backlog.clone(),
+                sending,
                 tools: joining.tools,
                 instructions: joining.instructions,
             });
@@ -1839,8 +1925,12 @@ impl Live {
         };
         for terminal in &terminals {
             for item in queue.iter().filter(|q| q.terminal == terminal.number) {
-                let _ = terminal.tx.send(ToTerminal::Line(json!({ "jsonrpc": "2.0", "id": item.message["id"], "error": {
-                    "code": crate::pages::channel::AGENT_UNAVAILABLE, "message": format!("The prompt did not run: {reason}") } }).to_string()));
+                let answer = rpc::error(
+                    &item.message["id"],
+                    AGENT_UNAVAILABLE,
+                    &format!("The prompt did not run: {reason}"),
+                );
+                let _ = terminal.tx.send(ToTerminal::Line(answer.to_string()));
             }
             if let Some(notice) = &notice {
                 let _ = terminal.tx.send(ToTerminal::Line(notice.clone()));
@@ -1864,6 +1954,9 @@ pub struct Lot {
     backlog: usize,
     /// Conversations of the apps that changed (`_webacp/conversations/changed`).
     pub changes: tokio::sync::broadcast::Sender<Change>,
+    /// What waits for each page (by channel) in the connection to the relay,
+    /// not written yet: [`Lot::sending`].
+    sending: Mutex<HashMap<u32, Arc<AtomicUsize>>>,
 }
 
 impl Lot {
@@ -1905,7 +1998,27 @@ impl Lot {
             buffer,
             backlog,
             changes: tokio::sync::broadcast::channel(1024).0,
+            sending: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The bytes waiting for the page of `channel` in the connection to the
+    /// relay: `crate::pages::uplink` counts them until the socket has taken
+    /// them, and they count toward the backlog of that page's terminal, so a
+    /// page the connection cannot keep up with is let go like any slow page.
+    pub fn sending(&self, channel: u32) -> Arc<AtomicUsize> {
+        self.sending
+            .lock()
+            .unwrap()
+            .entry(channel)
+            .or_default()
+            .clone()
+    }
+
+    /// The page of `channel` is gone (or a new one takes its number): what is
+    /// still on its way for it is no longer counted toward anyone.
+    pub fn forget_sending(&self, channel: u32) {
+        self.sending.lock().unwrap().remove(&channel);
     }
 
     /// How long a parked run waits for its page.
@@ -2208,34 +2321,22 @@ pub mod scripted {
             heard,
             says: Some(says),
         });
-        let slot = cfg.mcp.new_slot();
-        let (slot_guard, calls) = cfg.mcp.register(slot);
-        cfg.mcp.set_tools(slot, tools);
-        AgentRun {
-            id: NEXT_RUN.fetch_add(1, Ordering::SeqCst),
-            recorder: crate::workspace::Recorder::new(&spec.id, None),
-            spec,
-            owner,
+        let recorder = crate::workspace::Recorder::new(&spec.id, None);
+        let ends = Ends {
             stdin: stdin_tx,
             lines,
             child,
             stderr: Arc::new(Mutex::new(VecDeque::new())),
-            slot,
-            calls,
-            _slot: slot_guard,
+        };
+        AgentRun::assemble(
+            NEXT_RUN.fetch_add(1, Ordering::SeqCst),
+            spec,
+            owner,
+            ends,
+            PageTools::register(&cfg.mcp, tools),
             running,
-            takes_options: false,
-            mcp_http: false,
-            init_id: None,
-            init_result: None,
-            setups: HashMap::new(),
-            setup_context: HashMap::new(),
-            context: HashMap::new(),
-            sessions: Vec::new(),
-            pending_permissions: HashMap::new(),
-            started: Instant::now(),
-            _using: None,
-        }
+            recorder,
+        )
     }
 }
 

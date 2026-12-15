@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod auth;
+pub mod codes;
 
 /// The channel of control messages between the device and the relay.
 pub const CONTROL: u32 = 0;

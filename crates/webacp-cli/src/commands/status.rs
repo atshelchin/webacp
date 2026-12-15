@@ -11,7 +11,7 @@ pub async fn status(home: Home) -> anyhow::Result<()> {
     let p = ui::Paint::out();
     let identity = home.identity()?;
     let config = home.config()?;
-    let env = shell_env::capture().await;
+    let path = shell_env::agents_path(&home).await;
     let agents = agents::all(&config.agents);
     const W: usize = 9;
     println!();
@@ -140,7 +140,7 @@ pub async fn status(home: Home) -> anyhow::Result<()> {
     println!("{}", p.row("Account", &account_line(&home, &p).await, W));
     let ready: Vec<String> = agents
         .into_iter()
-        .filter(|a| a.available(&env.path))
+        .filter(|a| a.available(&path))
         .map(|a| a.name)
         .collect();
     let found = if ready.is_empty() {

@@ -9,6 +9,7 @@
 //! - `speech/`: speech, voice messages and voice calls.
 //! - `admin/`: managing the computer from a page, updates, the service.
 //! - `paths`: whether a path is inside a folder, for every place that asks.
+//! - `rpc`: JSON-RPC messages, made one way.
 //! - `ui`: terminal output.
 
 mod admin;
@@ -21,6 +22,7 @@ pub mod config;
 mod device;
 mod pages;
 mod paths;
+mod rpc;
 mod speech;
 mod ui;
 mod workspace;

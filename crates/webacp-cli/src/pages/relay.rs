@@ -8,29 +8,31 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use webacp_proto::{self as proto, ChannelInfo, Control, auth};
 
 use crate::config::Config;
+use crate::device::home::Identity;
 use crate::pages::channel::{self, ChannelHandle};
+use crate::pages::uplink::Uplink;
 
 const PING_EVERY: Duration = Duration::from_secs(25);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
 /// The device's address at the relay, signed now (the signature is good
 /// for a few minutes, so every attempt signs afresh).
-fn signed_url(cfg: &Config) -> String {
+fn signed_url(link: &Link) -> String {
     let ts = crate::device::home::now_ms();
-    let sig = cfg
+    let sig = link
         .identity
-        .sign(&auth::device_connect_text(&cfg.device, ts));
+        .sign(&auth::device_connect_text(&link.device, ts));
     format!(
         "{}/v1/device?id={}&pub={}&ts={ts}&sig={sig}",
-        cfg.relay.trim_end_matches('/'),
-        cfg.device,
-        cfg.identity.public
+        link.relay.trim_end_matches('/'),
+        link.device,
+        link.identity.public
     )
 }
 
@@ -76,8 +78,27 @@ pub fn authorized(
     }
 }
 
-pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+/// What connecting needs, known before the rest of the device is ready.
+pub struct Link {
+    pub relay: String,
+    pub device: String,
+    pub identity: Identity,
+}
+
+/// Stay connected to the relay. The first connection is made as soon as
+/// `up` starts, while it reads the login shell's environment (a second or
+/// more); what the relay sends waits in the socket until `ready` has the
+/// device to serve it with.
+pub async fn run(
+    link: Link,
+    mut ready: watch::Receiver<Option<Arc<Config>>>,
+) -> anyhow::Result<()> {
+    let (out_tx, out_rx) = mpsc::unbounded_channel::<String>();
+    let mut out = Out {
+        tx: out_tx,
+        rx: Some(out_rx),
+        uplink: None,
+    };
     let mut channels: HashMap<u32, ChannelHandle> = HashMap::new();
     let mut backoff = Duration::from_secs(1);
     loop {
@@ -86,20 +107,13 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
         let config = WebSocketConfig::default()
             .max_message_size(Some(proto::MAX_MESSAGE * 2))
             .max_frame_size(Some(proto::MAX_MESSAGE * 2));
-        let url = signed_url(&cfg);
+        let url = signed_url(&link);
         match tokio_tungstenite::connect_async_with_config(url.as_str(), Some(config), true).await {
-            Ok((ws, _)) => {
-                tracing::info!("connected to the relay");
-                cfg.status.set_connected(true);
-                backoff = Duration::from_secs(1);
-                let ended = serve(ws, &cfg, &out_tx, &mut out_rx, &mut channels).await;
-                cfg.status.set_connected(false);
-                match ended {
-                    Ok(()) => tracing::warn!("the relay closed the connection"),
-                    Err(error) => tracing::warn!("lost the relay: {error}"),
-                }
-            }
-            Err(error) => tracing::warn!("cannot reach the relay at {}: {error}", cfg.relay),
+            Ok((ws, _)) => match serve(ws, &mut ready, &mut out, &mut channels).await {
+                Ok(()) => tracing::warn!("the relay closed the connection"),
+                Err(error) => tracing::warn!("lost the relay: {error}"),
+            },
+            Err(error) => tracing::warn!("cannot reach the relay at {}: {error}", link.relay),
         }
         tracing::info!("reconnecting in {} s", backoff.as_secs());
         tokio::time::sleep(backoff).await;
@@ -107,45 +121,128 @@ pub async fn run(cfg: Arc<Config>) -> anyhow::Result<()> {
     }
 }
 
+/// Where channels send their frames for the relay: one queue, which the
+/// uplink (once there is a device) sorts by page. It outlives connections:
+/// what is sent while the relay is away goes out after reconnecting.
+struct Out {
+    tx: mpsc::UnboundedSender<String>,
+    rx: Option<mpsc::UnboundedReceiver<String>>,
+    uplink: Option<Arc<Uplink>>,
+}
+
+impl Out {
+    /// The uplink, started the first time.
+    fn uplink(&mut self, cfg: &Arc<Config>) -> Arc<Uplink> {
+        let rx = &mut self.rx;
+        self.uplink
+            .get_or_insert_with(|| {
+                let uplink = Uplink::new(cfg.lot.clone());
+                let mut rx = rx.take().expect("taken once");
+                let sorting = uplink.clone();
+                // Counted as soon as a channel sends it, also while a large
+                // frame is being written.
+                tokio::spawn(async move {
+                    while let Some(frame) = rx.recv().await {
+                        sorting.push(frame);
+                    }
+                });
+                uplink
+            })
+            .clone()
+    }
+}
+
 async fn serve<S>(
     ws: tokio_tungstenite::WebSocketStream<S>,
-    cfg: &Arc<Config>,
-    out_tx: &mpsc::UnboundedSender<String>,
-    out_rx: &mut mpsc::UnboundedReceiver<String>,
+    ready: &mut watch::Receiver<Option<Arc<Config>>>,
+    out: &mut Out,
     channels: &mut HashMap<u32, ChannelHandle>,
 ) -> anyhow::Result<()>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    let (mut sink, mut stream) = ws.split();
+    let (mut sink, stream) = ws.split();
+    let cfg = device(ready, &mut sink).await?;
+    let uplink = out.uplink(&cfg);
+    tracing::info!("connected to the relay");
+    cfg.status.set_connected(true);
+    let ended = tokio::select! {
+        ended = read(stream, &cfg, &out.tx, &uplink, channels) => ended,
+        ended = write(sink, &uplink) => ended,
+    };
+    cfg.status.set_connected(false);
+    ended
+}
+
+/// The device, once `up` has it ready; the connection is kept alive
+/// meanwhile.
+async fn device<K>(
+    ready: &mut watch::Receiver<Option<Arc<Config>>>,
+    sink: &mut K,
+) -> anyhow::Result<Arc<Config>>
+where
+    K: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
     let mut ping = tokio::time::interval(PING_EVERY);
     loop {
         tokio::select! {
-            message = stream.next() => match message {
-                Some(Ok(Message::Text(text))) => on_frame(text.as_str(), cfg, out_tx, channels, &mut sink).await?,
-                Some(Ok(Message::Close(_))) | None => return Ok(()),
-                Some(Ok(_)) => {}
-                Some(Err(error)) => return Err(error.into()),
-            },
-            Some(frame) = out_rx.recv() => sink.send(Message::Text(frame.into())).await?,
+            cfg = ready.wait_for(Option::is_some) => {
+                return Ok(cfg?.clone().expect("waited for it"));
+            }
             _ = ping.tick() => sink.send(Message::Ping(Vec::new().into())).await?,
         }
     }
 }
 
-async fn on_frame<K>(
-    frame: &str,
+/// What the relay sends, until it closes the connection.
+async fn read<S>(
+    mut stream: S,
     cfg: &Arc<Config>,
     out_tx: &mpsc::UnboundedSender<String>,
+    uplink: &Uplink,
     channels: &mut HashMap<u32, ChannelHandle>,
-    sink: &mut K,
 ) -> anyhow::Result<()>
+where
+    S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    loop {
+        match stream.next().await {
+            Some(Ok(Message::Text(text))) => on_frame(text.as_str(), cfg, out_tx, uplink, channels),
+            Some(Ok(Message::Close(_))) | None => return Ok(()),
+            Some(Ok(_)) => {}
+            Some(Err(error)) => return Err(error.into()),
+        }
+    }
+}
+
+/// Write what waits in `uplink`, page by page in turn, and a ping now and
+/// then. A frame counts as waiting for its page until it is written.
+pub(crate) async fn write<K>(mut sink: K, uplink: &Uplink) -> anyhow::Result<()>
 where
     K: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
 {
+    let mut ping = tokio::time::interval(PING_EVERY);
+    loop {
+        tokio::select! {
+            mut frame = uplink.next() => {
+                sink.send(Message::Text(frame.take().into())).await?;
+                drop(frame);
+            }
+            _ = ping.tick() => sink.send(Message::Ping(Vec::new().into())).await?,
+        }
+    }
+}
+
+fn on_frame(
+    frame: &str,
+    cfg: &Arc<Config>,
+    out_tx: &mpsc::UnboundedSender<String>,
+    uplink: &Uplink,
+    channels: &mut HashMap<u32, ChannelHandle>,
+) {
     let Some((channel, payload)) = proto::decode(frame) else {
         tracing::warn!("dropped a malformed frame from the relay");
-        return Ok(());
+        return;
     };
     if channel != proto::CONTROL {
         match channels.get(&channel) {
@@ -159,10 +256,10 @@ where
                     channel,
                     reason: Some("unknown channel".into()),
                 };
-                sink.send(Message::Text(close.frame().into())).await?;
+                uplink.push(close.frame());
             }
         }
-        return Ok(());
+        return;
     }
     let open = |channels: &mut HashMap<u32, ChannelHandle>, info: ChannelInfo| {
         if channels
@@ -187,25 +284,35 @@ where
                 return;
             }
         };
+        // A new page with this number: nothing still on its way is its.
+        cfg.lot.forget_sending(info.channel);
         channels.insert(
             info.channel,
             channel::spawn(cfg.clone(), info, program, out_tx.clone()),
         );
     };
+    let close = |channels: &mut HashMap<u32, ChannelHandle>, channel: u32| {
+        channels.remove(&channel);
+        cfg.lot.forget_sending(channel);
+    };
     match serde_json::from_str::<Control>(payload) {
         Ok(Control::Sync { channels: live }) => {
-            channels.retain(|id, _| live.iter().any(|info| info.channel == *id));
+            let gone: Vec<u32> = channels
+                .keys()
+                .filter(|id| !live.iter().any(|info| info.channel == **id))
+                .copied()
+                .collect();
+            for channel in gone {
+                close(channels, channel);
+            }
             for info in live {
                 open(channels, info);
             }
         }
         Ok(Control::Open(info)) => open(channels, info),
-        Ok(Control::Close { channel, .. }) => {
-            channels.remove(&channel);
-        }
+        Ok(Control::Close { channel, .. }) => close(channels, channel),
         Err(error) => tracing::warn!("unknown control message from the relay: {error}"),
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -240,23 +347,16 @@ mod tests {
     async fn frames_for_a_channel_that_ended_are_refused() {
         let device = crate::pages::channel::harness::Device::new("relay-ended");
         let (out_tx, _out_rx) = mpsc::unbounded_channel();
+        let uplink = crate::pages::uplink::Uplink::new(device.cfg.lot.clone());
         let mut channels = HashMap::new();
         channels.insert(5, ChannelHandle::of_ended());
-        let sent = std::sync::Mutex::new(Vec::new());
-        let mut sink = Box::pin(futures_util::sink::unfold((), |(), message: Message| {
-            sent.lock().unwrap().push(message);
-            async { Ok::<_, tokio_tungstenite::tungstenite::Error>(()) }
-        }));
         let frame = proto::encode(5, r#"{"jsonrpc":"2.0","id":1,"method":"_webacp/info"}"#);
-        on_frame(&frame, &device.cfg, &out_tx, &mut channels, &mut sink)
-            .await
-            .unwrap();
+        on_frame(&frame, &device.cfg, &out_tx, &uplink, &mut channels);
         assert!(channels.is_empty(), "its handle is dropped");
-        drop(sink);
-        let sent = sent.into_inner().unwrap();
-        let Some(Message::Text(close)) = sent.first() else {
-            panic!("{sent:?}");
-        };
+        let close = tokio::time::timeout(std::time::Duration::from_secs(1), uplink.next())
+            .await
+            .expect("the relay is told")
+            .take();
         let (channel, payload) = proto::decode(close.as_str()).unwrap();
         assert_eq!(channel, proto::CONTROL);
         assert!(

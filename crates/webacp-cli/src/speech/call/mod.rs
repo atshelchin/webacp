@@ -319,7 +319,10 @@ impl Call {
         }
         if busy {
             self.hush = true;
-            out.push(Effect::ToAgent(json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": self.session } })));
+            out.push(Effect::ToAgent(crate::rpc::notification(
+                "session/cancel",
+                json!({ "sessionId": self.session }),
+            )));
         }
         out
     }
@@ -378,8 +381,11 @@ impl Call {
         if let Some(note) = self.note.take() {
             hidden.push(crate::workspace::record::unrecorded(&note));
         }
-        let message = json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
-                              "params": { "sessionId": self.session, "prompt": prompt } });
+        let message = crate::rpc::request(
+            &id,
+            "session/prompt",
+            json!({ "sessionId": self.session, "prompt": prompt }),
+        );
         self.prompt = Some((id.clone(), lang.clone()));
         self.waiting = false;
         self.hush = false;

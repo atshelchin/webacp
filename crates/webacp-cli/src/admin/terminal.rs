@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::io::{Read as _, Write};
 
 use anyhow::Context as _;
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -64,6 +64,46 @@ fn shell() -> (String, Vec<String>) {
     (shell, vec!["-l".into()])
 }
 
+/// `program args` as a terminal runs it: in the home folder, with the login
+/// shell's environment, `path` as its `PATH`, and `TERM` set. Shared by a
+/// page's terminal and a management job's login (`super::manage`).
+pub(crate) fn command(
+    cfg: &Config,
+    program: impl AsRef<std::ffi::OsStr>,
+    args: &[String],
+    path: OsString,
+) -> CommandBuilder {
+    let mut cmd = CommandBuilder::new(program);
+    cmd.args(args);
+    if let Some(home) = crate::device::home::home_dir() {
+        cmd.cwd(home);
+    }
+    for (name, value) in &cfg.env.extra {
+        cmd.env(name, value);
+    }
+    cmd.env("PATH", path);
+    cmd.env("TERM", "xterm-256color");
+    cmd
+}
+
+/// Start `cmd` in a new terminal of `size`: the child, and the terminal's
+/// side to read and write (`what` names it in an error).
+pub(crate) fn spawn(
+    size: PtySize,
+    cmd: CommandBuilder,
+    what: &str,
+) -> anyhow::Result<(Box<dyn Child + Send + Sync>, Box<dyn MasterPty + Send>)> {
+    let pair = native_pty_system()
+        .openpty(size)
+        .context("opening a terminal")?;
+    let child = pair
+        .slave
+        .spawn_command(cmd)
+        .with_context(|| format!("starting {what}"))?;
+    drop(pair.slave);
+    Ok((child, pair.master))
+}
+
 /// Open terminal `id`; its output and its end go to `push` as notifications
 /// (`OUTPUT {term, data}` with the bytes as base64url, `EXIT {term, code}`).
 pub fn open(
@@ -73,28 +113,12 @@ pub fn open(
     rows: u16,
     push: mpsc::UnboundedSender<(String, Value)>,
 ) -> anyhow::Result<Terminal> {
-    let pair = native_pty_system()
-        .openpty(size(cols, rows))
-        .context("opening a terminal")?;
     let (program, args) = shell();
-    let mut cmd = CommandBuilder::new(&program);
-    cmd.args(&args);
-    if let Some(home) = crate::device::home::home_dir() {
-        cmd.cwd(home);
-    }
-    for (name, value) in &cfg.env.extra {
-        cmd.env(name, value);
-    }
-    cmd.env("PATH", OsString::from(&cfg.env.path));
-    cmd.env("TERM", "xterm-256color");
+    let mut cmd = command(cfg, &program, &args, OsString::from(&cfg.env.path));
     cmd.env("COLORTERM", "truecolor");
-    let mut child = pair
-        .slave
-        .spawn_command(cmd)
-        .with_context(|| format!("starting {program}"))?;
-    drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader()?;
-    let writer = pair.master.take_writer()?;
+    let (mut child, master) = spawn(size(cols, rows), cmd, &program)?;
+    let mut reader = master.try_clone_reader()?;
+    let writer = master.take_writer()?;
     let killer = child.clone_killer();
 
     let term = id.to_string();
@@ -121,7 +145,7 @@ pub fn open(
     });
     Ok(Terminal {
         writer: std::sync::Mutex::new(writer),
-        master: std::sync::Mutex::new(pair.master),
+        master: std::sync::Mutex::new(master),
         killer,
     })
 }

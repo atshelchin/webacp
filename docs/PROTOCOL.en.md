@@ -144,11 +144,20 @@ When the relay ends a connection itself, it **first** sends a notification, then
 
 | Code | Meaning | What the app should do |
 |---|---|---|
+| 4000 | The device connected again and the relay closed its older socket (sent to the device only, never to a page) | — |
 | 4001 | Missing or malformed parameters, or an invalid signature | Fix the implementation |
 | 4002 | `ts` is more than 5 minutes from the relay's clock | Ask the person to correct their computer's clock |
 | 4003 | Not paired, paired with another site, or revoked | Delete the stored pairing and pair again |
 | 4004 | The device closed this channel (for example, the device no longer has this pairing) | Tell the person; pair again if needed |
+| 4005 | Connected with an account (2.8): the free week is over and the owner is not a member; `reason` starts with `upgrade_required` and carries the payment page address | Show the person where to become a member |
 | 1009 | Message over 32 MiB | — |
+
+Pages also close a connection themselves with two codes of their own. They are page-local: the relay never sends them, and they are kept apart from the relay's codes above.
+
+| Code | Meaning |
+|---|---|
+| 4095 | The page gave up on end-to-end encryption (2.5) |
+| 4096 | The device refused the owner's permission the page offered (`_webacp/e2e/refused`, 2.8) |
 
 When the person runs `webacp revoke <origin>` on the device, open pages of that origin get 4003 at once.
 

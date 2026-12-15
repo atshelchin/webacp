@@ -17,6 +17,7 @@ use std::cell::RefCell;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use webacp_proto::auth;
+use webacp_proto::codes::close;
 use worker::*;
 
 use crate::{device_stub, internal, json_body, json_error, now_ms};
@@ -461,20 +462,20 @@ impl DurableObject for Account {
                         .unwrap_or(0);
                     if revoked_until > now_ms() {
                         return Response::from_json(
-                            &json!({ "ok": false, "code": 4003, "reason": "This browser's permission was revoked: sign in again" }),
+                            &json!({ "ok": false, "code": close::NOT_PAIRED, "reason": "This browser's permission was revoked: sign in again" }),
                         );
                     }
                     let before = storage.get::<u64>("before").await?.unwrap_or(0);
                     if body["issued"].as_u64().is_some_and(|s| s * 1000 < before) {
                         return Response::from_json(
-                            &json!({ "ok": false, "code": 4003, "reason": "Sign-ins before a revocation no longer count: sign in again" }),
+                            &json!({ "ok": false, "code": close::NOT_PAIRED, "reason": "Sign-ins before a revocation no longer count: sign in again" }),
                         );
                     }
                 }
                 let status = self.status().await?;
                 if status["allowed"] == false {
                     return Response::from_json(
-                        &json!({ "ok": false, "code": 4005, "reason": format!("upgrade_required: the free week has ended; become a member at {}", status["upgrade"].as_str().unwrap_or_default()) }),
+                        &json!({ "ok": false, "code": close::UPGRADE_REQUIRED, "reason": format!("upgrade_required: the free week has ended; become a member at {}", status["upgrade"].as_str().unwrap_or_default()) }),
                     );
                 }
                 Response::from_json(&json!({ "ok": true }))

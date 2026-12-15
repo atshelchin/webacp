@@ -2,6 +2,8 @@
 // ids, limits and close codes. Small on purpose: an app can show and handle
 // these before it loads ./connection.ts.
 
+import { CLOSE } from './codes.ts';
+
 export class RpcError extends Error {
 	code: number;
 	data?: unknown;
@@ -24,12 +26,12 @@ export const MAX_MESSAGE = 24 * 1024 * 1024;
 
 /** End-to-end encryption failed, as the page decided (§2.5). Not 4005: that
  * is the relay's "upgrade required" (§2.8), and the two must stay apart. */
-export const CLOSE_E2E_FAILED = 4095;
+export const CLOSE_E2E_FAILED = CLOSE.E2E_FAILED;
 /** The device refused the owner's permission in the offer
  * (`_webacp/e2e/refused`, §2.8); the reason is the device's. */
-export const CLOSE_ACCOUNT_REFUSED = 4096;
+export const CLOSE_ACCOUNT_REFUSED = CLOSE.ACCOUNT_REFUSED;
 /** The relay's: the free week is over and the owner is not a member (§2.8);
  * only ever from `_webacp/closed`. */
-export const CLOSE_UPGRADE_REQUIRED = 4005;
+export const CLOSE_UPGRADE_REQUIRED = CLOSE.UPGRADE_REQUIRED;
 
 export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));

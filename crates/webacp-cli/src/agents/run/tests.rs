@@ -47,6 +47,7 @@ fn joining() -> Joining {
         tools: None,
         instructions: None,
         sealed: false,
+        channel: None,
     }
 }
 
@@ -87,32 +88,29 @@ fn echo_run(running: &Arc<Running>, owner: &str) -> AgentRun {
             }
         }
     });
-    let (slot_guard, calls) = crate::agents::mcp::Hub::detached().register(1);
-    AgentRun {
-        id: NEXT_RUN.fetch_add(1, Ordering::SeqCst),
-        spec: crate::agents::builtin().remove(0),
-        owner: Some(owner.to_string()),
+    let (guard_slot, calls) = crate::agents::mcp::Hub::detached().register(1);
+    let ends = Ends {
         stdin: stdin_tx,
         lines,
         child,
         stderr: Arc::new(Mutex::new(VecDeque::new())),
+    };
+    let page_tools = PageTools {
         slot: 1,
+        guard: guard_slot,
         calls,
-        _slot: slot_guard,
-        running: guard,
-        takes_options: false,
-        mcp_http: false,
-        init_id: None,
-        init_result: None,
-        setups: HashMap::new(),
-        setup_context: HashMap::new(),
-        context: HashMap::new(),
-        sessions: vec!["s1".into()],
-        pending_permissions: HashMap::new(),
-        started: Instant::now(),
-        recorder: crate::workspace::Recorder::new("echo", None),
-        _using: None,
-    }
+    };
+    let mut run = AgentRun::assemble(
+        NEXT_RUN.fetch_add(1, Ordering::SeqCst),
+        crate::agents::builtin().remove(0),
+        Some(owner.to_string()),
+        ends,
+        page_tools,
+        guard,
+        crate::workspace::Recorder::new("echo", None),
+    );
+    run.sessions = vec!["s1".into()];
+    run
 }
 
 /// Whether `what` comes true within 5 s.
@@ -253,6 +251,141 @@ async fn a_page_that_falls_behind_holds_up_no_one() {
     assert_eq!(live.locked(|st| st.terminals.len()), 1);
     assert_eq!(running.count(), 1);
     a.leave(true);
+}
+
+/// What waits in the connection to the relay counts toward a page's backlog
+/// until the socket has written it, and pages take turns on the socket. The
+/// connection stalls: the page that was also sent a large file goes over
+/// its limit and is let go (`_webacp/detached`); the other, under its
+/// limit, gets every line, and is not kept waiting behind the first page's
+/// queue once the connection moves again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_page_the_connection_cannot_keep_up_with_is_let_go() {
+    use crate::pages::uplink::Uplink;
+    use tokio_tungstenite::tungstenite::{Error, Message};
+    use webacp_proto as proto;
+
+    const LINES: usize = 8;
+    let line = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1",
+        "update": { "sessionUpdate": "plan", "entries": [], "pad": "x".repeat(150) } } });
+    let frame_bytes = proto::encode(1, &line.to_string()).len();
+    // Room for every line, not for the lines and the file as well.
+    let limit = frame_bytes * LINES + frame_bytes / 2;
+    let running = Arc::new(Running::new());
+    let lot = Arc::new(Lot::with(
+        Duration::from_secs(60),
+        8,
+        PARK_BUFFER_BYTES,
+        limit,
+    ));
+    let uplink = Uplink::new(lot.clone());
+    let on = |channel| Joining {
+        channel: Some(channel),
+        ..joining()
+    };
+    let (_, first) = lot.start(
+        echo_run(&running, "k"),
+        Some(("app".into(), "https://app.example".into())),
+        None,
+        Some(on(1)),
+    );
+    let first = first.unwrap();
+    let (second, ..) = lot.attach("https://app.example", "s1", on(2)).unwrap();
+    let live = first.live.clone();
+    let second_terminal = second.terminal;
+    // Page 1 is being sent a large file, in three parts, before the agent
+    // says anything.
+    for _ in 0..3 {
+        uplink.push(proto::encode(1, &"f".repeat(limit / 4)));
+    }
+    // Each page's channel hands what its run sends to the connection, as
+    // `pages::channel` does; how many messages, and how many of the
+    // agent's lines, each handed over.
+    let handed = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+    let plans = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+    for (page, number) in [(first, 1u32), (second, 2u32)] {
+        let (uplink, handed, plans) = (uplink.clone(), handed.clone(), plans.clone());
+        tokio::spawn(async move {
+            let mut page = page;
+            while let Some(item) = page.recv().await {
+                if let ToTerminal::Line(line) = item {
+                    let at = number as usize - 1;
+                    handed[at].fetch_add(1, Ordering::SeqCst);
+                    if line.contains("\"plan\"") {
+                        plans[at].fetch_add(1, Ordering::SeqCst);
+                    }
+                    uplink.push(proto::encode(number, &line));
+                }
+            }
+        });
+    }
+    // The agent speaks while the connection writes nothing.
+    for _ in 0..LINES {
+        live.with_run(|run| run.send(&line));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert!(
+        until(|| plans[1].load(Ordering::SeqCst) == LINES).await,
+        "page 2 took every line"
+    );
+    assert!(
+        until(|| live.locked(|st| st.terminals.len()) == 1).await,
+        "page 1 was let go"
+    );
+    assert!(plans[0].load(Ordering::SeqCst) < LINES);
+
+    // The connection moves again, slowly: a frame a millisecond.
+    let written = Arc::new(Mutex::new(Vec::<(u32, String)>::new()));
+    let sink =
+        futures_util::sink::unfold(written.clone(), |written, message: Message| async move {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            if let Message::Text(text) = message {
+                let (channel, payload) = proto::decode(text.as_str()).expect("a frame");
+                written.lock().unwrap().push((channel, payload.to_string()));
+            }
+            Ok::<_, Error>(written)
+        });
+    let writer = {
+        let uplink = uplink.clone();
+        tokio::spawn(async move { crate::pages::relay::write(Box::pin(sink), &uplink).await })
+    };
+    let total = 3 + handed[0].load(Ordering::SeqCst) + handed[1].load(Ordering::SeqCst);
+    assert!(
+        until(|| written.lock().unwrap().len() == total).await,
+        "everything was written"
+    );
+    let written = written.lock().unwrap().clone();
+    let of = |page: u32| -> Vec<&String> {
+        written
+            .iter()
+            .filter(|(channel, _)| *channel == page)
+            .map(|(_, payload)| payload)
+            .collect()
+    };
+    let (one, two) = (of(1), of(2));
+    assert!(
+        one.last().unwrap().contains("_webacp/detached"),
+        "page 1 is told why, last"
+    );
+    let plans_of = |lines: &[&String]| lines.iter().filter(|l| l.contains("\"plan\"")).count();
+    assert!(plans_of(&one) < LINES, "page 1 did not get every line");
+    assert_eq!(plans_of(&two), LINES, "page 2 got every line");
+    assert!(!two.iter().any(|line| line.contains("_webacp/detached")));
+    let order: Vec<u32> = written.iter().map(|(channel, _)| *channel).collect();
+    assert_eq!(
+        order[..4],
+        [1, 2, 1, 2],
+        "page 2 takes turns with page 1 from its first line on"
+    );
+    assert_eq!(
+        lot.sending(1).load(Ordering::SeqCst),
+        0,
+        "written: not waiting"
+    );
+    assert_eq!(lot.sending(2).load(Ordering::SeqCst), 0);
+    writer.abort();
+    live.leave(second_terminal, true);
 }
 
 #[cfg(unix)]

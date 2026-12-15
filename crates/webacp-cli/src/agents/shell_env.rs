@@ -100,6 +100,17 @@ pub async fn capture() -> ShellEnv {
     }
 }
 
+/// The `PATH` agents are looked for in, for `webacp status` and `webacp
+/// agents`: the running `webacp up`'s (what it serves with, and no wait),
+/// else the login shell's, read now.
+pub async fn agents_path(home: &crate::device::home::Home) -> OsString {
+    let running = crate::device::status::read(home);
+    match running.as_ref().and_then(|state| state["path"].as_str()) {
+        Some(path) => path.into(),
+        None => capture().await.path,
+    }
+}
+
 /// `path` plus the folders agents and Node usually live in, for when the
 /// login shell could not be read.
 #[cfg(unix)]
