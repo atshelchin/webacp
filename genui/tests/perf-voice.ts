@@ -13,7 +13,10 @@ for (const n of [10, 100, 1000, 5000]) {
 			const spoken: { text: string; lang?: string }[] = [];
 			const speaker = new Speaker({
 				async play() { throw new Error('unexpected clip'); },
-				async speak(text, lang) { spoken.push({ text, lang }); },
+				async speak(text, lang, options) {
+					options?.onstart?.({ name: 'synthetic', boundaries: false });
+					spoken.push({ text, lang });
+				},
 				stop() {}, unlock() {},
 			}, { frame: () => () => {} });
 			const before = performance.now();

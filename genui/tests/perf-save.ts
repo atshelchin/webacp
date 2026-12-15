@@ -8,7 +8,7 @@ import { setup, until } from './chat-kit.ts';
 const workloads = [[100, 0], [1000, 0], [10_000, 0], [10_000, 10]] as const;
 
 // Also executed in the browser. Keep the function self-contained.
-async function measure(c: ConversationImpl, device: string, rows: number, recordings: number) {
+async function save(c: ConversationImpl, device: string, rows: number, recordings: number) {
 	await c.send('start');
 	await c.flush(); // let the app create its database first
 	const key = device + ':' + c.sessionId.peek();
@@ -49,6 +49,34 @@ async function measure(c: ConversationImpl, device: string, rows: number, record
 	return { rows, recordings, changedMs: median(changed), idleMs: median(idle), hashes };
 }
 
+// In a call the meter asks whether a tool is running or a card needs attention.
+// Use one burst so the result excludes scheduling, the model and audio hardware.
+async function stream(c: ConversationImpl, _device: string, rows: number, recordings: number) {
+	const items: Item[] = Array.from({ length: rows }, (_, i) => ({ kind: i % 2 ? 'agent' : 'user', id: -(i + 1), text: 'line ' + i }));
+	for (let i = 0; i < recordings; i++) items[i] = { kind: 'user', id: -(i + 1), text: 'voice', audio: { seconds: 6, url: '', data: 'QUJD'.repeat(64000) } };
+	const times: number[] = [], hashes: string[] = [];
+	const chunks = Array.from({ length: 100 }, (_, i) => ' snippet ' + i);
+	c.busy.set(true);
+	for (let run = 0; run <= 9; run++) {
+		c.thread.set(items.slice());
+		const start = performance.now();
+		for (const chunk of chunks) {
+			c.thread.append('agent', chunk);
+			if (c.waitingItem.peek() || c.voice.needsChat.peek() || c.voice.working.peek()) throw new Error('unexpected card or tool');
+		}
+		if (run) times.push(performance.now() - start);
+		const actual = JSON.stringify(c.items.peek());
+		const expected = [...items.slice(0, -1), { ...items.at(-1)!, text: 'line ' + (rows - 1) + chunks.join('') }];
+		if (actual !== JSON.stringify(expected)) throw new Error('lost or duplicated chunk');
+		const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(actual));
+		hashes.push(Array.from(new Uint8Array(hash)).join(','));
+	}
+	c.busy.set(false);
+	return { rows, recordings, burstMs: times.sort((a, b) => a - b)[4], hashes };
+}
+
+const measure = process.argv.includes('--stream') ? stream : save;
+
 function report({ hashes, ...metrics }: Awaited<ReturnType<typeof measure>>) {
 	console.log({ ...metrics, digest: new Bun.CryptoHasher('sha256').update(hashes.join('|')).digest('hex') });
 }
@@ -57,7 +85,7 @@ if (process.argv.includes('--browser')) {
 	const { runChatPage } = await import('./chat-browser-runner.ts');
 	const port = 48875;
 	await runChatPage({ entry: 'views-browser.html', port, prefix: 'genui-save-', flags: ['--mute-audio'] }, async ({ page, check }) => {
-		for (const [n, audio] of workloads) await check('save ' + n + ' rows, ' + audio + ' recordings', async () => {
+		for (const [n, audio] of workloads) await check(measure.name + ' ' + n + ' rows, ' + audio + ' recordings', async () => {
 			const query = '?n=' + n + '&audio=' + audio;
 			await page.goto('http://localhost:' + port + '/views-browser.html' + query, `location.search === '${query}' && window.T?.c().phase.peek() === 'ready'`);
 			report(await page.eval(`(${measure})(T.c(), T.world.device.id, ${n}, ${audio})`));
