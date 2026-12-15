@@ -34,11 +34,11 @@ const key = base64url(await crypto.subtle.exportKey("raw", keys.publicKey)); // 
 
 ```
 POST https://<relay>/v1/pair
-{"key":"<公钥>","name":"My App"}
+{"key":"<公钥>","name":"My App","commit":"<承诺>"}
 → {"code":"K7QM-2XPD","expires":1796575000000}
 ```
 
-relay 会记下请求的 `Origin`（浏览器自动带上，页面无法伪造）。`name` 是给用户看的应用名，最多 80 个字符。配对码 10 分钟内有效，只能用一次。这几个接口都允许跨域调用。
+relay 会记下请求的 `Origin`（浏览器自动带上，页面无法伪造）。`name` 是给用户看的应用名，最多 80 个字符。`commit` 是页面对一个秘密随机数的承诺，用于下面的配对校验。配对码 10 分钟内有效，只能用一次。这几个接口都允许跨域调用。
 
 把下面三条命令之一展示给用户，在装有 agent 的电脑上运行：
 
@@ -52,26 +52,48 @@ webacp pair K7QM-2XPD                                             # 已经装过
 
 **已经装过 webacp 的电脑**不需要重装：每个新的应用配对一次（`webacp pair <码>`，或者扫 `webacp link` 的二维码，见 2.2.1），正在运行的 webacp 立刻就能接受这个应用的连接。一台电脑同时只连一个 relay：和另一个 relay 上的应用配对时，它会改用那个 relay，之前通过旧 relay 配对的应用需要重新配对。
 
-设备上会显示你的 origin 和 `name`，用户确认后才配对。页面每 2 秒查询一次结果：
+设备上会显示你的 origin 和 `name`；接着两边显示同样的六位数，即**校验码**，用户核对一致并确认后，设备才配对。没有它，中间的 relay 可以掉包密钥：页面配对到 relay 的设备密钥，设备配对到 relay 的页面密钥，之后经过 relay 的一切它都能读、能写。校验码来自双方各自的随机数，每一方都在看到对方的随机数之前就定下了自己的，所以这样的 relay 每次配对只有一次猜中的机会（百万分之一），没法一个个试（先承诺、后揭示：即蓝牙 LE Secure Connections 的数字比较）。
 
-```
-GET https://<relay>/v1/pair/status?code=K7QM-2XPD&key=<公钥>
-→ {"status":"pending","expires":…}
-→ {"status":"approved","device":"ppsqvu…","devicePub":"<设备公钥>","deviceName":"lins-mac"}
-→ {"status":"rejected"}
-→ 404                                          // 过期或不存在
-```
+1. **页面承诺。** 生成 32 个随机字节 `Np`，自己留着；`POST /v1/pair`（上面）只带
+   ```
+   commit = base64url(SHA-256("webacp/pair-commit/v2\n" + 你的公钥 + "\n" + base64url(Np)))
+   ```
+2. **设备应答。** 它读 `GET /v1/pair/info?code=…` → `{"origin","name","kind","expires","key","commit","nonce":null}`，显示 origin 和 name，生成自己的 32 字节 `Nd`，连同自己的公钥签名后发出（签名文本 `webacp/pair-nonce/v2\n<配对码，去掉横线的 8 个字符>\n<设备 ID>\n<Nd>\n<ts>`）：
+   ```
+   POST https://<relay>/v1/pair/nonce
+   {"code":"K7QM-2XPD","device":"<设备 ID>","pub":"<设备公钥>","name":"lins-mac","nonce":"<Nd>","ts":…,"sig":"<签名>"}
+   ```
+3. **页面揭示。** 页面每 2 秒查询一次结果；设备应答之后：
+   ```
+   GET https://<relay>/v1/pair/status?code=K7QM-2XPD&key=<公钥>
+   → {"status":"pending","expires":…}
+   → {"status":"check","device":"ppsqvu…","devicePub":"<设备公钥>","deviceName":"lins-mac","nonce":"<Nd>","revealed":false,"expires":…}
+   ```
+   核对 `devicePub` 和 `device` 对得上：设备 ID = SHA-256(公钥原始 32 字节) 的前 15 字节，小写 base32（RFC 4648 字母表 `a–z2–7`，不填充），共 24 个字符。从这一刻起记住 `device`、`devicePub` 和 `Nd`：之后的回答如果换了别的，说明 relay 改过它们，这次配对作废。然后才发出随机数，只发一次：
+   ```
+   POST https://<relay>/v1/pair/reveal
+   {"code":"K7QM-2XPD","key":"<公钥>","nonce":"<Np>"}
+   → {"ok":true}            // 设备还没应答时 409，Np 对不上承诺时 400
+   ```
+4. **两边显示校验码。**
+   ```
+   SHA-256("webacp/pair-check/v2\n" + origin + "\n" + 你的公钥 + "\n" + devicePub + "\n" + Np + "\n" + Nd)
+   取前 4 字节作大端无符号整数，对 1 000 000 取余，补足 6 位，写成 "123 456"
+   ```
+   随机数按 base64url 文本代入；`origin` 是 relay 记下的页面 origin（`location.origin`），程序（2.6）用空字符串。设备从 `/v1/pair/info` 的 `nonce` 读到 `Np`，核对它与第 2 步读到的承诺相符（不符就拒绝），显示这六位数，请用户只在页面显示的一样时确认。用户核对时，把它大大地显示出来。
+5. **设备批准**（`POST /v1/pair/approve`，签名文本 `webacp/approve/v1\n<配对码>\n<设备 ID>\n<ts>`）。relay 只接受应答过的那台设备、并且在揭示之后的批准。页面查询到：
+   ```
+   → {"status":"approved","device":"ppsqvu…","devicePub":"<设备公钥>","deviceName":"lins-mac"}
+   → {"status":"rejected","reason":"device_outdated"}  // reason 可能没有，见“版本”
+   → 404                                          // 过期或不存在
+   ```
+   只有 `device`、`devicePub` 和第 3 步的一样时才保留这次配对：把它们和 `deviceName` 跟你的密钥存在一起。端到端加密要用 `devicePub`（2.5）。
 
-批准后，把 `device`、`devicePub`、`deviceName` 和你的密钥存在一起。`devicePub` 是设备的 Ed25519 公钥，端到端加密要用它（2.5）。先核对它和设备 ID 对得上：设备 ID = SHA-256(公钥原始 32 字节) 的前 15 字节，小写 base32（RFC 4648 字母表 `a–z2–7`，不填充），共 24 个字符。
+relay 只按顺序、各存一次双方发来的东西；校验本身是页面和设备的事。参考实现：`clients/ts/pairing.ts` 的 `requestPairing` 和 `pairingStatus`（`pairingStatus` 先报 `check` 和 `checkCode`，再报 `approved`）。
 
-**校验码。** 设备在终端里显示一个六位数，页面也应该显示：
+**测试向量。** 页面公钥 `AAAA…A`（43 个 `A`），设备公钥 `BBBB…B`（43 个 `B`），`Np` = 32 个 `0x01` 字节（`AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE`），`Nd` = 32 个 `0x02` 字节（`AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI`）：承诺是 `ZHkJNo1_r4wGY8pUxqVkyWFQVQvapFpJ4yHxTP1_7p8`；origin 为 `https://app.example` 时校验码是 `550 485`，程序（空 origin）是 `562 546`。公钥 `AAAA…A` 对应的设备 ID 是 `mzuhvlpymk6xo3epygfy5h4o`。
 
-```
-SHA-256("webacp/pair-check/v1\n" + 你的公钥 + "\n" + devicePub)
-取前 4 字节作大端无符号整数，对 1 000 000 取余，补足 6 位，写成 "123 456"
-```
-
-两边一致，说明配对时没有人（包括 relay）掉包密钥。测试向量：公钥 `AAAA…A`（43 个 `A`）和 `BBBB…B`（43 个 `B`）得到 `580 944`；公钥 `AAAA…A` 对应的设备 ID 是 `mzuhvlpymk6xo3epygfy5h4o`。
+**版本。** 0.10.4 及以前的校验码（`webacp/pair-check/v1`，只对两把公钥做 SHA-256，批准之后才显示）让 relay 可以一直试密钥，直到两边显示的数字一样（几秒到几分钟）；它已经取消，两种做法不混用。这个版本的设备遇到不带 `commit` 的配对，在发出任何东西之前就拒绝：以 `reason: "page_outdated"` 拒绝，并告诉用户这个页面需要更新。经过这个版本的 relay，0.10.4 的设备无法批准带 `commit` 的配对：relay 回它 409 和“请更新 webacp”，页面读到 `reason: "device_outdated"`。页面看到没有经过 `check` 就 `approved`（0.10.4 的设备经过 0.10.4 的 relay）时，不能保留这次配对。
 
 同一把页面密钥可以配对**任意多台设备**：再走一次配对流程，`POST /v1/pair` 时用同一个 `key` 即可。每台设备各自批准、各自撤销。
 
@@ -101,7 +123,7 @@ SHA-256("webacp/pair-check/v1\n" + 你的公钥 + "\n" + devicePub)
    邀请过期或已经用过时返回 404。
 4. 设备每 2 秒查询 `GET /v1/invite/status?id=<邀请 ID>`，拿到配对码后照常让用户确认（默认选"否"：看到过二维码的人都可能用了它；来源按页面自称的显示），页面照常轮询 `/v1/pair/status`。
 
-邀请 10 分钟内有效，只能用一次。校验码（上面）同样适用：两边都显示，用户核对。
+邀请 10 分钟内有效，只能用一次。配对校验（2.2）完全一样：页面在 `POST /v1/pair` 时带上 `commit`，设备应答后揭示，两边显示六位数，用户核对后再确认。
 
 ### 2.3 连接
 
@@ -161,9 +183,9 @@ relay 主动结束一条连接时，会**先**发一条通知，再关闭 WebSoc
 
 用户在设备上运行 `webacp revoke <origin>` 时，这个 origin 打开着的页面会立刻收到 4003。
 
-### 2.5 端到端加密（推荐）
+### 2.5 端到端加密（必须）
 
-relay 默认只是转发，但它能看到明文。加密之后，relay 只能看到密文。设备可以设为只接受加密连接（`require_e2e`），这时明文请求会收到 `-32004`。
+每个页面都要端到端加密：relay 只转发密文。设备拒绝不加密的页面（未发布；0.10.4 及以前只在设了 `require_e2e` 时拒绝）：它们的请求收到 `-32004` 和原因，其他消息一概不收。否则运营 relay 的人能读到对话，而且设备只能听 relay 说是哪把钥匙连进来的，relay 也就能冒充页面写消息。电脑的主人可以为在这台电脑上开发页面而放行明文页面（`config.toml` 里 `allow_unencrypted_pages = true`，`webacp up` 每次启动都会警告）；页面不能指望它。`require_e2e = false` 不再能关掉加密。
 
 **握手。** 每次收到 `_webacp/status` 的 `online` 后（设备可能重启过），先完成握手，再发别的消息：
 
@@ -196,17 +218,17 @@ relay 默认只是转发，但它能看到明文。加密之后，relay 只能�
 
 细节：
 - relay 自己发的 `_webacp/status` 和 `_webacp/closed` 始终是明文。
-- 发出 offer 之后、收到 accept 之前，不要发别的消息（`_webacp/info` 也不行）。设备不要求加密时，这期间的明文消息会照常处理，relay 也就看得到；要求加密时会收到 `-32004`。
+- 发出 offer 之后、收到 accept 之前，不要发别的消息（`_webacp/info` 也不行）：明文都会收到 `-32004`。
 - 设备拒绝握手时（许可不对、签名验不过等）回一条明文通知 `_webacp/e2e/refused`，`params.reason` 是给人看的原因（offer 带了 `id` 时则是一个 `-32004` 错误）。这时连接没有加密：不要退回明文继续，关闭连接，把原因告诉用户。
 - 握手完成后，设备丢弃所有明文消息。解不开的消息（乱序、重放、被改过）会让设备自己结束这条连接：它请 relay 关掉连接，无论 relay 关不关，这条连接上都不再接受任何消息。
-- 一把钥匙加密过之后，设备就拒绝它的明文：设备在配对记录里记下这个页面会加密（首次使用即信任），此后这把钥匙在任何连接上发来的明文请求都回 `-32004`，即使没有设 `require_e2e`。这样知道这把钥匙的 relay 也不能以明文冒充页面。从来没加密过的页面照常可用；重新配对这把钥匙会清掉这条记录。
+- 一把钥匙加密过之后，设备就拒绝它的明文：设备在配对记录里记下这个页面会加密（首次使用即信任），此后这把钥匙在任何连接上发来的明文请求都回 `-32004`，即使主人放行了明文页面。这样知道这把钥匙的 relay 也不能以明文冒充页面。重新配对这把钥匙会清掉这条记录。
 - 新的 offer 会替换旧的密钥。
 - 加密后消息会因为 base64 变大约三分之一，单条原文的上限因此约为 24 MiB。
 - 参考实现：`clients/ts/e2e.ts`。
 
 ### 2.6 应用的后端接入
 
-应用的服务器程序（不是网页）也可以配对和连接。做法和网页一样，区别只有两点：
+应用的服务器程序（不是网页）也可以配对和连接。做法和网页一样，包括配对校验（2.2，origin 用空字符串）和端到端加密（2.5，和网页一样必须），区别只有两点：
 
 - 请求**不带 `Origin`**，而 `POST /v1/pair` 时必须给 `name`。设备会明确告诉用户：这是一个程序，不是网页，而且它的名字无法验证。
 - 这样配对出来的密钥，只能在不带 `Origin` 的连接上使用。带着任何 `Origin` 来连，都会收到 4003。
@@ -1147,7 +1169,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 |---|---|
 | `-32001` | 设备的规则拒绝了这个请求：`cwd` 不在允许的目录里、权限模式被设备禁止、频道里已经有 agent 在运行；未发布的还有：排队已满、agent 上的页面已满、会话正在 `session/load`（3.13），定时任务被设备主人关掉或已满 16 个（3.14） |
 | `-32002` | 没有可用的 agent：没先 `initialize`、找不到 agent 的命令、启动失败、设备同时运行的 agent 已达上限、没有可以续接的 agent；未发布的还有：没有可以接上的 agent（`_webacp/attach`）、这个页面已经不在 agent 上、排着的提示没轮到 agent 就退出了（3.13），`_webacp/tasks/run` 的任务已经在跑或在排队（3.14） |
-| `-32004` | 设备只接受端到端加密的连接（`require_e2e`），这个页面的钥匙以前加密过（2.5），或者加密握手失败；未发布的还有：没有加密的连接接不上有加密页面的 agent（`_webacp/attach`，3.13） |
+| `-32004` | 设备只接受端到端加密的页面（未发布：所有设备；0.10.4 及以前在设了 `require_e2e` 时），这个页面的钥匙以前加密过（2.5），或者加密握手失败；未发布的还有：没有加密的连接接不上有加密页面的 agent（`_webacp/attach`，3.13，只在主人放行明文页面时会遇到） |
 | `-32005` | 用账号连进来的页面还没出示主人的许可（2.8） |
 | `-32601` / `-32602` | JSON-RPC 标准错误：方法不存在 / 参数不对 |
 
@@ -1159,7 +1181,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 
 设备执行这些规则，保护用户的机器。接入方不需要做任何配合，但要知道它们的存在：
 
-1. **`initialize`**：`clientCapabilities.fs` 和 `terminal` 一律改为不支持。浏览器读不到用户机器上的文件，agent 会用它自己的工具读写文件、运行命令。agent 如果仍然发来 `fs/*`、`terminal/*` 请求，设备直接回绝，不会转给浏览器。
+1. **`initialize`**：`clientCapabilities.fs` 和 `terminal` 一律改为不支持。浏览器读不到用户机器上的文件，agent 会用它自己的工具读写文件、运行命令。agent 如果仍然发来 `fs/*`、`terminal/*` 请求，设备直接回绝，不会转给浏览器。它的 `_meta` 是设备的（`webacp`：`agent`、`cwd`、`label`、`endParked`），一点也不会传给 agent（未发布）。大于 1 的 `protocolVersion` 按 1 交给 agent，这是设备核对过其方法的版本（例如 Claude Code 的适配器在 2 里有别的方法，登录用 `auth/login`）。
 2. **`session/new` / `load` / `resume` / `fork`**：
    - `cwd` 会先解析掉符号链接和 `..`，必须落在 `roots` 之内或这个应用自己的目录里（3.11），否则返回 `-32001`。
    - 给了 `additionalDirectories` 时，按 `cwd` 的规则检查：里面每个目录解析后都必须在 `roots` 之内或这个应用自己的目录里，否则返回 `-32001`。
@@ -1169,17 +1191,19 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 3. **切换权限模式**：不限制。会话从会询问用户的模式开始，页面可以切换到任何模式，包括 `bypassPermissions` 这类不再询问的模式。设备的主人可以指定禁止的模式，这些模式会出现在 `_webacp/info` 的 `deniedModes` 里，切换时返回 `-32001`；内置的 agent 默认都不禁止。
 4. **同时运行的 agent 有上限**（默认 4 个，等待续接的不算），超出时 `initialize` 返回 `-32002`。设备主人可以修改这个上限（`config.toml` 的 `max_agents`），以及等待续接的 agent 保留多久、最多几个（`park_minutes`、`max_parked`，3.7）。
 5. **语音消息**：agent 不接受音频时，`session/prompt` 里的 `audio` 内容块由设备转写成文字（没有识别模型时换成一段请 agent 转写的说明），见 3.8。
-6. **可以只接受加密连接**（设备设置 `require_e2e`）；加密过一次的钥匙总是只接受加密连接，见 2.5。
+6. **只接受加密的页面**（未发布：所有设备，除非主人为开发放行了明文页面，`allow_unencrypted_pages`）；加密过一次的钥匙总是只接受加密连接，见 2.5。
 7. **用户自己的 agent 规则仍然有效。** 用户在 agent 里设过"总是允许"的操作（例如 goose 的 `permission.yaml`、Claude Code 的 `permissions.allow`），agent 不会再询问，浏览器也就收不到对应的权限请求。
 8. **定时任务没有人看着**（3.14，未发布）：它的权限请求由设备代答，只放行读应用目录、改应用目录里不隐藏的文件，其余一律拒绝并记下来给人看；只回答"这一次"。设备有办法的 agent（现在是 Claude Code）在任务里从一开始就被关住：不带用户自己的放行规则，没有 Shell 和联网的工具；结果里的 `contained` 说明这一次是不是这样。只有设备现在还放行的应用的任务才会跑；设备主人可以整个关掉（`config.toml` 的 `[tasks] enabled = false`）。`webacp apps` 列出每个应用登记了哪些任务。
 9. **推送只发给推送服务**（3.15，未发布）：页面给的 `endpoint` 必须是已知推送服务的 `https` 地址，设备不跟随重定向。
+10. **只有对话的方法才到得了 agent**（未发布）：`initialize`、`authenticate`、`session/new`、`load`、`resume`、`fork`、`prompt`、`cancel`、`set_mode`、`set_model`、`set_config_option`、`close`，以及页面对 agent 自己的请求的回答。页面发往 agent 的其他东西都收到 `-32001`。agent 提供的方法不只是对话：例如 Claude Code 的适配器会用给它的任意 `_meta` 和 `cwd` 启动一个试探会话（`session/options`），列出并读取这台电脑上所有项目的所有会话（`session/list`、`_session/read`），还能让用户退出登录（`logout`、`auth/logout`）。`providers/list`、`providers/set` 和 `providers/disable` 决定 agent 把对话发到哪里（别的服务器、别的请求头）：只有能管理这台电脑的页面（2.9）才能发。
+11. **提示不能改 agent 的设置**（未发布）：`session/prompt` 里有文本块、链接（`uri`、`name`）或嵌入的资源以 `/plugin`、`/plugins`、`/marketplace`、`/mcp`、`/hooks`、`/permissions`、`/allowed-tools`、`/config`、`/settings`、`/add-dir`、`/agents`、`/memory`、`/output-style`、`/statusline`、`/sandbox`、`/privacy-settings`、`/terminal-setup`、`/install-github-app`、`/install-slack-app`、`/remote-control`、`/login` 或 `/logout` 开头（前面可有空白，不分大小写）时，收到 `-32001`；提示以它们开头的定时任务（3.14）也一样。Claude Code 的适配器会自己执行 `/plugin install` 和 `/plugin marketplace add`，不询问用户；插件的 hooks 和 MCP 服务之后会在每个会话里运行命令。其他斜杠命令（`/compact`、`/review`、用户自己的）照常通过。
 
 ## 7. 限制
 
 | 项目 | 值 |
 |---|---|
 | 单条消息 | ≤ 32 MiB（Cloudflare 的上限）。浏览器发出超限的消息时，relay 会关闭这条连接（1009） |
-| relay HTTP 请求的 JSON 正文 | ≤ 16 KiB（`/v1/pair`、`/v1/pair/approve`、`/v1/pair/reject`、`/v1/invite`、`/v1/revoke`、`/v1/owner`、`/v1/account/revoke`；未发布）。超过的收到 413，不会被读完 |
+| relay HTTP 请求的 JSON 正文 | ≤ 16 KiB（`/v1/pair`、`/v1/pair/nonce`、`/v1/pair/reveal`、`/v1/pair/approve`、`/v1/pair/reject`、`/v1/invite`、`/v1/revoke`、`/v1/owner`、`/v1/account/revoke`；未发布）。超过的收到 413，不会被读完 |
 | 配对码和邀请 | 同一个地址（IPv4 地址，或 IPv6 的 /64）10 分钟内最多建 60 个，再多收到 429（未发布） |
 | 每条连接的 agent 数 | 1 |
 | 每个 agent 接的页面 | 8（未发布，3.13）。几个页面只算一个运行中的 agent |

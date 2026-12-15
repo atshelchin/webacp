@@ -46,7 +46,6 @@
     "relay": "wss://relay.webacp.dev",
     "relays": ["wss://relay.acme.example"],
     "agent": "claude",
-    "e2e": true,
     "sub3": "production",
     "instructions": "./instructions.md"
   },
@@ -105,7 +104,7 @@
 | `agent.relay` | string | `wss://relay.webacp.dev` | `wss://` origin；本机开发可用 `ws://localhost:端口`（也接受 `127.0.0.1`、`[::1]`）。**只能是 origin**：带路径、查询串或 `#` 是错误（页面连的是 `<relay>/v1/connect`、`/v1/pair`、`/v1/devices` 等固定路径，路径会被丢掉，放在路径下的 relay 连不上）；结尾的 `/` 可以。页面默认连它；进入 CSP 的 `connect-src` |
 | `agent.relays` | string[] | `[]` | 另外允许的 relay（≤ 8 个，每个与 `agent.relay` 同样的规则，不能重复，也不能重复 `agent.relay`）。页面**只**连接 `agent.relay` 和这些：只有列了它们时设置里才出现 relay 选择（在这些之中选，没有自由输入框）；邀请链接 / 二维码里的 `relay` 不在其中时拒绝并说明原因；本地保存的选择不再被允许时回到 `agent.relay`。每个都进入 CSP 的 `connect-src`。开发服务器和 `preview --fake-agent` 把 `agent.relay` 换成本地假 relay，不需要别的入口 |
 | `agent.agent` | string | — | 首选 agent id，`^[a-z0-9][a-z0-9_.-]{0,31}$`。电脑上不可用时取第一个可用的；人选过的 agent 优先 |
-| `agent.e2e` | boolean | `true` | 端到端加密。只在页面知道设备公钥时生效；用账号连接时总是加密（授权放在加密握手里） |
+| `agent.e2e` | boolean | `true` | 只能是 `true`（可以省略）：每台电脑都要求端到端加密（webacp PROTOCOL §2.5），写 `false` 是配置错误。没有电脑公钥的旧配对要重新配对 |
 | `agent.instructions` | string | — | `.md` / `.txt` 文件路径（同目录），或直接写文字。≤ 8000 字符（文件内容同样检查） |
 | `agent.package` | string | — | 应用目录里的一个文件夹名（如 `"./package"`；字母、数字、`-`、`_`，≤ 63；不能是 `docs`、`og…`、`hero…`）。见 2.7 |
 | `agent.sub3` | `production` \| `sandbox` \| `off` \| URL | `production` | relay 和电脑认可的 sub3（WebACP 账号）：`production` = `https://sub3.dev`，`sandbox` = `https://sub3.dev/sandbox`，`off` = 只用配对码；也可以是自建 sub3 的 https URL（不能带查询串或 `#`）。不是 `off` 且配置了 `account` 时，人**在这里**登录 |

@@ -78,8 +78,8 @@ There is no SDK on purpose: the protocol is small and fully documented.
 
 A web page that can drive an agent can run commands on your computer, so the boundaries matter: each web app is
 approved on the computer once, by origin, with a check code against key swapping; pages cannot start commands of
-their own, reach outside the folders you share, or read secret files; the relay only sees ciphertext when the page
-encrypts (the demo always does, and `require_e2e` makes it mandatory). Read [SECURITY.md](SECURITY.md) for the full
+their own, reach outside the folders you share, read secret files, or change how your agents are set up; every page
+encrypts end to end, so the relay only sees ciphertext. Read [SECURITY.md](SECURITY.md) for the full
 model and its known limits, and report vulnerabilities privately there.
 
 ## Documentation

@@ -34,11 +34,11 @@ const key = base64url(await crypto.subtle.exportKey("raw", keys.publicKey)); // 
 
 ```
 POST https://<relay>/v1/pair
-{"key":"<public key>","name":"My App"}
+{"key":"<public key>","name":"My App","commit":"<commitment>"}
 → {"code":"K7QM-2XPD","expires":1796575000000}
 ```
 
-The relay records the request's `Origin` (the browser adds it; the page cannot forge it). `name` is the app name shown to the person, at most 80 characters. The pairing code is valid for 10 minutes and can be used once. These endpoints all allow cross-origin calls.
+The relay records the request's `Origin` (the browser adds it; the page cannot forge it). `name` is the app name shown to the person, at most 80 characters. `commit` is the page's commitment to a secret nonce, for the pairing check below. The pairing code is valid for 10 minutes and can be used once. These endpoints all allow cross-origin calls.
 
 Show the person one of these three commands, to run on the computer that has the agents:
 
@@ -52,26 +52,48 @@ With your own relay, the install command still comes from webacp.dev, with one m
 
 **A computer that already has webacp** does not need to install again: each new app pairs once (`webacp pair <code>`, or scan the QR code of `webacp link`, see 2.2.1), and the running webacp accepts that app's connections at once. A computer connects to one relay at a time: pairing with an app on another relay switches it to that relay, and apps paired through the old relay have to pair again.
 
-The device shows your origin and `name`, and pairs only after the person confirms. The page polls for the result every 2 seconds:
+The device shows your origin and `name`; then both sides show the same six digits, the **check code**, and the device pairs only after the person compares them and confirms. Without it a relay in the middle could swap keys: the page would pair with a device key of the relay's, the device with a page key of the relay's, and the relay could read and write everything on the way. The digits come from a nonce each side fixes before it sees the other's, so such a relay gets one guess at them (one in a million) per pairing, not a search (commit, then reveal: the numeric comparison of Bluetooth LE Secure Connections).
 
-```
-GET https://<relay>/v1/pair/status?code=K7QM-2XPD&key=<public key>
-→ {"status":"pending","expires":…}
-→ {"status":"approved","device":"ppsqvu…","devicePub":"<device public key>","deviceName":"lins-mac"}
-→ {"status":"rejected"}
-→ 404                                          // expired or unknown
-```
+1. **The page commits.** It draws 32 random bytes `Np` and keeps them to itself; `POST /v1/pair` (above) carries only
+   ```
+   commit = base64url(SHA-256("webacp/pair-commit/v2\n" + your public key + "\n" + base64url(Np)))
+   ```
+2. **The device answers.** It reads `GET /v1/pair/info?code=…` → `{"origin","name","kind","expires","key","commit","nonce":null}`, shows the origin and name, draws its own 32 bytes `Nd` and sends them with its key, signed (text `webacp/pair-nonce/v2\n<code, 8 characters without the dash>\n<device ID>\n<Nd>\n<ts>`):
+   ```
+   POST https://<relay>/v1/pair/nonce
+   {"code":"K7QM-2XPD","device":"<device ID>","pub":"<device public key>","name":"lins-mac","nonce":"<Nd>","ts":…,"sig":"<signature>"}
+   ```
+3. **The page reveals.** It polls for the result every 2 seconds; once the device answered:
+   ```
+   GET https://<relay>/v1/pair/status?code=K7QM-2XPD&key=<public key>
+   → {"status":"pending","expires":…}
+   → {"status":"check","device":"ppsqvu…","devicePub":"<device public key>","deviceName":"lins-mac","nonce":"<Nd>","revealed":false,"expires":…}
+   ```
+   Check that `devicePub` matches `device`: device ID = the first 15 bytes of SHA-256(the 32 raw bytes of the public key), lowercase base32 (RFC 4648 alphabet `a–z2–7`, no padding), 24 characters. From now on hold on to `device`, `devicePub` and `Nd`: an answer that names others means the relay changed them, and the pairing is over. Only then send the nonce, once:
+   ```
+   POST https://<relay>/v1/pair/reveal
+   {"code":"K7QM-2XPD","key":"<public key>","nonce":"<Np>"}
+   → {"ok":true}            // 409 before the device answered, 400 if Np does not open the commitment
+   ```
+4. **Both show the check code.**
+   ```
+   SHA-256("webacp/pair-check/v2\n" + origin + "\n" + your public key + "\n" + devicePub + "\n" + Np + "\n" + Nd)
+   take the first 4 bytes as a big-endian unsigned integer, modulo 1 000 000, padded to 6 digits, written as "123 456"
+   ```
+   The nonces go in as their base64url text; `origin` is the page's origin as the relay recorded it (`location.origin`), the empty string for a program (2.6). The device reads `Np` in the `nonce` of `/v1/pair/info`, refuses it unless it opens the commitment it read in step 2, shows the digits and asks the person to confirm only if the page shows the same. Show them large while the person compares.
+5. **The device approves** (`POST /v1/pair/approve`, signed `webacp/approve/v1\n<code>\n<device ID>\n<ts>`). The relay takes the approval only from the device that answered, after the reveal. The page's poll then says:
+   ```
+   → {"status":"approved","device":"ppsqvu…","devicePub":"<device public key>","deviceName":"lins-mac"}
+   → {"status":"rejected","reason":"device_outdated"}  // reason optional, see Versions
+   → 404                                          // expired or unknown
+   ```
+   Keep the pairing only if `device` and `devicePub` are the ones of step 3: store them and `deviceName` with your key. `devicePub` is needed for end-to-end encryption (2.5).
 
-Once approved, store `device`, `devicePub` and `deviceName` together with your key. `devicePub` is the device's Ed25519 public key, needed for end-to-end encryption (2.5). First check that it matches the device ID: device ID = the first 15 bytes of SHA-256(the 32 raw bytes of the public key), lowercase base32 (RFC 4648 alphabet `a–z2–7`, no padding), 24 characters.
+The relay keeps what each side sent, once and in order; the check itself is the page's and the device's. Reference implementation: `requestPairing` and `pairingStatus` in `clients/ts/pairing.ts` (`pairingStatus` reports `check` with `checkCode`, then `approved`).
 
-**Check code.** The device shows a six-digit number in the terminal; the page should show it too:
+**Test vectors.** Page key `AAAA…A` (43 `A`), device key `BBBB…B` (43 `B`), `Np` = 32 bytes of `0x01` (`AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE`), `Nd` = 32 bytes of `0x02` (`AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI`): the commitment is `ZHkJNo1_r4wGY8pUxqVkyWFQVQvapFpJ4yHxTP1_7p8`; the check code is `550 485` with origin `https://app.example` and `562 546` for a program (empty origin). The device ID for public key `AAAA…A` is `mzuhvlpymk6xo3epygfy5h4o`.
 
-```
-SHA-256("webacp/pair-check/v1\n" + your public key + "\n" + devicePub)
-take the first 4 bytes as a big-endian unsigned integer, modulo 1 000 000, padded to 6 digits, written as "123 456"
-```
-
-If both sides match, nobody (the relay included) swapped keys during pairing. Test vectors: public keys `AAAA…A` (43 `A`) and `BBBB…B` (43 `B`) give `580 944`; the device ID for public key `AAAA…A` is `mzuhvlpymk6xo3epygfy5h4o`.
+**Versions.** The check code of 0.10.4 and earlier (`webacp/pair-check/v1`, SHA-256 over the two keys alone, shown after approving) let a relay search for keys until both sides showed the same digits (seconds to minutes); it is gone, and the two schemes do not mix. A device of this version refuses a pairing without `commit` before it says anything: it rejects it with `reason: "page_outdated"` and tells the person the page must be updated. Through a relay of this version, a device of 0.10.4 cannot approve a pairing with `commit`: the relay answers it 409 with "update webacp" and the page reads `reason: "device_outdated"`. A page that sees `approved` without a `check` before it (a device of 0.10.4 through a relay of 0.10.4) must not keep that pairing.
 
 The same page key can pair with **any number of devices**: run the pairing again, using the same `key` in `POST /v1/pair`. Each device approves and revokes on its own.
 
@@ -101,7 +123,7 @@ The reverse flow: on a computer that already has webacp, the person runs `webacp
    An expired or used invite returns 404.
 4. The device polls `GET /v1/invite/status?id=<invite ID>` every 2 seconds; once it has the pairing code, it asks the person to confirm as usual (defaulting to "no": anyone who saw the QR code could have used it; the origin is shown as the page claims it), and the page polls `/v1/pair/status` as usual.
 
-An invite is valid for 10 minutes and can be used once. The check code (above) applies too: both sides show it and the person compares.
+An invite is valid for 10 minutes and can be used once. The pairing check (2.2) is the same: the page sends `commit` with its `POST /v1/pair`, reveals once the device answered, both show the six digits and the person compares them before confirming.
 
 ### 2.3 Connecting
 
@@ -161,9 +183,9 @@ Pages also close a connection themselves with two codes of their own. They are p
 
 When the person runs `webacp revoke <origin>` on the device, open pages of that origin get 4003 at once.
 
-### 2.5 End-to-end encryption (recommended)
+### 2.5 End-to-end encryption (required)
 
-By default the relay only forwards, but it can see the plaintext. With encryption, the relay sees only ciphertext. A device can be set to accept only encrypted connections (`require_e2e`); plaintext requests then get `-32004`.
+Every page encrypts end to end: the relay forwards only ciphertext. A device refuses pages that do not (unreleased; 0.10.4 and earlier did only with `require_e2e`): their requests get `-32004` with a reason, and nothing else from them is taken. Otherwise whoever runs the relay could read the conversation, and, since the device can only trust the relay's word for which key connected, write as the page. The owner of a computer can allow pages in the clear for developing a page on that computer (`allow_unencrypted_pages = true` in `config.toml`, warned about at every start of `webacp up`); no page may count on it. `require_e2e = false` no longer turns encryption off.
 
 **Handshake.** Every time `_webacp/status` says `online` (the device may have restarted), complete the handshake before sending anything else:
 
@@ -196,17 +218,17 @@ By default the relay only forwards, but it can see the plaintext. With encryptio
 
 Details:
 - `_webacp/status` and `_webacp/closed`, sent by the relay itself, are always plaintext.
-- Between sending the offer and receiving the accept, send nothing else (not even `_webacp/info`). A device that does not require encryption handles plaintext sent in that window as usual, so the relay can read it; one that requires it answers `-32004`.
+- Between sending the offer and receiving the accept, send nothing else (not even `_webacp/info`): anything in plaintext gets `-32004`.
 - When the device refuses the handshake (a wrong grant, a signature that does not verify…) it sends the plaintext notification `_webacp/e2e/refused`, with a reason for people in `params.reason` (or a `-32004` error, if the offer had an `id`). The connection is then not encrypted: do not fall back to plaintext; close it and tell the person why.
 - After the handshake, the device drops every plaintext message. A message that does not decrypt (out of order, replayed, changed) ends the connection on the device itself: it asks the relay to close it, and takes nothing more on it whatever the relay does.
-- Once a key has encrypted, the device refuses its plaintext: it notes in the pairing that this page encrypts (trust on first use), and from then on answers plaintext requests from that key with `-32004`, on any connection, even without `require_e2e`. So a relay that knows the key cannot speak for the page in the clear. Pages that never encrypted keep working as before; pairing the key again clears the note.
+- Once a key has encrypted, the device refuses its plaintext: it notes in the pairing that this page encrypts (trust on first use), and from then on answers plaintext requests from that key with `-32004`, on any connection, even where the owner allows pages in the clear. So a relay that knows the key cannot speak for the page in the clear. Pairing the key again clears the note.
 - A new offer replaces the old keys.
 - Encryption makes messages about a third larger (base64), so the limit for one original message is about 24 MiB.
 - Reference implementation: `clients/ts/e2e.ts`.
 
 ### 2.6 App backends
 
-An app's server program (not a web page) can also pair and connect. It works as for a page, with two differences:
+An app's server program (not a web page) can also pair and connect. It works as for a page, including the pairing check (2.2, with the empty string as its origin) and end-to-end encryption (2.5, required as for a page), with two differences:
 
 - The requests **carry no `Origin`**, and `POST /v1/pair` must give a `name`. The device tells the person plainly: this is a program, not a web page, and its name cannot be verified.
 - A key paired this way can only be used on connections without an `Origin`. Connecting with any `Origin` gets 4003.
@@ -1147,7 +1169,7 @@ All other messages are standard ACP, forwarded as they are.
 |---|---|
 | `-32001` | The device's rules refused this request: `cwd` not in an allowed folder, permission mode denied by the device, an agent already running on the channel; unreleased, also: queue full, agent's pages full, session in the middle of `session/load` (3.13), scheduled tasks turned off by the device owner or already 16 (3.14) |
 | `-32002` | No agent available: no `initialize` first, the agent's command not found, failed to start, the device's limit of running agents reached, no agent to resume; unreleased, also: no agent to attach to (`_webacp/attach`), this page is no longer on the agent, the agent exited before a queued prompt's turn came (3.13), the task of `_webacp/tasks/run` is already running or queued (3.14) |
-| `-32004` | The device only accepts end-to-end encrypted connections (`require_e2e`), this page's key encrypted before (2.5), or the encryption handshake failed; unreleased, also: an unencrypted connection cannot attach to an agent that has an encrypted page (`_webacp/attach`, 3.13) |
+| `-32004` | The device only accepts end-to-end encrypted pages (every device, unreleased; 0.10.4 and earlier with `require_e2e`), this page's key encrypted before (2.5), or the encryption handshake failed; unreleased, also: an unencrypted connection cannot attach to an agent that has an encrypted page (`_webacp/attach`, 3.13, only where the owner allows pages in the clear) |
 | `-32005` | A page that came in with an account has not yet shown the owner's grant (2.8) |
 | `-32601` / `-32602` | Standard JSON-RPC errors: method not found / invalid parameters |
 
@@ -1159,7 +1181,7 @@ The `message` field is an explanation written for people and can be shown to the
 
 The device enforces these rules to protect the person's machine. Integrators do not need to do anything for them, but should know they exist:
 
-1. **`initialize`**: `clientCapabilities.fs` and `terminal` are always changed to unsupported. The browser cannot read files on the person's machine; the agent reads and writes files and runs commands with its own tools. If the agent still sends `fs/*` or `terminal/*` requests, the device refuses them directly and never forwards them to the browser.
+1. **`initialize`**: `clientCapabilities.fs` and `terminal` are always changed to unsupported. The browser cannot read files on the person's machine; the agent reads and writes files and runs commands with its own tools. If the agent still sends `fs/*` or `terminal/*` requests, the device refuses them directly and never forwards them to the browser. Its `_meta` is the device's (`webacp`: `agent`, `cwd`, `label`, `endParked`): nothing of it reaches the agent (unreleased). A `protocolVersion` above 1 is asked of the agent as 1, the version whose methods the device checks (Claude Code's adapter serves other methods at 2, for one signing in with `auth/login`).
 2. **`session/new` / `load` / `resume` / `fork`**:
    - `cwd` is first resolved (symbolic links and `..`) and must land inside `roots` or this app's own folder (3.11); otherwise `-32001`.
    - `additionalDirectories`, if given, is checked like `cwd`: every folder in it must resolve inside `roots` or this app's own folder; otherwise `-32001`.
@@ -1169,17 +1191,19 @@ The device enforces these rules to protect the person's machine. Integrators do 
 3. **Switching permission modes**: not limited. A session starts in a mode that asks the person, and the page can switch to any mode, including modes like `bypassPermissions` that no longer ask. The device owner can name denied modes; they appear in `deniedModes` of `_webacp/info`, and switching to them returns `-32001`; by default no mode is denied for the built-in agents.
 4. **Running agents are limited** (4 by default, not counting those waiting to be resumed); beyond that, `initialize` returns `-32002`. The device owner can change the limit (`max_agents` in `config.toml`), and how long and how many agents are kept for resuming (`park_minutes`, `max_parked`, 3.7).
 5. **Voice messages**: when the agent does not accept audio, `audio` content blocks in `session/prompt` are transcribed to text by the device (without a recognition model, replaced by a note asking the agent to transcribe), see 3.8.
-6. **Encrypted connections only, if set** (device setting `require_e2e`); and always for a key that has encrypted once, see 2.5.
+6. **Encrypted pages only** (unreleased: every device, unless its owner allows pages in the clear for development, `allow_unencrypted_pages`); and always for a key that has encrypted once, see 2.5.
 7. **The person's own agent rules still apply.** Operations the person set to "always allow" in the agent (for example goose's `permission.yaml`, Claude Code's `permissions.allow`) are no longer asked about, so the browser gets no permission request for them.
 8. **Scheduled tasks run with nobody watching** (3.14, unreleased): the device answers their permission requests, allowing only reading the app folder and changing non-hidden files in it, refusing everything else and recording it for people; it answers "this once" only. Agents the device has a way for (Claude Code now) are contained from the start in tasks: without the person's own allow rules, without shell or network tools; `contained` in the result says whether that was the case this time. Only tasks of apps the device still allows run; the device owner can turn them off entirely (`[tasks] enabled = false` in `config.toml`). `webacp apps` lists the tasks each app registered.
 9. **Push goes only to push services** (3.15, unreleased): the `endpoint` the page gives must be an `https` address of a known push service, and the device does not follow redirects.
+10. **Only a conversation's methods reach the agent** (unreleased): `initialize`, `authenticate`, `session/new`, `load`, `resume`, `fork`, `prompt`, `cancel`, `set_mode`, `set_model`, `set_config_option`, `close`, and the page's answers to the agent's own requests. Anything else a page sends toward the agent gets `-32001`. Agents offer methods that do more than a conversation: Claude Code's adapter, for one, starts a probe session with whatever `_meta` and `cwd` it is given (`session/options`), lists and reads every session of every project on the computer (`session/list`, `_session/read`) and signs the person out (`logout`, `auth/logout`). `providers/list`, `providers/set` and `providers/disable` choose where the agent sends the conversations (another server, with other headers): only a page that may manage this computer (2.9) can send them.
+11. **No prompt changes how the agent is set up** (unreleased): a `session/prompt` with a text block, a link (`uri`, `name`) or an embedded resource that starts with `/plugin`, `/plugins`, `/marketplace`, `/mcp`, `/hooks`, `/permissions`, `/allowed-tools`, `/config`, `/settings`, `/add-dir`, `/agents`, `/memory`, `/output-style`, `/statusline`, `/sandbox`, `/privacy-settings`, `/terminal-setup`, `/install-github-app`, `/install-slack-app`, `/remote-control`, `/login` or `/logout` (after any whitespace, in any case) gets `-32001`, and so does a scheduled task (3.14) whose prompt starts with one. Claude Code's adapter runs `/plugin install` and `/plugin marketplace add` itself, with no question; a plugin's hooks and MCP servers then run commands in every later session. Other slash commands (`/compact`, `/review`, the person's own) pass.
 
 ## 7. Limits
 
 | Item | Value |
 |---|---|
 | One message | ≤ 32 MiB (Cloudflare's limit). When the browser sends a message over it, the relay closes the connection (1009) |
-| JSON body of a relay HTTP request | ≤ 16 KiB (`/v1/pair`, `/v1/pair/approve`, `/v1/pair/reject`, `/v1/invite`, `/v1/revoke`, `/v1/owner`, `/v1/account/revoke`; unreleased). A larger one gets 413 and is not read to its end |
+| JSON body of a relay HTTP request | ≤ 16 KiB (`/v1/pair`, `/v1/pair/nonce`, `/v1/pair/reveal`, `/v1/pair/approve`, `/v1/pair/reject`, `/v1/invite`, `/v1/revoke`, `/v1/owner`, `/v1/account/revoke`; unreleased). A larger one gets 413 and is not read to its end |
 | Pairing codes and invitations | At most 60 in 10 minutes from one address (an IPv4 address, or an IPv6 /64); beyond that, 429 (unreleased) |
 | Agents per connection | 1 |
 | Pages per agent | 8 (unreleased, 3.13). Several pages count as one running agent |
