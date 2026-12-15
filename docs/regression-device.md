@@ -1,0 +1,78 @@
+# 设备、中继和语音的 Rust 回归清单
+
+提交号指向引入约束或修过缺陷的历史。测试名可直接用作 Cargo 过滤词。**通道**用本地模拟页面验证请求结果，**状态**直接断言本地逻辑或文件变化，**样本**对照固定输入。后两类证据只覆盖被测函数。
+
+## 设备与协议
+
+| 历史 | 必须保持的行为 | 证据 |
+| --- | --- | --- |
+| `4b4d4d1` | 两页把相同旧内容改成不同的新内容，只有一方成功。按原始字节比较，已删除的文件和目录不得重建 | 通道 `only_one_page_can_replace_the_same_workspace_revision`，状态 `a_conditional_write_compares_the_original_bytes_and_never_recreates_a_file` |
+| `4b4d4d1` | 无条件写保留旧返回值。替换失败清理临时文件，写入和 setup 均拒绝链接 | 状态 `the_app_writes_its_own_files`、`a_failed_replacement_leaves_no_temporary_file`、`neither_setup_nor_page_writes_follow_links` |
+| `952cbc5` | 注销或重新登录后，迟到的中继响应不能恢复旧账号。并发授权更新不能互相覆盖 | 状态 `a_late_relay_response_cannot_restore_a_logout_or_replace_a_newer_login`、`concurrent_account_edits_keep_both_updates_and_readers_see_whole_files` |
+| `952cbc5` | 入站队列同时限制字节数和条数。溢出只丢弃受影响页面的积压，普通关闭仍排空 | 状态 `limits_bytes_and_count_and_releases_space_on_receive`，通道 `overflowing_one_page_discards_its_backlog_and_normal_close_still_drains` |
+| `f62c15c` | 出站消息写入连接前仍计入该页积压。慢页脱离后其他页面仍按序收到消息 | 状态 `a_page_the_connection_cannot_keep_up_with_is_let_go`，使用模拟写端 |
+| `952cbc5` | 一次工具调用共用附件额度。过大的回复仍能关联原请求，后续加密序号有效 | 通道 `attachments_share_one_budget_and_an_oversized_call_never_reaches_the_page`、`oversized_reply_preserves_id_and_encrypted_sequence` |
+| `014e9dd`、`d375c8f` | 默认拒绝明文，密文损坏时关闭通道。页面不能借初始化参数修改代理配置 | 通道 `a_page_in_the_clear_is_refused_by_default`、`a_broken_encrypted_frame_ends_the_channel_on_the_device`、`initialize_meta_from_the_page_does_not_reach_the_agent` |
+| `3428365`、`d375c8f` | 严格路径检查拒绝两种分隔符中的 `..`。链接按实际去向校验，文件读取和工具附件都要过滤敏感路径 | 状态 `inside_by_where_it_leads`、`links_are_followed`，通道 `secrets_reach_a_page_by_no_way` |
+| `3a19d83`、`196573e` | 登录只接受本次回调页的结果。邀请不能仅按回车通过，落盘信息必须与确认时一致 | 状态 `only_the_sign_in_page_hands_back_the_result`、`pressing_enter_alone_does_not_pair`、`the_pairing_kept_is_the_one_shown` |
+| `c7f77b7` | 挂起期间释放运行额度，恢复后重新计入并补发缓存 | Unix 状态 `a_parked_run_waits_its_grace_then_ends`、`a_resumed_run_brings_what_it_said_while_parked` |
+| `bd9e6c6` | 撤销最后一页时结束代理，不能挂起。还有其他页面时，仅撤回被撤销页的请求 | 通道 `a_revoked_page_alone_on_its_agent_ends_it`、`a_revoked_page_takes_back_what_it_asked_and_the_others_go_on` |
+| `d441e29` | 初始化仅在同一密钥显式传入 `endParked: true` 时结束挂起的会话。预热产生的空会话不进历史 | 通道 `initialize_ends_parked_sessions_only_on_their_owners_explicit_request`，状态 `a_conversation_goes_on_in_another_session` |
+| `cfe227a` | 项目目录中的会话也要记录，保留实际工作目录 | 状态 `records_a_conversation_and_skips_the_replay` 验证目录字段。`tests/e2e/app-setup.mjs` 验证项目目录场景 |
+| `c7f77b7` | MCP 工具结果的 structuredContent 必须是对象。移除无效字段时仍保留文本 | 样本 `structured_content_that_is_not_an_object_is_dropped`、`structured_content_reaches_the_text` |
+| `acadad1`、`8b1037a` | 代理从选定目录启动。项目会话的首次提示也要说明应用数据位置，避免写进共享目录 | 状态 `a_session_elsewhere_is_told_where_the_app_data_goes`。`tests/e2e/app-data.mjs` 检查落点，未直接检查 CodeBuddy 的进程工作目录 |
+| `fda1917` | 语音会话标题取用户的话，跳过朗读说明和转写前缀 | 样本 `titles_are_what_was_said` |
+
+### 撤销时序的反例
+
+`9f087b9` 引入程序密钥，`952cbc5` 加强本地撤销。以下四项测试在 `4b4d4d1` 基线上均能复现遗漏。
+
+| 反例与应有结果 | 证据 |
+| --- | --- |
+| 中继注册期间撤销此前的全部授权。返回后要重新检查签发时间，拒绝保存并请求注销 | 状态 `a_global_revocation_during_program_registration_rolls_it_back`，假中继仅证明发出补偿请求 |
+| 撤销记录已写入，旧授权文件仍在。无论按密钥还是按时间撤销，下一条请求都应关闭原通道 | 通道 `an_active_account_page_checks_revocations_even_if_its_grant_remains` |
+| 新设备允许没有撤销文件。文件损坏时，已有浏览器授权和程序密钥均不得继续使用 | 状态 `an_unreadable_revocation_list_cannot_admit_remembered_keys`，上一项通道测试也覆盖损坏文件 |
+| 重复撤销不能把 90 天密钥的拒绝期缩短。即便密钥、应用和签发秒相同，换主人后旧通道也不能沿用新授权 | 状态 `program_keys_end_and_are_revoked` |
+
+### 启动与更新
+
+| 历史 | 必须保持的行为 | 证据与边界 |
+| --- | --- | --- |
+| `15ded59` | 同一进程、同一安装目录内，首次启动和后台检查共用一次 npm 查询和安装。手动更新查到同版本时跳过清理，缺 npm 时仍可走 npx | Unix 模拟命令 `runs_wait_for_one_install_instead_of_npx`。原测试只计安装次数，遗漏重复查询 |
+| `15ded59` 的并发边界 | 查询或安装失败时，等待中的启动、后台检查和手动更新共用这次失败。下一次请求可立即重试 | Unix 模拟命令 `concurrent_runs_share_a_failed_install_but_a_new_run_retries`。覆盖同批四路请求，未模拟跨进程或真实 npm 超时 |
+| `e6ded96` | 登录 shell 超时后再试一次，两次失败后保留原 PATH 并补常用目录。nvm 选有 bin 目录的最高版本，避免按字典序把 v9 排在 v20 前 | Unix 状态 `a_timed_out_login_shell_gets_one_retry`、`failed_shell_attempts_restore_agent_paths_and_the_newest_installed_node`。用短超时和临时目录模拟 |
+| `a564e9e` | launchd 卸载返回后旧任务可能仍在。先轮询，再启动，遇到暂时失败要重试，耗尽后返回最后一次错误 | macOS 状态 `launchd_waits_for_bootout_and_retries_bootstrap`、`launchd_bounds_waits_and_reports_the_last_error`。模拟命令结果和等待，不修改系统服务 |
+| `fcf8715`、`8bf9e9b` | 直接启动已安装版本，避免每次都等 npx 查版本。使用中的版本目录须保留 | 状态 `a_session_runs_the_installed_version_and_holds_its_folder`、`package_folders_and_commands` 按平台路径比较，未设启动耗时门限 |
+| `50db04c` | 控制台登录时，Unix 的 BROWSER 和 PATH 优先指向无操作的浏览器入口，保留原搜索路径 | Unix 状态 `console_login_redirects_browser_openers_to_no_ops` 运行临时 open 和 xdg-open，`links_and_codes_are_found` 验证链接提取 |
+| `6d39b5e` | 代理列表只返回密钥名。一次请求内各代理共用配置与凭据快照，下一次请求反映改动 | Unix 状态 `management_lists_only_key_names_and_refreshes_on_the_next_request` 验证密钥、提供方和配置刷新，不计量磁盘读取次数 |
+| `3211727` | 后台更新从登录 shell 补齐缺失的代理变量，保留进程已有的大小写配置 | 状态 `update_curl_inherits_only_missing_shell_proxies` 检查 curl 命令环境。未验证 reqwest 回退、真实代理和超时 |
+| `59e3b4a`、`d3d87ba` | 更新包解到用户数据下的随机私有目录，替换程序时不能沿暂存名的链接写入 | Unix 状态 `the_unpacking_folder_is_private_and_unpredictable`、`a_release_archive_is_unpacked_in_the_private_folder`、`a_link_planted_at_the_staging_name_is_not_followed` |
+
+## 中继与语音
+
+| 历史 | 必须保持的行为 | 证据 |
+| --- | --- | --- |
+| `7fab0f1` | 需要校验的配对先承诺再揭示。随机量不符时拒绝，已答复的配对不能重新选择答案 | 状态 `a_nonce_that_does_not_open_the_commitment_is_refused`、`a_checked_pairing_goes_commit_answer_reveal_approve` |
+| `138884b` | JSON 上限 16 KiB。单个超大块也要在复制前拒绝，越界后停止消费 | 状态 `bodies_are_read_up_to_the_limit`、`oversized_chunks_never_grow_the_body_buffer`。传输层已提供的块仍占内存 |
+| `138884b` | IPv6 按 /64 分组。10 分钟窗口最多 60 次，拒绝不延长窗口。已缓存的签名密钥在一分钟内无需因未知密钥刷新 | 状态 `limits_count_per_address_and_ipv6_per_64`、`the_pairing_limit_releases_only_expired_slots`、`a_token_from_an_unknown_key_refreshes_the_keys_at_most_once_a_minute` |
+| `31271ea` | 流式分句与整段重播一致。MOSS 保留早期停顿，逾期静音累计满一秒时截断，末批也要处理 | 样本 `the_pieces_do_not_depend_on_how_the_text_arrives`、`a_late_silence_trims_the_last_batch_but_an_early_pause_does_not` |
+| `4650df2` | Parakeet 的滤波器与 librosa 参考表一致，SenseVoice 仍用 Kaldi 参数 | 样本 `parakeets_filters_are_librosas`、`sensevoice_keeps_kaldis_front_end` |
+| `ad55ed6` | 同一标签下旧连接的关闭事件可能迟到。只保留 OPEN 连接，确保新连接可见 | 状态 `a_closing_socket_cannot_hide_its_replacement` 模拟连接顺序，未复现 Worker 的真实关闭时序 |
+| `b90f85e`、`d3d87ba` | 录音放在用户数据目录。临时目录权限收紧到 0700，拒绝链接 | Unix 状态 `voice_messages_are_kept_where_only_this_user_can_read_them`。和更新测试一样，允许用户数据目录本身位于系统临时目录下 |
+| `a32b664`、`f322e0f` | 长停顿保留整段音频。未指定语言也要识别，第二个识别器失败时应保留首份有效结果 | 样本 `a_long_pause_is_sent_whole`。`tests/e2e/speech.mjs` 的 `heard without being told the language` 需模型。缺第二份为空或报错时的直接断言 |
+| `070eb23`、`98ad1ac` | 语音列表按显示宽度对齐，合成音频达到 40 ms 即可发送 | 缺中日韩文字对齐断言。`tests/e2e/speech.mjs` 检查首句完成后 1.5 秒内出声，未验证 40 ms 发送门限 |
+| `9b52fb5`、`0635f3f` | 语音包需支持 HTTP/1.1 断点续传，Linux 构建环境需满足 ONNX Runtime 要求 | 缺代理断流回归。发布矩阵改用 Ubuntu 24.04，不能据此推断旧系统兼容性 |
+| `8e5fd31` | Python 助手异常时曾回退系统发音 | 旧链路已由 `7bc1c34` 删除。`9b52fb5` 引入独立 Rust 语音程序，旧回退结论不适用 |
+
+## 复跑和边界
+
+```sh
+cargo test --locked
+cargo test --locked -p webacp-relay
+cargo test --locked -p webacp-speech
+```
+
+- 通道测试仅在 Unix 运行。条件写锁覆盖同一设备进程，支持目录锁的 Unix 文件系统还能协调遵守该锁的进程。外部编辑器仍可能在检查和替换之间写入。
+- `e3dda97`、`6a85491`、`892f408` 是 Windows 测试编译和 lint 修复。共享测试密钥要能跨平台导入，仅 Unix 使用的辅助函数和变量要按平台编译。由 `.github/workflows/ci.yml` 的 `windows-2025` 运行 `cargo clippy --all-targets --locked -- -D warnings` 和 `cargo test --locked` 检查，Unix 本地测试无法证明。
+- 本地 Wrangler 中继联调覆盖 `tests/e2e/account.mjs`、`program-key.mjs`、`app-setup.mjs` 和 `relay-limits.mjs`。钱包和身份服务使用本地测试数据。未用生产 Cloudflare 存储或网络，缓存时限测试未覆盖并发冷启动。
+- 语音样本未验证真实模型的音质或识别率。`speech_comes_frame_by_frame_and_stops_when_told` 和 `only_the_offered_voices` 默认跳过，准备模型并设置 `WEBACP_MOSS_MODELS` 后用 `cargo test --locked -p webacp-speech -- --ignored` 运行。

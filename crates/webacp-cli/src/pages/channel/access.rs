@@ -150,7 +150,8 @@ impl Channel {
         let Some(admitted) = &self.admitted else {
             return Ok(());
         };
-        if admitted.expires <= crate::device::home::now_ms() {
+        let now = crate::device::home::now_ms();
+        if admitted.expires <= now {
             return Err("this browser's permission expired".into());
         }
         let owner = self.cfg.home.owner().ok().flatten();
@@ -158,9 +159,10 @@ impl Channel {
             return Err("this computer no longer belongs to that account".into());
         }
         let grants = self.cfg.home.grants().unwrap_or_default();
-        if !grants
-            .iter()
-            .any(|g| g.key == key && g.issued == admitted.issued)
+        if self.cfg.home.checked_revocations()?.refuses(admitted, now)
+            || !grants
+                .iter()
+                .any(|g| g.key == key && g.still_matches(admitted, now))
         {
             return Err("this browser's permission was revoked".into());
         }

@@ -25,7 +25,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::process::Stdio;
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
@@ -55,43 +56,40 @@ const VIEW_LIMIT: Duration = Duration::from_secs(60);
 /// Rung when a session had to start through `npx`: install now.
 static NUDGE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
-/// One install of a package at a time (the background task, a page's
-/// request and the runs waiting in `ready` all install through `install`).
-static INSTALLING: Mutex<Option<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = Mutex::new(None);
+/// Concurrent callers share the lookup and install, even on failure.
+/// A later request can retry immediately, without retaining npm's output.
+type Attempt = tokio::sync::OnceCell<Result<String, String>>;
 
-fn install_lock(package: &str) -> Arc<tokio::sync::Mutex<()>> {
-    INSTALLING
-        .lock()
-        .unwrap()
-        .get_or_insert_with(HashMap::new)
-        .entry(package.to_string())
-        .or_default()
-        .clone()
+fn attempt(dir: PathBuf) -> Arc<Attempt> {
+    static INSTALLING: LazyLock<Mutex<HashMap<PathBuf, Weak<Attempt>>>> =
+        LazyLock::new(Default::default);
+    let mut installing = INSTALLING.lock().unwrap();
+    let slot = installing.entry(dir).or_default();
+    if let Some(running) = slot.upgrade().filter(|a| !a.initialized()) {
+        return running;
+    }
+    let fresh = Arc::new(Attempt::new());
+    *slot = Arc::downgrade(&fresh);
+    fresh
 }
 
 /// Version folders in use by running agents (all runs are in this process).
-static IN_USE: Mutex<Option<HashMap<PathBuf, usize>>> = Mutex::new(None);
+static IN_USE: LazyLock<Mutex<HashMap<PathBuf, usize>>> = LazyLock::new(Default::default);
 
 /// Holds a version folder while an agent runs from it.
 pub struct InUse(PathBuf);
 
 impl InUse {
     fn new(dir: PathBuf) -> InUse {
-        *IN_USE
-            .lock()
-            .unwrap()
-            .get_or_insert_with(HashMap::new)
-            .entry(dir.clone())
-            .or_insert(0) += 1;
+        *IN_USE.lock().unwrap().entry(dir.clone()).or_default() += 1;
         InUse(dir)
     }
 }
 
 impl Drop for InUse {
     fn drop(&mut self) {
-        if let Some(map) = IN_USE.lock().unwrap().as_mut()
-            && let Some(count) = map.get_mut(&self.0)
-        {
+        let mut map = IN_USE.lock().unwrap();
+        if let Some(count) = map.get_mut(&self.0) {
             *count -= 1;
             if *count == 0 {
                 map.remove(&self.0);
@@ -101,11 +99,7 @@ impl Drop for InUse {
 }
 
 fn in_use(dir: &Path) -> bool {
-    IN_USE
-        .lock()
-        .unwrap()
-        .as_ref()
-        .is_some_and(|map| map.contains_key(dir))
+    IN_USE.lock().unwrap().contains_key(dir)
 }
 
 /// `<home>/agents/<package>`, the package's name made a folder name.
@@ -168,17 +162,38 @@ pub fn launch(home: &Home, spec: &AgentSpec) -> (String, Vec<String>, Option<InU
     (spec.command.clone(), spec.args.clone(), None)
 }
 
-/// An `npm` command with the environment agents get (the login shell's
-/// `PATH` and proxy settings).
-fn npm(cfg: &Config) -> anyhow::Result<Command> {
-    let program = find_command("npm", &cfg.env.path).context("npm is not on PATH")?;
-    let mut cmd = Command::new(program);
-    for (name, value) in &cfg.env.extra {
+/// A session and a management probe start the same agent with the same
+/// environment. The caller chooses the working directory and holds the
+/// installed version for the life of the child.
+pub(crate) fn command(cfg: &Config, spec: &AgentSpec) -> Result<(Command, Option<InUse>), String> {
+    let (name, args, using) = launch(&cfg.home, spec);
+    let program =
+        find_command(&name, &cfg.env.path).ok_or_else(|| format!("`{name}` is not installed"))?;
+    let mut cmd = cfg.env.command(program);
+    cmd.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for name in super::shell_env::SCRUBBED_ENV {
+        cmd.env_remove(name);
+    }
+    for (name, value) in &spec.env {
         cmd.env(name, value);
     }
-    cmd.env("PATH", &cfg.env.path)
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
+    // API keys set from a management page (§16) take precedence.
+    cmd.envs(crate::admin::manage::secret_env(&cfg.home, &spec.id));
+    // Own process group, so teardown reaches the real agent behind
+    // launchers like npx (npx → node → tool subprocesses).
+    #[cfg(unix)]
+    cmd.process_group(0);
+    Ok((cmd, using))
+}
+
+/// npm gets the login shell's PATH and proxies without agent-specific overrides.
+fn npm(cfg: &Config) -> anyhow::Result<Command> {
+    let program = find_command("npm", &cfg.env.path).context("npm is not on PATH")?;
+    let mut cmd = cfg.env.command(program);
+    cmd.stdin(Stdio::null());
     Ok(cmd)
 }
 
@@ -205,12 +220,6 @@ async fn latest(cfg: &Config, package: &str) -> anyhow::Result<String> {
 /// Install `package@version` beside the versions there, then make it the
 /// one new sessions use.
 async fn install(cfg: &Config, npm_agent: &NpmAgent, version: &str) -> anyhow::Result<()> {
-    let lock = install_lock(&npm_agent.package);
-    let _one_at_a_time = lock.lock().await;
-    // Installed while this one waited for its turn.
-    if installed(&cfg.home, npm_agent).is_some_and(|h| h.version == version) {
-        return Ok(());
-    }
     let base = package_dir(&cfg.home, &npm_agent.package);
     let target = base.join(version);
     let temp = base.join(format!(".{version}.installing-{}", std::process::id()));
@@ -299,64 +308,61 @@ fn clean(home: &Home, npm_agent: &NpmAgent) {
     }
 }
 
-/// Bring every npm agent this computer has up to date (install the ones
-/// missing). With `auto_update = false`, only missing ones are installed.
-async fn sweep(cfg: &Arc<Config>) {
-    for spec in &cfg.agents {
-        let Some(npm_agent) = &spec.npm else { continue };
-        if !spec.available(&cfg.env.path) {
-            continue;
-        }
-        let have = installed(&cfg.home, npm_agent);
-        if have.is_some() && !cfg.auto_update {
-            continue;
-        }
-        let version = match latest(cfg, &npm_agent.package).await {
-            Ok(version) => version,
-            Err(error) => {
-                tracing::info!(
-                    agent = spec.id,
-                    "could not look for a new version: {error:#}"
-                );
-                continue;
-            }
-        };
-        if have.as_ref().is_some_and(|h| h.version == version) {
-            clean(&cfg.home, npm_agent);
-            continue;
-        }
+async fn ensure(cfg: &Config, agent: &NpmAgent, background: bool) -> anyhow::Result<String> {
+    let pending = attempt(package_dir(&cfg.home, &agent.package));
+    pending
+        .get_or_init(|| async {
+            update(cfg, agent, background)
+                .await
+                .map_err(|e| format!("{e:#}"))
+        })
+        .await
+        .clone()
+        .map_err(anyhow::Error::msg)
+}
+
+async fn update(cfg: &Config, agent: &NpmAgent, background: bool) -> anyhow::Result<String> {
+    let version = latest(cfg, &agent.package).await?;
+    let have = installed(&cfg.home, agent);
+    if have.as_ref().is_none_or(|h| h.version != version) {
         tracing::info!(
-            agent = spec.id,
+            package = agent.package,
             from = have.as_ref().map(|h| h.version.as_str()).unwrap_or("-"),
             to = version,
-            "installing in the background"
+            "installing npm agent"
         );
         let began = std::time::Instant::now();
-        match install(cfg, npm_agent, &version).await {
-            Ok(()) => {
-                tracing::info!(
-                    agent = spec.id,
-                    version,
-                    seconds = began.elapsed().as_secs(),
-                    "installed: new sessions use it"
-                );
-                clean(&cfg.home, npm_agent);
-            }
-            Err(error) => tracing::warn!(agent = spec.id, "background install failed: {error:#}"),
+        install(cfg, agent, &version).await?;
+        tracing::info!(
+            package = agent.package,
+            version,
+            seconds = began.elapsed().as_secs(),
+            "installed: new sessions use it"
+        );
+    } else if !background {
+        return Ok(version);
+    }
+    clean(&cfg.home, agent);
+    Ok(version)
+}
+
+/// Bring every npm agent this computer has up to date (install the ones
+/// missing). With `auto_update = false`, only missing ones are installed.
+async fn sweep(cfg: &Config) {
+    for spec in &cfg.agents {
+        let Some(agent) = &spec.npm else { continue };
+        if spec.available(&cfg.env.path)
+            && (cfg.auto_update || installed(&cfg.home, agent).is_none())
+            && let Err(error) = ensure(cfg, agent, true).await
+        {
+            tracing::warn!(agent = spec.id, "background update failed: {error:#}");
         }
     }
 }
 
-/// Install `npm_agent`'s latest version now (a page asked, `crate::admin::manage`);
-/// the installed version when it is already the latest. Returns it.
+/// A manual update checks for a new version even when auto-update is off.
 pub async fn install_now(cfg: &Config, npm_agent: &NpmAgent) -> anyhow::Result<String> {
-    let version = latest(cfg, &npm_agent.package).await?;
-    if installed(&cfg.home, npm_agent).is_some_and(|h| h.version == version) {
-        return Ok(version);
-    }
-    install(cfg, npm_agent, &version).await?;
-    clean(&cfg.home, npm_agent);
-    Ok(version)
+    ensure(cfg, npm_agent, false).await
 }
 
 /// Before a run of `spec`: when it is an npm agent with no version
@@ -370,18 +376,11 @@ pub async fn ready(cfg: &Config, spec: &AgentSpec) {
         return;
     }
     tracing::info!(agent = spec.id, "installing before its first run");
-    let began = std::time::Instant::now();
-    match install_now(cfg, npm_agent).await {
-        Ok(version) => tracing::info!(
-            agent = spec.id,
-            version,
-            seconds = began.elapsed().as_secs(),
-            "installed: the run uses it"
-        ),
-        Err(error) => tracing::warn!(
+    if let Err(error) = install_now(cfg, npm_agent).await {
+        tracing::warn!(
             agent = spec.id,
             "could not install before the run, starting it through npx: {error:#}"
-        ),
+        );
     }
 }
 
@@ -419,20 +418,24 @@ mod tests {
         assert!(bin.ends_with(Path::new("node_modules").join(".bin").join(name)));
     }
 
+    fn npm_spec() -> AgentSpec {
+        AgentSpec {
+            npm: Some(NpmAgent {
+                package: "@acme/agent".into(),
+                bin: "acme".into(),
+                args: vec!["--acp".into()],
+            }),
+            ..crate::agents::test_spec("acme", "npx", &["-y", "@acme/agent"])
+        }
+    }
+
     #[test]
     fn a_session_runs_the_installed_version_and_holds_its_folder() {
         let root = std::env::temp_dir().join(format!("webacp-managed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let home = Home::at(root.clone());
-        let npm_agent = NpmAgent {
-            package: "@acme/agent".into(),
-            bin: "acme".into(),
-            args: vec!["--acp".into()],
-        };
-        let spec = AgentSpec {
-            npm: Some(npm_agent.clone()),
-            ..crate::agents::test_spec("acme", "npx", &["-y", "@acme/agent"])
-        };
+        let spec = npm_spec();
+        let npm_agent = spec.npm.as_ref().unwrap();
 
         // Not installed: npx, as before.
         let (command, args, guard) = launch(&home, &spec);
@@ -464,20 +467,93 @@ mod tests {
         assert_eq!(args, ["--acp"]);
         assert!(guard.is_some() && in_use(&base.join("1.2.0")));
 
-        // A session still on 1.0.0 keeps it through a clean-up.
+        // Even after one session leaves, the other still needs 1.0.0.
         let old = InUse::new(base.join("1.0.0"));
-        clean(&home, &npm_agent);
+        let other = InUse::new(base.join("1.0.0"));
+        drop(other);
+        clean(&home, npm_agent);
         assert!(base.join("1.0.0").exists(), "in use");
         assert!(
             base.join("1.1.0").exists() && base.join("1.2.0").exists(),
             "the newest two stay"
         );
         drop(old);
-        clean(&home, &npm_agent);
+        clean(&home, npm_agent);
         assert!(!base.join("1.0.0").exists(), "removed once unused");
         drop(guard);
         assert!(!in_use(&base.join("1.2.0")));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    async fn fake_npm() -> (PathBuf, Arc<Config>) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = std::env::temp_dir().join(format!("webacp-ready-{}", getrandom::u64().unwrap()));
+        crate::device::home::private_dir_builder()
+            .create(&root)
+            .unwrap();
+        let bin = root.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        // PATH holds only fake npm and npx commands. Log the version
+        // lookup too: two concurrent lookups can return different releases.
+        let calls = root.join("calls");
+        let npm = bin.join("npm");
+        std::fs::write(
+            &npm,
+            r#"#!/bin/sh
+echo "$1" >> "$CALLS"
+if [ -f "$CALLS.fail-$1" ]; then echo offline >&2; exit 1; fi
+case "$1" in
+  view) echo 1.0.0 ;;
+  install)
+    /bin/mkdir -p "$3/node_modules/.bin"
+    echo '#!/bin/sh' > "$3/node_modules/.bin/acme"
+    /bin/chmod +x "$3/node_modules/.bin/acme" ;;
+  *) exit 1 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::copy(&npm, bin.join("npx")).unwrap();
+
+        let home = Home::at(root.join("home"));
+        let (push, _outbox) = crate::pages::push::Push::fake(&[]);
+        let tasks = crate::workspace::tasks::Tasks::new(&Default::default());
+        let mut cfg =
+            Config::for_tests(home, root.join("apps"), vec![npm_spec()], tasks, push).await;
+        let env = &mut Arc::get_mut(&mut cfg).unwrap().env;
+        env.path = std::env::join_paths([&bin]).unwrap();
+        env.extra.push(("CALLS".into(), calls.into()));
+        (root, cfg)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn concurrent_runs_share_a_failed_install_but_a_new_run_retries() {
+        let (root, cfg) = fake_npm().await;
+        let spec = &cfg.agents[0];
+        let agent = spec.npm.as_ref().unwrap();
+        let calls = root.join("calls");
+        for (step, expected) in [("view", "view\n"), ("install", "view\ninstall\n")] {
+            let fail = root.join(format!("calls.fail-{step}"));
+            std::fs::write(&fail, "").unwrap();
+            let (_, _, _, manual) = tokio::join!(
+                ready(&cfg, spec),
+                ready(&cfg, spec),
+                sweep(&cfg),
+                install_now(&cfg, agent)
+            );
+            assert!(manual.unwrap_err().to_string().contains("offline"));
+            assert_eq!(std::fs::read_to_string(&calls).unwrap(), expected);
+            assert!(installed(&cfg.home, agent).is_none());
+            std::fs::remove_file(&fail).unwrap();
+            std::fs::remove_file(&calls).unwrap();
+        }
+        ready(&cfg, spec).await;
+        assert!(installed(&cfg.home, agent).is_some());
+        assert_eq!(std::fs::read_to_string(calls).unwrap(), "view\ninstall\n");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// Two runs of an agent not installed yet, asked for at once (a page's
@@ -486,60 +562,44 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn runs_wait_for_one_install_instead_of_npx() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let root = std::env::temp_dir().join(format!("webacp-ready-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let bin = root.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        // A fake npm: `view` answers 1.0.0; `install --prefix <dir>` takes a
-        // moment, counts itself and puts the command in place.
-        let count = root.join("installs");
-        let npm = bin.join("npm");
-        std::fs::write(
-            &npm,
-            format!(
-                "#!/bin/sh\n\
-                 case \"$1\" in\n\
-                 view) echo 1.0.0 ;;\n\
-                 install) sleep 0.3; echo x >> '{}'; mkdir -p \"$3/node_modules/.bin\"; \
-                 printf '#!/bin/sh\\n' > \"$3/node_modules/.bin/acme\"; \
-                 chmod +x \"$3/node_modules/.bin/acme\" ;;\n\
-                 esac\n",
-                count.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let home = Home::at(root.join("home"));
-        let spec = AgentSpec {
-            npm: Some(NpmAgent {
-                package: "@acme/agent".into(),
-                bin: "acme".into(),
-                args: vec!["--acp".into()],
-            }),
-            ..crate::agents::test_spec("acme", "npx", &["-y", "@acme/agent"])
+        let (root, cfg) = fake_npm().await;
+        let spec = &cfg.agents[0];
+        let calls = root.join("calls");
+        let start = || async {
+            ready(&cfg, spec).await;
+            // Check at each caller's return, not only after both finish.
+            let (command, args, guard) = launch(&cfg.home, spec);
+            assert!(command.ends_with("acme") && guard.is_some(), "{command}");
+            assert_eq!(args, ["--acp"]);
         };
-        let (push, _outbox) = crate::pages::push::Push::fake(&[]);
-        let tasks = crate::workspace::tasks::Tasks::new(&Default::default());
-        let mut cfg =
-            Config::for_tests(home, root.join("apps"), vec![spec.clone()], tasks, push).await;
-        let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
-            &std::env::var_os("PATH").unwrap_or_default(),
-        )))
-        .unwrap();
-        Arc::get_mut(&mut cfg).unwrap().env.path = path;
+        // A background sweep with auto-update off also installs missing
+        // packages, and shares the same first installation.
+        assert!(spec.available(&cfg.env.path));
+        tokio::join!(start(), start(), sweep(&cfg));
+        start().await;
+        assert_eq!(std::fs::read_to_string(&calls).unwrap(), "view\ninstall\n");
+        let agent = spec.npm.as_ref().unwrap();
+        let base = package_dir(&cfg.home, &agent.package);
+        let leftover = base.join(".2.0.installing-other");
+        std::fs::create_dir(&leftover).unwrap();
+        assert_eq!(install_now(&cfg, agent).await.unwrap(), "1.0.0");
+        assert!(
+            leftover.is_dir(),
+            "an unchanged manual update skips cleanup"
+        );
+        assert_eq!(
+            std::fs::read_to_string(calls).unwrap(),
+            "view\ninstall\nview\n"
+        );
 
-        tokio::join!(ready(&cfg, &spec), ready(&cfg, &spec));
-        let installs = std::fs::read_to_string(&count).unwrap_or_default();
-        assert_eq!(installs.lines().count(), 1, "one install for both runs");
-        let (command, _, guard) = launch(&cfg.home, &spec);
-        assert!(command.ends_with("acme") && guard.is_some(), "{command}");
-
-        // Installed: nothing more to do.
-        ready(&cfg, &spec).await;
-        assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
-        drop(guard);
+        // No npm available: the original launch command remains usable.
+        std::fs::remove_file(root.join("bin/npm")).unwrap();
+        std::fs::remove_file(base.join("current")).unwrap();
+        ready(&cfg, spec).await;
+        let (command, args, guard) = launch(&cfg.home, spec);
+        assert_eq!(command, spec.command);
+        assert_eq!(args, spec.args);
+        assert!(guard.is_none());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -17,8 +17,8 @@
 //! desktop. Agents defined in `config.toml` may declare their own recipe
 //! (`install`, `login`, `status`, `keys`): that file is the owner's.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::OsString;
 use std::io::{Read as _, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,7 +27,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use webacp_proto::codes::rpc::METHOD_NOT_FOUND;
 
-use crate::agents::{AgentSpec, find_command};
+use crate::agents::{AgentSpec, CustomAgent, argv, find_command};
 use crate::config::Config;
 use crate::device::home::{Home, now_ms};
 
@@ -89,70 +89,62 @@ pub struct Recipe {
     pub login_label: Option<&'static str>,
 }
 
-fn argv(words: &[&str]) -> Vec<String> {
-    words.iter().map(|w| (*w).to_string()).collect()
-}
-
 /// The recipe for `spec`: from `config.toml` for an agent defined there,
 /// else the built-in one (if any).
 pub fn recipe(cfg: &Config, spec: &AgentSpec) -> Recipe {
+    recipe_with(cfg, spec, &OnceCell::new())
+}
+
+// Read custom agents only when needed and once per listing, so a later
+// request still sees any changes the owner made to config.toml.
+fn recipe_with(cfg: &Config, spec: &AgentSpec, custom: &OnceCell<Vec<CustomAgent>>) -> Recipe {
     if spec.custom {
-        let config = cfg.home.config().unwrap_or_default();
-        let Some(custom) = config.agents.iter().find(|a| a.id == spec.id) else {
+        let agents = custom.get_or_init(|| cfg.home.config().unwrap_or_default().agents);
+        let Some(custom) = agents.iter().find(|a| a.id == spec.id) else {
             return Recipe::default();
+        };
+        let commands = |args: &[String]| {
+            if args.is_empty() {
+                Vec::new()
+            } else {
+                vec![args.to_vec()]
+            }
         };
         return Recipe {
             install: custom.install.clone().map(Install::Shell),
-            login: if custom.login.is_empty() {
-                Vec::new()
-            } else {
-                vec![custom.login.clone()]
-            },
-            login_env: Vec::new(),
-            status: if custom.status.is_empty() {
-                Vec::new()
-            } else {
-                vec![custom.status.clone()]
-            },
-            status_kind: StatusKind::Text,
+            login: commands(&custom.login),
+            status: commands(&custom.status),
             keys: custom.keys.clone(),
-            choices: Vec::new(),
-            login_label: None,
+            ..Recipe::default()
         };
     }
+    // Prefer the installed CLI. The npx fallback takes the same arguments.
+    let alternatives = |cli: &str, package: &str, args: &[&str]| {
+        let mut local = argv(&[cli]);
+        let mut npx = argv(&["npx", "-y", package]);
+        let args = argv(args);
+        local.extend_from_slice(&args);
+        npx.extend(args);
+        vec![local, npx]
+    };
     let unix = |script: &str| (!cfg!(windows)).then(|| Install::Shell(script.to_string()));
     match spec.id.as_str() {
         "claude" => Recipe {
             install: Some(Install::Npm),
-            login: vec![
-                argv(&["claude", "auth", "login"]),
-                argv(&["npx", "-y", "@anthropic-ai/claude-code", "auth", "login"]),
-            ],
-            status: vec![
-                argv(&["claude", "auth", "status", "--json"]),
-                argv(&[
-                    "npx",
-                    "-y",
-                    "@anthropic-ai/claude-code",
-                    "auth",
-                    "status",
-                    "--json",
-                ]),
-            ],
+            login: alternatives("claude", "@anthropic-ai/claude-code", &["auth", "login"]),
+            status: alternatives(
+                "claude",
+                "@anthropic-ai/claude-code",
+                &["auth", "status", "--json"],
+            ),
             status_kind: StatusKind::Json,
             keys: argv(&["ANTHROPIC_API_KEY"]),
             ..Recipe::default()
         },
         "codex" => Recipe {
             install: Some(Install::Npm),
-            login: vec![
-                argv(&["codex", "login", "--device-auth"]),
-                argv(&["npx", "-y", "@openai/codex", "login", "--device-auth"]),
-            ],
-            status: vec![
-                argv(&["codex", "login", "status"]),
-                argv(&["npx", "-y", "@openai/codex", "login", "status"]),
-            ],
+            login: alternatives("codex", "@openai/codex", &["login", "--device-auth"]),
+            status: alternatives("codex", "@openai/codex", &["login", "status"]),
             keys: argv(&["OPENAI_API_KEY"]),
             ..Recipe::default()
         },
@@ -213,7 +205,8 @@ fn pick(
 // --- secrets ---
 
 /// `secrets.json`: agent → variable → value.
-type Secrets = BTreeMap<String, BTreeMap<String, String>>;
+type AgentEnv = BTreeMap<String, String>;
+type Secrets = BTreeMap<String, AgentEnv>;
 
 fn secrets(home: &Home) -> Secrets {
     std::fs::read_to_string(home.dir().join("secrets.json"))
@@ -243,8 +236,7 @@ fn set_secret(home: &Home, agent: &str, name: &str, value: Option<&str>) -> anyh
 }
 
 /// The choice in effect for `agent`: all its settings are set as it says.
-fn chosen(home: &Home, agent: &str, recipe: &Recipe) -> Option<&'static str> {
-    let env: BTreeMap<String, String> = secret_env(home, agent).into_iter().collect();
+fn chosen(env: &AgentEnv, recipe: &Recipe) -> Option<&'static str> {
     recipe
         .choices
         .iter()
@@ -375,8 +367,14 @@ impl Jobs {
         Ok(job)
     }
 
-    fn get(&self, id: &str) -> Option<Arc<Mutex<Job>>> {
-        self.jobs.lock().unwrap().get(id).cloned()
+    fn get(&self, params: &Value) -> Result<Arc<Mutex<Job>>, Refusal> {
+        let id = params["job"].as_str().unwrap_or_default();
+        self.jobs
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| (INVALID, "No such job".into()))
     }
 
     fn list(&self) -> Vec<Value> {
@@ -458,14 +456,16 @@ pub fn one_time_code(clean: &str) -> Option<String> {
         })
 }
 
-/// A folder of `open`, `xdg-open` and friends that do nothing, to put first
-/// on a login's `PATH` (Unix; `None` elsewhere or if it cannot be made).
-fn no_browser(home: &Home) -> Option<std::path::PathBuf> {
+/// Put no-op `open`, `xdg-open` and friends first on a login's `PATH` on Unix.
+fn no_browser(
+    cmd: &mut portable_pty::CommandBuilder,
+    data: &std::path::Path,
+) -> std::io::Result<()> {
     if cfg!(windows) {
-        return None;
+        return Ok(());
     }
-    let dir = home.data_dir().join("no-browser");
-    std::fs::create_dir_all(&dir).ok()?;
+    let dir = data.join("no-browser");
+    std::fs::create_dir_all(&dir)?;
     for name in [
         "open",
         "xdg-open",
@@ -480,16 +480,20 @@ fn no_browser(home: &Home) -> Option<std::path::PathBuf> {
             std::fs::write(
                 &file,
                 "#!/bin/sh\n# webacp: a login started from a page opens no browser here.\nexit 0\n",
-            )
-            .ok()?;
+            )?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;
-                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).ok()?;
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
             }
         }
     }
-    Some(dir)
+    let mut path = dir.as_os_str().to_owned();
+    path.push(":");
+    path.push(cmd.get_env("PATH").unwrap_or_default());
+    cmd.env("PATH", path);
+    cmd.env("BROWSER", dir.join("open"));
+    Ok(())
 }
 
 /// Run `program args` in a terminal of its own, feeding `job`; the job
@@ -504,20 +508,8 @@ fn run_in_terminal(
 ) -> anyhow::Result<()> {
     // A login must not open a browser on a computer nobody may be at: the
     // link goes to the page instead.
-    let browserless = no_browser(&cfg.home);
-    let path = match &browserless {
-        Some(dir) => {
-            let mut path = OsString::from(dir.as_os_str());
-            path.push(if cfg!(windows) { ";" } else { ":" });
-            path.push(&cfg.env.path);
-            path
-        }
-        None => OsString::from(&cfg.env.path),
-    };
-    let mut cmd = super::terminal::command(cfg, program, &args, path);
-    if let Some(dir) = browserless {
-        cmd.env("BROWSER", dir.join("open").as_os_str());
-    }
+    let mut cmd = super::terminal::command(cfg, program, &args, cfg.env.path.clone());
+    let _ = no_browser(&mut cmd, &cfg.home.data_dir());
     for (name, value) in env {
         cmd.env(name, value);
     }
@@ -576,14 +568,8 @@ fn run_in_terminal(
 /// to tell here), and a few words on how (never an account's address).
 async fn signed_in(cfg: &Config, recipe: &Recipe) -> Option<(bool, String)> {
     let (program, args) = pick(&recipe.status, &cfg.env.path)?;
-    let mut cmd = tokio::process::Command::new(program);
-    cmd.args(args)
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
-    for (name, value) in &cfg.env.extra {
-        cmd.env(name, value);
-    }
-    cmd.env("PATH", &cfg.env.path);
+    let mut cmd = cfg.env.command(program);
+    cmd.args(args).stdin(std::process::Stdio::null());
     let out = tokio::time::timeout(STATUS_LIMIT, cmd.output())
         .await
         .ok()?
@@ -644,12 +630,9 @@ async fn signed_in(cfg: &Config, recipe: &Recipe) -> Option<(bool, String)> {
 }
 
 /// goose's provider: chosen here, else in its own config.
-fn goose_provider(home: &Home) -> Option<String> {
-    if let Some((_, v)) = secret_env(home, "goose")
-        .into_iter()
-        .find(|(k, _)| k == "GOOSE_PROVIDER")
-    {
-        return Some(v);
+fn goose_provider(env: &AgentEnv) -> Option<String> {
+    if let Some(provider) = env.get("GOOSE_PROVIDER") {
+        return Some(provider.clone());
     }
     let config = crate::device::home::home_dir()?.join(".config/goose/config.yaml");
     let text = std::fs::read_to_string(config).ok()?;
@@ -671,36 +654,13 @@ fn goose_provider(home: &Home) -> Option<String> {
 async fn probe(cfg: &Config, spec: &AgentSpec, prompt: Option<&str>) -> Value {
     use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
     let began = std::time::Instant::now();
-    let (command, args, _using) = crate::agents::managed::launch(&cfg.home, spec);
-    let Some(program) = find_command(&command, &cfg.env.path) else {
-        return json!({ "starts": false, "error": format!("`{command}` is not installed"), "at": now_ms() });
+    let (mut cmd, _using) = match crate::agents::managed::command(cfg, spec) {
+        Ok(command) => command,
+        Err(error) => return json!({ "starts": false, "error": error, "at": now_ms() }),
     };
-    let mut cmd = tokio::process::Command::new(program);
-    cmd.args(&args)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
     if let Some(home) = crate::device::home::home_dir() {
         cmd.current_dir(home);
     }
-    for (name, value) in &cfg.env.extra {
-        cmd.env(name, value);
-    }
-    cmd.env("PATH", &cfg.env.path);
-    for name in crate::agents::shell_env::SCRUBBED_ENV {
-        cmd.env_remove(name);
-    }
-    for (name, value) in spec
-        .env
-        .iter()
-        .cloned()
-        .chain(secret_env(&cfg.home, &spec.id))
-    {
-        cmd.env(name, value);
-    }
-    #[cfg(unix)]
-    cmd.process_group(0);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => return json!({ "starts": false, "error": e.to_string(), "at": now_ms() }),
@@ -917,49 +877,47 @@ pub async fn handle(
     match method {
         // Each agent: installed, signed in, keys; and the jobs going on.
         "_webacp/manage" => {
-            let mut agents = Vec::new();
-            let mut checks = Vec::new();
-            for spec in &cfg.agents {
-                let r = recipe(cfg, spec);
+            // A single snapshot for key names, choices and provider. Only
+            // the public fields of each agent go into its status check.
+            let saved = secrets(&cfg.home);
+            let empty = AgentEnv::new();
+            let custom = OnceCell::new();
+            let checks = cfg.agents.iter().map(|spec| {
+                let r = recipe_with(cfg, spec, &custom);
                 let available = spec.available(&cfg.env.path);
-                let set = secret_env(&cfg.home, &spec.id)
-                    .into_iter()
-                    .map(|(k, _)| k)
-                    .collect::<Vec<_>>();
-                agents.push(json!({
+                let env = saved.get(&spec.id).unwrap_or(&empty);
+                let mut row = json!({
                     "id": spec.id, "name": spec.name, "available": available,
                     "install": match &r.install { Some(Install::Npm) => Some("npm"), Some(Install::Shell(_)) => Some("installer"), None => None },
-                    "login": !r.login.is_empty() && pick(&r.login, &cfg.env.path).is_some(),
-                    "keys": r.keys, "keysSet": set,
+                    "login": pick(&r.login, &cfg.env.path).is_some(),
+                    "keys": r.keys, "keysSet": env.keys().collect::<Vec<_>>(),
                     "choices": r.choices.iter().map(|c| json!({ "id": c.id, "label": c.label, "uses": c.uses })).collect::<Vec<_>>(),
-                    "chosen": chosen(&cfg.home, &spec.id, &r),
+                    "chosen": chosen(env, &r),
                     "loginLabel": r.login_label,
-                    "checked": cfg.jobs.checks.lock().unwrap().get(&spec.id).cloned(),
-                    "detail": if spec.id == "goose" { goose_provider(&cfg.home).map(|p| format!("provider: {p}")) } else { None },
-                }));
-                checks.push((available && !r.status.is_empty()).then_some(r));
-            }
+                    "checked": cfg.jobs.checks.lock().unwrap().get(&spec.id),
+                    "detail": if spec.id == "goose" { goose_provider(env).map(|p| format!("provider: {p}")) } else { None },
+                });
+                async move {
+                    let answer = if available { signed_in(cfg, &r).await } else { None };
+                    row["signedIn"] = json!(answer.as_ref().map(|(ok, _)| *ok));
+                    if let Some((_, how)) = answer.filter(|(_, how)| !how.is_empty()) {
+                        row["detail"] = json!(how);
+                    }
+                    row
+                }
+            });
             // Signed in or not, asked of every installed agent at once.
-            let answers = futures_util::future::join_all(checks.iter().map(|r| async move {
-                match r {
-                    Some(r) => signed_in(cfg, r).await,
-                    None => None,
-                }
-            }))
-            .await;
-            for (agent, answer) in agents.iter_mut().zip(answers) {
-                agent["signedIn"] = json!(answer.as_ref().map(|(ok, _)| *ok));
-                if let Some((_, how)) = answer.filter(|(_, how)| !how.is_empty()) {
-                    agent["detail"] = json!(how);
-                }
-            }
+            let checks = futures_util::future::join_all(checks);
+            drop(saved);
+            drop(custom);
+            let agents = checks.await;
             Ok(
                 json!({ "agents": agents, "jobs": cfg.jobs.list(), "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS }),
             )
         }
         "_webacp/manage/install" => {
-            let spec = agent(cfg, params)?.clone();
-            let r = recipe(cfg, &spec);
+            let spec = agent(cfg, params)?;
+            let r = recipe(cfg, spec);
             let install = r.install.ok_or((
                 DENIED,
                 format!(
@@ -1015,8 +973,8 @@ pub async fn handle(
             Ok(json!({ "job": id }))
         }
         "_webacp/manage/login" => {
-            let spec = agent(cfg, params)?.clone();
-            let r = recipe(cfg, &spec);
+            let spec = agent(cfg, params)?;
+            let r = recipe(cfg, spec);
             let (program, args) = pick(&r.login, &cfg.env.path)
                 .ok_or((DENIED, format!("webacp cannot sign {} in from here: sign in on the computer, or set an API key", spec.name)))?;
             let job = cfg.jobs.start(&spec.id, "login").map_err(|e| (DENIED, e))?;
@@ -1027,25 +985,19 @@ pub async fn handle(
                 job,
                 program,
                 args,
-                r.login_env.clone(),
+                r.login_env,
                 Duration::from_secs(20 * 60),
             )
             .map_err(|e| (DENIED, format!("{e:#}")))?;
             Ok(json!({ "job": id }))
         }
         "_webacp/manage/job" => {
-            let job = cfg
-                .jobs
-                .get(params["job"].as_str().unwrap_or_default())
-                .ok_or((INVALID, "No such job".to_string()))?;
+            let job = cfg.jobs.get(params)?;
             Ok(job.lock().unwrap().snapshot())
         }
         // What the person types for the program (a pasted code), then Enter.
         "_webacp/manage/job/input" => {
-            let job = cfg
-                .jobs
-                .get(params["job"].as_str().unwrap_or_default())
-                .ok_or((INVALID, "No such job".to_string()))?;
+            let job = cfg.jobs.get(params)?;
             let text = params["text"]
                 .as_str()
                 .ok_or((INVALID, "`text` is required".to_string()))?;
@@ -1065,10 +1017,7 @@ pub async fn handle(
             Ok(j.snapshot())
         }
         "_webacp/manage/job/cancel" => {
-            let job = cfg
-                .jobs
-                .get(params["job"].as_str().unwrap_or_default())
-                .ok_or((INVALID, "No such job".to_string()))?;
+            let job = cfg.jobs.get(params)?;
             let mut j = job.lock().unwrap();
             if let Some(killer) = j.killer.as_mut() {
                 let _ = killer.kill();
@@ -1081,8 +1030,8 @@ pub async fn handle(
         }
         // An API key: `value` sets it, null removes it. Never sent back.
         "_webacp/manage/key" => {
-            let spec = agent(cfg, params)?.clone();
-            let r = recipe(cfg, &spec);
+            let spec = agent(cfg, params)?;
+            let r = recipe(cfg, spec);
             let name = params["name"]
                 .as_str()
                 .ok_or((INVALID, "`name` is required".to_string()))?;
@@ -1120,8 +1069,8 @@ pub async fn handle(
         }
         // A choice instead of a login (`Recipe::choices`), or null to undo it.
         "_webacp/manage/use" => {
-            let spec = agent(cfg, params)?.clone();
-            let r = recipe(cfg, &spec);
+            let spec = agent(cfg, params)?;
+            let r = recipe(cfg, spec);
             let picked = match params["choice"].as_str() {
                 None => None,
                 Some(id) => Some(
@@ -1148,15 +1097,16 @@ pub async fn handle(
                 &format!("chose {}", picked.map_or("nothing", |c| c.id)),
                 &spec.id,
             );
-            Ok(json!({ "chosen": chosen(&cfg.home, &spec.id, &r) }))
+            let env = secrets(&cfg.home).remove(&spec.id).unwrap_or_default();
+            Ok(json!({ "chosen": chosen(&env, &r) }))
         }
         // Whether it starts (free), or with `try`, whether it answers a message
         // (a little of its quota). Remembered for the list.
         "_webacp/manage/check" | "_webacp/manage/try" => {
-            let spec = agent(cfg, params)?.clone();
+            let spec = agent(cfg, params)?;
             let trying = method.ends_with("/try");
             let mut result =
-                probe(cfg, &spec, trying.then_some("Reply with just the word OK.")).await;
+                probe(cfg, spec, trying.then_some("Reply with just the word OK.")).await;
             result["tried"] = json!(trying);
             cfg.jobs
                 .checks
@@ -1189,6 +1139,38 @@ pub async fn handle(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn console_login_redirects_browser_openers_to_no_ops() {
+        let dir = std::env::temp_dir().join(format!("webacp-login-{}", getrandom::u64().unwrap()));
+        crate::device::home::private_dir_builder()
+            .create(&dir)
+            .unwrap();
+        let mut cmd = portable_pty::CommandBuilder::new("fake-login");
+        cmd.env("PATH", "/agent/bin:/usr/bin");
+        cmd.env("BROWSER", "old");
+        no_browser(&mut cmd, &dir).unwrap();
+        let path = cmd.get_env("PATH").unwrap();
+        let shims = dir.join("no-browser");
+        assert_eq!(
+            std::env::split_paths(path).collect::<Vec<_>>(),
+            [shims.clone(), "/agent/bin".into(), "/usr/bin".into()]
+        );
+        assert_eq!(cmd.get_env("BROWSER"), Some(shims.join("open").as_os_str()));
+        for name in ["open", "xdg-open"] {
+            let opener = find_command(name, path).unwrap();
+            assert_eq!(opener, shims.join(name));
+            let output = std::process::Command::new(opener)
+                .env_clear()
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success() && output.stdout.is_empty() && output.stderr.is_empty()
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn terminal_text_is_cleaned() {
         let raw = "\x1b[90mOpen \x1b]8;;https://a.example/x?y=1\x07this link\x1b]8;;\x07\x1b[0m\r\nnext\rover";
@@ -1220,6 +1202,42 @@ mod tests {
         assert_eq!(job.prompt, Some("code"));
         // Not codes.
         assert_eq!(one_time_code("2026-12-10 abcd-efgh 1234-5678"), None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn management_lists_only_key_names_and_refreshes_on_the_next_request() {
+        let mut device = crate::pages::channel::harness::Device::new("inventory");
+        let cfg = Arc::get_mut(&mut device.cfg).unwrap();
+        let mut custom = crate::agents::test_spec("mine", "missing", &[]);
+        custom.custom = true;
+        cfg.agents = vec![custom, crate::agents::test_spec("goose", "missing", &[])];
+        let home = &device.cfg.home;
+        let mut config = home.config().unwrap();
+        config.agents.push(CustomAgent {
+            id: "mine".into(),
+            command: "missing".into(),
+            keys: argv(&["TOKEN"]),
+            ..CustomAgent::default()
+        });
+        home.save_config(&config).unwrap();
+        set_secret(home, "mine", "TOKEN", Some("private-value")).unwrap();
+        set_secret(home, "goose", "GOOSE_PROVIDER", Some("claude-code")).unwrap();
+        set_secret(home, "goose", "GOOSE_MODEL", Some("default")).unwrap();
+        let list = || handle(&device.cfg, CONSOLE, "_webacp/manage", &Value::Null);
+        let first = list().await.unwrap();
+        assert!(!first.to_string().contains("private-value"));
+        let rows = &first["agents"];
+        assert_eq!(rows[0]["keys"], json!(["TOKEN"]));
+        assert_eq!(rows[0]["keysSet"], json!(["TOKEN"]));
+        assert_eq!(rows[1]["chosen"], "claude-code");
+        assert_eq!(rows[1]["detail"], "provider: claude-code");
+        config.agents[0].keys.clear();
+        home.save_config(&config).unwrap();
+        set_secret(home, "mine", "TOKEN", None).unwrap();
+        let second = list().await.unwrap();
+        assert_eq!(second["agents"][0]["keys"], json!([]));
+        assert_eq!(second["agents"][0]["keysSet"], json!([]));
     }
 
     #[test]

@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct AgentSpec {
     pub id: String,
     pub name: String,
@@ -123,7 +123,7 @@ impl AgentSpec {
 /// # For a scheduled task (nobody watches): added to `session/new`'s `_meta`.
 /// unattended_meta = { myAgent = { tools = ["read", "write"] } }
 /// ```
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CustomAgent {
     pub id: String,
     #[serde(default)]
@@ -163,30 +163,37 @@ const OPENCODE_ASK_PERMISSION: &str =
 const OPENCODE_ASK_CONFIG: &str =
     r#"{"permission":{"bash":{"*":"ask"},"edit":{"*":"ask"},"external_directory":{"*":"ask"}}}"#;
 
-fn npm(package: &str, bin: &str, args: &[&str]) -> crate::agents::managed::NpmAgent {
-    crate::agents::managed::NpmAgent {
+pub(crate) fn argv(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).into()).collect()
+}
+
+fn spec(id: &str, name: &str, command: &str, args: &[&str]) -> AgentSpec {
+    AgentSpec {
+        id: id.into(),
+        name: name.into(),
+        command: command.into(),
+        args: argv(args),
+        ..AgentSpec::default()
+    }
+}
+
+/// The fallback npx invocation and the installed binary take the same arguments.
+fn npm(id: &str, name: &str, package: &str, bin: &str, args: &[&str]) -> AgentSpec {
+    let mut spec = spec(id, name, "npx", &["-y", package]);
+    let args = argv(args);
+    spec.args.extend_from_slice(&args);
+    spec.npm = Some(managed::NpmAgent {
         package: package.into(),
         bin: bin.into(),
-        args: args.iter().map(|a| (*a).into()).collect(),
-    }
+        args,
+    });
+    spec
 }
 
 /// A spec for tests.
 #[cfg(test)]
 pub fn test_spec(id: &str, command: &str, args: &[&str]) -> AgentSpec {
-    AgentSpec {
-        id: id.into(),
-        name: id.into(),
-        command: command.into(),
-        args: args.iter().map(|a| (*a).into()).collect(),
-        env: Vec::new(),
-        ask_mode: None,
-        denied_modes: Vec::new(),
-        detect: Detect::default(),
-        custom: false,
-        npm: None,
-        unattended_meta: None,
-    }
+    spec(id, id, command, args)
 }
 
 /// How Claude Code starts for a run nobody watches (`_meta.claudeCode.options`
@@ -217,46 +224,32 @@ fn claude_unattended() -> Value {
     } } })
 }
 
-pub fn builtin() -> Vec<AgentSpec> {
-    let spec = |id: &str, name: &str, command: &str, args: &[&str]| AgentSpec {
-        id: id.into(),
-        name: name.into(),
-        command: command.into(),
-        args: args.iter().map(|a| (*a).into()).collect(),
-        env: Vec::new(),
-        ask_mode: None,
-        denied_modes: Vec::new(),
-        detect: Detect::default(),
-        custom: false,
-        npm: None,
-        unattended_meta: None,
-    };
-    let strings = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
-    vec![
-        // claude-agent-acp starts a new session in `auto` (a classifier
-        // approves for the person) unless the setup request sets `mode`;
-        // `default` asks before commands and file changes. It drives the
-        // person's own Claude Code login.
-        AgentSpec {
-            ask_mode: Some("default".into()),
-            unattended_meta: Some(claude_unattended()),
-            detect: Detect {
-                commands: strings(&["claude"]),
-                home_dirs: strings(&[".claude"]),
-                env: strings(&["ANTHROPIC_API_KEY"]),
-            },
-            npm: Some(npm(
-                "@agentclientprotocol/claude-agent-acp",
-                "claude-agent-acp",
-                &[],
-            )),
-            ..spec(
-                "claude",
-                "Claude Code",
-                "npx",
-                &["-y", "@agentclientprotocol/claude-agent-acp"],
-            )
+pub(crate) fn claude() -> AgentSpec {
+    // claude-agent-acp starts a new session in `auto` (a classifier
+    // approves for the person) unless the setup request sets `mode`;
+    // `default` asks before commands and file changes. It drives the
+    // person's own Claude Code login.
+    AgentSpec {
+        ask_mode: Some("default".into()),
+        unattended_meta: Some(claude_unattended()),
+        detect: Detect {
+            commands: argv(&["claude"]),
+            home_dirs: argv(&[".claude"]),
+            env: argv(&["ANTHROPIC_API_KEY"]),
         },
+        ..npm(
+            "claude",
+            "Claude Code",
+            "@agentclientprotocol/claude-agent-acp",
+            "claude-agent-acp",
+            &[],
+        )
+    }
+}
+
+pub fn builtin() -> Vec<AgentSpec> {
+    vec![
+        claude(),
         // codex-acp's own default `agent` lets a model approve for the
         // person; `read-only` asks before writes and network access. The
         // adapter reads INITIAL_AGENT_MODE for every session it opens.
@@ -266,16 +259,16 @@ pub fn builtin() -> Vec<AgentSpec> {
             env: vec![("INITIAL_AGENT_MODE".into(), "read-only".into())],
             ask_mode: Some("read-only".into()),
             detect: Detect {
-                commands: strings(&["codex"]),
-                home_dirs: strings(&[".codex"]),
-                env: strings(&["OPENAI_API_KEY"]),
+                commands: argv(&["codex"]),
+                home_dirs: argv(&[".codex"]),
+                env: argv(&["OPENAI_API_KEY"]),
             },
-            npm: Some(npm("@agentclientprotocol/codex-acp", "codex-acp", &[])),
-            ..spec(
+            ..npm(
                 "codex",
                 "Codex",
-                "npx",
-                &["-y", "@agentclientprotocol/codex-acp"],
+                "@agentclientprotocol/codex-acp",
+                "codex-acp",
+                &[],
             )
         },
         AgentSpec {
@@ -302,16 +295,16 @@ pub fn builtin() -> Vec<AgentSpec> {
         AgentSpec {
             ask_mode: Some("default".into()),
             detect: Detect {
-                commands: strings(&["codebuddy", "cbc"]),
-                home_dirs: strings(&[".codebuddy"]),
+                commands: argv(&["codebuddy", "cbc"]),
+                home_dirs: argv(&[".codebuddy"]),
                 env: Vec::new(),
             },
-            npm: Some(npm("@tencent-ai/codebuddy-code", "codebuddy", &["--acp"])),
-            ..spec(
+            ..npm(
                 "codebuddy",
                 "CodeBuddy Code",
-                "npx",
-                &["-y", "@tencent-ai/codebuddy-code", "--acp"],
+                "@tencent-ai/codebuddy-code",
+                "codebuddy",
+                &["--acp"],
             )
         },
         deepseek_harness(),
@@ -354,12 +347,7 @@ fn deepseek_harness() -> AgentSpec {
         command: command.into(),
         args,
         env: vec![("DSH_PERMISSION_MODE".into(), "read-only".into())],
-        ask_mode: None,
-        denied_modes: Vec::new(),
-        detect: Detect::default(),
-        custom: false,
-        npm: None,
-        unattended_meta: None,
+        ..AgentSpec::default()
     }
 }
 
@@ -403,13 +391,10 @@ fn custom_spec(c: &CustomAgent) -> AgentSpec {
         command: c.command.clone(),
         args: c.args.clone(),
         env: c.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-        ask_mode: None,
-        denied_modes: Vec::new(),
-        detect: Detect::default(),
         custom: true,
-        npm: None,
         // `_meta` is an object: anything else is not sent.
         unattended_meta: c.unattended_meta.clone().filter(Value::is_object),
+        ..AgentSpec::default()
     }
 }
 
@@ -460,27 +445,15 @@ mod tests {
         let custom = vec![
             CustomAgent {
                 id: "mine".into(),
-                name: String::new(),
                 command: "my-agent".into(),
-                args: vec![],
-                env: Default::default(),
-                install: None,
-                login: vec![],
-                status: vec![],
-                keys: vec![],
-                unattended_meta: None,
+                ..CustomAgent::default()
             },
             CustomAgent {
                 id: "goose".into(),
                 name: "My goose".into(),
                 command: "/opt/goose".into(),
                 args: vec!["acp".into()],
-                env: Default::default(),
-                install: None,
-                login: vec![],
-                status: vec![],
-                keys: vec![],
-                unattended_meta: None,
+                ..CustomAgent::default()
             },
         ];
         let all = all(&custom);

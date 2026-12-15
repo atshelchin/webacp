@@ -86,24 +86,66 @@ pub fn mark(conversations: &Path, session: &str, change: impl FnOnce(&mut Value)
     update_index(conversations, session, change);
 }
 
+// Both chain and list follow the first row for a duplicate session id.
+fn sessions(index: &[Value]) -> HashMap<&str, usize> {
+    let mut ids = HashMap::with_capacity(index.len());
+    for (i, entry) in index.iter().enumerate() {
+        if let Some(id) = entry["sessionId"].as_str() {
+            ids.entry(id).or_insert(i);
+        }
+    }
+    ids
+}
+
 /// The sessions one conversation went through up to `session`, oldest
 /// first (each one `continues` the one before).
 pub fn chain(conversations: &Path, session: &str) -> Vec<Value> {
     let index = read_index(conversations);
+    let mut remaining = sessions(&index);
     let mut out = Vec::new();
-    let mut at = Some(session.to_string());
-    while let Some(id) = at {
-        if out.iter().any(|e: &Value| e["sessionId"] == id.as_str()) {
-            break; // a loop: stop
-        }
-        let Some(entry) = index.iter().find(|e| e["sessionId"] == id.as_str()) else {
-            break;
-        };
-        at = entry["continues"].as_str().map(str::to_owned);
-        out.push(entry.clone());
+    let mut at = Some(session);
+    // Removing the visited row also stops cycles.
+    while let Some(i) = at.and_then(|id| remaining.remove(id)) {
+        at = index[i]["continues"].as_str();
+        out.push(index[i].clone());
     }
     out.reverse();
     out
+}
+
+// Preserve the original 1,000-hop cutoff even for a cycle or an unusually
+// long chain. At bit k, jump[i] is the ancestor 2^k hops above i. Missing
+// parents point to self, so extra hops leave completed threads unchanged.
+fn thread_roots(index: &[Value]) -> Vec<usize> {
+    let ids = sessions(index);
+    let mut roots: Vec<_> = (0..index.len()).collect();
+    let mut jump: Vec<_> = index
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let Some(&first) = ids.get(e["sessionId"].as_str().unwrap_or_default()) else {
+                return i;
+            };
+            index[first]["continues"]
+                .as_str()
+                .and_then(|id| ids.get(id))
+                .copied()
+                .unwrap_or(first)
+        })
+        .collect();
+    let mut hops = 1000;
+    while hops > 0 {
+        if hops & 1 != 0 {
+            for root in &mut roots {
+                *root = jump[*root];
+            }
+        }
+        hops >>= 1;
+        if hops > 0 {
+            jump = jump.iter().map(|&i| jump[i]).collect();
+        }
+    }
+    roots
 }
 
 /// `_webacp/conversations`: this app's conversations, the latest first.
@@ -122,36 +164,37 @@ pub fn list(dir: &Path) -> Value {
                 .is_some_and(|f| conversations.join(f).is_file())
         })
         .collect();
-    let root_of = |entry: &Value| -> String {
-        let mut id = entry["sessionId"].as_str().unwrap_or_default().to_string();
-        for _ in 0..1000 {
-            match index
-                .iter()
-                .find(|e| e["sessionId"] == id.as_str())
-                .and_then(|e| e["continues"].as_str())
-            {
-                Some(prev) if index.iter().any(|e| e["sessionId"] == prev) => id = prev.to_string(),
-                _ => break,
-            }
-        }
-        id
-    };
-    let mut threads: Vec<(String, Vec<Value>)> = Vec::new();
-    for entry in &index {
-        let root = root_of(entry);
-        match threads.iter_mut().find(|(r, _)| *r == root) {
-            Some((_, members)) => members.push(entry.clone()),
-            None => threads.push((root, vec![entry.clone()])),
-        }
+    let mut slots = HashMap::new();
+    let mut threads: Vec<(&str, Vec<&Value>)> = Vec::new();
+    for (entry, root) in index.iter().zip(thread_roots(&index)) {
+        let id = index[root]["sessionId"].as_str().unwrap_or_default();
+        // Preserve first-seen order for threads with equal timestamps.
+        let slot = slots.entry(id).or_insert_with(|| {
+            threads.push((id, Vec::new()));
+            threads.len() - 1
+        });
+        threads[*slot].1.push(entry);
     }
     let mut out: Vec<Value> = threads
         .into_iter()
         .map(|(root, mut members)| {
             members.sort_by_key(|e| e["started"].as_u64().unwrap_or(0));
-            let first = members.iter().find(|e| e["sessionId"] == root.as_str()).cloned().unwrap_or_else(|| members[0].clone());
-            let latest = members.iter().max_by_key(|e| e["updated"].as_u64().unwrap_or(0)).cloned().unwrap_or_else(|| first.clone());
+            let first = members
+                .iter()
+                .copied()
+                .find(|e| e["sessionId"] == root)
+                .unwrap_or(members[0]);
+            let latest = members
+                .iter()
+                .copied()
+                .max_by_key(|e| e["updated"].as_u64().unwrap_or(0))
+                .unwrap_or(first);
             let mut item = latest.clone();
-            let titled = if first["title"].as_str().is_some_and(|t| !t.is_empty()) { &first } else { &latest };
+            let titled = if first["title"].as_str().is_some_and(|t| !t.is_empty()) {
+                first
+            } else {
+                latest
+            };
             item["title"] = titled["title"].clone();
             // Who named it (`rename`); none: its first words.
             match titled.get("titleBy").filter(|by| by.is_string()) {
@@ -167,7 +210,14 @@ pub fn list(dir: &Path) -> Value {
             if !first["task"].is_null() {
                 item["task"] = first["task"].clone();
             }
-            item["segments"] = json!(members.iter().map(|e| json!({ "sessionId": e["sessionId"], "agent": e["agent"], "file": e["file"] })).collect::<Vec<_>>());
+            item["segments"] = members
+                .iter()
+                .map(|e| {
+                    json!({
+                        "sessionId": e["sessionId"], "agent": e["agent"], "file": e["file"]
+                    })
+                })
+                .collect();
             if let Some(map) = item.as_object_mut() {
                 map.remove("continues");
                 map.remove("distilled");
@@ -176,7 +226,7 @@ pub fn list(dir: &Path) -> Value {
         })
         .collect();
     out.sort_by_key(|e| std::cmp::Reverse(e["updated"].as_u64().unwrap_or(0)));
-    json!({ "conversations": out })
+    Value::from_iter([("conversations", Value::Array(out))])
 }
 
 /// `_webacp/conversations/rename {sessionId, title, by?}` → `{sessionId,
@@ -200,15 +250,13 @@ pub fn rename(dir: &Path, params: &Value) -> Result<Value, String> {
         return Err("`title` is empty".into());
     }
     let conversations = dir.join(".webacp/conversations");
-    if entry(&conversations, session).is_none() {
-        return Err(format!("No conversation {session:?} in this app's folder"));
-    }
-    let first = chain(&conversations, session)
+    let chain = chain(&conversations, session);
+    let first = chain
         .first()
-        .and_then(|e| e["sessionId"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| session.to_string());
+        .and_then(|e| e["sessionId"].as_str())
+        .ok_or_else(|| format!("No conversation {session:?} in this app's folder"))?;
     let mut kept = (title.clone(), by);
-    update_index(&conversations, &first, |entry| {
+    update_index(&conversations, first, |entry| {
         if by == "agent" && entry["titleBy"] == "person" {
             kept = (
                 entry["title"].as_str().unwrap_or_default().to_string(),

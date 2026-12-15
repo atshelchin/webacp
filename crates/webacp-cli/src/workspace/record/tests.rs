@@ -482,3 +482,114 @@ fn a_conversation_is_named_once_for_every_browser() {
     assert!(rename(&dir, &json!({ "title": "x" })).is_err());
     std::fs::remove_dir_all(&apps).unwrap();
 }
+
+#[test]
+fn conversation_list_scaling() {
+    let dir = temp("list-scaling");
+    let conversations = dir.join(".webacp/conversations");
+    std::fs::create_dir_all(&conversations).unwrap();
+    let bench = std::env::var_os("WEBACP_BENCH").is_some();
+    for linked in [false, true] {
+        let n = if bench { 600 } else { 20 };
+        let mut entries = Vec::new();
+        for i in 0..n {
+            let file = format!("{i}.jsonl");
+            std::fs::write(conversations.join(&file), "").unwrap();
+            let mut row = json!({"file": file, "sessionId": i.to_string(), "title": format!("Title {i}"), "agent": "test", "started": i, "updated": i});
+            if linked && i > 0 {
+                row["continues"] = json!((i - 1).to_string());
+            }
+            entries.push(row);
+        }
+        std::fs::write(
+            index_path(&conversations),
+            serde_json::to_vec(&entries).unwrap(),
+        )
+        .unwrap();
+        let mut samples = Vec::new();
+        for _ in 0..if bench { 6 } else { 1 } {
+            let start = std::time::Instant::now();
+            let result = list(&dir);
+            samples.push(start.elapsed());
+            assert_eq!(result.as_object().unwrap().len(), 1);
+            let rows = result["conversations"].as_array().unwrap();
+            assert_eq!(rows.len(), if linked { 1 } else { n });
+            for (i, row) in rows.iter().enumerate() {
+                let latest = n - 1 - i;
+                let first = if linked { 0 } else { latest };
+                let segments: Vec<_> = (first..=latest)
+                    .map(|j| {
+                        json!({
+                            "sessionId": j.to_string(), "file": entries[j]["file"], "agent": "test"
+                        })
+                    })
+                    .collect();
+                assert_eq!(
+                    *row,
+                    json!({"file": entries[latest]["file"], "sessionId": latest.to_string(),
+                    "title": format!("Title {first}"), "agent": "test", "started": first, "updated": latest, "segments": segments})
+                );
+            }
+        }
+        if bench {
+            samples.remove(0);
+            samples.sort();
+            println!(
+                "list n={n} linked={linked} median={:?} samples={samples:?}",
+                samples[2]
+            );
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Compare the accelerated traversal with the original definition on every
+// graph of three sessions, including self-loops, cycles and missing parents.
+#[test]
+fn thread_roots_match_bounded_walk() {
+    let ids = ["a", "b", "c"];
+    for mut graph in 0..125 {
+        let rows: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let parent = ["a", "b", "c", "missing", ""][graph % 5];
+                graph /= 5;
+                json!({"sessionId": id, "continues": parent})
+            })
+            .collect();
+        for (i, root) in thread_roots(&rows).into_iter().enumerate() {
+            let mut at = i;
+            for _ in 0..1000 {
+                let Some(next) = ids.iter().position(|id| rows[at]["continues"] == *id) else {
+                    break;
+                };
+                at = next;
+            }
+            assert_eq!(root, at, "{rows:?}");
+        }
+    }
+    let rows: Vec<_> = (0..1003)
+        .map(|i| json!({"sessionId": i.to_string(), "continues": (i-1).to_string()}))
+        .collect();
+    assert_eq!(&thread_roots(&rows)[999..], &[0, 0, 1, 2]);
+}
+
+#[test]
+fn chain_stops_at_first_repeat_and_uses_first_duplicate() {
+    let dir = temp("cyclic");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rows = [
+        json!({"sessionId": "a", "continues": "b"}),
+        json!({"sessionId": "b", "continues": "a"}),
+        json!({"sessionId": "a", "continues": "missing"}),
+    ];
+    std::fs::write(index_path(&dir), serde_json::to_vec(&rows).unwrap()).unwrap();
+    assert_eq!(chain(&dir, "a"), [rows[1].clone(), rows[0].clone()]);
+    assert!(chain(&dir, "missing").is_empty());
+    assert_eq!(thread_roots(&rows), [0, 1, 0]);
+    let mut broken = vec![json!({"sessionId":"a"}), json!({"continues":"a"})];
+    assert_eq!(thread_roots(&broken), [0, 1]);
+    broken.push(json!({"sessionId":"", "continues":"a"}));
+    assert_eq!(thread_roots(&broken), [0, 0, 0]);
+    std::fs::remove_dir_all(dir).unwrap();
+}

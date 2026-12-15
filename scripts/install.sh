@@ -70,6 +70,9 @@ mkdir -p "$BIN_DIR"
 cp "$tmp/webacp" "$BIN_DIR/webacp.new"
 chmod 755 "$BIN_DIR/webacp.new"
 mv -f "$BIN_DIR/webacp.new" "$BIN_DIR/webacp"
+# A successful exec into 'pair' below skips the shell's EXIT trap.
+rm -rf "$tmp"
+trap - EXIT INT TERM
 say "Installed $("$BIN_DIR/webacp" --version) to $BIN_DIR/webacp"
 # Speech (recognition and voices) in this computer's language, downloaded in
 # the background when webacp first runs (docs/DESIGN.md §18.6).
@@ -78,7 +81,7 @@ say "Installed $("$BIN_DIR/webacp" --version) to $BIN_DIR/webacp"
 # An update: restart the background service on the new version (only one
 # that runs this very binary).
 for unit in "$HOME/Library/LaunchAgents/dev.webacp.up.plist" "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/webacp.service"; do
-	if [ -f "$unit" ] && grep -q "$BIN_DIR/webacp" "$unit"; then
+	if [ -f "$unit" ] && grep -Fq "$BIN_DIR/webacp" "$unit"; then
 		"$BIN_DIR/webacp" service install >/dev/null 2>&1 && say "Restarted the background service."
 	fi
 done

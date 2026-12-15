@@ -53,6 +53,17 @@ const MAX_PER_ADDRESS: usize = 60;
 const ANSWERED_MS: u64 = 2 * 60 * 1000;
 const MAX_NAME: usize = 80;
 
+/// Reserve one slot shared by pairing codes and invitations. A refused
+/// attempt does not postpone the next slot's release.
+fn reserve_slot(made: &mut Vec<u64>, now: u64) -> bool {
+    made.retain(|t| now.saturating_sub(*t) < LIFETIME_MS);
+    if made.len() >= MAX_PER_ADDRESS {
+        return false;
+    }
+    made.push(now);
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Record {
     /// None: a program, not a web page.
@@ -722,14 +733,11 @@ impl DurableObject for Pairing {
             "/limit" => {
                 // What one address made in the last ten minutes; deleted
                 // by the alarm ten minutes after its last one.
-                let now = now_ms();
                 let mut made: Vec<u64> =
                     self.state.storage().get("made").await?.unwrap_or_default();
-                made.retain(|t| now.saturating_sub(*t) < LIFETIME_MS);
-                if made.len() >= MAX_PER_ADDRESS {
+                if !reserve_slot(&mut made, now_ms()) {
                     return json_error("too many", 429);
                 }
-                made.push(now);
                 self.state.storage().put("made", &made).await?;
                 self.state.storage().set_alarm(LIFETIME_MS as i64).await?;
                 Response::ok("")
@@ -812,6 +820,22 @@ mod tests {
             name: Some("mac".into()),
             nonce: nonce.into(),
         }
+    }
+
+    #[test]
+    fn the_pairing_limit_releases_only_expired_slots() {
+        let mut made = Vec::new();
+        for t in 1..=60 {
+            assert!(reserve_slot(&mut made, t));
+        }
+        // The window is open on the left. A backward clock cannot
+        // drop entries and a rejected attempt cannot consume a slot.
+        assert!(!reserve_slot(&mut made, 0));
+        assert!(!reserve_slot(&mut made, 600_000));
+        assert!(reserve_slot(&mut made, 600_001));
+        assert!(!reserve_slot(&mut made, 600_001));
+        assert!(reserve_slot(&mut made, 600_002));
+        assert_eq!(made.len(), 60);
     }
 
     #[test]

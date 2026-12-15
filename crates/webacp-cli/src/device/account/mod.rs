@@ -557,6 +557,20 @@ pub struct Grant {
     pub last_used: u64,
 }
 
+impl Grant {
+    /// Match the permission a channel was admitted with. Labels and use
+    /// times may change. Check expiry on both the old and current grant.
+    pub fn still_matches(&self, admitted: &Grant, now: u64) -> bool {
+        self.key == admitted.key
+            && self.kind == admitted.kind
+            && self.owner == admitted.owner
+            && self.origin == admitted.origin
+            && self.issued == admitted.issued
+            && self.expires > now
+            && admitted.expires > now
+    }
+}
+
 /// `revoked.json`.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Revoked {
@@ -566,6 +580,18 @@ pub struct Revoked {
     /// Grants signed before this (Unix ms) no longer count.
     #[serde(default)]
     pub before: u64,
+}
+
+impl Revoked {
+    fn blocks_key(&self, key: &str, now: u64) -> bool {
+        self.keys.get(key).is_some_and(|until| *until > now)
+    }
+
+    /// The grant may still be on disk if only the first of the two
+    /// writes in a revocation has finished.
+    pub fn refuses(&self, grant: &Grant, now: u64) -> bool {
+        grant.issued < self.before || self.blocks_key(&grant.key, now)
+    }
 }
 
 fn read<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> anyhow::Result<T> {
@@ -612,6 +638,13 @@ impl Home {
 
     pub fn revoked(&self) -> anyhow::Result<Revoked> {
         read(&self.dir().join("revoked.json"))
+    }
+
+    /// A new home may have no file yet. A damaged one cannot establish
+    /// that a remembered permission is still valid.
+    pub fn checked_revocations(&self) -> Result<Revoked, Refused> {
+        self.revoked()
+            .map_err(|_| "Could not verify revoked permissions".into())
     }
 
     pub fn save_revoked(&self, revoked: &Revoked) -> anyhow::Result<()> {
@@ -687,8 +720,8 @@ pub async fn admit(
         .flatten()
         .ok_or("This computer has no owner: run `webacp login` on it")?;
     let now = now_ms();
-    let revoked = home.revoked().unwrap_or_default();
-    if revoked.keys.get(key).is_some_and(|until| *until > now) {
+    let revoked = home.checked_revocations()?;
+    if revoked.blocks_key(key, now) {
         return Err(
             "This browser's permission was revoked: sign in again from a new browser key".into(),
         );
@@ -747,8 +780,8 @@ pub async fn admit(
         {
             return Err("This computer's owner changed meanwhile".into());
         }
-        let revoked = home.revoked().unwrap_or_default();
-        if revoked.keys.get(key).is_some_and(|until| *until > now) {
+        let revoked = home.checked_revocations()?;
+        if revoked.blocks_key(key, now) {
             return Err(
                 "This browser's permission was revoked: sign in again from a new browser key"
                     .into(),
@@ -855,7 +888,8 @@ pub fn revoke_key(home: &Home, key: &str) -> anyhow::Result<Vec<Grant>> {
         // last a year).
         let until = gone
             .iter()
-            .map(|g| g.expires + SKEW_S * 1000)
+            .map(|g| g.expires.saturating_add(SKEW_S * 1000))
+            .chain(revoked.keys.get(key).copied())
             .chain([now + (KEY_LIFETIME_S + SKEW_S) * 1000])
             .max()
             .unwrap_or_default();
@@ -920,16 +954,13 @@ pub fn clean_label(text: &str) -> String {
 pub fn program_grant(home: &Home, key: &str) -> Option<Grant> {
     let owner = home.owner().ok().flatten()?;
     let now = now_ms();
-    let revoked = home.revoked().unwrap_or_default();
-    if revoked.keys.get(key).is_some_and(|until| *until > now) {
-        return None;
-    }
+    let revoked = home.revoked().ok()?;
     home.grants().ok()?.into_iter().find(|g| {
         g.kind == Kind::Program
             && g.key == key
             && g.owner == owner.owner
             && g.expires > now
-            && g.issued >= revoked.before
+            && !revoked.refuses(g, now)
     })
 }
 
@@ -937,7 +968,7 @@ pub fn program_grant(home: &Home, key: &str) -> Option<Grant> {
 /// still be used: the same grant, still live.
 pub fn program_still_allowed(home: &Home, admitted: &Grant) -> Result<(), String> {
     match program_grant(home, &admitted.key) {
-        Some(g) if g.issued == admitted.issued && g.origin == admitted.origin => Ok(()),
+        Some(g) if g.still_matches(admitted, now_ms()) => Ok(()),
         _ if admitted.expires <= now_ms() => Err("this program key has expired".into()),
         _ => Err(
             "this program key was revoked, or this computer no longer belongs to its owner".into(),
@@ -1059,8 +1090,8 @@ pub async fn add_program_key(
         return Err("The key is not a usable Ed25519 public key".into());
     }
     let now = now_ms();
-    let revoked = home.revoked().unwrap_or_default();
-    if revoked.keys.get(&key).is_some_and(|until| *until > now) {
+    let revoked = home.checked_revocations()?;
+    if revoked.blocks_key(&key, now) {
         return Err("This key was revoked: make a new one".into());
     }
     let pairings = home
@@ -1138,10 +1169,11 @@ pub async fn add_program_key(
         if home.owner().ok().flatten().map(|o| o.owner) != Some(owner.owner.clone()) {
             return Err("This computer's owner changed meanwhile".into());
         }
-        let revoked = home.revoked().unwrap_or_default();
-        if grants.iter().any(|g| g.key == key)
-            || revoked.keys.get(&key).is_some_and(|until| *until > now)
-        {
+        let revoked = home.checked_revocations()?;
+        if revoked.refuses(&entry, now_ms()) {
+            return Err("This permission was revoked meanwhile: sign again".into());
+        }
+        if grants.iter().any(|g| g.key == key) {
             return Err("This key is already known to this computer: make a new one".into());
         }
         if live(grants) >= MAX_PROGRAM_KEYS {

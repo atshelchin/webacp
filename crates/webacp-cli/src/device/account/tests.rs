@@ -876,6 +876,73 @@ async fn nothing_is_kept_unless_the_relay_has_it() {
 }
 
 #[tokio::test]
+async fn a_global_revocation_during_program_registration_rolls_it_back() {
+    let (wallet_key, address) = wallet();
+    let home = std::sync::Arc::new(owned_home("relay-revoked", &address));
+    let during = home.clone();
+    let relay = FakeRelay {
+        meanwhile: Some(Box::new(move || {
+            revoke_before(&during, now_ms()).unwrap();
+        })),
+        ..FakeRelay::default()
+    };
+    let key = ed_key(71);
+    let origin = "https://app.example";
+    let grant = program_grant_for(&wallet_key, &address, origin, &key, 60, 90);
+    assert!(
+        add_program_key(&home, &test_sub3(), DEVICE, origin, "bot", &grant, &relay)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        relay.calls(),
+        vec![format!("register {key} bot"), format!("unregister {key}")]
+    );
+    assert!(home.grants().unwrap().is_empty());
+    std::fs::remove_dir_all(home.dir()).unwrap();
+}
+
+#[tokio::test]
+async fn an_unreadable_revocation_list_cannot_admit_remembered_keys() {
+    let (wallet_key, address) = wallet();
+    let home = owned_home("bad-revocations", &address);
+    let origin = "https://app.example";
+    let key = ed_key(72);
+    let grant = program_grant_for(&wallet_key, &address, origin, &key, 60, 90);
+    let program = add_program_key(
+        &home,
+        &test_sub3(),
+        DEVICE,
+        origin,
+        "bot",
+        &grant,
+        &FakeRelay::default(),
+    )
+    .await
+    .unwrap();
+    let browser = Grant {
+        kind: Kind::Browser,
+        key: KEY.into(),
+        ..program.clone()
+    };
+    home.save_grants(&[program.clone(), browser]).unwrap();
+    assert!(
+        admit(&home, &test_sub3(), origin, KEY, None, "")
+            .await
+            .is_ok()
+    );
+    assert!(program_still_allowed(&home, &program).is_ok());
+    std::fs::write(home.dir().join("revoked.json"), "{").unwrap();
+    assert!(
+        admit(&home, &test_sub3(), origin, KEY, None, "")
+            .await
+            .is_err()
+    );
+    assert!(program_still_allowed(&home, &program).is_err());
+    std::fs::remove_dir_all(home.dir()).unwrap();
+}
+
+#[tokio::test]
 async fn program_keys_end_and_are_revoked() {
     let (wallet_key, address) = wallet();
     let sub3 = test_sub3();
@@ -930,6 +997,10 @@ async fn program_keys_end_and_are_revoked() {
             .contains("revoked")
     );
     assert!(home.revoked().unwrap().keys[&b] >= b_grant.expires);
+    // The original 90-day grant is gone. Retrying must not replace its
+    // refusal period with the shorter default for unknown keys.
+    assert!(revoke_key(&home, &b).unwrap().is_empty());
+    assert!(home.revoked().unwrap().keys[&b] >= b_grant.expires);
 
     // "Everything before now": program keys go too.
     let c_grant = program_grant(&home, &c).unwrap();
@@ -955,6 +1026,16 @@ async fn program_keys_end_and_are_revoked() {
     }))
     .unwrap();
     assert_eq!(program_grant(&home, &d), None);
+    assert!(program_still_allowed(&home, &d_grant).is_err());
+    // A grant issued in the same second to a new owner cannot transfer
+    // a running channel, even if the key and app are identical.
+    let replacement = Grant {
+        owner: home.owner().unwrap().unwrap().owner,
+        ..d_grant.clone()
+    };
+    home.save_grants(std::slice::from_ref(&replacement))
+        .unwrap();
+    assert!(program_still_allowed(&home, &replacement).is_ok());
     assert!(program_still_allowed(&home, &d_grant).is_err());
     home.save_owner(None).unwrap();
     assert_eq!(program_grant(&home, &d), None);

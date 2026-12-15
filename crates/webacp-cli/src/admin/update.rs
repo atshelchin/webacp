@@ -51,15 +51,7 @@ const PROXY_VARS: &[&str] = &["https_proxy", "http_proxy", "all_proxy", "no_prox
 /// Remember the shell's proxy variables (`up` calls this with the login
 /// shell's environment).
 pub fn use_shell_proxy(extra: &[(std::ffi::OsString, std::ffi::OsString)]) {
-    let found: Vec<(String, String)> = extra
-        .iter()
-        .filter_map(|(name, value)| {
-            let name = name.to_str()?.to_ascii_lowercase();
-            PROXY_VARS
-                .contains(&name.as_str())
-                .then(|| (name, value.to_string_lossy().into_owned()))
-        })
-        .collect();
+    let found = proxy_vars(extra);
     if !found.is_empty() {
         tracing::info!(
             vars = found.len(),
@@ -67,6 +59,18 @@ pub fn use_shell_proxy(extra: &[(std::ffi::OsString, std::ffi::OsString)]) {
         );
     }
     let _ = SHELL_PROXY.set(found);
+}
+
+fn proxy_vars(extra: &[(std::ffi::OsString, std::ffi::OsString)]) -> Vec<(String, String)> {
+    extra
+        .iter()
+        .filter_map(|(name, value)| {
+            let name = name.to_str()?.to_ascii_lowercase();
+            PROXY_VARS
+                .contains(&name.as_str())
+                .then(|| (name, value.to_string_lossy().into_owned()))
+        })
+        .collect()
 }
 
 fn client() -> reqwest::Client {
@@ -232,10 +236,11 @@ fn work_dir(root: &Path) -> anyhow::Result<PathBuf> {
     Ok(work)
 }
 
-/// A release file: with the system's curl when it has one (it goes through
-/// proxies the way the installer does, which also works where an HTTP
-/// library stalls), else with reqwest.
-async fn download(url: &str) -> anyhow::Result<Vec<u8>> {
+fn curl_command(
+    url: &str,
+    proxies: &[(String, String)],
+    has_env: impl Fn(&str) -> bool,
+) -> tokio::process::Command {
     let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
     let mut command = tokio::process::Command::new(curl);
     command.args([
@@ -249,16 +254,23 @@ async fn download(url: &str) -> anyhow::Result<Vec<u8>> {
         url,
     ]);
     // The shell's proxy, for a service that does not have it.
-    if let Some(vars) = SHELL_PROXY.get() {
-        for (name, value) in vars {
-            if std::env::var_os(name).is_none() && std::env::var_os(name.to_uppercase()).is_none() {
-                command.env(name, value);
-            }
+    for (name, value) in proxies {
+        if !has_env(name) && !has_env(&name.to_uppercase()) {
+            command.env(name, value);
         }
     }
     command
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
+    command
+}
+
+/// A release file: with the system's curl when it has one (it goes through
+/// proxies the way the installer does, which also works where an HTTP
+/// library stalls), else with reqwest.
+async fn download(url: &str) -> anyhow::Result<Vec<u8>> {
+    let proxies = SHELL_PROXY.get().map(Vec::as_slice).unwrap_or_default();
+    let mut command = curl_command(url, proxies, |name| std::env::var_os(name).is_some());
     match command.output().await {
         Ok(output) if output.status.success() => return Ok(output.stdout),
         Ok(output) => bail!(
@@ -378,6 +390,34 @@ pub fn restart() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_curl_inherits_only_missing_shell_proxies() {
+        let proxies = proxy_vars(&[
+            ("HTTPS_PROXY".into(), "http://proxy.test".into()),
+            ("http_proxy".into(), "http://other.test".into()),
+            ("ALL_PROXY".into(), "socks5://proxy.test".into()),
+            ("no_proxy".into(), "localhost".into()),
+            ("SHELL_SECRET".into(), "private".into()),
+        ]);
+        let command = curl_command("https://release.test", &proxies, |name| {
+            matches!(name, "HTTP_PROXY" | "all_proxy")
+        });
+        let overrides = command
+            .as_std()
+            .get_envs()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(overrides.len(), 2);
+        for (name, value) in [
+            ("https_proxy", "http://proxy.test"),
+            ("no_proxy", "localhost"),
+        ] {
+            assert_eq!(
+                overrides[std::ffi::OsStr::new(name)],
+                Some(std::ffi::OsStr::new(value))
+            );
+        }
+    }
 
     #[test]
     fn versions() {

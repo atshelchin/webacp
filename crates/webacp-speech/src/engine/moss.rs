@@ -73,8 +73,9 @@ impl Ending {
         }
     }
 
-    /// Where in `samples` (the next audio) the piece has ended, if it has.
-    fn end(&mut self, samples: &[f32]) -> Option<usize> {
+    /// Trim the next audio block at the first eligible silence. The flag
+    /// also tells the generator to stop when it lands on a block boundary.
+    fn trim<'a>(&mut self, samples: &'a [f32]) -> (&'a [f32], bool) {
         for (i, w) in samples.chunks(self.window).enumerate() {
             self.at += w.len();
             let rms = (w.iter().map(|x| x * x).sum::<f32>() / w.len() as f32).sqrt();
@@ -84,10 +85,10 @@ impl Ending {
                 0
             };
             if self.at >= self.due && self.run >= self.needed {
-                return Some(i * self.window + w.len());
+                return (&samples[..i * self.window + w.len()], true);
             }
         }
-        None
+        (samples, false)
     }
 }
 
@@ -570,8 +571,7 @@ impl Moss {
                 pending.clear();
                 // Speech that fell silent for long has ended: what the model
                 // says after that is babble (sampling missed the end).
-                let end = ending.end(&samples);
-                let samples = &samples[..end.unwrap_or(samples.len())];
+                let (samples, ended) = ending.trim(&samples);
                 if !samples.is_empty() {
                     first.get_or_insert_with(Instant::now);
                     sent += samples.len();
@@ -579,7 +579,7 @@ impl Moss {
                         return Ok(false);
                     }
                 }
-                if end.is_some() {
+                if ended {
                     break;
                 }
             }
@@ -623,7 +623,9 @@ impl Moss {
         }
         if !pending.is_empty() {
             let samples = self.decode(&mut codec, &pending)?;
-            if !samples.is_empty() && !out(&samples) {
+            // The last partial batch can also cross the silence threshold.
+            let (samples, _) = ending.trim(&samples);
+            if !samples.is_empty() && !out(samples) {
                 return Ok(false);
             }
         }
@@ -754,6 +756,21 @@ impl Synthesizer for Moss {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_silence_trims_the_last_batch_but_an_early_pause_does_not() {
+        // At 1,000 samples/s, 20 frames allow 2,400 samples before
+        // stopping on a full second of silence. No model files needed.
+        let mut ending = Ending::new(1_000, 20);
+        assert!(!ending.trim(&[0.0; 1_200]).1);
+        assert!(!ending.trim(&[0.5; 800]).1);
+        assert!(!ending.trim(&[0.0; 700]).1);
+        let mut tail = [0.0; 400];
+        tail[300..].fill(0.5);
+        let (kept, stopped) = ending.trim(&tail);
+        assert!(stopped);
+        assert_eq!(kept, &tail[..300]);
+    }
 
     /// The model files: `WEBACP_MOSS_MODELS=<dir>`, holding `moss-nano/` and
     /// `canto-nano/` laid out as in the module doc. Run with `--ignored`.

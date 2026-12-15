@@ -18,38 +18,8 @@ async fn control(page: &mut Page) -> Option<proto::Control> {
 
 /// An account's page, admitted with the owner's permission and encrypting,
 /// as channel `channel`.
-async fn admitted(device: &Device, channel: u32) -> Sealed {
-    use ed25519_dalek::SigningKey;
-    let owner = "0x00000000000000000000000000000000000000aa";
-    device
-        .cfg
-        .home
-        .save_owner(Some(&crate::device::account::Owner {
-            owner: owner.into(),
-            since: 1,
-            sub3: "https://sub3.dev".into(),
-            token: None,
-        }))
-        .unwrap();
-    let key =
-        webacp_proto::auth::b64(&SigningKey::from_bytes(&[31; 32]).verifying_key().to_bytes());
-    let now = crate::device::home::now_ms();
-    device
-        .cfg
-        .home
-        .save_grants(&[crate::device::account::Grant {
-            key,
-            origin: ORIGIN.into(),
-            owner: owner.into(),
-            issued: now - 1000,
-            expires: now + 3_600_000,
-            label: "phone".into(),
-            kind: Default::default(),
-            name: String::new(),
-            first_used: now,
-            last_used: now,
-        }])
-        .unwrap();
+async fn admitted(device: &Device, channel: u32) -> Page {
+    let (owner, _) = device.grant("phone");
     device.sealed(channel, 31, ORIGIN, Some(owner)).await
 }
 
@@ -60,25 +30,24 @@ async fn admitted(device: &Device, channel: u32) -> Sealed {
 async fn a_broken_encrypted_frame_ends_the_channel_on_the_device() {
     let device = Device::new("downgrade-account");
     let mut b = admitted(&device, 2).await;
-    b.page.send(
-        json!({ "jsonrpc": "2.0", "method": "_webacp/e2e", "params": { "n": 0, "c": "AAAA" } }),
-    );
+    b.session = None; // Inject raw frames as the relay would.
+    b.send(json!({ "jsonrpc": "2.0", "method": "_webacp/e2e", "params": { "n": 0, "c": "AAAA" } }));
     assert!(
         matches!(
-            control(&mut b.page).await,
+            control(&mut b).await,
             Some(proto::Control::Close { channel: 2, .. })
         ),
         "the device asks the relay to close the channel"
     );
     // A relay that does not: plaintext as the owner's page, then a request
     // that would start an agent. Nothing is answered, nothing starts.
-    b.page.request("_webacp/workspace", json!({}));
-    b.page.request(
+    b.request("_webacp/workspace", json!({}));
+    b.request(
         "initialize",
         json!({ "protocolVersion": 1, "clientCapabilities": {},
                 "_meta": { "webacp": { "agent": "downgrade-account" } } }),
     );
-    assert!(b.page.quiet(500).await, "the channel ended on the device");
+    assert!(b.quiet(500).await, "the channel ended on the device");
     assert_eq!(device.cfg.running.count(), 0, "no agent started");
 }
 
@@ -89,16 +58,17 @@ async fn a_paired_page_whose_encryption_broke_gets_nothing_in_the_clear() {
     let device = Device::new("downgrade-paired");
     let mut a = device.sealed(1, 41, ORIGIN, None).await;
     let id = a.request("_webacp/info", json!({}));
-    assert!(a.answer(id).await.get("result").is_some());
-    a.page.send(
+    assert!(a.answer(id).await.0.get("result").is_some());
+    a.session = None; // Inject raw frames as the relay would.
+    a.send(
         json!({ "jsonrpc": "2.0", "method": "_webacp/e2e", "params": { "n": 99, "c": "AAAA" } }),
     );
     assert!(matches!(
-        control(&mut a.page).await,
+        control(&mut a).await,
         Some(proto::Control::Close { channel: 1, .. })
     ));
-    a.page.request("_webacp/info", json!({}));
-    assert!(a.page.quiet(500).await, "the channel ended on the device");
+    a.request("_webacp/info", json!({}));
+    assert!(a.quiet(500).await, "the channel ended on the device");
 }
 
 /// Every device takes only pages that encrypt: a paired page in the clear
@@ -137,7 +107,7 @@ async fn a_key_that_encrypted_once_is_refused_in_the_clear() {
     let device = Device::allowing_plaintext("tofu");
     let mut sealed = device.sealed(1, 41, ORIGIN, None).await;
     let id = sealed.request("_webacp/info", json!({}));
-    assert!(sealed.answer(id).await.get("result").is_some());
+    assert!(sealed.answer(id).await.0.get("result").is_some());
     // The relay, with the key it knows from the pairing, in the clear.
     let mut relay = device.connect_plain(9, &sealed.key, ORIGIN, None);
     let id = relay.request("_webacp/info", json!({}));
@@ -168,7 +138,7 @@ async fn a_key_that_encrypted_once_is_refused_in_the_clear() {
     drop(sealed);
     let mut again = device.sealed(4, 41, ORIGIN, None).await;
     let id = again.request("_webacp/info", json!({}));
-    assert!(again.answer(id).await.get("result").is_some());
+    assert!(again.answer(id).await.0.get("result").is_some());
 }
 
 /// `_meta` the page puts on a session's setup does not reach the agent,
@@ -493,6 +463,36 @@ async fn attachments_share_one_budget_and_an_oversized_call_never_reaches_the_pa
         .unwrap_err();
     assert!(error.contains("together exceed"), "{error}");
     assert!(page.quiet(100).await);
+}
+
+#[tokio::test]
+async fn an_active_account_page_checks_revocations_even_if_its_grant_remains() {
+    for case in ["key", "before", "unreadable"] {
+        let device = Device::new(&format!("active-revoked-{case}"));
+        let mut account = admitted(&device, 2).await;
+        let home = &device.cfg.home;
+        // Revocations are persisted before grants.json is replaced. Keep
+        // the old grants file to exercise that intermediate state.
+        let grants = home.grants().unwrap();
+        match case {
+            "key" => {
+                crate::device::account::revoke_key(home, &account.key).unwrap();
+            }
+            "before" => {
+                crate::device::account::revoke_before(home, crate::device::home::now_ms()).unwrap();
+            }
+            _ => std::fs::write(home.dir().join("revoked.json"), "{").unwrap(),
+        }
+        home.save_grants(&grants).unwrap();
+        account.request("_webacp/info", json!({}));
+        assert!(
+            matches!(
+                control(&mut account).await,
+                Some(proto::Control::Close { channel: 2, .. })
+            ),
+            "{case}"
+        );
+    }
 }
 
 #[tokio::test]

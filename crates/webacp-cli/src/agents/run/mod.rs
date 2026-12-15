@@ -11,6 +11,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
+#[cfg(all(test, unix))]
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,13 +19,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
+#[cfg(all(test, unix))]
+use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot};
 use webacp_proto::codes::rpc::{AGENT_UNAVAILABLE, METHOD_NOT_FOUND};
 
+use crate::agents::AgentSpec;
 use crate::agents::mcp::{SlotGuard, ToolCall};
-use crate::agents::shell_env::SCRUBBED_ENV;
-use crate::agents::{AgentSpec, find_command};
 use crate::config::Config;
 use crate::rpc;
 
@@ -225,40 +227,12 @@ impl AgentRun {
         if let Some(agent) = scripted::take(&spec.id) {
             return Ok(scripted::run(cfg, spec, owner, tools, running, agent));
         }
-        let env = &cfg.env;
-        // An npm agent runs the version webacp installed, when it has one.
-        let (command, args, using) = crate::agents::managed::launch(&cfg.home, &spec);
-        let program = find_command(&command, &env.path).ok_or_else(|| {
-            format!("`{command}` is not installed on this device (searched PATH)")
-        })?;
-        let mut cmd = Command::new(program);
-        cmd.args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .current_dir(
-                dir.map(Path::to_path_buf)
-                    .unwrap_or_else(|| cfg.roots()[0].clone()),
-            )
-            .kill_on_drop(true);
-        for (name, value) in &env.extra {
-            cmd.env(name, value);
-        }
-        cmd.env("PATH", &env.path);
-        for name in SCRUBBED_ENV {
-            cmd.env_remove(name);
-        }
-        for (name, value) in &spec.env {
-            cmd.env(name, value);
-        }
-        // API keys set from a management page (§16).
-        for (name, value) in crate::admin::manage::secret_env(&cfg.home, &spec.id) {
-            cmd.env(name, value);
-        }
-        // Own process group, so teardown reaches the real agent behind
-        // launchers like `npx` (npx → node → tool subprocesses).
-        #[cfg(unix)]
-        cmd.process_group(0);
+        let (mut cmd, using) = crate::agents::managed::command(cfg, &spec)
+            .map_err(|e| format!("{e} on this device (searched PATH)"))?;
+        cmd.current_dir(
+            dir.map(Path::to_path_buf)
+                .unwrap_or_else(|| cfg.roots()[0].clone()),
+        );
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("Could not start {}: {e}", spec.name))?;

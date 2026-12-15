@@ -120,12 +120,21 @@ pub(crate) async fn collect_capped(
     use futures_util::StreamExt as _;
     let mut out = Vec::new();
     while let Some(chunk) = chunks.next().await {
-        out.extend(chunk?);
-        if out.len() > max {
+        if !append_chunk(&mut out, &chunk?, max) {
             return Ok(None);
         }
     }
     Ok(Some(out))
+}
+
+/// A transport chunk may itself be much larger than the body limit.
+/// Check before growing the accumulator or copying any of that chunk.
+fn append_chunk(out: &mut Vec<u8>, chunk: &[u8], max: usize) -> bool {
+    if chunk.len() > max.saturating_sub(out.len()) {
+        return false;
+    }
+    out.extend_from_slice(chunk);
+    true
 }
 
 /// Whom a limit counts against: the client's address as Cloudflare saw it
@@ -348,11 +357,14 @@ fn key_tag(key: &str) -> String {
 /// Closed sockets can remain tagged until their close event runs. Never pick
 /// one for a send: a replaced device socket may otherwise hide the live one.
 fn open_websockets(state: &State, tag: &str) -> Vec<WebSocket> {
-    state
-        .get_websockets_with_tag(tag)
-        .into_iter()
-        .filter(|ws| ws.as_ref().ready_state() == web_sys::WebSocket::OPEN)
-        .collect()
+    only_open(state.get_websockets_with_tag(tag), |ws| {
+        ws.as_ref().ready_state()
+    })
+}
+
+fn only_open<T>(mut tagged: Vec<T>, ready_state: impl Fn(&T) -> u16) -> Vec<T> {
+    tagged.retain(|ws| ready_state(ws) == web_sys::WebSocket::OPEN);
+    tagged
 }
 
 #[durable_object]
@@ -685,6 +697,22 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
+    #[test]
+    fn a_closing_socket_cannot_hide_its_replacement() {
+        use web_sys::WebSocket as Ws;
+        let tagged = vec![
+            ("old", Ws::CLOSING),
+            ("gone", Ws::CLOSED),
+            ("pending", Ws::CONNECTING),
+            ("new", Ws::OPEN),
+            ("peer", Ws::OPEN),
+        ];
+        assert_eq!(
+            only_open(tagged, |ws| ws.1),
+            [("new", Ws::OPEN), ("peer", Ws::OPEN)]
+        );
+    }
+
     /// A future that is ready at once, run to its end.
     fn now<T>(future: impl std::future::Future<Output = T>) -> T {
         let mut future = std::pin::pin!(future);
@@ -709,6 +737,18 @@ mod tests {
         }));
         assert!(now(collect_capped(endless, MAX_BODY)).unwrap().is_none());
         assert_eq!(read.get(), 17);
+    }
+
+    #[test]
+    fn oversized_chunks_never_grow_the_body_buffer() {
+        let mut body = Vec::new();
+        assert!(!append_chunk(&mut body, &vec![0; MAX_BODY + 1], MAX_BODY));
+        assert_eq!(body.capacity(), 0);
+        assert!(append_chunk(&mut body, b"abc", 4));
+        assert!(!append_chunk(&mut body, b"de", 4));
+        assert_eq!(body, b"abc");
+        assert!(append_chunk(&mut body, b"d", 4));
+        assert_eq!(body, b"abcd");
     }
 
     #[test]

@@ -126,41 +126,43 @@ fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
     );
     std::fs::write(&plist, text)?;
     let domain = format!("gui/{}", unsafe { libc::getuid() });
+    restart_launchd(&domain, &plist, run, std::thread::sleep)?;
+    Ok(format!("launchd agent {LABEL} ({})", plist.display()))
+}
+
+#[cfg(target_os = "macos")]
+fn restart_launchd(
+    domain: &str,
+    plist: &Path,
+    mut execute: impl FnMut(&mut Command) -> anyhow::Result<()>,
+    mut wait: impl FnMut(std::time::Duration),
+) -> anyhow::Result<()> {
+    use std::time::Duration;
     // Replace a loaded copy; an error here only means none was loaded.
     let target = format!("{domain}/{LABEL}");
-    let _ = Command::new("launchctl")
-        .args(["bootout", &target])
-        .output();
+    let _ = execute(Command::new("launchctl").args(["bootout", &target]));
     // `bootout` returns before the old job is gone, and a `bootstrap` too
     // soon fails ("5: Input/output error"): wait for it, then retry a bit.
-    let loaded = || {
-        Command::new("launchctl")
-            .args(["print", &target])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    };
     for _ in 0..50 {
-        if !loaded() {
+        if execute(Command::new("launchctl").args(["print", &target])).is_err() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        wait(Duration::from_millis(100));
     }
-    let mut attempt = 0;
-    loop {
-        match run(Command::new("launchctl")
-            .args(["bootstrap", &domain])
-            .arg(&plist))
-        {
-            Ok(()) => break,
-            Err(_) if attempt < 10 => {
-                attempt += 1;
-                std::thread::sleep(std::time::Duration::from_millis(300));
-            }
-            Err(error) => return Err(error),
+    let mut bootstrap = || {
+        execute(
+            Command::new("launchctl")
+                .args(["bootstrap", domain])
+                .arg(plist),
+        )
+    };
+    for _ in 0..10 {
+        if bootstrap().is_ok() {
+            return Ok(());
         }
+        wait(Duration::from_millis(300));
     }
-    Ok(format!("launchd agent {LABEL} ({})", plist.display()))
+    bootstrap()
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -371,4 +373,69 @@ pub fn open_log(path: &Path) -> anyhow::Result<std::fs::File> {
         .append(true)
         .open(path)
         .with_context(|| format!("opening {}", path.display()))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launchd_waits_for_bootout_and_retries_bootstrap() {
+        let mut script = [
+            ("bootout", "gui/42/dev.webacp.up", true),
+            ("print", "gui/42/dev.webacp.up", true),
+            ("print", "gui/42/dev.webacp.up", false),
+            ("bootstrap", "gui/42", false),
+            ("bootstrap", "gui/42", true),
+        ]
+        .into_iter();
+        let mut waits = Vec::new();
+        restart_launchd(
+            "gui/42",
+            Path::new("/test agent.plist"),
+            |cmd| {
+                let (action, target, succeeds) = script.next().unwrap();
+                assert_eq!(cmd.get_program(), "launchctl");
+                let mut expected = vec![action, target];
+                if action == "bootstrap" {
+                    expected.push("/test agent.plist");
+                }
+                assert_eq!(cmd.get_args().collect::<Vec<_>>(), expected);
+                anyhow::ensure!(succeeds, "job changing state");
+                Ok(())
+            },
+            |d| waits.push(d.as_millis()),
+        )
+        .unwrap();
+        assert_eq!(script.len(), 0);
+        assert_eq!(waits, [100, 300]);
+    }
+
+    #[test]
+    fn launchd_bounds_waits_and_reports_the_last_error() {
+        let (mut probes, mut attempts, mut waits) = (0, 0, 0);
+        let error = restart_launchd(
+            "gui/42",
+            Path::new("agent.plist"),
+            |cmd| match cmd.get_args().next().unwrap().to_str().unwrap() {
+                "bootout" => bail!("not loaded"),
+                "print" => {
+                    probes += 1;
+                    Ok(())
+                }
+                "bootstrap" => {
+                    attempts += 1;
+                    bail!("attempt {attempts}")
+                }
+                _ => unreachable!(),
+            },
+            |_| {
+                waits += 1;
+                assert!(waits <= 60);
+            },
+        )
+        .unwrap_err();
+        assert_eq!((probes, attempts, waits), (50, 11, 60));
+        assert_eq!(error.to_string(), "attempt 11");
+    }
 }

@@ -105,15 +105,7 @@ pub fn trusted(home: &Home) -> anyhow::Result<Vec<Trusted>> {
         let now = now_ms();
         let revoked = home.revoked()?;
         for grant in home.grants()? {
-            let refused = revoked
-                .keys
-                .get(&grant.key)
-                .is_some_and(|until| *until > now);
-            if grant.owner != owner.owner
-                || grant.expires <= now
-                || grant.issued < revoked.before
-                || refused
-            {
+            if grant.owner != owner.owner || grant.expires <= now || revoked.refuses(&grant, now) {
                 continue;
             }
             if let Some(app) = dir_name(Some(&grant.origin), "") {

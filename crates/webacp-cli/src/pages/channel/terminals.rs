@@ -198,6 +198,38 @@ async fn a_page_of_another_app_cannot_attach() {
     assert!(other.quiet(200).await && b.quiet(50).await);
 }
 
+async fn close_and_park(device: &Device, page: &mut Page) {
+    page.close();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while device.cfg.lot.len() != 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the agent parks when the last page leaves");
+    assert_eq!(device.cfg.running.count(), 0, "parked");
+}
+
+#[tokio::test]
+async fn initialize_ends_parked_sessions_only_on_their_owners_explicit_request() {
+    let device = Device::new("end-parked");
+    let mut first = device.connect(1, "k1").await;
+    let _old = started(&device, &mut first, "end-parked", "old").await;
+    close_and_park(&device, &mut first).await;
+    for (channel, owner, flag, stays) in [
+        (2, "k1", None, true),
+        (3, "k1", Some(false), true),
+        (4, "k2", Some(true), true),
+        (5, "k1", Some(true), false),
+    ] {
+        let mut page = device.connect(channel, owner).await;
+        let _agent = initialized(&mut page, "end-parked-2", flag).await;
+        let parked = device.cfg.lot.list(&key("k1"));
+        let has_old = parked.iter().any(|r| r["sessions"] == json!(["old"]));
+        assert_eq!(has_old, stays, "{owner} {flag:?}");
+    }
+}
+
 #[tokio::test]
 async fn the_agent_waits_when_the_last_page_leaves_and_another_page_takes_it_up() {
     let device = Device::new("parked");
@@ -207,22 +239,14 @@ async fn the_agent_waits_when_the_last_page_leaves_and_another_page_takes_it_up(
     let prompt = played.next().await;
     played.say(chunk("agent_message_chunk", "Here is"));
     next_from_agent(&mut a).await;
-    a.close();
-    let lot = device.cfg.lot.clone();
-    for _ in 0..100 {
-        if lot.len() == 1 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!((lot.len(), device.cfg.running.count()), (1, 0), "parked");
+    close_and_park(&device, &mut a).await;
     played.say(chunk("agent_message_chunk", " a plan"));
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     let mut b = device.connect(2, "k2").await;
     let r = attach(&mut b, "phone").await;
     assert_eq!(
-        (lot.len(), device.cfg.running.count()),
+        (device.cfg.lot.len(), device.cfg.running.count()),
         (0, 1),
         "taken up again"
     );
@@ -1325,7 +1349,7 @@ async fn a_page_that_does_not_encrypt_cannot_attach_to_an_encrypted_agent() {
     assert_eq!(plain.answer(id).await.0["error"]["code"], E2E_REQUIRED);
     let mut b = device.sealed(3, 22, ORIGIN, None).await;
     let id = b.request("_webacp/attach", json!({ "sessionId": "s1" }));
-    assert_eq!(b.answer(id).await["result"]["terminal"], 2);
+    assert_eq!(b.answer(id).await.0["result"]["terminal"], 2);
     played.say(chunk("agent_message_chunk", "sealed"));
     for page in [&mut a, &mut b] {
         let heard = loop {
@@ -1344,7 +1368,7 @@ async fn a_page_that_does_not_encrypt_cannot_attach_to_an_encrypted_agent() {
     let _played = started(&device, &mut c, "upgrade", "s1").await;
     let mut d = device.sealed(2, 23, ORIGIN, None).await;
     let id = d.request("_webacp/attach", json!({ "sessionId": "s1" }));
-    assert!(d.answer(id).await.get("result").is_some());
+    assert!(d.answer(id).await.0.get("result").is_some());
     let mut e = device.connect_plain(3, "k3", ORIGIN, None);
     let id = e.request("_webacp/attach", json!({ "sessionId": "s1" }));
     assert_eq!(e.answer(id).await.0["error"]["code"], E2E_REQUIRED);
@@ -1457,44 +1481,14 @@ async fn a_revoked_page_alone_on_its_agent_ends_it() {
 /// mirrored to it.
 #[tokio::test]
 async fn an_account_page_attaches_under_its_grant_and_is_let_go_when_revoked() {
-    use ed25519_dalek::SigningKey;
     let device = Device::new("account");
-    let owner = "0x00000000000000000000000000000000000000aa";
-    device
-        .cfg
-        .home
-        .save_owner(Some(&crate::device::account::Owner {
-            owner: owner.into(),
-            since: 1,
-            sub3: "https://sub3.dev".into(),
-            token: None,
-        }))
-        .unwrap();
-    let key =
-        webacp_proto::auth::b64(&SigningKey::from_bytes(&[31; 32]).verifying_key().to_bytes());
-    let now = crate::device::home::now_ms();
-    device
-        .cfg
-        .home
-        .save_grants(&[crate::device::account::Grant {
-            key: key.clone(),
-            origin: ORIGIN.into(),
-            owner: owner.into(),
-            issued: now - 1000,
-            expires: now + 3_600_000,
-            label: "Lin's phone".into(),
-            kind: Default::default(),
-            name: String::new(),
-            first_used: now,
-            last_used: now,
-        }])
-        .unwrap();
+    let (owner, key) = device.grant("Lin's phone");
     let mut a = device.connect(1, "k1").await;
     let played = started(&device, &mut a, "account", "s1").await;
     let mut b = device.sealed(2, 31, ORIGIN, Some(owner)).await;
     assert_eq!(b.key, key);
     let id = b.request("_webacp/attach", json!({ "sessionId": "s1" }));
-    let attached = b.answer(id).await;
+    let (attached, _) = b.answer(id).await;
     assert_eq!(
         attached["result"]["terminals"][1],
         json!({ "terminal": 2, "label": "Lin's phone" }),
@@ -1506,7 +1500,7 @@ async fn an_account_page_attaches_under_its_grant_and_is_let_go_when_revoked() {
     );
     crate::device::account::revoke_key(&device.cfg.home, &key).unwrap();
     let _ = device.cfg.revoked.send(());
-    let frame = tokio::time::timeout(Duration::from_secs(5), b.page.out.recv())
+    let frame = tokio::time::timeout(Duration::from_secs(5), b.out.recv())
         .await
         .unwrap()
         .unwrap();
@@ -1522,7 +1516,7 @@ async fn an_account_page_attaches_under_its_grant_and_is_let_go_when_revoked() {
     played.say(chunk("agent_message_chunk", "after"));
     next_from_agent(&mut a).await;
     assert!(
-        tokio::time::timeout(Duration::from_millis(200), b.page.out.recv())
+        tokio::time::timeout(Duration::from_millis(200), b.out.recv())
             .await
             .map_or(true, |f| f.is_none()),
         "nothing more for B"
@@ -1552,16 +1546,19 @@ async fn attaching_makes_no_page_a_manager_and_the_console_reaches_no_app_agent(
         .sealed(3, 41, crate::admin::manage::CONSOLE, None)
         .await;
     let id = console.request("_webacp/info", json!({}));
-    assert_eq!(console.answer(id).await["result"]["manage"], true);
+    assert_eq!(console.answer(id).await.0["result"]["manage"], true);
     let id = console.request("_webacp/attach", json!({ "sessionId": "s1" }));
-    assert_eq!(console.answer(id).await["error"]["code"], AGENT_UNAVAILABLE);
+    assert_eq!(
+        console.answer(id).await.0["error"]["code"],
+        AGENT_UNAVAILABLE
+    );
     // Its terminals (`_webacp/manage/terminal/*`) are its own, apart from §3.13's.
     let id = console.request(
         "_webacp/manage/terminal/input",
         json!({ "term": "t1", "data": "ls\n" }),
     );
     assert_eq!(
-        console.answer(id).await["error"]["code"],
+        console.answer(id).await.0["error"]["code"],
         INVALID_PARAMS,
         "no such terminal"
     );

@@ -120,7 +120,7 @@ impl Device {
 
     /// An agent this device knows, played by the test.
     fn agent_spec(id: &str) -> crate::agents::AgentSpec {
-        let mut spec = crate::agents::builtin().remove(0);
+        let mut spec = crate::agents::claude();
         spec.id = id.into();
         spec.npm = None;
         spec
@@ -147,18 +147,8 @@ impl Device {
         origin: &str,
         account: Option<&str>,
     ) -> Page {
-        use ed25519_dalek::Signer as _;
         let mut page = self.connect_plain(channel, name, origin, account);
-        let x = crate::pages::e2e::tests::Page::new();
-        let sig = webacp_proto::auth::b64(
-            &signer(name)
-                .sign(webacp_proto::auth::e2e_offer_text(&self.cfg.device, &x.public).as_bytes())
-                .to_bytes(),
-        );
-        page.send(json!({ "jsonrpc": "2.0", "method": "_webacp/e2e/offer", "params": { "pub": x.public, "sig": sig } }));
-        let accept = page.recv().await;
-        assert_eq!(accept["method"], "_webacp/e2e/accept", "{accept}");
-        page.session = Some(std::sync::Mutex::new(x.finish(&accept["params"])));
+        page.encrypt(&self.cfg.device, &signer(name)).await;
         page
     }
 
@@ -172,15 +162,17 @@ impl Device {
         origin: &str,
         account: Option<&str>,
     ) -> Page {
+        let key = key(name);
         let info = proto::ChannelInfo {
             channel,
             origin: Some(origin.into()),
-            key: Some(key(name)),
+            key: Some(key.clone()),
             account: account.map(str::to_owned),
         };
         let (tx, rx) = mpsc::unbounded_channel();
         Page {
             channel,
+            key,
             handle: Some(spawn(self.cfg.clone(), info, None, tx)),
             out: rx,
             next: 100,
@@ -197,8 +189,8 @@ impl Device {
         seed: u8,
         origin: &str,
         account: Option<&str>,
-    ) -> Sealed {
-        use ed25519_dalek::{Signer as _, SigningKey};
+    ) -> Page {
+        use ed25519_dalek::SigningKey;
         use webacp_proto::auth;
         let browser = SigningKey::from_bytes(&[seed; 32]);
         let key = auth::b64(&browser.verifying_key().to_bytes());
@@ -206,17 +198,40 @@ impl Device {
             self.pair(&key, origin);
         }
         let mut page = self.connect_plain(channel, &key, origin, account);
-        let x = crate::pages::e2e::tests::Page::new();
-        let sig = auth::b64(
-            &browser
-                .sign(auth::e2e_offer_text(&self.cfg.device, &x.public).as_bytes())
-                .to_bytes(),
-        );
-        page.send(json!({ "jsonrpc": "2.0", "method": "_webacp/e2e/offer", "params": { "pub": x.public, "sig": sig } }));
-        let accept = page.recv().await;
-        assert_eq!(accept["method"], "_webacp/e2e/accept", "{accept}");
-        let session = x.finish(&accept["params"]);
-        Sealed { page, session, key }
+        page.encrypt(&self.cfg.device, &browser).await;
+        page
+    }
+
+    /// Keep a browser grant for this device's test owner (key from seed 31).
+    pub fn grant(&self, label: &str) -> (&'static str, String) {
+        use crate::device::account::{Grant, Owner};
+        use ed25519_dalek::SigningKey;
+        let owner = "0x00000000000000000000000000000000000000aa";
+        let home = &self.cfg.home;
+        home.save_owner(Some(&Owner {
+            owner: owner.into(),
+            since: 1,
+            sub3: "https://sub3.dev".into(),
+            token: None,
+        }))
+        .unwrap();
+        let key =
+            webacp_proto::auth::b64(&SigningKey::from_bytes(&[31; 32]).verifying_key().to_bytes());
+        let now = crate::device::home::now_ms();
+        home.save_grants(&[Grant {
+            key: key.clone(),
+            origin: ORIGIN.into(),
+            owner: owner.into(),
+            issued: now - 1000,
+            expires: now + 3_600_000,
+            label: label.into(),
+            kind: Default::default(),
+            name: String::new(),
+            first_used: now,
+            last_used: now,
+        }])
+        .unwrap();
+        (owner, key)
     }
 
     /// Replace the base folder with `<DIR>` and mask what changes from
@@ -255,52 +270,11 @@ fn mask_number(text: &str, key: &str) -> String {
     out
 }
 
-/// A page that encrypts end to end.
-pub struct Sealed {
-    pub page: Page,
-    pub session: crate::pages::e2e::Session,
-    pub key: String,
-}
-
-impl Sealed {
-    pub fn send(&mut self, message: Value) {
-        let sealed = self.session.seal(&message.to_string());
-        self.page.send(serde_json::from_str(&sealed).unwrap());
-    }
-
-    /// Send request `method` with a fresh id; the id.
-    pub fn request(&mut self, method: &str, params: Value) -> u64 {
-        self.page.next += 1;
-        let id = self.page.next;
-        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
-        id
-    }
-
-    /// The next message, opened.
-    pub async fn recv(&mut self) -> Value {
-        let sealed = self.page.recv().await;
-        assert_eq!(
-            sealed["method"], "_webacp/e2e",
-            "nothing in clear: {sealed}"
-        );
-        serde_json::from_str(&self.session.open(&sealed["params"]).unwrap()).unwrap()
-    }
-
-    /// The answer to request `id`, skipping what came before.
-    pub async fn answer(&mut self, id: u64) -> Value {
-        loop {
-            let message = self.recv().await;
-            if message.get("method").is_none() && message["id"] == id {
-                return message;
-            }
-        }
-    }
-}
-
 /// A page connected to the device: what it sends, what it receives. Once
 /// it agreed on keys ([`Device::connect`]), every message is sealed on the
 /// way out and opened on the way in, and nothing in the clear is taken.
 pub struct Page {
+    pub key: String,
     pub channel: u32,
     pub handle: Option<ChannelHandle>,
     pub out: mpsc::UnboundedReceiver<String>,
@@ -309,6 +283,21 @@ pub struct Page {
 }
 
 impl Page {
+    async fn encrypt(&mut self, device: &str, browser: &ed25519_dalek::SigningKey) {
+        use ed25519_dalek::Signer as _;
+        use webacp_proto::auth;
+        let x = crate::pages::e2e::tests::Page::new();
+        let sig = auth::b64(
+            &browser
+                .sign(auth::e2e_offer_text(device, &x.public).as_bytes())
+                .to_bytes(),
+        );
+        self.send(json!({ "jsonrpc": "2.0", "method": "_webacp/e2e/offer", "params": { "pub": x.public, "sig": sig } }));
+        let accept = self.recv().await;
+        assert_eq!(accept["method"], "_webacp/e2e/accept", "{accept}");
+        self.session = Some(std::sync::Mutex::new(x.finish(&accept["params"])));
+    }
+
     pub fn send(&self, message: Value) {
         let text = match &self.session {
             Some(session) => session.lock().unwrap().seal(&message.to_string()),
@@ -393,18 +382,34 @@ impl Page {
 /// Start agent `agent` from `page` (`initialize`), answered; a session
 /// `session` opened in the app folder; the agent's side.
 pub async fn started(
-    device: &Device,
+    _device: &Device,
     page: &mut Page,
     agent: &str,
     session: &str,
 ) -> scripted::Agent {
+    open_session(page, agent, session, true).await
+}
+
+/// The older agent in the encryption tests advertises no modes.
+pub async fn started_sealed(page: &mut Page, agent: &str, session: &str) -> scripted::Agent {
+    assert!(page.session.is_some());
+    open_session(page, agent, session, false).await
+}
+
+pub async fn initialized(
+    page: &mut Page,
+    agent: &str,
+    end_parked: Option<bool>,
+) -> scripted::Agent {
     let waiting = scripted::expect(agent);
-    let id = page.request("_webacp/workspace", json!({}));
-    let (workspace, _) = page.answer(id).await;
+    let mut meta = json!({ "agent": agent });
+    if let Some(flag) = end_parked {
+        meta["endParked"] = json!(flag);
+    }
     let id = page.request(
         "initialize",
         json!({ "protocolVersion": 1, "clientCapabilities": {},
-        "_meta": { "webacp": { "agent": agent } } }),
+        "_meta": { "webacp": meta } }),
     );
     let mut played = tokio::time::timeout(Duration::from_secs(5), waiting)
         .await
@@ -413,49 +418,25 @@ pub async fn started(
     let init = played.next().await;
     assert_eq!(init["method"], "initialize");
     played.say(json!({ "jsonrpc": "2.0", "id": init["id"], "result": { "protocolVersion": 1, "agentCapabilities": { "loadSession": true } } }));
-    page.answer(id).await;
+    assert!(page.answer(id).await.0.get("result").is_some());
+    played
+}
+
+async fn open_session(page: &mut Page, agent: &str, session: &str, modes: bool) -> scripted::Agent {
+    let id = page.request("_webacp/workspace", json!({}));
+    let (workspace, _) = page.answer(id).await;
+    let mut played = initialized(page, agent, None).await;
     let id = page.request(
         "session/new",
         json!({ "cwd": workspace["result"]["path"], "mcpServers": [] }),
     );
     let new = played.next().await;
     assert_eq!(new["method"], "session/new");
-    played.say(
-        json!({ "jsonrpc": "2.0", "id": new["id"], "result": { "sessionId": session,
-        "modes": { "currentModeId": "default", "availableModes": [] } } }),
-    );
-    page.answer(id).await;
-    let _ = device;
-    played
-}
-
-/// [`started`], for a page that encrypts end to end.
-pub async fn started_sealed(
-    page: &mut Sealed,
-    agent: &str,
-    session: &str,
-) -> crate::agents::run::scripted::Agent {
-    let waiting = crate::agents::run::scripted::expect(agent);
-    let id = page.request("_webacp/workspace", json!({}));
-    let workspace = page.answer(id).await;
-    let id = page.request(
-        "initialize",
-        json!({ "protocolVersion": 1, "clientCapabilities": {},
-        "_meta": { "webacp": { "agent": agent } } }),
-    );
-    let mut played = tokio::time::timeout(Duration::from_secs(5), waiting)
-        .await
-        .unwrap()
-        .unwrap();
-    let init = played.next().await;
-    played.say(json!({ "jsonrpc": "2.0", "id": init["id"], "result": { "protocolVersion": 1, "agentCapabilities": { "loadSession": true } } }));
-    page.answer(id).await;
-    let id = page.request(
-        "session/new",
-        json!({ "cwd": workspace["result"]["path"], "mcpServers": [] }),
-    );
-    let new = played.next().await;
-    played.say(json!({ "jsonrpc": "2.0", "id": new["id"], "result": { "sessionId": session } }));
+    let mut result = json!({ "sessionId": session });
+    if modes {
+        result["modes"] = json!({ "currentModeId": "default", "availableModes": [] });
+    }
+    played.say(json!({ "jsonrpc": "2.0", "id": new["id"], "result": result }));
     page.answer(id).await;
     played
 }

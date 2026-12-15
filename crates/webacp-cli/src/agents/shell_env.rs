@@ -54,31 +54,53 @@ pub struct ShellEnv {
     pub extra: Vec<(OsString, OsString)>,
 }
 
+impl ShellEnv {
+    /// Agent processes and maintenance commands share the captured shell environment.
+    pub fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+        let mut cmd = tokio::process::Command::new(program);
+        for (name, value) in &self.extra {
+            cmd.env(name, value);
+        }
+        cmd.env("PATH", &self.path).kill_on_drop(true);
+        cmd
+    }
+}
+
 #[cfg(unix)]
 const MARKER: &str = "__WEBACP_ENV__";
 
-/// Ask the login shell for its environment (5 s at most); fall back to
-/// webacp's own environment.
+/// Ask the login shell for its environment, allowing 15 seconds per attempt.
 pub async fn capture() -> ShellEnv {
     let own_path = std::env::var_os("PATH").unwrap_or_default();
     #[cfg(unix)]
-    let vars = match login_shell_vars().await {
-        Some(vars) => Some(vars),
-        // A busy moment (a service starting at login) can make the shell slow: once more.
-        None => login_shell_vars().await,
-    };
-    #[cfg(unix)]
-    if vars.is_none() {
-        tracing::warn!(
-            "could not read the login shell's environment; looking for agents in the usual places"
-        );
-        return ShellEnv {
-            path: with_usual_dirs(own_path),
-            extra: Vec::new(),
-        };
+    {
+        capture_with(
+            own_path,
+            &crate::device::home::home_dir().unwrap_or_default(),
+            std::time::Duration::from_secs(15),
+            login_shell_vars,
+        )
+        .await
     }
-    #[cfg(unix)]
-    if let Some(vars) = vars {
+    #[cfg(not(unix))]
+    ShellEnv {
+        path: own_path,
+        extra: Vec::new(),
+    }
+}
+
+#[cfg(unix)]
+async fn capture_with(
+    own_path: OsString,
+    home: &std::path::Path,
+    limit: std::time::Duration,
+    mut read: impl AsyncFnMut() -> Option<Vec<(OsString, OsString)>>,
+) -> ShellEnv {
+    // A service starting at login can find the shell busy. Try once more.
+    for _ in 0..2 {
+        let Ok(Some(vars)) = tokio::time::timeout(limit, read()).await else {
+            continue;
+        };
         let path = vars
             .iter()
             .find(|(name, _)| name == "PATH")
@@ -94,8 +116,11 @@ pub async fn capture() -> ShellEnv {
             .collect();
         return ShellEnv { path, extra };
     }
+    tracing::warn!(
+        "could not read the login shell's environment; looking for agents in the usual places"
+    );
     ShellEnv {
-        path: own_path,
+        path: with_usual_dirs(own_path, home),
         extra: Vec::new(),
     }
 }
@@ -114,9 +139,8 @@ pub async fn agents_path(home: &crate::device::home::Home) -> OsString {
 /// `path` plus the folders agents and Node usually live in, for when the
 /// login shell could not be read.
 #[cfg(unix)]
-fn with_usual_dirs(path: OsString) -> OsString {
+fn with_usual_dirs(path: OsString, home: &std::path::Path) -> OsString {
     let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
-    let home = crate::device::home::home_dir().unwrap_or_default();
     let mut add = |dir: std::path::PathBuf| {
         if dir.is_dir() && !dirs.contains(&dir) {
             dirs.push(dir);
@@ -135,14 +159,25 @@ fn with_usual_dirs(path: OsString) -> OsString {
     ] {
         add(home.join(dir));
     }
-    // nvm: the newest installed Node.
-    if let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node")) {
-        let mut versions: Vec<std::path::PathBuf> =
-            entries.flatten().map(|e| e.path().join("bin")).collect();
-        versions.sort();
-        if let Some(newest) = versions.pop() {
-            add(newest);
-        }
+    // nvm: compare version components numerically (v20.10 > v20.9)
+    // and ignore an incomplete install without a bin directory.
+    if let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node"))
+        && let Some((_, bin)) = entries
+            .flatten()
+            .filter_map(|entry| {
+                let bin = entry.path().join("bin");
+                let version = entry
+                    .file_name()
+                    .to_string_lossy()
+                    .trim_start_matches('v')
+                    .split('.')
+                    .map_while(|n| n.parse::<u32>().ok())
+                    .collect::<Vec<_>>();
+                bin.is_dir().then_some((version, bin))
+            })
+            .max()
+    {
+        add(bin);
     }
     std::env::join_paths(dirs).unwrap_or(path)
 }
@@ -153,18 +188,14 @@ async fn login_shell_vars() -> Option<Vec<(OsString, OsString)>> {
 
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     let script = format!("printf '\\0{MARKER}\\0'; env -0");
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(15),
-        tokio::process::Command::new(&shell)
-            .args(["-l", "-i", "-c", &script])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .ok()?
-    .ok()?;
+    let output = tokio::process::Command::new(&shell)
+        .args(["-l", "-i", "-c", &script])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()?;
     let marker = format!("\0{MARKER}\0");
     let start = output
         .stdout
@@ -184,4 +215,78 @@ async fn login_shell_vars() -> Option<Vec<(OsString, OsString)>> {
         })
         .collect::<Vec<_>>();
     (!vars.is_empty()).then_some(vars)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn a_timed_out_login_shell_gets_one_retry() {
+        let mut attempts = 0;
+        let home = std::env::temp_dir();
+        let capture = capture_with(
+            "/minimal".into(),
+            &home,
+            Duration::from_millis(1),
+            async || {
+                attempts += 1;
+                if attempts == 1 {
+                    std::future::pending::<()>().await;
+                }
+                Some(vec![
+                    ("PATH".into(), "/found".into()),
+                    ("PS1".into(), "prompt".into()),
+                ])
+            },
+        );
+        let env = tokio::time::timeout(Duration::from_secs(1), capture)
+            .await
+            .unwrap();
+        assert_eq!(attempts, 2);
+        assert_eq!(env.path, "/found");
+        assert!(env.extra.is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_shell_attempts_restore_agent_paths_and_the_newest_installed_node() {
+        let home = std::env::temp_dir().join(format!("webacp-shell-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let node = home.join(".nvm/versions/node");
+        for version in ["v9.9.0", "v20.9.0", "v20.10.0"] {
+            std::fs::create_dir_all(node.join(version).join("bin")).unwrap();
+        }
+        std::fs::create_dir_all(node.join("v21.0.0")).unwrap(); // incomplete
+        let local = home.join(".local/bin");
+        std::fs::create_dir_all(&local).unwrap();
+        let mut attempts = 0;
+        let env = capture_with(
+            "/minimal:/usr/bin".into(),
+            &home,
+            Duration::from_millis(1),
+            async || {
+                attempts += 1;
+                None
+            },
+        )
+        .await;
+        assert_eq!(attempts, 2);
+        let dirs: Vec<_> = std::env::split_paths(&env.path).collect();
+        assert_eq!(dirs[0], std::path::Path::new("/minimal"));
+        assert_eq!(
+            dirs.iter()
+                .filter(|p| *p == std::path::Path::new("/usr/bin"))
+                .count(),
+            1
+        );
+        assert!(dirs.contains(&local));
+        assert_eq!(
+            dirs.iter()
+                .filter(|p| p.starts_with(&node))
+                .collect::<Vec<_>>(),
+            [&node.join("v20.10.0/bin")]
+        );
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }
