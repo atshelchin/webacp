@@ -6,23 +6,14 @@
 // reply at a chosen pace. With ?mocksynth: a stand-in speechSynthesis over the REAL
 // voice list (local voices fire word boundaries, remote ones none), because the
 // Mac's own voices would be heard through the speakers.
-import { createHub } from '../src/chat/hub.ts';
+import { browserApp, box, lang, params, visible } from './browser-app.ts';
 import { type Span, languageFor, unitShapes, wordUnits } from '../src/chat/speech-text.ts';
-import type { ChatEnv, Conversation, Hub } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
 import { base64, encodeWav } from '../src/chat/voice.ts';
 import { type VoiceLike, loadVoices, pickVoice } from '../src/chat/voices.ts';
-import { blockMounter, createApp } from '../src/chat-ui/app.ts';
-import { validateConfig } from '../src/app/config.ts';
-import { loadLanguage, pickStrings } from '../src/i18n/i18n.ts';
-import { signal } from '../src/signal.ts';
-import { memoryBackend } from '../src/storage.ts';
 import { World, chatAgent } from './fake-relay.ts';
 
 (globalThis as any).Bun ??= { sleep: (ms: number) => new Promise((r) => setTimeout(r, ms)) };
-
-const params = new URLSearchParams(location.search);
-const lang = params.get('lang') === 'zh' ? 'zh' : 'en';
 
 export const REPLIES: Record<string, string> = {
 	en: '## Ordering coffee\n\nWhen you order coffee in English, start with a short greeting. Say hello, then ask politely for what you want.\n\n- Could I have a small latte, please?\n- I would like a cup of tea with milk.\n\n```text\nlatte = espresso + steamed milk\n```\n\nPractise these sentences slowly at first. Then read them again a little faster, and listen to your own rhythm.',
@@ -126,10 +117,7 @@ function makeClip(text: string) {
 }
 
 // ---- the app ----------------------------------------------------------------------------------
-const checked = validateConfig({ id: 'voice-read', brand: { name: 'Read-along test' }, chat: { greeting: 'Hello there' } });
-if (!checked.ok) throw new Error(checked.errors.join('; '));
-await loadLanguage(lang === 'zh' ? 'zh' : 'en');
-const { s } = pickStrings(lang);
+const { s, local } = await browserApp('voice-read', 'Read-along test');
 const world = await new World().local();
 // A 0.6 device: the computer's voice (`_webacp/speak`) exists only before WebACP 0.7.
 const agent = chatAgent(world, { delay: 3, version: '0.6.0' });
@@ -150,44 +138,10 @@ world.handlers['session/prompt'] = async (p: any, conn: any, message: any) => {
 	}
 	return { stopReason: 'end_turn' };
 };
-const kv = memoryBackend();
-await world.paired(kv);
-const blocks = blockMounter();
-const hub: Hub = createHub({
-	appId: 'voice-read',
-	appName: 'Read-along test',
-	relay: world.relay,
-	lang,
-	mountUi: blocks.mountUi,
-	// The computer's voice chosen (this browser's is the default now); the runner switches to the browser's where it tests that.
-	env: { prefs: (() => { const p = memoryPrefs(); p.setItem('genui:voice-read:chat.voiceOut', 'computer'); return p; })(), session: memoryPrefs(), kv, fetch: world.fetch, socket: world.socket, location: { hash: () => '', replaceHash() {} } } as Partial<ChatEnv>,
-	timing: { save: 10, onlineStep: 10 },
-});
-const started = signal(false);
-const ui = createApp({
-	hub,
-	s,
-	lang,
-	app: checked.value,
-	account: null,
-	capabilities: {},
-	uiMounts: blocks.uiMounts,
-	started,
-	appearance: signal(params.get('theme') === 'dark' ? 'dark' : 'light'),
-	setAppearance() {},
-	language: lang,
-	setLanguage() {},
-	prefs: (() => {
-		const m = new Map<string, string>();
-		return { getPref: (k: string) => m.get(k) ?? null, setPref: (k: string, v: string | null) => void (v === null ? m.delete(k) : m.set(k, v)) };
-	})(),
-	toast() {},
-});
-document.body.append(ui.el);
-void hub.start().finally(() => started.set(true));
-
-const c = (): Conversation => hub.current.peek();
-const visible = (el: Element | null): el is HTMLElement => !!el && (el as HTMLElement).getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+// The computer's voice chosen (this browser's is the default now); the runner switches to the browser's where it tests that.
+const prefs = memoryPrefs();
+prefs.setItem('genui:voice-read:chat.voiceOut', 'computer');
+const { c, ui, hub } = await local(world, { prefs });
 const snaps = new Map<number, { html: string; nodes: Node[] }>();
 const bodyOf = (id: number) => document.querySelector<HTMLElement>(`[data-item-id="${id}"] .c-agent-text`);
 const allNodes = (root: Node) => {
@@ -206,12 +160,7 @@ const rangeOf = (name: string) => {
 	hub,
 	c,
 	ui,
-	box(selector: string) {
-		const el = [...document.querySelectorAll(selector)].find(visible);
-		if (!el) return null;
-		const r = el.getBoundingClientRect();
-		return r.width && r.height ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
-	},
+	box,
 	/** The centre of `word` inside the first element matching `selector` (a point on the word itself). */
 	wordBox(selector: string, word: string) {
 		const el = document.querySelector(selector);

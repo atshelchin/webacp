@@ -4,9 +4,10 @@
 // clicks, 1 s quiet (tests/fixtures/silero-ref.json's audio, padded). Checks: the worklet and the
 // weights load under the CSP, an answer every 32 ms in real time on the audio thread, speech
 // heard in the speech and not in the quiet or the clicks. Ports 48870 (page) and 48871 (DevTools).
+import { buildPages, servePages } from './chat-browser-runner.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, normalize, sep } from 'node:path';
+import { join } from 'node:path';
 import { encodeWav } from '../src/chat/voice.ts';
 import { launchChrome, type Chrome } from './cdp.ts';
 
@@ -36,19 +37,8 @@ try {
 	const speechTo = 1 + 2.25;
 	const total = samples.length / 16_000;
 
-	const r = await Bun.build({ entrypoints: [join(TESTS, 'vad-browser.html')], outdir: site, target: 'browser', splitting: true });
-	if (!r.success) throw new AggregateError(r.logs, r.logs.join('\n'));
-	server = Bun.serve({
-		port: 48870,
-		hostname: 'localhost',
-		async fetch(req) {
-			let path = decodeURIComponent(new URL(req.url).pathname);
-			if (path.endsWith('/')) path += 'index.html';
-			const file = normalize(join(site, path));
-			if (!file.startsWith(site + sep) || !(await Bun.file(file).exists())) return new Response('Not found', { status: 404 });
-			return new Response(Bun.file(file), { headers: { 'cache-control': 'no-store', 'content-security-policy': CSP } });
-		},
-	});
+	await buildPages(site, ['vad-browser.html'], { flat: false });
+	server = servePages(site, 48870, { csp: CSP });
 	chrome = await launchChrome(48871, work, ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${wav}`, '--autoplay-policy=no-user-gesture-required', '--disable-features=AudioServiceOutOfProcess,AudioServiceSandbox']);
 	const page = await chrome.page();
 	await page.goto('http://localhost:48870/vad-browser.html');

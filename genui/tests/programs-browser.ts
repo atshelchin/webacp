@@ -4,14 +4,10 @@
 // stop it) and records whether that happened inside the click, then signs sub3's "key with a use
 // label" message with the test wallet (clients/ts/sub3.ts's own popup handling is unit-tested). The runner
 // drives everything with real CDP input and reads window.T.
-import type { AccountLink, ChatEnv, Conversation, Hub } from '../src/chat/types.ts';
-import { createHub } from '../src/chat/hub.ts';
+import { browserApp, queries, params, visible } from './browser-app.ts';
 import { memoryTranscripts } from '../src/chat/transcripts.ts';
+import type { AccountLink } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
-import { blockMounter, createApp } from '../src/chat-ui/app.ts';
-import { validateConfig } from '../src/app/config.ts';
-import { loadLanguage, pickStrings } from '../src/i18n/i18n.ts';
-import { signal } from '../src/signal.ts';
 import { memoryBackend } from '../src/storage.ts';
 import { b64url } from '../../clients/ts/base64url.ts';
 import { fakeToken, signGrant, signKeyGrant } from './fake-relay.ts';
@@ -19,16 +15,11 @@ import { fakeToken, signGrant, signKeyGrant } from './fake-relay.ts';
 /** A test key, no funds anywhere (the same as tests/program-kit.ts). */
 const WALLET = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d' as const;
 
-const params = new URLSearchParams(location.search);
-const lang = params.get('lang') === 'zh' ? 'zh' : 'en';
 const relay = params.get('relay')!;
 const issuer = params.get('sub3') ?? 'https://sub3.test';
 const chainId = Number(params.get('chain') ?? 5042);
 
-const checked = validateConfig({ id: 'programs-browser', brand: { name: 'Programs test' }, chat: { greeting: 'Hello there' } });
-if (!checked.ok) throw new Error(checked.errors.join('; '));
-await loadLanguage(lang);
-const { s } = pickStrings(lang);
+const { s, mount } = await browserApp('programs-browser', 'Programs test');
 
 // The click → sub3 popup path: whether the window opened, and whether it opened in the click's task.
 let inClick = false;
@@ -70,45 +61,14 @@ const kv = memoryBackend();
 const kvData = new Map<string, unknown>();
 const recordingKv = { get: kv.get, set: (st: any, k: string, v: unknown) => (kvData.set(`${st}\n${k}`, v), kv.set(st, k, v)), delete: (st: any, k: string) => (kvData.delete(`${st}\n${k}`), kv.delete(st, k)) };
 const transcripts = memoryTranscripts();
-const blocks = blockMounter();
 const toasts: string[] = [];
-const hub: Hub = createHub({
-	appId: 'programs-browser',
-	appName: 'Programs test',
+const { hub, c } = mount({
 	relay,
-	lang,
 	account: link,
 	label: 'Chrome (test)',
 	instructions: 'APP RULES',
-	mountUi: blocks.mountUi,
-	env: { prefs, session, kv: recordingKv, transcripts, location: { hash: () => '', replaceHash() {} } } as Partial<ChatEnv>,
-	timing: { save: 10, onlineStep: 10 },
-});
-const started = signal(false);
-const ui = createApp({
-	hub,
-	s,
-	lang,
-	app: checked.value,
-	account: null,
-	capabilities: {},
-	uiMounts: blocks.uiMounts,
-	started,
-	appearance: signal(params.get('dark') ? 'dark' : 'light'),
-	setAppearance() {},
-	language: lang,
-	setLanguage() {},
-	prefs: (() => {
-		const m = new Map<string, string>();
-		return { getPref: (k: string) => m.get(k) ?? null, setPref: (k: string, v: string | null) => void (v === null ? m.delete(k) : m.set(k, v)) };
-	})(),
-	toast: (text) => void toasts.push(text),
-});
-document.body.append(ui.el);
-void hub.start().finally(() => started.set(true));
-
-const c = (): Conversation => hub.current.peek();
-const visible = (el: Element | null): el is HTMLElement => !!el && (el as HTMLElement).getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+	env: { prefs, session, kv: recordingKv, transcripts },
+}, params.get('dark') ? 'dark' : 'light', toasts);
 
 (window as any).T = {
 	hub,
@@ -126,11 +86,8 @@ const visible = (el: Element | null): el is HTMLElement => !!el && (el as HTMLEl
 		const r = el.getBoundingClientRect();
 		return r.width && r.height ? { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height, left: r.left, top: r.top } : null;
 	},
-	visible: (selector: string) => [...document.querySelectorAll(selector)].filter(visible).length,
-	texts: (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter(visible).map((e) => e.textContent?.trim() ?? ''),
-	text: (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].find(visible)?.textContent?.trim() ?? null,
+	...queries,
 	value: (selector: string) => (document.querySelector(selector) as HTMLInputElement | HTMLTextAreaElement | null)?.value ?? null,
-	attr: (selector: string, name: string) => document.querySelector(selector)?.getAttribute(name) ?? null,
 	active: () => {
 		const el = document.activeElement as HTMLElement | null;
 		return el ? `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}|${el.textContent?.trim() ?? ''}` : '';

@@ -7,20 +7,10 @@
 // and a guard that records an interactive element pressed with the pointer that
 // leaves the page before the pointer is released. The runner drives everything
 // with real CDP pointer and key input; this page only sets up and answers (window.T).
-import type { ChatEnv, Conversation, Hub } from '../src/chat/types.ts';
-import { createHub } from '../src/chat/hub.ts';
-import { memoryPrefs } from '../src/chat/util.ts';
-import { blockMounter, createApp } from '../src/chat-ui/app.ts';
-import { validateConfig } from '../src/app/config.ts';
-import { loadLanguage, pickStrings } from '../src/i18n/i18n.ts';
-import { signal } from '../src/signal.ts';
-import { memoryBackend } from '../src/storage.ts';
+import { browserApp, queries, params, visible } from './browser-app.ts';
 import { World, chatAgent } from './fake-relay.ts';
 
 (globalThis as any).Bun ??= { sleep: (ms: number) => new Promise((r) => setTimeout(r, ms)) };
-
-const params = new URLSearchParams(location.search);
-const lang = params.get('lang') === 'zh' ? 'zh' : 'en';
 
 // ---- instrumentation ------------------------------------------------------------------
 const streams: MediaStream[] = [];
@@ -86,10 +76,7 @@ addEventListener('click', (e) => clicks.push(describe(e.target as Element)), tru
 addEventListener('click', () => (pressed = null), true);
 
 // ---- the fake computer ------------------------------------------------------------------
-const checked = validateConfig({ id: 'views-browser', brand: { name: 'Views test' }, chat: { greeting: 'Hello there' } });
-if (!checked.ok) throw new Error(checked.errors.join('; '));
-await loadLanguage(lang === 'zh' ? 'zh' : 'en');
-const { s } = pickStrings(lang);
+const { s, local } = await browserApp('views-browser', 'Views test');
 const world = await new World().local();
 // A 0.6 device: these views include the goal loop (0.3–0.7), the device's transcripts and the voice conversation (before 0.7).
 const agent = chatAgent(world, { delay: 3, version: '0.6.0' });
@@ -154,45 +141,9 @@ h['_webacp/info'] = (p: any, conn: any, ...rest: any[]) => {
 	return { ...r, agents: r.agents.map((a: any) => (a.id === 'goose' ? { ...a, available: gooseInstalled } : a)) };
 };
 
-const kv = memoryBackend();
-await world.paired(kv);
-const blocks = blockMounter();
 const toasts: string[] = [];
-const hub: Hub = createHub({
-	appId: 'views-browser',
-	appName: 'Views test',
-	relay: world.relay,
-	lang,
-	mountUi: blocks.mountUi,
-	env: { prefs: memoryPrefs(), session: memoryPrefs(), kv, fetch: world.fetch, socket: world.socket, location: { hash: () => '', replaceHash() {} } } as Partial<ChatEnv>,
-	timing: { save: 10, onlineStep: 10 },
-});
-const started = signal(false);
-const ui = createApp({
-	hub,
-	s,
-	lang,
-	app: checked.value,
-	account: null,
-	capabilities: {},
-	uiMounts: blocks.uiMounts,
-	started,
-	appearance: signal('system'),
-	setAppearance() {},
-	language: lang,
-	setLanguage() {},
-	prefs: (() => {
-		const m = new Map<string, string>();
-		return { getPref: (k: string) => m.get(k) ?? null, setPref: (k: string, v: string | null) => void (v === null ? m.delete(k) : m.set(k, v)) };
-	})(),
-	toast: (text) => void toasts.push(text),
-});
-document.body.append(ui.el);
-void hub.start().finally(() => started.set(true));
-
-const c = (): Conversation => hub.current.peek();
+const { hub, c } = await local(world, { appearance: 'system', toasts });
 const thread = () => (c() as any).thread as { push(item: any): { id: number }; update(id: number, fn: (i: any) => any): void };
-const visible = (el: Element | null): el is HTMLElement => !!el && (el as HTMLElement).getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
 
 /** A picture to look at: a gradient, a grid and a big number (`w` × `h`). */
 function picture(n: number, w = 1200, hgt = 800): string {
@@ -268,10 +219,7 @@ function wav(seconds: number): { data: string; url: string } {
 		const r = el.getBoundingClientRect();
 		return r.width && r.height ? { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height, left: r.left, top: r.top } : null;
 	},
-	visible: (selector: string) => [...document.querySelectorAll(selector)].filter(visible).length,
-	texts: (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter(visible).map((e) => e.textContent?.trim() ?? ''),
-	text: (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].find(visible)?.textContent?.trim() ?? null,
-	attr: (selector: string, name: string) => document.querySelector(selector)?.getAttribute(name) ?? null,
+	...queries,
 	async sameFor(selector: string, frames = 30, during?: string) {
 		const first = document.querySelector(selector);
 		if (!first) return 'missing';

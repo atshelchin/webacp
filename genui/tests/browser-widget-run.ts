@@ -14,13 +14,13 @@
 //   have gone to /vendor/ or to B, and none to A but the approved script and stylesheet.
 // Ports 48740–48759 (the page on 48740, Chrome's DevTools on 48743). Only the processes
 // started here are stopped; the temporary directory is removed.
+import { buildPages, servePages } from './chat-browser-runner.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, normalize, sep } from 'node:path';
+import { join } from 'node:path';
 import { buildVendor, buildWidget } from '../scripts/build.ts';
 import { type Chrome, launchChrome } from './cdp.ts';
 
-const TESTS = import.meta.dir;
 const A = 'http://127.0.0.1:48741';
 const B = 'http://127.0.0.1:48742';
 const plain = process.argv.includes('--plain'); // the page alone, as `bun run test:browser widget` runs it
@@ -75,25 +75,12 @@ try {
 		const u = await Bun.udpSocket({ hostname: '127.0.0.1', port: 48745, socket: { data: () => void udp++ } });
 		stops.push(() => u.close());
 	}
-	const r = await Bun.build({ entrypoints: [join(TESTS, 'browser-widget.html')], outdir: site, target: 'browser', splitting: true, naming: { entry: '[name].[ext]', chunk: '[name]-[hash].[ext]', asset: '[name]-[hash].[ext]' } });
-	if (!r.success) throw new AggregateError(r.logs, r.logs.join('\n'));
+	await buildPages(site, ['browser-widget.html']);
 	await buildVendor(site);
 	await buildWidget(site);
 	delete process.env.GENUI_WIDGET_TEST_ORIGINS;
 
-	const mounts: [string, string][] = [['/assets/', join(TESTS, 'assets')], ['/', site]];
-	const server = Bun.serve({
-		port: 48740,
-		hostname: 'localhost',
-		async fetch(req) {
-			let path = decodeURIComponent(new URL(req.url).pathname);
-			if (path.endsWith('/')) path += 'index.html';
-			const [prefix, dir] = mounts.find(([p]) => path.startsWith(p))!;
-			const file = normalize(join(dir, path.slice(prefix.length)));
-			if (!file.startsWith(dir + sep) || !(await Bun.file(file).exists())) return new Response('Not found', { status: 404 });
-			return new Response(Bun.file(file), { headers: { 'cache-control': 'no-store' } });
-		},
-	});
+	const server = servePages(site, 48740, { mounts: ['assets'] });
 	stops.push(() => server.stop(true));
 
 	chrome = await launchChrome(48743, work, ['--mute-audio']);

@@ -21,12 +21,12 @@
 //
 // Only the server and the Chrome processes started here are ever stopped (Chrome by its
 // own PID, through tests/cdp.ts), and the temporary directory is removed.
+import { buildPages, servePages } from './chat-browser-runner.ts';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, normalize, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { buildVendor, buildWidget } from '../scripts/build.ts';
 import { encodeQr } from '../src/scan/qr.ts';
-import { jsqrFix } from '../src/scan/jsqr-fix.ts';
 import { type Chrome, launchChrome } from './cdp.ts';
 
 const TESTS = import.meta.dir;
@@ -63,46 +63,15 @@ async function cleanup() {
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void cleanup().then(() => process.exit(130)));
 
 async function build() {
-	const entries = [...pages, 'demo.html', 'gallery.html'].map((p) => join(TESTS, p));
-	const r = await Bun.build({
-		entrypoints: entries,
-		outdir: site,
-		target: 'browser',
-		splitting: true,
-		plugins: [jsqrFix],
-		naming: { entry: '[name].[ext]', chunk: '[name]-[hash].[ext]', asset: '[name]-[hash].[ext]' }, // flat: see build.ts buildApp
-	});
-	if (!r.success) throw new AggregateError(r.logs, `building the test pages failed:\n${r.logs.join('\n')}`);
+	await buildPages(site, [...pages, 'demo.html', 'gallery.html'], { qr: true, message: 'building the test pages failed:\n' });
 	await buildVendor(site);
 	await buildWidget(site);
 }
 
-/** A file under `dir` for `path`, never outside it. */
-function within(dir: string, path: string): string | null {
-	const file = normalize(join(dir, path));
-	return file.startsWith(dir + sep) ? file : null;
-}
-
 function serve(): number {
-	const mounts: [string, string][] = [
-		['/assets/', join(TESTS, 'assets')],
-		['/docs/', join(TESTS, 'docs')],
-		['/', site],
-	];
 	for (let port = PORTS[0]; port <= PORTS[1]; port++) {
 		try {
-			server = Bun.serve({
-				port,
-				hostname: 'localhost',
-				async fetch(req) {
-					let path = decodeURIComponent(new URL(req.url).pathname);
-					if (path.endsWith('/')) path += 'index.html';
-					const [prefix, dir] = mounts.find(([p]) => path.startsWith(p))!;
-					const file = within(dir, path.slice(prefix.length));
-					if (!file || !(await Bun.file(file).exists())) return new Response('Not found', { status: 404 });
-					return new Response(Bun.file(file), { headers: { 'cache-control': 'no-store' } });
-				},
-			});
+			server = servePages(site, port, { mounts: ['assets', 'docs'] });
 			return port;
 		} catch {
 			// taken: try the next one

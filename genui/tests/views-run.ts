@@ -19,62 +19,10 @@
 // started here are stopped; the temporary directory is removed.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Page } from './cdp.ts';
-import { assert, evaluate, runChatPage, shots } from './chat-browser-runner.ts';
+import { assert, evaluate, pageControls, pressAt as pressPoint, runChatPage, shots } from './chat-browser-runner.ts';
 
 const args = process.argv.slice(2);
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1]! : '';
-let page: Page;
-let T: <R = any>(expr: string) => Promise<R>;
-type Box = { x: number; y: number; w: number; h: number; left: number; top: number };
-const box = (selector: string) => page.waitFor<Box>(`T.box(${JSON.stringify(selector)})`, `visible ${selector}`, 8000);
-const mouse = (type: string, x: number, y: number, extra: object = {}) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', ...extra });
-
-/** A real press-and-release at the element's centre (or at an offset), `hold` ms apart. */
-async function press(selector: string, hold = 100, at?: { dx?: number; dy?: number }) {
-	const b = await box(selector);
-	const x = b.x + (at?.dx ?? 0);
-	const y = b.y + (at?.dy ?? 0);
-	await mouse('mouseMoved', x, y, { button: 'none' });
-	await mouse('mousePressed', x, y, { buttons: 1, clickCount: 1 });
-	await Bun.sleep(hold);
-	await mouse('mouseReleased', x, y, { buttons: 0, clickCount: 1 });
-	await Bun.sleep(60);
-}
-async function pressAt(x: number, y: number, count = 1) {
-	await mouse('mouseMoved', x, y, { button: 'none' });
-	await mouse('mousePressed', x, y, { buttons: 1, clickCount: count });
-	await Bun.sleep(40);
-	await mouse('mouseReleased', x, y, { buttons: 0, clickCount: count });
-}
-async function drag(from: { x: number; y: number }, to: { x: number; y: number }, steps = 8) {
-	await mouse('mouseMoved', from.x, from.y, { button: 'none' });
-	await mouse('mousePressed', from.x, from.y, { buttons: 1, clickCount: 1 });
-	for (let i = 1; i <= steps; i++) {
-		await mouse('mouseMoved', from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps, { buttons: 1 });
-		await Bun.sleep(16);
-	}
-	await mouse('mouseReleased', to.x, to.y, { buttons: 0, clickCount: 1 });
-	await Bun.sleep(60);
-}
-const KEYS: Record<string, [string, number]> = { ArrowDown: ['ArrowDown', 40], ArrowUp: ['ArrowUp', 38], ArrowLeft: ['ArrowLeft', 37], ArrowRight: ['ArrowRight', 39], Enter: ['Enter', 13], Escape: ['Escape', 27], Backspace: ['Backspace', 8], Tab: ['Tab', 9], '+': ['Equal', 187], '-': ['Minus', 189], '0': ['Digit0', 48] };
-async function key(name: string) {
-	const [code, vk] = KEYS[name] ?? [name, 0];
-	const text = name === 'Enter' ? '\r' : name.length === 1 ? name : undefined;
-	await page.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: name, code, windowsVirtualKeyCode: vk, ...(text ? { text } : {}) });
-	await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: vk });
-	await Bun.sleep(40);
-}
-const type = async (text: string) => {
-	await page.send('Input.insertText', { text });
-	await Bun.sleep(40);
-};
-const shot = async (name: string) => {
-	if (!shots) return;
-	await Bun.sleep(250);
-	await page.screenshot(join(shots, `${name}.png`));
-};
-
 await runChatPage({
 	entry: 'views-browser.html',
 	port: 48870,
@@ -82,10 +30,20 @@ await runChatPage({
 	prefix: 'genui-views-',
 	flags: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--mute-audio'],
 }, async (suite) => {
-	page = suite.page;
-	T = evaluate(page);
-	const { work } = suite;
-	if (shots) suite.onFailure = async (n) => { await page.screenshot(join(shots, `FAIL-${n}.png`)).catch(() => {}); };
+	const { page, work } = suite;
+	const T = evaluate(page);
+	const { box, mouse, press, key, type, shot } = pageControls(suite, 100, 40);
+	const pressAt = (x: number, y: number, count = 1) => pressPoint(page, { x, y }, 40, 0, count);
+	async function drag(from: { x: number; y: number }, to: { x: number; y: number }, steps = 8) {
+		await mouse('mouseMoved', from.x, from.y, { button: 'none' });
+		await mouse('mousePressed', from.x, from.y, { buttons: 1, clickCount: 1 });
+		for (let i = 1; i <= steps; i++) {
+			await mouse('mouseMoved', from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps, { buttons: 1 });
+			await Bun.sleep(16);
+		}
+		await mouse('mouseReleased', to.x, to.y, { buttons: 0, clickCount: 1 });
+		await Bun.sleep(60);
+	}
 	async function check(name: string, fn: () => Promise<string | void>) {
 		if (only && !name.toLowerCase().includes(only.toLowerCase())) return;
 		await suite.check(name, async () => {
@@ -117,6 +75,25 @@ await runChatPage({
 		await page.waitFor('T.visible(".c-fold") === 1', 'the folder picker');
 	};
 	const rowNames = () => T<string[]>('T.texts(".c-fold-row .c-fold-name")');
+	const openProjects = async () => {
+		await press('.c-fold-crumb');
+		await page.waitFor('T.texts(".c-fold-row .c-fold-name").includes("~/projects")', 'shared roots');
+		await press('.c-fold-row[data-path="/home/u/projects"] .c-fold-open');
+	};
+	const openSite = async () => {
+		await press('.c-fold-row[data-path="/home/u/projects/site"] .c-fold-open', 120);
+		await page.waitFor('T.texts(".c-fold-crumb").at(-1) === "site" && T.texts(".c-fold-row .c-fold-name").join() === "src,public"', 'site opened');
+	};
+	// The mouse check normally visits site and selects it. Reproduce that starting point when --only skips it.
+	const prepareSite = async () => {
+		if (!only || await T('T.c().cwd.peek() === "/home/u/projects/site"')) return;
+		await openPicker();
+		await page.waitFor('T.visible(".c-fold-row") > 0', 'rows');
+		if (!(await rowNames()).includes('site')) await openProjects();
+		await openSite();
+		await press('.c-fold-primary');
+		await page.waitFor('T.visible(".c-fold") === 0 && T.c().cwd.peek() === "/home/u/projects/site"', 'working in site');
+	};
 
 	// ---- the folder picker ------------------------------------------------------------------
 	await open();
@@ -129,18 +106,13 @@ await runChatPage({
 		assert(focus.includes('c-fold-input'), `focus in the filter, not ${focus}`);
 		let rows = await rowNames();
 		await shot('desktop-light-folder-picker-start');
-		if (!rows.includes('site')) {
-			await press('.c-fold-crumb');
-			await page.waitFor('T.texts(".c-fold-row .c-fold-name").includes("~/projects")', 'shared roots');
-			await press('.c-fold-row[data-path="/home/u/projects"] .c-fold-open');
-		}
+		if (!rows.includes('site')) await openProjects();
 		await page.waitFor('T.texts(".c-fold-row .c-fold-name").includes("site")', 'projects listed');
 		rows = await rowNames();
 		assert(rows.length === 9, `rows ${rows.join(',')}`);
 		const crumbs = await T<string[]>('T.texts(".c-fold-crumb")');
 		assert(JSON.stringify(crumbs) === JSON.stringify(['Shared', '~/projects']), `crumbs ${crumbs.join(' › ')}`);
-		await press('.c-fold-row[data-path="/home/u/projects/site"] .c-fold-open', 120);
-		await page.waitFor('T.texts(".c-fold-crumb").at(-1) === "site" && T.texts(".c-fold-row .c-fold-name").join() === "src,public"', 'site opened');
+		await openSite();
 		const primary = await T<string>('T.text(".c-fold-primary")');
 		assert(primary === 'Work in site', `primary ${primary}`);
 		await press('.c-fold-crumb:nth-of-type(2)');
@@ -165,6 +137,7 @@ await runChatPage({
 	});
 
 	await check('folder picker: a cached listing shows at once (before the computer answers), then refreshes; a row under the pointer survives the refresh', async () => {
+		await prepareSite();
 		await T('T.state.listDelay = 700');
 		await openPicker();
 		const at = Date.now();
@@ -173,10 +146,7 @@ await runChatPage({
 		assert(await T<boolean>('T.visible(".c-fold-search .c-spin") === 0 || true'), '');
 		// Press and hold a row while the fresh listing arrives.
 		const b = await box('.c-fold-row[data-path="/home/u/projects/site/public"] .c-fold-open');
-		await mouse('mouseMoved', b.x, b.y, { button: 'none' });
-		await mouse('mousePressed', b.x, b.y, { buttons: 1, clickCount: 1 });
-		await Bun.sleep(900);
-		await mouse('mouseReleased', b.x, b.y, { buttons: 0, clickCount: 1 });
+		await pressPoint(page, b, 900, 0);
 		await page.waitFor('T.texts(".c-fold-crumb").at(-1) === "public"', 'the held click opened the folder');
 		await T('T.state.listDelay = 120');
 		await key('Escape');
@@ -184,6 +154,7 @@ await runChatPage({
 	});
 
 	await check('folder picker (keys): filter, ↓ to a row, Enter opens, Backspace goes up, a typed path, share it, Esc', async () => {
+		await prepareSite();
 		await openPicker();
 		await page.waitFor('T.visible(".c-fold-row") > 0', 'rows');
 		// up to the projects
@@ -227,9 +198,7 @@ await runChatPage({
 	await check('folder picker: New folder (inline name → Create) makes it and opens it; a refusal shows its readable message', async () => {
 		await openPicker();
 		await page.waitFor('T.visible(".c-fold-row") > 0 || T.text(".c-fold-msg")', 'listing');
-		await press('.c-fold-crumb:nth-of-type(1)');
-		await page.waitFor('T.texts(".c-fold-row .c-fold-name").includes("~/projects")', 'shared roots');
-		await press('.c-fold-row[data-path="/home/u/projects"] .c-fold-open');
+		await openProjects();
 		await page.waitFor('T.texts(".c-fold-row .c-fold-name").includes("site")', 'projects');
 		await press('.c-fold-link:nth-of-type(1)');
 		await page.waitFor('T.visible(".c-fold-naming") === 1', 'naming');
