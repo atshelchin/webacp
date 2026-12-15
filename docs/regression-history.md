@@ -1,6 +1,6 @@
 # 历史修复的补充核对
 
-对照 `git log --oneline 4b4d4d1` 可达的 163 条记录与当前源码，重点核对 [共享客户端和 GenUI](regression-clients.md) 及 [Web](regression-web.md)。这两组的独立客户端修复多数已有登记。下表补充漏列的行为分支，用例名可按片段检索。除下文公式识别的定向复测外，表内只说明断言范围。
+对照 `git log --oneline 4b4d4d1` 可达的 163 条记录与当前源码，重点核对 [共享客户端和 GenUI](regression-clients.md) 及 [Web](regression-web.md)。下表补充漏列的行为分支，只说明断言范围，用例名可按片段检索。实际复现与定向复测另列在表后。
 
 ## 当前仍适用
 
@@ -15,6 +15,12 @@
 | `d202bfd` | 邀请解析只保留合法的中继源。实际选择另有限制，GenUI 会拒绝应用未配置的中继并保留原选项。 | `clients/ts/invitation.test.ts` 的 `a relay that is not a bare`、`relays the person may choose`，`genui/tests/chat-hub.test.ts` 的 `an invitation naming a relay` |
 | `d202bfd` | 模拟公钥服务，校验签名、签发方和受众。仅弹窗模式被拦截时不可改为跳转。其他站点的授权不保存。 | `clients/ts/sub3.test.ts` 的 `wrong aud`、`wrong iss`、`signed by another key`、`a blocked popup rejects`、`a grant for another site` |
 | `4c50631` | Windows 文件 URL 保留盘符并去掉盘符前的斜杠。两个客户端的外部网页链接策略仍各自决定。 | `web/tests/unit/markdown.test.mjs` 的 `links to files open`，`genui/tests/rich.test.ts` 的 `absolute POSIX, Windows` |
+
+## 协议文档与 Web 语音的历史复现
+
+- `a517098` 前的中文协议把 `-32601` 和 `-32602` 放在第 5 节表格之外。临时换用旧文档，`clients/ts/codes.test.ts` 的 `§5: the error codes` 恰好缺这两个值。中英文现行表格均通过。同次澄清的握手行为由 `clients/ts/connection.test.ts` 的 `the offer goes first and alone`、`a paired page the device refuses`、`a grant the device refuses` 验证。密钥就绪前只发握手消息，拒绝后保留原因并区分关闭码。模拟套接字的三例均通过。
+- `2dd2013`、`9e62fd7` 对应 `web/tests/unit/share-tree.test.mjs` 的 `a voice turn keeps listening`。Chrome 暂停首段音频解码，检查下一段已开始录制。接着以同样的高电平验证静音时不打断、取消静音后能打断。分别载入两次提交前的 VoiceBar，只调整图标导入路径，前者少启动一次录音，后者静音时多触发一次打断。当前组件通过。媒体接口用测试桩，没有接入真实麦克风。
+- `7fdb79d` 缩短 Web 自动朗读。用旧 `#speakStream` 方法和当前分句器复现 10 句全读。现行 `web/tests/unit/voice.test.mjs` 的 `a long voice reply reads the gist once` 通过。每句 79 字符，浏览器读满 320 字符时念完第 5 句，下一轮重置。设备路径以两批输入核对 600 字符以内的第 7 个句末，结束只发一次。测试检查给朗读器的内容，未合成音频。
 
 ## 公式识别的反例和复测
 

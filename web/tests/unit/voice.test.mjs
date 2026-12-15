@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Speech } from '../../src/lib/demo/chat/speech.ts';
 import { DeviceVoice, Mic, Speaker, Sentences, speakable, languageOf } from '../../src/lib/demo/voice/voice.ts';
 
 function install(t, name, value) {
@@ -74,6 +75,36 @@ test('speech skips demo figures and incomplete code fences without repeating a s
 	assert.deepEqual(sentences.take(first + '```hidden!``` {{fig-1}} the end.', true), ['the end.']);
 	sentences.reset();
 	assert.deepEqual(sentences.take(first), ['The first clause,']);
+});
+
+test('a long voice reply reads the gist once and the next reply gets its own budget', () => {
+	// 7fdb79d: four sentences use 316 characters. The browser finishes the fifth before stopping.
+	const lines = Array.from({ length: 10 }, (_, i) => `Part ${i} ${'x'.repeat(71)}.`);
+	const item = { id: 1, kind: 'agent', text: '' };
+	const spoken = [];
+	const chat = { items: [item], voiceMode: true, speaker: { say: (text) => spoken.push(text) }, hub: {} };
+	chat.hub.current = chat;
+	const speech = new Speech(chat);
+	for (const line of lines) {
+		item.text += line + ' ';
+		speech.speakStream();
+	}
+	speech.speakStream(true);
+	assert.deepEqual(spoken, lines.slice(0, 5));
+	chat.items.push({ id: 2, kind: 'agent', text: 'A new reply.' });
+	speech.speakStream(true);
+	assert.equal(spoken.at(-1), 'A new reply.');
+
+	// On the computer the stream ends at the last sentence within its 600-character limit.
+	const parts = [];
+	chat.speaker.device = {};
+	chat.speaker.stream = (id, text, end) => parts.push([id, text, end]);
+	chat.items.push({ id: 3, kind: 'agent', text: lines.slice(0, 4).join(' ') });
+	speech.speakStream();
+	chat.items.at(-1).text = lines.join(' ');
+	speech.speakStream();
+	speech.speakStream(true);
+	assert.deepEqual(parts, [['reply-3', lines.slice(0, 4).join(' '), false], ['reply-3', ' ' + lines.slice(4, 7).join(' '), true]]);
 });
 
 test('a failed device voice reports the error and falls back in order, never after Stop', async (t) => {

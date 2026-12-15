@@ -23,7 +23,7 @@ async function demoComponents() {
 				const target = document.querySelector('main');
 				window.attach = (chat, picker = false) => mount(picker ? Picker : Tree, { target, props: { chat, onclose() {} } });
 				window.widget = (html) => mount(Widget, { target, props: { html, title: 'Plot', onreply() {} } });
-				window.call = () => mount(VoiceBar, { target, props: { chat: { items: [], waitingPermissions: [], setVoiceMode() {} } } });
+				window.call = (chat = { items: [], waitingPermissions: [], setVoiceMode() {} }) => mount(VoiceBar, { target, props: { chat } });
 				window.voices = (initial) => {
 					const chat = $state(initial);
 					mount(VoicePanel, { target, props: { chat } });
@@ -183,6 +183,52 @@ test('camera and microphone requests stay single and release late or cancelled s
 	await page.getByRole('button', { name: 'End the voice conversation' }).click();
 	await page.evaluate(() => requests.slice(3).forEach((r) => r.grant()));
 	assert.deepEqual(await states(), [['camera', 1], ['camera', 0], ['camera', 1], ['camera', 1], ['mic', 1], ['mic', 1]]);
+});
+
+test('a voice turn keeps listening through conversion and only interrupts the reply when unmuted', async (t) => {
+	const page = await componentPage(t);
+	if (!page) return;
+	await page.evaluate(() => {
+		window.events = [];
+		navigator.mediaDevices.getUserMedia = async () => new MediaStream();
+		window.MediaRecorder = class {
+			start() { events.push('listening'); }
+			stop() { this.onstop(); }
+		};
+		window.AudioContext = class {
+			createMediaStreamSource() { return { connect() {} }; }
+			createAnalyser() { return { getByteTimeDomainData: (buffer) => buffer.fill(144) }; }
+			decodeAudioData() {
+				return new Promise((resolve) => {
+					window.finish = () => resolve(new AudioBuffer({ length: 16000, sampleRate: 16000 }));
+				});
+			}
+			async close() {}
+		};
+		const chat = {
+			items: [], waitingPermissions: [], speaking: false, setVoiceMode() {},
+			send(_, files, recording) {
+				events.push(recording.mime);
+				URL.revokeObjectURL(recording.url);
+				chat.speaking = true;
+			},
+			speaker: { stop() { events.push('interrupt'); chat.speaking = false; } }
+		};
+		window.call(chat);
+	});
+	await page.locator('.mic.heard').click();
+	await page.waitForFunction(() => !!window.finish);
+	// 2dd2013: the next recorder is already running while the first turn is still converting.
+	assert.deepEqual(await page.evaluate(() => events), ['listening', 'listening']);
+	await page.getByRole('button', { name: 'Mute', exact: true }).click();
+	await page.evaluate(() => window.finish());
+	await page.waitForFunction(() => events.includes('audio/wav'));
+	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+	assert.deepEqual(await page.evaluate(() => events), ['listening', 'listening', 'audio/wav']);
+	await page.getByRole('button', { name: 'Unmute' }).click();
+	await page.waitForFunction(() => events.includes('interrupt'));
+	assert.deepEqual(await page.evaluate(() => events.slice(3)), ['listening', 'interrupt']);
+	await page.getByRole('button', { name: 'End the voice conversation' }).click();
 });
 
 test('a voice transcript appears once, only the final reply piece has actions, and the composer plus is phone-only', async (t) => {
