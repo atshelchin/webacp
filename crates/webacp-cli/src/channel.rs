@@ -37,6 +37,7 @@ use tokio::sync::{mpsc, oneshot};
 use webacp_proto as proto;
 
 use crate::Config;
+use crate::account::Grant;
 use crate::agents::MODE_CONFIG_ID;
 use crate::e2e;
 use crate::mcp::{ToolCall, valid_tool_name};
@@ -67,21 +68,27 @@ impl ChannelHandle {
 }
 
 /// Start the channel's task. Dropping the handle ends the channel; its run
-/// is parked for the page to resume, or ended.
+/// is parked for the page to resume, or ended. `program`: the channel came
+/// in with a program key the owner made (`relay::authorized`).
 pub fn spawn(
     cfg: Arc<Config>,
     info: proto::ChannelInfo,
+    program: Option<Grant>,
     out: mpsc::UnboundedSender<String>,
 ) -> ChannelHandle {
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         let channel = info.channel;
+        let origin = channel_origin(&info, program.as_ref());
         tracing::info!(
             channel,
-            origin = info.origin.as_deref().unwrap_or("-"),
+            origin = origin.as_deref().unwrap_or("-"),
+            program = program.as_ref().map_or("-", |g| g.name.as_str()),
             "page connected"
         );
-        cfg.status.open(channel, info.origin.clone());
+        // A program key's channel shows as its app (an export checks this).
+        cfg.status
+            .open(channel, origin, program.as_ref().map(|g| g.name.clone()));
         let (cancels_tx, cancels) = mpsc::unbounded_channel();
         let (late_tx, late) = mpsc::unbounded_channel();
         let (push_tx, push) = mpsc::unbounded_channel();
@@ -100,6 +107,7 @@ pub fn spawn(
             after_reply: Vec::new(),
             e2e: None,
             admitted: None,
+            program,
             terms: HashMap::new(),
             next_term: 0,
             push_tx,
@@ -148,7 +156,11 @@ struct Channel {
     e2e: Option<e2e::Session>,
     /// For a page that came in as an account: the owner's permission it
     /// showed. Until then it may only offer end-to-end keys with one.
-    admitted: Option<crate::account::Grant>,
+    admitted: Option<Grant>,
+    /// For a connection made with a program key the owner made (§2.10): its
+    /// grant. The channel is then the app of the grant's origin, never a
+    /// manager, and encrypted end to end.
+    program: Option<Grant>,
     /// Terminals this page opened (§16.6), by id.
     terms: HashMap<String, crate::terminal::Terminal>,
     next_term: u64,
@@ -275,6 +287,110 @@ enum RunEvent {
     Call(ToolCall),
 }
 
+// What a channel is decides what it may do. These are the decisions, apart
+// from the channel, so that they can be tested.
+
+/// The origin a channel works as: the page's, or for a program key the
+/// origin it was made from. Never a manager's origin for a program key:
+/// [`manage_allowed`] does not use it.
+fn channel_origin(info: &proto::ChannelInfo, program: Option<&Grant>) -> Option<String> {
+    info.origin
+        .clone()
+        .or_else(|| program.map(|g| g.origin.clone()))
+}
+
+/// A channel's app: (folder name, origin, name). `paired_name`: the name a
+/// program paired by code gave (looked up only for one).
+fn app_of(
+    info: &proto::ChannelInfo,
+    program: Option<&Grant>,
+    paired_name: impl FnOnce() -> Option<String>,
+) -> Option<(String, Option<String>, String)> {
+    let origin = channel_origin(info, program);
+    let label = match &origin {
+        Some(origin) => origin.clone(),
+        None => paired_name()?,
+    };
+    let name = crate::workspace::dir_name(origin.as_deref(), &label)?;
+    Some((name, origin, label))
+}
+
+/// Whether the page is one this device trusts with the owner's things:
+/// paired, or admitted with the owner's permission. Never a program key.
+fn trusted_page(info: &proto::ChannelInfo, program: bool, admitted: bool) -> bool {
+    if program || info.origin.is_none() {
+        return false;
+    }
+    if info.account.is_some() {
+        admitted
+    } else {
+        info.key.is_some()
+    }
+}
+
+/// Whether a channel may manage the computer (§16): a management site's
+/// page, encrypted end to end, paired or signed in as the owner. A program
+/// key never may, whatever origin it was made from.
+fn manage_allowed(
+    info: &proto::ChannelInfo,
+    program: bool,
+    admitted: bool,
+    e2e: bool,
+    managers: &[String],
+) -> bool {
+    let Some(origin) = &info.origin else {
+        return false;
+    };
+    e2e && trusted_page(info, program, admitted) && managers.iter().any(|o| o == origin)
+}
+
+/// Whether a channel may make program keys (`_webacp/account/keys/add`):
+/// a trusted page, encrypted end to end. The page's origin.
+fn may_add_keys(
+    info: &proto::ChannelInfo,
+    program: bool,
+    admitted: bool,
+    e2e: bool,
+) -> Result<String, Refusal> {
+    if program {
+        return Err((
+            POLICY_DENIED,
+            "A program's key cannot make keys: make them from the web page".into(),
+        ));
+    }
+    let Some(origin) = info.origin.clone() else {
+        return Err((
+            POLICY_DENIED,
+            "Only a web page can make keys for programs".into(),
+        ));
+    };
+    if !e2e {
+        return Err((
+            POLICY_DENIED,
+            "Keys for programs are made only over an end-to-end encrypted connection".into(),
+        ));
+    }
+    if !trusted_page(info, program, admitted) {
+        return Err((
+            POLICY_DENIED,
+            "Only a paired page, or one signed in as the owner, can make keys for programs".into(),
+        ));
+    }
+    Ok(origin)
+}
+
+/// Whether `_webacp/account/revoke` with these params may be asked on this
+/// channel: a program key may revoke itself, nothing else.
+fn may_revoke(program: Option<&Grant>, params: &Value) -> Result<(), Refusal> {
+    match program {
+        Some(own) if params["key"].as_str() != Some(own.key.as_str()) => Err((
+            POLICY_DENIED,
+            "A program's key can revoke only itself (`key`: its own)".into(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 impl Channel {
     fn channel(&self) -> u32 {
         self.info.channel
@@ -327,7 +443,19 @@ impl Channel {
                     Ok(result) => self.reply(&id, result),
                     Err((code, text)) => self.reply_error(&id, code, &text),
                 },
-                _ = sweep.tick() => self.expire_permissions(),
+                _ = sweep.tick() => {
+                    self.expire_permissions();
+                    // A program key ends by itself (it expires) with no file
+                    // changing to ring `revoked`: look again now and then.
+                    if self.program.is_some()
+                        && let Err(reason) = self.still_allowed()
+                    {
+                        tracing::info!(channel = self.channel(), "{reason}");
+                        let close = proto::Control::Close { channel: self.channel(), reason: Some(reason) };
+                        let _ = self.out.send(close.frame());
+                        return;
+                    }
+                }
             }
         }
     }
@@ -385,24 +513,21 @@ impl Channel {
     }
 
     /// This page's app: (folder name, origin, name). Pages by their
-    /// origin, programs by the name they paired with.
+    /// origin, a program key by the origin it was made from, programs paired
+    /// by code by the name they paired with.
     fn app(&self) -> Option<(String, Option<String>, String)> {
-        let origin = self.info.origin.clone();
-        let label = match &origin {
-            Some(origin) => origin.clone(),
-            None => {
-                let key = self.info.key.as_deref()?;
+        app_of(&self.info, self.program.as_ref(), || {
+            let key = self.info.key.as_deref()?;
+            Some(
                 self.cfg
                     .home
                     .pairings()
                     .ok()?
                     .into_iter()
                     .find(|p| p.key == key)?
-                    .name
-            }
-        };
-        let name = crate::workspace::dir_name(origin.as_deref(), &label)?;
-        Some((name, origin, label))
+                    .name,
+            )
+        })
     }
 
     /// This page's app folder, if it exists (resolved).
@@ -504,7 +629,8 @@ impl Channel {
             );
             return;
         }
-        if self.cfg.require_e2e {
+        // A program key's channel is always encrypted (§2.10).
+        if self.cfg.require_e2e || self.program.is_some() {
             if let Some(id) = message.get("id") {
                 let id = id.clone();
                 self.reply_error(&id, E2E_REQUIRED, "This device accepts only end-to-end encrypted connections (`_webacp/e2e/offer`)");
@@ -526,6 +652,26 @@ impl Channel {
             None => Err("this channel has no paired key".to_string()),
             Some(key) => e2e::accept(&self.cfg.identity, key, &message["params"]),
         };
+        // A program key: the device holds its grant already (no `grant` in
+        // the offer); the offer, signed with the key, is its use.
+        if outcome.is_ok()
+            && let Some(program) = &self.program
+        {
+            match crate::account::program_still_allowed(&self.cfg.home, program) {
+                Ok(()) => {
+                    // Its first use is told once, as its making was (§2.10).
+                    if let Some(first) =
+                        crate::account::note_program_use(&self.cfg.home, &program.key)
+                    {
+                        crate::status::notify_desktop(
+                            "webacp",
+                            &crate::account::first_use_notice(&first),
+                        );
+                    }
+                }
+                Err(reason) => outcome = Err(reason),
+            }
+        }
         if outcome.is_ok() && self.info.account.is_some() {
             let params = &message["params"];
             let label = params["label"].as_str().unwrap_or_default();
@@ -754,6 +900,9 @@ impl Channel {
     /// owner's permission for its key, not revoked or ended.
     fn still_allowed(&self) -> Result<(), String> {
         let key = self.info.key.as_deref().unwrap_or_default();
+        if let Some(program) = &self.program {
+            return crate::account::program_still_allowed(&self.cfg.home, program);
+        }
         if self.info.account.is_none() {
             let paired = self
                 .cfg
@@ -785,9 +934,10 @@ impl Channel {
     }
 
     /// `_webacp/account*` (§14.4): the owner's account on this device, and
-    /// the browsers it let in. Only for a page this device trusts: paired,
-    /// or admitted as the owner.
-    fn account_method(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
+    /// the browsers and program keys it let in. Only for a page this device
+    /// trusts: paired, or admitted as the owner; a program key may list them
+    /// and revoke itself.
+    async fn account_method(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
         use crate::account;
         let home = &self.cfg.home;
         let owner = home.owner().map_err(|e| (POLICY_DENIED, e.to_string()))?;
@@ -802,21 +952,24 @@ impl Channel {
         };
         let changed = match method {
             "_webacp/account" => false,
+            "_webacp/account/keys/add" => return self.add_program_key(params).await,
             "_webacp/account/revoke" => {
-                if let Some(key) = params["key"].as_str() {
+                may_revoke(self.program.as_ref(), params)?;
+                let gone = if let Some(key) = params["key"].as_str() {
                     if !webacp_proto::auth::valid_key(key) {
                         return Err((INVALID_PARAMS, "`key` is not a browser key".into()));
                     }
-                    account::revoke_key(home, key).map_err(|e| (POLICY_DENIED, e.to_string()))?;
+                    account::revoke_key(home, key).map_err(|e| (POLICY_DENIED, e.to_string()))?
                 } else if let Some(before) = params["before"].as_u64() {
                     account::revoke_before(home, before)
-                        .map_err(|e| (POLICY_DENIED, e.to_string()))?;
+                        .map_err(|e| (POLICY_DENIED, e.to_string()))?
                 } else {
                     return Err((
                         INVALID_PARAMS,
                         "Say which `key` to revoke, or `before` when (Unix ms)".into(),
                     ));
-                }
+                };
+                self.unregister_programs(gone);
                 true
             }
             _ => return Err((METHOD_NOT_FOUND, format!("Unknown method {method}"))),
@@ -830,15 +983,110 @@ impl Channel {
             .unwrap_or_default()
             .into_iter()
             .filter(|g| g.expires > now)
-            .map(|g| json!({
-                "key": g.key, "origin": g.origin, "label": g.label, "issued": g.issued, "expires": g.expires,
-                "firstUsed": g.first_used, "lastUsed": g.last_used,
-                "this": self.info.key.as_deref() == Some(g.key.as_str()),
-            }))
+            .map(|g| {
+                let mut entry = json!({
+                    "key": g.key, "origin": g.origin, "label": g.label, "issued": g.issued, "expires": g.expires,
+                    "firstUsed": g.first_used, "lastUsed": g.last_used,
+                    "this": self.info.key.as_deref() == Some(g.key.as_str()),
+                    "kind": g.kind,
+                });
+                if g.kind == account::Kind::Program {
+                    entry["name"] = json!(g.name);
+                }
+                entry
+            })
             .collect();
         Ok(
             json!({ "owner": owner.owner, "since": owner.since, "grants": grants, "revokedBefore": home.revoked().unwrap_or_default().before }),
         )
+    }
+
+    /// `_webacp/account/keys/add {name, grant}` → `{key, name, origin,
+    /// issued, expires}` (§2.10): a key for a program of the owner's, made
+    /// from this page with a fresh wallet signature.
+    async fn add_program_key(&mut self, params: &Value) -> Result<Value, Refusal> {
+        let origin = may_add_keys(
+            &self.info,
+            self.program.is_some(),
+            self.admitted.is_some(),
+            self.e2e.is_some(),
+        )?;
+        let name = params["name"]
+            .as_str()
+            .ok_or((INVALID_PARAMS, "`name` is required".to_string()))?;
+        let length = crate::account::clean_label(name).chars().count();
+        if length == 0 || length > crate::account::MAX_PROGRAM_NAME {
+            return Err((
+                INVALID_PARAMS,
+                format!(
+                    "Give the key a name of 1 to {} characters",
+                    crate::account::MAX_PROGRAM_NAME
+                ),
+            ));
+        }
+        let grant = params.get("grant").filter(|g| g.is_object()).ok_or((
+            INVALID_PARAMS,
+            "`grant: {message, signature}` is required".to_string(),
+        ))?;
+        let registry = crate::pairing::Registry {
+            relay: &self.cfg.relay,
+            identity: &self.cfg.identity,
+            device_name: &self.cfg.name,
+        };
+        let made = crate::account::add_program_key(
+            &self.cfg.home,
+            &self.cfg.sub3,
+            &self.cfg.device,
+            &origin,
+            name,
+            grant,
+            &registry,
+        )
+        .await
+        .map_err(|reason| (POLICY_DENIED, reason))?;
+        tracing::info!(channel = self.channel(), origin = %made.origin, name = %made.name, "made a key for programs");
+        crate::status::notify_desktop(
+            "webacp",
+            &format!(
+                "{} made a key for programs: {}. Revoke: webacp revoke {}",
+                made.origin,
+                crate::account::clean_label(&made.name),
+                &made.key[..8]
+            ),
+        );
+        Ok(json!({
+            "key": made.key, "name": made.name, "origin": made.origin,
+            "issued": made.issued, "expires": made.expires,
+        }))
+    }
+
+    /// Remove the program keys among `gone` from the relay too, in the
+    /// background: this device refuses them already.
+    fn unregister_programs(&self, gone: Vec<Grant>) {
+        let keys: Vec<String> = gone
+            .into_iter()
+            .filter(|g| g.kind == crate::account::Kind::Program)
+            .map(|g| g.key)
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let cfg = self.cfg.clone();
+        tokio::spawn(async move {
+            use crate::account::Registry as _;
+            let registry = crate::pairing::Registry {
+                relay: &cfg.relay,
+                identity: &cfg.identity,
+                device_name: &cfg.name,
+            };
+            for key in keys {
+                if let Err(e) = registry.unregister(&key).await {
+                    tracing::warn!(
+                        "could not remove a revoked program key from the relay (this computer refuses it anyway): {e:#}"
+                    );
+                }
+            }
+        });
     }
 
     /// `_webacp/manage/terminal/*` (§16.6): open, input, resize, close.
@@ -903,26 +1151,21 @@ impl Channel {
     }
 
     /// Whether this page may manage the computer (§16): a management site,
-    /// encrypted end to end, paired or signed in as the owner.
+    /// encrypted end to end, paired or signed in as the owner; never a
+    /// program key.
     fn may_manage(&self) -> bool {
-        let Some(origin) = &self.info.origin else {
-            return false;
-        };
-        let trusted = if self.info.account.is_some() {
-            self.admitted.is_some()
-        } else {
-            self.info.key.is_some()
-        };
-        self.e2e.is_some()
-            && trusted
-            && crate::manage::manager_origins(&self.cfg)
-                .iter()
-                .any(|o| o == origin)
+        manage_allowed(
+            &self.info,
+            self.program.is_some(),
+            self.admitted.is_some(),
+            self.e2e.is_some(),
+            &crate::manage::manager_origins(&self.cfg),
+        )
     }
 
     async fn local(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
         if method == "_webacp/account" || method.starts_with("_webacp/account/") {
-            return self.account_method(method, params);
+            return self.account_method(method, params).await;
         }
         if method == "_webacp/manage" || method.starts_with("_webacp/manage/") {
             if !self.may_manage() {
@@ -941,30 +1184,7 @@ impl Channel {
             return crate::manage::handle(&self.cfg, &origin, method, params).await;
         }
         match method {
-            "_webacp/info" => Ok(json!({
-                "device": self.cfg.device,
-                "name": self.cfg.name,
-                "version": env!("CARGO_PKG_VERSION"),
-                "agents": self.cfg.agents.iter().map(|spec| {
-                    let mut entry = serde_json::to_value(spec).unwrap_or_default();
-                    entry["available"] = json!(spec.available(&self.cfg.env.path));
-                    entry
-                }).collect::<Vec<_>>(),
-                "roots": self.cfg.roots(),
-                "lockRoots": self.cfg.lock_roots,
-                // This page may install agents, sign them in, set keys (§16).
-                "manage": self.may_manage(),
-                "autoUpdate": self.cfg.auto_update,
-                "running": self.run.as_ref().map(AgentRun::summary),
-                "parked": self.info.key.as_deref().map(|key| self.cfg.lot.list(key)).unwrap_or_default(),
-                "limits": { "agents": self.cfg.max_agents, "runningAgents": self.cfg.running.count() },
-                // Speech on this computer (§18): what is installed.
-                "speech": { "engine": "webacp-speech", "languages": self.cfg.speech.languages() },
-                "workspace": self.workspace(),
-                "memory": self.cfg.memory.as_ref().map(|m| json!({
-                    "updating": m.updating().is_some_and(|dir| Some(dir) == self.workspace()),
-                })),
-            })),
+            "_webacp/info" => Ok(self.info_answer()),
             "_webacp/workspace" => self.open_workspace(),
             // The app's own rules and files for its folder (`workspace::app`).
             // The app writes a text file of its own folder (`workspace::app::write`, 0.8).
@@ -1089,6 +1309,41 @@ impl Channel {
             "_webacp/file/read" => self.read_file(params),
             _ => Err((METHOD_NOT_FOUND, format!("Unknown webacp method {method}"))),
         }
+    }
+
+    /// `_webacp/info`.
+    fn info_answer(&self) -> Value {
+        let mut info = json!({
+            "device": self.cfg.device,
+            "name": self.cfg.name,
+            "version": env!("CARGO_PKG_VERSION"),
+            "agents": self.cfg.agents.iter().map(|spec| {
+                let mut entry = serde_json::to_value(spec).unwrap_or_default();
+                entry["available"] = json!(spec.available(&self.cfg.env.path));
+                entry
+            }).collect::<Vec<_>>(),
+            "roots": self.cfg.roots(),
+            "lockRoots": self.cfg.lock_roots,
+            // This page may install agents, sign them in, set keys (§16).
+            "manage": self.may_manage(),
+            "autoUpdate": self.cfg.auto_update,
+            "running": self.run.as_ref().map(AgentRun::summary),
+            "parked": self.info.key.as_deref().map(|key| self.cfg.lot.list(key)).unwrap_or_default(),
+            "limits": { "agents": self.cfg.max_agents, "runningAgents": self.cfg.running.count() },
+            // Speech on this computer (§18): what is installed.
+            "speech": { "engine": "webacp-speech", "languages": self.cfg.speech.languages() },
+            "workspace": self.workspace(),
+            "memory": self.cfg.memory.as_ref().map(|m| json!({
+                "updating": m.updating().is_some_and(|dir| Some(dir) == self.workspace()),
+            })),
+            // Pages can make keys for programs (`_webacp/account/keys/add`, §2.10).
+            "programKeys": true,
+        });
+        // On a program key's channel: which key it is.
+        if let Some(g) = &self.program {
+            info["program"] = json!({ "origin": g.origin, "name": g.name, "expires": g.expires });
+        }
+        info
     }
 
     /// `_webacp/file/read {path, preview?}` → `{path, name, mime, size, modified, text?|base64?}`:
@@ -1886,5 +2141,158 @@ mod tests {
         ] {
             assert!(!sensitive(Path::new(path)), "{path} should be allowed");
         }
+    }
+
+    fn info(origin: Option<&str>, account: Option<&str>) -> proto::ChannelInfo {
+        proto::ChannelInfo {
+            channel: 1,
+            origin: origin.map(str::to_owned),
+            key: Some("K".repeat(43)),
+            account: account.map(str::to_owned),
+        }
+    }
+
+    fn program_key(origin: &str) -> Grant {
+        Grant {
+            key: "K".repeat(43),
+            origin: origin.into(),
+            owner: "0xab".into(),
+            issued: 1,
+            expires: u64::MAX,
+            label: String::new(),
+            kind: crate::account::Kind::Program,
+            name: "nightly build".into(),
+            first_used: 0,
+            last_used: 0,
+        }
+    }
+
+    #[test]
+    fn a_program_key_is_the_app_of_its_origin() {
+        let origin = "https://notes.example.com";
+        let page = app_of(&info(Some(origin), None), None, || unreachable!());
+        let program = program_key(origin);
+        let as_program = app_of(&info(None, None), Some(&program), || unreachable!());
+        // The same folder, origin and name as the page of that origin.
+        assert_eq!(as_program, page);
+        assert_eq!(
+            as_program,
+            Some((
+                "notes.example.com".into(),
+                Some(origin.into()),
+                origin.into()
+            ))
+        );
+        // A program paired by code, as before: its own folder, by its name.
+        assert_eq!(
+            app_of(&info(None, None), None, || Some("billing".into())),
+            Some(("program-billing".into(), None, "billing".into()))
+        );
+    }
+
+    #[test]
+    fn a_program_key_never_manages() {
+        let managers = vec!["https://webacp.dev".to_string()];
+        // Made from the management site itself (the grant's origin is
+        // https://webacp.dev), encrypted: still no. The channel's origin is
+        // the relay's `Origin`, none for a program key.
+        assert!(!manage_allowed(
+            &info(None, None),
+            true,
+            false,
+            true,
+            &managers
+        ));
+        // Even if the relay claimed the management site's origin for it.
+        assert!(!manage_allowed(
+            &info(Some("https://webacp.dev"), None),
+            true,
+            false,
+            true,
+            &managers
+        ));
+        assert!(!manage_allowed(
+            &info(Some("https://webacp.dev"), Some("0xab")),
+            true,
+            true,
+            true,
+            &managers
+        ));
+        // The management site's own page, paired or admitted, encrypted: yes, as before.
+        assert!(manage_allowed(
+            &info(Some("https://webacp.dev"), None),
+            false,
+            false,
+            true,
+            &managers
+        ));
+        assert!(manage_allowed(
+            &info(Some("https://webacp.dev"), Some("0xab")),
+            false,
+            true,
+            true,
+            &managers
+        ));
+        assert!(!manage_allowed(
+            &info(Some("https://webacp.dev"), Some("0xab")),
+            false,
+            false,
+            true,
+            &managers
+        ));
+        assert!(!manage_allowed(
+            &info(Some("https://webacp.dev"), None),
+            false,
+            false,
+            false,
+            &managers
+        ));
+        assert!(!manage_allowed(
+            &info(Some("https://other.example"), None),
+            false,
+            false,
+            true,
+            &managers
+        ));
+        // A program paired by code, as before: no.
+        assert!(!manage_allowed(
+            &info(None, None),
+            false,
+            false,
+            true,
+            &managers
+        ));
+    }
+
+    #[test]
+    fn who_may_make_program_keys() {
+        let origin = "https://app.example";
+        // A paired page, or one admitted as the owner, encrypted.
+        assert_eq!(
+            may_add_keys(&info(Some(origin), None), false, false, true).unwrap(),
+            origin
+        );
+        assert_eq!(
+            may_add_keys(&info(Some(origin), Some("0xab")), false, true, true).unwrap(),
+            origin
+        );
+        // Not a program key, whatever it claims; not a program paired by code.
+        assert!(may_add_keys(&info(None, None), true, false, true).is_err());
+        assert!(may_add_keys(&info(Some(origin), None), true, false, true).is_err());
+        assert!(may_add_keys(&info(None, None), false, false, true).is_err());
+        // Not in plaintext; not an account's page before the owner's permission.
+        assert!(may_add_keys(&info(Some(origin), None), false, false, false).is_err());
+        assert!(may_add_keys(&info(Some(origin), Some("0xab")), false, false, true).is_err());
+    }
+
+    #[test]
+    fn a_program_key_revokes_only_itself() {
+        let own = program_key("https://app.example");
+        assert!(may_revoke(Some(&own), &json!({ "key": own.key })).is_ok());
+        assert!(may_revoke(Some(&own), &json!({ "key": "B".repeat(43) })).is_err());
+        assert!(may_revoke(Some(&own), &json!({ "before": 5 })).is_err());
+        // Pages: as before.
+        assert!(may_revoke(None, &json!({ "key": "B".repeat(43) })).is_ok());
+        assert!(may_revoke(None, &json!({ "before": 5 })).is_ok());
     }
 }

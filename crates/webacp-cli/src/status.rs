@@ -19,6 +19,9 @@ const STALE_AFTER_MS: u64 = 10_000;
 #[derive(Debug, Clone, Serialize)]
 pub struct ChannelStatus {
     pub origin: Option<String>,
+    /// A program key's name (§2.10); its `origin` is the app it works as.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     pub agent: Option<String>,
     pub since: u64,
 }
@@ -34,11 +37,12 @@ impl Status {
         self.connected.store(connected, Ordering::SeqCst);
     }
 
-    pub fn open(&self, channel: u32, origin: Option<String>) {
+    pub fn open(&self, channel: u32, origin: Option<String>, program: Option<String>) {
         self.channels.lock().unwrap().insert(
             channel,
             ChannelStatus {
                 origin,
+                program,
                 agent: None,
                 since: now_ms(),
             },

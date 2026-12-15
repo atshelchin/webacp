@@ -115,9 +115,11 @@ enum Cmd {
     Update,
     /// List the agents this computer can serve
     Agents,
-    /// List the web apps paired with this device
+    /// List the web apps paired with this device, and the browsers and
+    /// program keys its owner let in
     Apps,
-    /// Unpair a web app (by its origin, or the start of its key)
+    /// Unpair a web app (by its origin, or the start of its key), or revoke
+    /// a browser or a program key (also by the program key's name)
     Revoke {
         app: String,
         #[arg(long, env = "WEBACP_RELAY")]
@@ -442,7 +444,13 @@ async fn run() -> anyhow::Result<()> {
                         println!();
                     }
                     for ch in channels {
-                        let page = ch["origin"].as_str().unwrap_or("a program");
+                        let page = match (ch["origin"].as_str(), ch["program"].as_str()) {
+                            (Some(origin), Some(name)) => {
+                                format!("{origin} (program {:?})", account::clean_label(name))
+                            }
+                            (Some(origin), None) => origin.to_string(),
+                            (None, _) => "a program".to_string(),
+                        };
                         let agent = ch["agent"]
                             .as_str()
                             .and_then(|id| agents.iter().find(|a| a.id == id))
@@ -474,12 +482,19 @@ async fn run() -> anyhow::Result<()> {
             };
             println!("{}", p.row("Folders", &folders, W));
             let apps = home.pairings()?.len();
-            let signed_in = home.grants().map(|g| g.len()).unwrap_or(0);
-            let apps = if signed_in > 0 {
-                format!("{apps} paired, {signed_in} signed in")
-            } else {
-                format!("{apps} paired")
-            };
+            let grants = home.grants().unwrap_or_default();
+            let programs = grants
+                .iter()
+                .filter(|g| g.kind == account::Kind::Program)
+                .count();
+            let signed_in = grants.len() - programs;
+            let mut apps = format!("{apps} paired");
+            if signed_in > 0 {
+                apps.push_str(&format!(", {signed_in} signed in"));
+            }
+            if programs > 0 {
+                apps.push_str(&format!(", {programs} program key(s)"));
+            }
             println!(
                 "{}",
                 p.row("Apps", &format!("{apps}  {}", p.dim("webacp apps")), W)
@@ -561,32 +576,58 @@ async fn run() -> anyhow::Result<()> {
             let relay = relay
                 .or(home.config()?.relay)
                 .or_else(|| Some(DEFAULT_RELAY.to_string()));
-            // A browser the owner signed in from (by origin or key), else a pairing.
+            // A browser the owner signed in from (by origin or key), or a
+            // program key (also by its name), else a pairing.
             let grants: Vec<account::Grant> = home
                 .grants()?
                 .into_iter()
-                .filter(|g| g.origin == app || (app.len() >= 6 && g.key.starts_with(&app)))
+                .filter(|g| {
+                    g.origin == app
+                        || (app.len() >= 6 && g.key.starts_with(&app))
+                        || (g.kind == account::Kind::Program && g.name == app)
+                })
                 .collect();
             if grants.is_empty() {
                 return pairing::revoke(&home, relay.as_deref(), &app).await;
             }
+            let mut programs = Vec::new();
             for g in &grants {
                 account::revoke_key(&home, &g.key)?;
+                if g.kind == account::Kind::Program {
+                    eprintln!(
+                        "Revoked the program key {:?} of {} (key {}…, made {}).",
+                        account::clean_label(&g.name),
+                        g.origin,
+                        &g.key[..8],
+                        ui::date(g.issued)
+                    );
+                    programs.push(g.key.clone());
+                } else {
+                    eprintln!(
+                        "Revoked {} (key {}…, signed in {}).",
+                        g.origin,
+                        &g.key[..8],
+                        ui::date(g.issued)
+                    );
+                }
+            }
+            if programs.len() < grants.len() {
                 eprintln!(
-                    "Revoked {} (key {}…, signed in {}).",
-                    g.origin,
-                    &g.key[..8],
-                    ui::date(g.issued)
+                    "A running `webacp up` disconnects it now. Revoke it at the relay too from the web app (Devices), so a computer that is off refuses it as well."
                 );
             }
-            eprintln!(
-                "A running `webacp up` disconnects it now. Revoke it at the relay too from the web app (Devices), so a computer that is off refuses it as well."
-            );
-            if !home
-                .pairings()?
+            if let Some(relay) = relay.as_deref() {
+                unregister_programs(&home, relay, &programs).await;
+            }
+            // A pairing of the same origin goes too, as before; and a program
+            // paired by code with the name a program key was revoked by.
+            let by_name = grants
                 .iter()
-                .any(|p| p.origin.as_deref() == Some(app.as_str()))
-            {
+                .any(|g| g.kind == account::Kind::Program && g.name == app);
+            if !home.pairings()?.iter().any(|p| {
+                p.origin.as_deref() == Some(app.as_str())
+                    || (by_name && p.origin.is_none() && p.name == app)
+            }) {
                 return Ok(());
             }
             pairing::revoke(&home, relay.as_deref(), &app).await
@@ -688,7 +729,20 @@ pub const DEFAULT_RELAY: &str = "wss://relay.webacp.dev";
 async fn login(home: &Home, relay: &str) -> anyhow::Result<()> {
     let p = ui::Paint::err();
     let sub3 = account::Sub3::from_config(&home.config()?.account);
+    let before = home.owner()?.map(|o| o.owner);
+    let programs: Vec<String> = home
+        .grants()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|g| g.kind == account::Kind::Program)
+        .map(|g| g.key)
+        .collect();
     let (mut owner, token) = account::login(home, &sub3).await?;
+    // A new owner: what the old one allowed went (`account::login`), and
+    // the old owner's program keys go from the relay too.
+    if before.is_some_and(|b| b != owner.owner) {
+        unregister_programs(home, relay, &programs).await;
+    }
     let shown = account::checksum(&owner.owner).unwrap_or_else(|| owner.owner.clone());
     eprintln!(
         "  {} This computer now belongs to {}",
@@ -737,6 +791,15 @@ async fn logout(home: &Home, relay: &str) -> anyhow::Result<()> {
         eprintln!("  This computer is not signed in.");
         return Ok(());
     };
+    // The program keys the owner made go with the owner: here first, then
+    // their registrations at the relay.
+    let programs: Vec<String> = home
+        .grants()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|g| g.kind == account::Kind::Program)
+        .map(|g| g.key)
+        .collect();
     home.save_owner(None)?;
     home.save_grants(&[])?;
     if let Err(e) = account::tell_relay(relay, &home.identity()?, &hostname(), None).await {
@@ -745,9 +808,50 @@ async fn logout(home: &Home, relay: &str) -> anyhow::Result<()> {
             p.yellow("!")
         );
     }
+    unregister_programs(home, relay, &programs).await;
     eprintln!("  {} Signed out of {}.", p.green("✓"), owner.owner);
     restart_if_sharing(home);
     Ok(())
+}
+
+/// Remove program keys from the relay (§2.10), best effort: this computer
+/// refuses them already. One that stays registered there only gets as far
+/// as the relay; the relay tells it whether this computer is online.
+async fn unregister_programs(home: &Home, relay: &str, keys: &[String]) {
+    use account::Registry as _;
+    if keys.is_empty() {
+        return;
+    }
+    let Ok(identity) = home.identity() else {
+        return;
+    };
+    let name = hostname();
+    let registry = pairing::Registry {
+        relay,
+        identity: &identity,
+        device_name: &name,
+    };
+    let mut failed = 0;
+    for key in keys {
+        if let Err(e) = registry.unregister(key).await {
+            failed += 1;
+            tracing::debug!("removing a program key from the relay: {e:#}");
+        }
+    }
+    let p = ui::Paint::err();
+    if failed == 0 {
+        eprintln!(
+            "  {} {} program key(s) removed here and at the relay.",
+            p.green("✓"),
+            keys.len()
+        );
+    } else {
+        eprintln!(
+            "  {} {failed} of {} program key(s) could not be removed at the relay (offline?); this computer refuses them anyway.",
+            p.yellow("!"),
+            keys.len()
+        );
+    }
 }
 
 /// The first time webacp is used on a computer (no owner, no pairing), and
@@ -817,6 +921,7 @@ fn account_watch(cfg: Arc<Config>) {
             })
         };
         let mut last = stamp(&cfg.home);
+        let mut ticks: u32 = 0;
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             let now = stamp(&cfg.home);
@@ -824,8 +929,36 @@ fn account_watch(cfg: Arc<Config>) {
                 last = now;
                 let _ = cfg.revoked.send(());
             }
+            // Hourly: program keys that ended by themselves (expired, or an
+            // old owner's) leave the relay, then this list (§2.10).
+            ticks = ticks.wrapping_add(1);
+            if ticks % 1800 == 1 {
+                sweep_program_keys(&cfg).await;
+            }
         }
     });
+}
+
+/// Remove program keys that ended by themselves from the relay, and then
+/// from grants.json; one the relay could not be told about stays listed
+/// (not usable) for the next try.
+async fn sweep_program_keys(cfg: &Config) {
+    use account::Registry as _;
+    let registry = pairing::Registry {
+        relay: &cfg.relay,
+        identity: &cfg.identity,
+        device_name: &cfg.name,
+    };
+    for g in account::ended_program_keys(&cfg.home) {
+        match registry.unregister(&g.key).await {
+            Ok(()) => {
+                let _ = account::forget(&cfg.home, &g.key, g.issued);
+            }
+            Err(e) => {
+                tracing::debug!("could not remove an ended program key from the relay: {e:#}")
+            }
+        }
+    }
 }
 
 /// The `Account` row of `webacp status`.
@@ -862,18 +995,19 @@ async fn account_line(home: &Home, p: &ui::Paint) -> String {
     format!("{shown}  {}", p.dim(&state))
 }
 
-/// The browsers the owner signed in from, for `webacp apps`.
+/// The browsers the owner signed in from, and the keys the owner made for
+/// programs, for `webacp apps`.
 fn list_grants(home: &Home) -> anyhow::Result<()> {
     let p = ui::Paint::out();
     let Some(owner) = home.owner()? else {
         return Ok(());
     };
     let now = home::now_ms();
-    let grants: Vec<_> = home
+    let (programs, grants): (Vec<_>, Vec<_>) = home
         .grants()?
         .into_iter()
         .filter(|g| g.expires > now)
-        .collect();
+        .partition(|g| g.kind == account::Kind::Program);
     println!(
         "  {}",
         p.bold(&format!(
@@ -889,10 +1023,12 @@ fn list_grants(home: &Home) -> anyhow::Result<()> {
         );
     }
     for g in &grants {
-        let label = if g.label.is_empty() {
+        // What a page says it is: shown, never obeyed (no terminal escapes).
+        let label = account::clean_label(&g.label);
+        let label = if label.is_empty() {
             String::new()
         } else {
-            format!("{} · ", g.label)
+            format!("{label} · ")
         };
         println!(
             "  {} {:<34} {}",
@@ -906,10 +1042,33 @@ fn list_grants(home: &Home) -> anyhow::Result<()> {
             ))
         );
     }
+    if !programs.is_empty() {
+        println!();
+        println!("  {}", p.bold("Keys for programs"));
+        println!();
+    }
+    for g in &programs {
+        let used = if g.last_used == 0 {
+            "not used yet".to_string()
+        } else {
+            format!("last used {}", ui::date(g.last_used))
+        };
+        println!(
+            "  {} {:<34} {}",
+            p.cyan("◆"),
+            g.origin,
+            p.dim(&format!(
+                "program {:?} · key {}… · {used} · until {}",
+                account::clean_label(&g.name),
+                &g.key[..8],
+                ui::date(g.expires)
+            ))
+        );
+    }
     println!();
     println!(
         "  {}",
-        p.dim("Revoke one with `webacp revoke <origin or key>`; sign out with `webacp logout`.")
+        p.dim("Revoke one with `webacp revoke <origin, key or program key name>`; sign out with `webacp logout`.")
     );
     println!();
     Ok(())

@@ -199,6 +199,8 @@ relay 默认只是转发，但它能看到明文。加密之后，relay 只能�
 
 密钥由你的服务器自己保管。用户在设备上可以按名字撤销：`webacp revoke <name>`。
 
+用户自己的程序（不是某个应用的后端）还有一条路：在登录过账号的网页上做一把程序钥匙（2.10），不用配对码，程序就是那个网页应用。
+
 ### 2.7 设备是否在线
 
 在不建立连接的情况下查询，比如给设备列表画在线状态：
@@ -243,8 +245,9 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 
 | 方法 | 用途 |
 |---|---|
-| `_webacp/account` | `{owner, since, grants: [{key, origin, label, issued, expires, firstUsed, lastUsed, this}], revokedBefore}` |
-| `_webacp/account/revoke {key}` 或 `{before}` | 吊销一把钥匙，或某时间（Unix 毫秒）之前签的全部；用这把钥匙的连接立即断开。回答同上 |
+| `_webacp/account` | `{owner, since, grants: [{key, origin, label, issued, expires, firstUsed, lastUsed, this, kind, name?}], revokedBefore}`；`kind` 是 `"browser"` 或 `"program"`（未发布，2.10），程序钥匙还有 `name` |
+| `_webacp/account/revoke {key}` 或 `{before}` | 吊销一把钥匙，或某时间（Unix 毫秒）之前签的全部（程序钥匙也算在内）；用这把钥匙的连接立即断开。回答同上 |
+| `_webacp/account/keys/add {name, grant}` | 给程序做一把钥匙（未发布，2.10） |
 
 吊销也要告诉 relay，这样不在线的电脑也挡得住：`POST https://<relay>/v1/account/revoke`，带同样的 `Authorization`，body `{key}` 或 `{before}`。被吊销的钥匙不能再用，页面要换一把新钥匙重新登录。
 
@@ -273,6 +276,87 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 | `_webacp/manage/terminal/exit` | 设备 → 页面的通知：`{term, code}` |
 
 页面轮询 `_webacp/manage/job` 看进度：`url` 让人打开，`code` 显示给人，`prompt: "code"` 时让人把网页上拿到的代码粘贴进来。
+
+### 2.10 程序钥匙（未发布）
+
+用户在网页上（用账号登录过的电脑，2.8）可以给**自己的一个程序**做一把钥匙：没有浏览器、没有界面的脚本或服务，拿着它连到这台电脑，身份就是这个网页应用、这个账号，能做网页能做的事（管理这台电脑除外）。做一把钥匙要用钱包现签一次名；钥匙最长 366 天，没有永久的。设计和理由见 DESIGN.md 14.8。
+
+**谁能做**：只有网页，而且要同时满足：端到端加密（2.5）；配对过，或者出示过主人许可（2.8）；这台电脑有主人。程序钥匙连进来的连接不能再做钥匙。
+
+**1. 页面生成钥匙。** 一把新的 Ed25519 密钥，这次**可导出**（`crypto.subtle.generateKey({name:"Ed25519"}, true, ["sign","verify"])`），因为私钥要交给程序。
+
+**2. 主人签名。** 用 sub3 的通用形式"带用途标签的钥匙"，WebACP 用的标签是 `program-<设备 ID>`：`program-` 后面接这把钥匙要用的那台电脑的 24 位设备 ID（2.2），一共 32 个字符，正好是标签的上限。弹窗打开：
+
+```
+https://sub3.dev/login?key=ed25519:<钥匙公钥>&use=program-<设备 ID>&days=<1..366>
+```
+
+回答和带 `key` 登录时一样，多一个 `keyUse`：`{address, token, expiresAt, siwe: {message, signature}, keyExpiresAt, keyUse}`。页面只用 `siwe` 和 `address`，**不要**拿它替换自己保存的登录和浏览器许可。消息还是 sub3 的登录消息（行和顺序都不变），只是：
+
+- 那句话一字不差是 `Sign in to {origin} with sub3, and let its "program-<设备 ID>" key, which may be used outside this browser, act for you there until {到期时间}.`，例如 `… let its "program-mzuhvlpymk6xo3epygfy5h4o" key, …`
+- 有 `Expiration Time`，最多在 `Issued At` 之后 366 天；
+- 正好三个资源，按顺序：`{origin}`、`urn:sub3:key:ed25519:<钥匙公钥>`、`urn:sub3:key-use:program-<设备 ID>`。
+
+为什么把电脑写进标签：签名的话里要是没有电脑，同一个签名（10 分钟内）就能在主人的每一台电脑上各做一把同样的钥匙，用户以为给这台电脑做了一把，网页却可以把它装到所有电脑上。写进签名以后，一个签名只对一台电脑有效，别的电脑会拒绝。
+
+标签的格式是 `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`；sub3 不管它是什么意思，用签名的一方只认自己要的标签。不认识 `use` 的 sub3 会回一条浏览器钥匙的消息（两个资源，没有 `keyUse`）：页面要看出来，告诉用户这个 sub3 还做不了程序钥匙，**不要**把它发给电脑（发了也会被拒）。
+
+**3. 交给电脑。** 在已经加密的连接上：
+
+```json
+→ {"jsonrpc":"2.0","id":30,"method":"_webacp/account/keys/add","params":{"name":"夜间构建","grant":{"message":"<siwe.message>","signature":"<siwe.signature>"}}}
+← {"jsonrpc":"2.0","id":30,"result":{"key":"<钥匙公钥>","name":"夜间构建","origin":"https://app.example","issued":1797000000000,"expires":1799592000000}}
+```
+
+电脑逐项核对，全部通过才收下：
+
+- 消息逐字是上面的形式（按字段重新拼一遍比对），用途标签正好是 `program-` 加**这台电脑自己的**设备 ID：只写 `program`、别的电脑的 ID、别的标签，都拒绝；`domain`、`URI`、`Chain ID` 是这台电脑认的 sub3；
+- 签名人是主人（普通钱包、ERC-1271、ERC-6492，同 2.8）；
+- 消息里的 origin 就是这条连接的 origin；
+- 钥匙是可用的 Ed25519 公钥，而且不是已有的配对、许可，也没被吊销过；
+- `Issued At` 不超过 10 分钟前、不在未来（允许 5 分钟的时钟误差），不早于"之前的一律作废"；
+- 有效期不超过 366 天，而且还没到期；
+- 这个 origin 在这台电脑上活着的程序钥匙少于 20 把；
+- `name` 去掉控制字符、双向文字控制符和首尾空白后是 1 到 80 个字符（只是个标签，电脑不核对）。
+
+然后电脑按顺序：把钥匙登记到 relay（第 4 步）；存进 `grants.json`（`kind: "program"`，带 `name`）；在电脑上弹一条不打断的通知（"{origin} made a key for programs: {name}"）；回答。relay 不收或连不上时什么都不存，调用失败。relay 收了而后面出了错（比如这期间主人退出了登录），电脑会把 relay 上的登记撤掉（尽力而为），同样什么都不存。
+
+**错误**：参数缺失或不对（没有 `name`、没有 `grant`，名字为空或超过 80 个字符）是 `-32602`；其余的拒绝（不是可信的加密网页、程序钥匙的连接、没有主人、消息不对、签名人不对、太旧、太长、超过 20 把、relay 不收）都是 `-32001`。`message` 是写给人看的原因。
+
+**4. relay 上的登记。** relay 不需要改：电脑用程序配对的那两个接口登记这把钥匙（`POST /v1/pair`，不带 `Origin`，带 `name`；再 `POST /v1/pair/approve`，用设备钥匙签名，2.2、2.6），撤销用设备签名的 `POST /v1/revoke`。所以 relay 看到的是一条程序配对；只有电脑知道它是主人给某个 origin 的程序做的钥匙。电脑有主人时，relay 对每条连接照常检查免费期和会员。
+
+**5. 交给程序的东西。** 页面只显示一次（之后电脑和页面都拿不出私钥），程序把它当唯一的输入：
+
+```
+wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
+
+{"relay":"wss://relay.webacp.dev","device":"<设备 ID>","devicePub":"<设备 Ed25519 公钥>",
+ "seed":"<钥匙的 32 字节私钥种子，base64url>","key":"<钥匙公钥>",
+ "origin":"https://app.example","name":"<名字>","expires":<Unix 毫秒>}
+```
+
+这串字符就是这个账号在这台电脑上的权限，像密码一样保管。
+
+**6. 程序怎么连。**
+
+1. 解开字符串，核对 `devicePub` 和 `device` 对得上（2.2 的算法：SHA-256 前 15 字节的小写 base32）。
+2. 种子变成 Ed25519 私钥：PKCS#8 就是 16 个字节 `302e020100300506032b657004220420` 后面接 32 字节种子。
+3. 连接 `{relay}/v1/connect?device&key&ts&sig`，**不带 `Origin`、不带 `token`**，签名同 2.3。
+4. 收到 `_webacp/status` 的 `online` 后做端到端握手（2.5），offer 用这把钥匙签，**不带** `grant`（电脑已经有了），用 `devicePub` 核对电脑的 `accept`。没加密的请求一律收到 `-32004`。
+5. 之后像网页一样说 JSON-RPC：`_webacp/info`（多了 `program: {origin, name, expires}`）、`_webacp/tools/register`、`initialize`、`session/*`、权限请求、`_webacp/resume`、`_webacp/workspace/*`、`_webacp/conversations*`、`_webacp/file/read`、`_webacp/folders*` 等等。
+
+**程序钥匙的连接是什么**：
+
+- 它就是签发它的那个 origin 的应用：同一个应用目录、对话记录、记忆、规矩、文件，和那个网页看到的一样（3.11）。
+- 它**永远不能**管理这台电脑（2.9），哪怕钥匙是从管理页面做的；`_webacp/info` 的 `manage` 总是 `false`。
+- `_webacp/account` 能列；`_webacp/account/revoke` 只能吊销它自己（`{key: 自己}`），`{before}` 和别的钥匙都拒绝；`keys/add` 不能用。
+- 钥匙到期、被吊销、电脑换了主人或退出登录后，连接被拒，已经开着的会被关掉（到期最迟 10 秒内）。每次握手更新 `firstUsed` / `lastUsed`。
+- 一把钥匙**第一次**被用时（`firstUsed` 从无到有），电脑弹一条和做钥匙时一样的通知（"A program started using the key {name} of {origin}"），每把钥匙只弹一次。
+- 带着 `Origin`，或者以账号的身份（`token`）用这把钥匙，都会被拒：relay 按程序配对拒绝带 `Origin` 的连接（2.6），电脑自己也拒。
+
+**吊销和收回**：页面用 `_webacp/account/revoke {key}`（或 `{before}`），电脑删掉它、关掉它的连接、记进吊销列表，并在后台撤掉 relay 上的登记；也要像 2.8 那样告诉 relay（`POST /v1/account/revoke`）。电脑上：`webacp apps` 单列"Keys for programs"（origin、名字、到期时间），`webacp revoke <origin、钥匙开头或名字>` 吊销，`webacp logout` 把它们全部删掉，并逐个撤掉 relay 上的登记。到期的程序钥匙，运行中的 `webacp up` 每小时从 relay 和列表里清掉。
+
+**离线时的界限**：电脑离线时撤不掉 relay 上的登记（`logout`、`revoke` 时没网）。本机照样立刻拒绝，所以剩下的登记只能让那把钥匙走到 relay：它连得上 relay、能问到这台电脑在不在线（2.7），但每次都会被电脑关掉，碰不到 agent；下次联网时 `webacp revoke` 或到期清理可以再撤。反过来，电脑离线时页面吊销了一把程序钥匙（只告诉了 relay），relay 上可选的一处改动（`crates/webacp-relay`：不带 `Origin` 的配对连接也查账号的吊销列表）会在 relay 上先挡住它，最长 31 天（relay 记吊销的时长）；没有这处改动，电脑重新上线后、在有页面再把吊销发给它之前，仍会接受这把钥匙。
 
 ## 3. 一次完整的会话
 
@@ -317,6 +401,7 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 - `name`：设备的名字。
 - `lockRoots`、`autoUpdate`（0.1.2 起）：页面能否增删共享目录（3.9）、设备是否自动更新（3.10）。
 - `speech`（0.1.1 起）：0.7 起总是 `{"engine": null}`：设备不再朗读，语音由页面自己做（3.8）。
+- `programKeys`（未发布）：为 `true` 时可以给程序做钥匙（2.10）；程序钥匙的连接上还有 `program: {origin, name, expires}`。
 
 ### 3.2 注册页面提供的工具（可选）
 
@@ -660,7 +745,8 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
 | `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |
-| `_webacp/account` / `account/revoke` | 浏览器 → 设备 | 请求 | 主人的账号、用账号进来的浏览器，以及吊销（2.8，0.4 起） |
+| `_webacp/account` / `account/revoke` | 浏览器 → 设备 | 请求 | 主人的账号、用账号进来的浏览器和程序钥匙，以及吊销（2.8，0.4 起） |
+| `_webacp/account/keys/add` | 浏览器 → 设备 | 请求 | 主人签名后，给自己的程序做一把钥匙：`{name, grant}` → `{key, name, origin, issued, expires}`（2.10，未发布） |
 | `_webacp/manage` / `manage/*` | 浏览器 → 设备 | 请求 | 管理页面：装 agent、给 agent 登录、设 Key、重启（2.9，0.5 起） |
 | `_webacp/permission_expired` | 设备 → 浏览器 | 通知 | 某个权限请求已由设备代答 `cancelled` |
 | `_webacp/agent_exited` | 设备 → 浏览器 | 通知 | agent 进程退出：`{agent, code, stderr}`（`stderr` 为最后 20 行）。所有未完成的请求都不会再有回答；再发一次 `initialize` 可以重新启动 |
@@ -676,6 +762,8 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `-32002` | 没有可用的 agent：没先 `initialize`、找不到 agent 的命令、启动失败、设备同时运行的 agent 已达上限、没有可以续接的 agent |
 | `-32004` | 设备只接受端到端加密的连接（`require_e2e`），或者加密握手失败 |
 | `-32005` | 用账号连进来的页面还没出示主人的许可（2.8） |
+
+`_webacp/account/keys/add`（2.10）：参数不对是 `-32602`，其余拒绝是 `-32001`。程序钥匙的连接上没加密的请求是 `-32004`。
 | `-32601` / `-32602` | JSON-RPC 标准错误：方法不存在 / 参数不对 |
 
 `message` 字段是写给人看的说明，可以直接展示给用户。agent 自己返回的错误原样转发。

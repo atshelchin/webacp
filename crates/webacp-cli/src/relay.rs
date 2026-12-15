@@ -41,26 +41,37 @@ fn signed_url(cfg: &Config) -> String {
 /// A page that came in as an account (`info.account`) is let through to its
 /// channel only when that is this device's owner; the channel then admits
 /// nothing but the owner's signed permission for the page's key (§14).
-fn authorized(cfg: &Config, info: &ChannelInfo) -> Result<(), &'static str> {
+///
+/// A connection with neither an `Origin` nor an account whose key is not a
+/// pairing may be a program key the owner made (`docs/PROTOCOL.md` §2.10):
+/// its grant is returned, and the channel is the app of the grant's origin.
+/// A program key is never let in with an `Origin` or as an account, whatever
+/// the relay says.
+pub fn authorized(
+    home: &crate::home::Home,
+    info: &ChannelInfo,
+) -> Result<Option<crate::account::Grant>, &'static str> {
     let Some(key) = &info.key else {
         return Err("no browser key");
     };
-    let pairings = cfg
-        .home
+    let pairings = home
         .pairings()
         .map_err(|_| "cannot read this device's pairings")?;
     match pairings.iter().find(|p| &p.key == key) {
         Some(p) if info.origin != p.origin => Err("the pairing belongs to another website"),
-        Some(_) => Ok(()),
-        None => match (&info.account, cfg.home.owner()) {
+        Some(_) => Ok(None),
+        None => match (&info.account, home.owner()) {
             (Some(account), Ok(Some(owner)))
                 if *account == owner.owner && info.origin.is_some() =>
             {
-                Ok(())
+                Ok(None)
             }
             (Some(_), Ok(Some(_))) => Err("this computer belongs to another account"),
             (Some(_), _) => Err("this computer is not signed in to an account"),
-            (None, _) => Err("this browser is not paired with the device"),
+            (None, _) => match crate::account::program_grant(home, key) {
+                Some(grant) if info.origin.is_none() => Ok(Some(grant)),
+                _ => Err("this browser is not paired with the device"),
+            },
         },
     }
 }
@@ -154,22 +165,25 @@ where
         if channels.contains_key(&info.channel) {
             return;
         }
-        if let Err(reason) = authorized(cfg, &info) {
-            tracing::warn!(
-                channel = info.channel,
-                origin = info.origin.as_deref().unwrap_or("-"),
-                "refused a browser: {reason}"
-            );
-            let close = Control::Close {
-                channel: info.channel,
-                reason: Some(reason.into()),
-            };
-            let _ = out_tx.send(close.frame());
-            return;
-        }
+        let program = match authorized(&cfg.home, &info) {
+            Ok(program) => program,
+            Err(reason) => {
+                tracing::warn!(
+                    channel = info.channel,
+                    origin = info.origin.as_deref().unwrap_or("-"),
+                    "refused a browser: {reason}"
+                );
+                let close = Control::Close {
+                    channel: info.channel,
+                    reason: Some(reason.into()),
+                };
+                let _ = out_tx.send(close.frame());
+                return;
+            }
+        };
         channels.insert(
             info.channel,
-            channel::spawn(cfg.clone(), info, out_tx.clone()),
+            channel::spawn(cfg.clone(), info, program, out_tx.clone()),
         );
     };
     match serde_json::from_str::<Control>(payload) {
@@ -186,4 +200,117 @@ where
         Err(error) => tracing::warn!("unknown control message from the relay: {error}"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account::{Grant, Kind, Owner};
+    use crate::home::{Home, Pairing, now_ms};
+
+    fn home(name: &str) -> Home {
+        let dir = std::env::temp_dir().join(format!("webacp-relay-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Home::at(dir)
+    }
+
+    fn info(key: &str, origin: Option<&str>, account: Option<&str>) -> ChannelInfo {
+        ChannelInfo {
+            channel: 1,
+            origin: origin.map(str::to_owned),
+            key: Some(key.into()),
+            account: account.map(str::to_owned),
+        }
+    }
+
+    const OWNER: &str = "0x00000000000000000000000000000000000000ab";
+
+    #[test]
+    fn programs_paired_by_code_are_as_before() {
+        let home = home("paired");
+        let key = "P".repeat(43);
+        home.save_pairings(&[Pairing {
+            key: key.clone(),
+            origin: None,
+            name: "billing".into(),
+            created: 1,
+        }])
+        .unwrap();
+        assert_eq!(authorized(&home, &info(&key, None, None)), Ok(None));
+        assert_eq!(
+            authorized(&home, &info(&key, Some("https://a.example"), None)),
+            Err("the pairing belongs to another website")
+        );
+        assert_eq!(
+            authorized(&home, &info(&"Q".repeat(43), None, None)),
+            Err("this browser is not paired with the device")
+        );
+    }
+
+    #[test]
+    fn program_keys_connect_only_as_programs() {
+        let home = home("program");
+        let key = "R".repeat(43);
+        home.save_owner(Some(&Owner {
+            owner: OWNER.into(),
+            since: 0,
+            sub3: String::new(),
+            token: None,
+        }))
+        .unwrap();
+        let grant = Grant {
+            key: key.clone(),
+            origin: "https://app.example".into(),
+            owner: OWNER.into(),
+            issued: now_ms() - 1000,
+            expires: now_ms() + 60_000,
+            label: String::new(),
+            kind: Kind::Program,
+            name: "bot".into(),
+            first_used: 0,
+            last_used: 0,
+        };
+        home.save_grants(std::slice::from_ref(&grant)).unwrap();
+        // No Origin, no account: the program key, as the app of its origin.
+        assert_eq!(
+            authorized(&home, &info(&key, None, None)),
+            Ok(Some(grant.clone()))
+        );
+        // With an Origin (a relay that lies, or a page using the key): no.
+        assert!(authorized(&home, &info(&key, Some("https://app.example"), None)).is_err());
+        // As an account without an Origin: no. (With one it reaches the
+        // channel as an account's page, whose offer `admit` refuses: the key
+        // is a program's.)
+        assert!(authorized(&home, &info(&key, None, Some(OWNER))).is_err());
+        // Expired, of another owner, revoked: no.
+        home.save_grants(&[Grant {
+            expires: now_ms() - 1,
+            ..grant.clone()
+        }])
+        .unwrap();
+        assert!(authorized(&home, &info(&key, None, None)).is_err());
+        home.save_grants(&[Grant {
+            owner: "0xcd".into(),
+            ..grant.clone()
+        }])
+        .unwrap();
+        assert!(authorized(&home, &info(&key, None, None)).is_err());
+        home.save_grants(std::slice::from_ref(&grant)).unwrap();
+        crate::account::revoke_key(&home, &key).unwrap();
+        assert!(authorized(&home, &info(&key, None, None)).is_err());
+        // A browser grant for that key never makes it a program.
+        home.save_grants(&[Grant {
+            kind: Kind::Browser,
+            ..grant.clone()
+        }])
+        .unwrap();
+        home.save_revoked(&crate::account::Revoked::default())
+            .unwrap();
+        assert!(authorized(&home, &info(&key, None, None)).is_err());
+        // No owner: no.
+        home.save_grants(std::slice::from_ref(&grant)).unwrap();
+        home.save_owner(None).unwrap();
+        assert!(authorized(&home, &info(&key, None, None)).is_err());
+    }
 }
