@@ -3,12 +3,13 @@
 // `once` task runs by itself. A fake agent (fake-agent.mjs): no quota spent. No push is sent: the test subscribes
 // nothing (a subscription's endpoint is a real push service).
 // node tests/e2e/tasks.mjs <webacp> <root>      (WEBACP_E2E_RELAY: the local relay, default ws://127.0.0.1:8787)
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RELAY, b64, sleep, within, check, finish, pairDevice, sealedSocket } from "./lib.mjs";
+import { b64, sleep, check, finish, startDevice } from "./lib.mjs";
+import { pages, nextEvent } from "./pages.mjs";
 
 const [bin, root] = process.argv.slice(2);
 
@@ -31,43 +32,23 @@ unattended_meta = { fakeAgent = { contained = true } }
 const env = { ...process.env, WEBACP_HOME: home, RUST_LOG: "webacp=info" };
 const logged = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
 
-async function newPage(origin) {
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
-  const key = b64(await crypto.subtle.exportKey("raw", pair.publicKey));
-  const { status: { device, devicePub } } = await pairDevice({ bin, env, key, origin });
-  return { pair, key, device, devicePub, origin, nextId: 1, pending: new Map(), changed: [], waiters: [] };
-}
-
+const { newPage, open: connect } = pages(bin, env);
 async function open(page) {
-  const ts = Date.now();
-  const sig = b64(await crypto.subtle.sign("Ed25519", page.pair.privateKey, new TextEncoder().encode(`webacp/connect/v1\n${page.device}\n${ts}`)));
-  page.ws = sealedSocket(`${RELAY}/v1/connect?device=${page.device}&key=${page.key}&ts=${ts}&sig=${sig}`, { headers: { Origin: page.origin } }, { signingKey: page.pair.privateKey, device: page.device, devicePub: page.devicePub });
-  await within(new Promise((online) => page.ws.addEventListener("message", (e) => {
-    const m = JSON.parse(e.data);
-    if (m.method === "_webacp/status" && m.params.device === "online") return online();
-    if (m.method === "_webacp/tasks/changed") {
-      page.changed.push(m.params);
-      page.waiters = page.waiters.filter((w) => !w(m.params));
-    }
-    if (m.id !== undefined && !m.method) page.pending.get(m.id)?.(m);
-  })), 8000);
-  page.request = (method, params = {}) => {
-    const id = page.nextId++;
-    const answer = new Promise((r) => page.pending.set(id, r));
-    page.ws.send(str({ jsonrpc: "2.0", id, method, params }));
-    return within(answer, 20000);
+  const changed = m => m.method === "_webacp/tasks/changed";
+  page.changed = [];
+  await connect(page, m => { if (changed(m)) page.changed.push(m.params); });
+  // Watch only changes after this call.
+  page.next = async (wanted, ms) => {
+    const m = await nextEvent(page, m => changed(m) && wanted(m.params), ms);
+    return m === "timeout" ? m : m.params;
   };
-  // The next `_webacp/tasks/changed` that `wanted` accepts (from now on).
-  page.next = (wanted, ms = 30000) => within(new Promise((r) => page.waiters.push((p) => wanted(p) && (r(p), true))), ms);
   return page;
 }
 
 const first = await newPage("https://cards.example");
 const second = await newPage("https://other.example");
-const up = spawn(bin, ["up", "--root", root], { env, stdio: ["ignore", "ignore", "pipe"] });
-let upLog = ""; up.stderr.on("data", (d) => (upLog += d));
-for (let i = 0; i < 200 && !upLog.includes("connected to the relay"); i++) await sleep(100);
-check(upLog.includes("connected to the relay"), "device is up", upLog);
+const up = startDevice(bin, root, env);
+check(await up.ready === true, "device is up", up.log);
 
 try {
   const page = await open(first);

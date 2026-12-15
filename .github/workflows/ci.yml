@@ -126,3 +126,4 @@ jobs:
         with:
           node-version: 22
       - run: for f in preview/src/*/*.js tests/e2e/*.mjs web/tests/e2e/*.mjs; do node --check "$f"; done
+      - run: node --test tests/e2e/lib.test.mjs

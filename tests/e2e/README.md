@@ -1,8 +1,8 @@
 # End-to-end tests
 
-Real relay, real `webacp`, and (for `sessions.mjs`) a real Claude Code: they spend a little agent quota and take a few minutes. Not run in CI.
+The integration scripts run against a local relay and a real `webacp`. The sessions, workspaces and app-data suites also use installed agents and spend quota. CI checks syntax and runs `node --test tests/e2e/lib.test.mjs` without a relay or agent.
 
-Every script talks to the relay in `WEBACP_E2E_RELAY` (default `ws://127.0.0.1:8787`). What they share (keys, signing, waiting, PASS/FAIL lines, pairing with the check code: `pairDevice`, an end-to-end encrypted page socket: `sealedSocket`) is in `lib.mjs`; each keeps the helpers it tunes for itself. Every page encrypts, as every device requires; a page in the clear appears only where a check is about its refusal. CI only checks that they parse.
+Set `WEBACP_E2E_RELAY` to change the default `ws://127.0.0.1:8787`. The independent JavaScript socket and pairing helpers live in `lib.mjs`. Protocol tests share `pages.mjs` and the real-agent tests use the TypeScript client via `agent-pages.mjs`. Each page encrypts except when testing refusal of plaintext. Run account and program-key against separate relay instances because their local identity providers use different signing keys.
 
 ```sh
 # a local relay on ws://127.0.0.1:8787 (the installer check expects this repository name)

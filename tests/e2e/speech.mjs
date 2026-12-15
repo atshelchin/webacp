@@ -5,12 +5,12 @@
 // node tests/e2e/speech.mjs <webacp> <root> <speech-models-dir>
 //   <speech-models-dir>: a `speech/models` folder with Japanese, Russian, Mandarin, Cantonese, English and German installed (`webacp speech add ja ru zh yue en de`).
 //   WEBACP_SPEECH_BIN: the speech program (default: target/release/webacp-speech).
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RELAY, b64, sleep, within, check, finish, pairDevice, sealedSocket } from "./lib.mjs";
+import { sleep, check, finish, startDevice } from "./lib.mjs";
+import { pages, hear } from "./pages.mjs";
 
 const [bin, root, models] = process.argv.slice(2);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -34,41 +34,7 @@ const speechBin = process.env.WEBACP_SPEECH_BIN ?? path.resolve(HERE, "../../tar
 const env = { ...process.env, WEBACP_HOME: home, WEBACP_SPEECH_BIN: speechBin, RUST_LOG: "webacp=info" };
 const logged = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
 
-async function newPage(origin) {
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
-  const key = b64(await crypto.subtle.exportKey("raw", pair.publicKey));
-  const { status: { device, devicePub } } = await pairDevice({ bin, env, key, origin });
-  return { pair, key, device, devicePub, origin, nextId: 1, pending: new Map(), heard: [] };
-}
-
-async function open(page) {
-  const ts = Date.now();
-  const sig = b64(await crypto.subtle.sign("Ed25519", page.pair.privateKey, new TextEncoder().encode(`webacp/connect/v1\n${page.device}\n${ts}`)));
-  page.ws = sealedSocket(`${RELAY}/v1/connect?device=${page.device}&key=${page.key}&ts=${ts}&sig=${sig}`, { headers: { Origin: page.origin } }, { signingKey: page.pair.privateKey, device: page.device, devicePub: page.devicePub });
-  await within(new Promise((online) => page.ws.addEventListener("message", (e) => {
-    const m = JSON.parse(e.data);
-    if (m.method === "_webacp/status" && m.params.device === "online") return online();
-    if (m.id !== undefined && !m.method) return page.pending.get(m.id)?.(m);
-    if (m.method) page.heard.push({ at: performance.now(), ...m });
-  })), 8000);
-  page.request = (method, params = {}) => {
-    const id = page.nextId++;
-    const answer = new Promise((r) => page.pending.set(id, r));
-    page.ws.send(str({ jsonrpc: "2.0", id, method, params }));
-    return within(answer, 60000);
-  };
-  return page;
-}
-
-/** Wait until the page has heard a notification matching `test`. */
-async function hear(page, test, ms = 30000) {
-  for (let waited = 0; waited < ms; waited += 50) {
-    const found = page.heard.find(test);
-    if (found) return found;
-    await sleep(50);
-  }
-  return null;
-}
+const { newPage, open } = pages(bin, env, { voice: true });
 
 function wav(pcm16, rate) {
   const h = Buffer.alloc(44);
@@ -79,10 +45,8 @@ function wav(pcm16, rate) {
 }
 
 const page = await newPage("https://voice.example");
-const up = spawn(bin, ["up", "--root", root], { env, stdio: ["ignore", "ignore", "pipe"] });
-let upLog = ""; up.stderr.on("data", (d) => (upLog += d));
-for (let i = 0; i < 200 && !upLog.includes("connected to the relay"); i++) await sleep(100);
-check(upLog.includes("connected to the relay"), "device is up", upLog.slice(-500));
+const up = startDevice(bin, root, env);
+check(await up.ready === true, "device is up", up.log.slice(-500));
 
 try {
   await sleep(2000);

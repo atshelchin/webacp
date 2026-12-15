@@ -8,104 +8,16 @@
 //   (cd crates/webacp-relay && npm run dev -- --var SUB3:http://127.0.0.1:8799 \
 //      --var SUB3_PRODUCT:webacp/test --var TRIAL_MS:25000 --var ACCESS_TTL_MS:500)
 // node --experimental-strip-types tests/e2e/account.mjs <webacp> <root> <clients/ts/index.ts>
-import { spawn, spawnSync, execFileSync } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
-import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { RELAY, HTTP, b64, sleep, within, check, sign as signEd, newKey, finish } from "./lib.mjs";
+import { RELAY, HTTP, sleep, within, check, sign as signEd, newKey, finish, startDevice } from "./lib.mjs";
+import { accountFixture } from "./account-fixture.mjs";
 
 const [bin, root, e2ePath] = process.argv.slice(2);
 const E2E = await import(e2ePath);
-const SUB3 = "http://127.0.0.1:8799";
 const ORIGIN = "https://books.example";
 const str = JSON.stringify;
-
-// --- the stand-in sub3: its token keys, and who is a member ---
-const tokenKey = crypto.generateKeyPairSync("ed25519");
-const members = new Set();
-const sub3 = http.createServer((req, res) => {
-  const url = new URL(req.url, SUB3);
-  res.setHeader("content-type", "application/json");
-  if (url.pathname === "/.well-known/jwks.json") {
-    const x = tokenKey.publicKey.export({ format: "jwk" }).x;
-    return res.end(str({ keys: [{ kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig", kid: "test", x }] }));
-  }
-  if (url.pathname === "/v1/access") {
-    const active = members.has(url.searchParams.get("user"));
-    return res.end(str({ membership: active ? { active: true, end: Math.floor(Date.now() / 1000) + 86400 } : null, lifetime: [] }));
-  }
-  res.statusCode = 404; res.end("{}");
-}).listen(8799, "127.0.0.1");
-
-function token(owner, audience, issued = Math.floor(Date.now() / 1000)) {
-  const enc = (o) => b64(Buffer.from(str(o)));
-  const input = `${enc({ alg: "EdDSA", typ: "JWT", kid: "test" })}.${enc({ iss: SUB3, sub: owner, aud: audience, iat: issued, exp: issued + 7 * 86400 })}`;
-  return `${input}.${b64(crypto.sign(null, Buffer.from(input), tokenKey.privateKey))}`;
-}
-
-// --- wallets ---
-// Fresh wallets every run: the relay remembers accounts (and their free week).
-const wallet = () => {
-  const key = `0x${crypto.randomBytes(32).toString("hex")}`;
-  return { key, address: execFileSync("cast", ["wallet", "address", "--private-key", key], { encoding: "utf8" }).trim() };
-};
-const signWith = (w, message) => execFileSync("cast", ["wallet", "sign", "--private-key", w.key, message], { encoding: "utf8" }).trim();
-const iso = (s) => new Date(s * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-function signIn(w, audience, browserKey, issued = Math.floor(Date.now() / 1000)) {
-  const until = issued + 30 * 86400;
-  const lines = [
-    `127.0.0.1:8799 wants you to sign in with your Ethereum account:`, w.address, "",
-    browserKey ? `Sign in to ${audience} with sub3, and let the key it keeps in this browser act for you there until ${iso(until)}.` : `Sign in to ${audience} with sub3.`, "",
-    `URI: ${SUB3}/login`, "Version: 1", "Chain ID: 5042", `Nonce: ${crypto.randomBytes(32).toString("hex")}`, `Issued At: ${iso(issued)}`,
-    ...(browserKey ? [`Expiration Time: ${iso(until)}`] : []),
-    "Resources:", `- ${audience}`, ...(browserKey ? [`- urn:sub3:key:ed25519:${browserKey}`] : []),
-  ];
-  const message = lines.join("\n");
-  return { message, signature: signWith(w, message) };
-}
-
-// --- the computer ---
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "webacp-account-"));
-const fake = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-agent.mjs");
-fs.writeFileSync(path.join(home, "config.toml"), `apps_dir = ${str(path.join(home, "apps"))}
-[[agents]]
-id = "fake"
-name = "Fake"
-command = "node"
-args = [${str(fake)}]
-env = { FAKE_AGENT_LOG = ${str(path.join(home, "agent.jsonl"))} }
-[account]
-sub3 = ${str(SUB3)}
-chain_id = 5042
-rpc = "http://127.0.0.1:9"
-`);
-const env = { ...process.env, WEBACP_HOME: home, RUST_LOG: "webacp=info", WEBACP_NO_BROWSER: "1" };
-const owner = wallet(), stranger = wallet();
-const ownerLower = owner.address.toLowerCase();
-
-// `webacp login`, with this script as the browser: it signs in on the page
-// the CLI names and hands the result to the CLI's loopback address.
-async function login(w, { audience } = {}) {
-  const p = spawn(bin, ["login", "--relay", RELAY], { env, stdio: ["ignore", "ignore", "pipe"] });
-  let log = ""; p.stderr.on("data", (d) => (log += d));
-  for (let i = 0; i < 100 && !log.includes("/login?"); i++) await sleep(100);
-  const back = decodeURIComponent(/return=([^\s]+)/.exec(log)?.[1] ?? "");
-  const loopback = new URL(back).origin;
-  const siwe = signIn(w, audience ?? loopback);
-  const result = { address: w.address, token: token(w.address.toLowerCase(), loopback), expiresAt: 0, siwe };
-  // As the callback page does: the nonce it is served, the result beside it, as JSON.
-  const nonce = /const nonce = "([^"]+)"/.exec(await (await fetch(back)).text())?.[1];
-  await fetch(new URL("result", back), {
-    method: "POST", headers: { Origin: loopback, "content-type": "application/json" },
-    body: str({ result: b64(Buffer.from(str(result))), nonce }),
-  });
-  const code = await new Promise((r) => p.on("exit", r));
-  return { code, log };
-}
-
+const { sub3, members, signIn, token, login, cli, env, home, owner, stranger, ownerLower } = accountFixture(bin, { trial: true });
 
 class Page {
   constructor(key, device, devicePub, { origin = ORIGIN, token: t } = {}) {
@@ -164,14 +76,12 @@ try {
   const wrongSite = await login(owner, { audience: "https://evil.example" });
   check(wrongSite.code !== 0, "a sign-in made for another site is not taken for this computer", wrongSite.log.slice(-200));
 
-  up = spawn(bin, ["up", "--relay", RELAY, "--root", root], { env, stdio: ["ignore", "ignore", "pipe"] });
-  let upLog = ""; up.stderr.on("data", (d) => (upLog += d));
-  for (let i = 0; i < 200 && !upLog.includes("connected to the relay"); i++) await sleep(100);
-  check(upLog.includes("connected to the relay"), "the computer shares", upLog.slice(-1500));
+  up = startDevice(bin, root, env, "--relay", RELAY);
+  check(await up.ready === true, "the computer shares", up.log.slice(-1500));
 
   // 2. A page signed in with the same wallet finds the computer.
   const pageToken = token(ownerLower, ORIGIN);
-  const deviceId = spawnSync(bin, ["status"], { env, encoding: "utf8" }).stdout.match(/Device\s+(\S+)/)?.[1];
+  const deviceId = cli("status").stdout.match(/Device\s+(\S+)/)?.[1];
   let r = await devicesOf(pageToken);
   const device = r.body.devices?.find((d) => d.id === deviceId);
   check(r.status === 200 && device?.online === true && (await E2E.deviceIdOf(device.pub)) === device.id, "the page finds the computer, online, with its key", str(r.body));
@@ -191,7 +101,7 @@ try {
     ["another site's permission", signIn(owner, "https://other.example", key.pub)],
     ["a permission for another browser key", signIn(owner, ORIGIN, (await newKey()).pub)],
     ["a stranger's wallet", signIn(stranger, ORIGIN, key.pub)],
-    ["an expired permission", signIn(owner, ORIGIN, key.pub, Math.floor(Date.now() / 1000) - 31 * 86400)],
+    ["an expired permission", signIn(owner, ORIGIN, key.pub, { issued: Math.floor(Date.now() / 1000) - 31 * 86400 })],
   ];
   const forged = signIn(owner, ORIGIN, key.pub);
   tries.push(["a permission with other words", { message: forged.message.replace("act for you there", "act for you everywhere"), signature: forged.signature }]);
@@ -209,7 +119,7 @@ try {
   r = await page.request("_webacp/account");
   const mine = r?.result?.grants?.find((g) => g.this);
   check(r?.result?.owner === ownerLower && mine?.origin === ORIGIN && mine?.label === "Chrome on a phone", "it can list the browsers let in", str(r?.result));
-  const apps = spawnSync(bin, ["apps"], { env, encoding: "utf8" });
+  const apps = cli("apps");
   check(apps.stdout.includes(ORIGIN) && apps.stdout.includes("Signed in as"), "`webacp apps` lists it too", apps.stdout);
   page.ws.close();
 
@@ -247,7 +157,7 @@ try {
   member.ws.close();
 
   // 7. Signing out: the account's pages are refused (pairings would stay).
-  const out = spawnSync(bin, ["logout", "--relay", RELAY], { env, encoding: "utf8" });
+  const out = cli("logout", "--relay", RELAY);
   check(out.status === 0 && !fs.existsSync(path.join(home, "account.json")), "`webacp logout` forgets the owner", out.stderr);
   await sleep(2500);
   const after = await new Page(key, device.id, device.pub, { token: pageToken }).open();

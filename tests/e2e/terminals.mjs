@@ -5,12 +5,13 @@
 // another key are refused. A fake agent (fake-agent.mjs: a real child process, no quota). Not covered here: a
 // question answered by one of several pages, mirrored page tools.
 // node tests/e2e/terminals.mjs <webacp> <root>      (WEBACP_E2E_RELAY: the local relay, default ws://127.0.0.1:8787)
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RELAY, b64, sleep, within, check, finish, results, pairDevice, sealedSocket } from "./lib.mjs";
+import { RELAY, sleep, check, finish, results, startDevice } from "./lib.mjs";
+import { pages } from "./pages.mjs";
 
 const [bin, rootArg] = process.argv.slice(2);
 const fake = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-agent.mjs");
@@ -41,34 +42,8 @@ const logged = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").
 const agents = () => spawnSync("pgrep", ["-f", `${fake}`], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean)
   .filter((pid) => spawnSync("ps", ["eww", "-p", pid], { encoding: "utf8" }).stdout.includes(home));
 
-async function newPage(origin, firstId) {
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
-  const key = b64(await crypto.subtle.exportKey("raw", pair.publicKey));
-  const { status: { device, devicePub } } = await pairDevice({ bin, env, key, origin });
-  return { pair, key, device, devicePub, origin, nextId: firstId, pending: new Map(), heard: [] };
-}
+const { newPage, open } = pages(bin, env);
 
-async function open(page) {
-  const ts = Date.now();
-  const sig = b64(await crypto.subtle.sign("Ed25519", page.pair.privateKey, new TextEncoder().encode(`webacp/connect/v1\n${page.device}\n${ts}`)));
-  page.heard = [];
-  page.ws = sealedSocket(`${RELAY}/v1/connect?device=${page.device}&key=${page.key}&ts=${ts}&sig=${sig}`, { headers: { Origin: page.origin } }, { signingKey: page.pair.privateKey, device: page.device, devicePub: page.devicePub });
-  await within(new Promise((online) => page.ws.addEventListener("message", (e) => {
-    const m = JSON.parse(e.data);
-    if (m.method === "_webacp/status" && m.params.device === "online") return online();
-    if (m.method === "_webacp/status") return;
-    page.heard.push(m);
-    if (m.id !== undefined && !m.method) page.pending.get(m.id)?.(m);
-  })), 8000);
-  page.send = (method, params = {}) => {
-    const id = page.nextId++;
-    const answer = within(new Promise((r) => page.pending.set(id, r)), 20000);
-    page.ws.send(str({ jsonrpc: "2.0", id, method, params }));
-    return { id, answer };
-  };
-  page.request = (method, params = {}) => page.send(method, params).answer;
-  return page;
-}
 const methods = (page, from = 0) => page.heard.slice(from).map((m) => m.method ?? (m.error ? "error" : "answer"));
 const said = (page, from = 0) => page.heard.slice(from).filter((m) => m.method === "session/update").map((m) => m.params.update.content?.text ?? "").join("");
 const notices = (page, method, from = 0) => page.heard.slice(from).filter((m) => m.method === method);
@@ -81,10 +56,8 @@ const pc = await newPage("https://other.example", 2000);
 const config = fs.readFileSync(path.join(home, "config.toml"), "utf8");
 check(/auto = false/.test(config) && /enabled = false/.test(config) && config.includes(RELAY), "the home's settings are as written (no speech install, no memory upkeep, the local relay)", config);
 
-const up = spawn(bin, ["up", "--root", root, "--relay", RELAY], { env, stdio: ["ignore", "ignore", "pipe"] });
-let upLog = ""; up.stderr.on("data", (d) => (upLog += d));
-for (let i = 0; i < 200 && !upLog.includes("connected to the relay"); i++) await sleep(100);
-check(upLog.includes("connected to the relay"), "device is up", upLog);
+const up = startDevice(bin, root, env, "--relay", RELAY);
+check(await up.ready === true, "device is up", up.log);
 
 try {
   const a = await open(pa);
@@ -229,9 +202,9 @@ try {
   up.kill("SIGINT");
   for (let i = 0; i < 100 && agents().length; i++) await sleep(100);
   check(agents().length === 0, "after the device stops, no agent process is left", agents());
-  const panics = upLog.split("\n").filter((l) => /panicked|ERROR/.test(l));
+  const panics = up.log.split("\n").filter((l) => /panicked|ERROR/.test(l));
   check(panics.length === 0, "no panic or error in the device's log", panics);
-  if (results.failures) console.log(upLog.split("\n").slice(-40).join("\n"));
+  if (results.failures) console.log(up.log.split("\n").slice(-40).join("\n"));
   fs.rmSync(home, { recursive: true, force: true });
 }
 finish();

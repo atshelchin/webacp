@@ -1,7 +1,6 @@
 // What every end-to-end script needs: base64url, waiting, a page's signing
 // key, pairing with the check (§2.2), an end-to-end encrypted socket (§2.5),
-// and PASS/FAIL lines with a count. Each script keeps the helpers it tunes for
-// itself (opening a connection, starting a device). Plain JavaScript, written
+// and PASS/FAIL lines with a count. Plain JavaScript, written
 // from docs/PROTOCOL.md: a second implementation beside clients/ts.
 import { spawn } from "node:child_process";
 
@@ -12,7 +11,32 @@ export const HTTP = RELAY.replace(/^ws/, "http");
 export const b64 = (buf) => Buffer.from(buf).toString("base64url");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** `p`, or "timeout" after `ms`. */
-export const within = (p, ms) => Promise.race([p, sleep(ms).then(() => "timeout")]);
+export function within(p, ms) {
+  let timer;
+  const timeout = new Promise(resolve => { timer = setTimeout(resolve, ms, "timeout"); });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Capture device diagnostics. Resolve readiness on the actual log event;
+ * the previous polling interval survived both timeout and process exit. */
+export function startDevice(bin, root, env, ...args) {
+  // Keep the readiness event even when the caller sets RUST_LOG=warn.
+  env = { ...env, RUST_LOG: [env.RUST_LOG, "webacp::pages::relay=info"].filter(Boolean).join(",") };
+  const child = spawn(bin, ["up", "--root", root, ...args], { env, stdio: ["ignore", "ignore", "pipe"] });
+  child.log = "";
+  child.ready = within(new Promise(resolve => {
+    let waiting = true;
+    child.stderr.setEncoding("utf8").on("data", chunk => {
+      child.log += chunk;
+      if (waiting && child.log.includes("connected to the relay")) {
+        waiting = false;
+        resolve(true);
+      }
+    });
+    child.once("exit", () => resolve(false));
+  }), 20000);
+  return child;
+}
 
 /** A page's Ed25519 key (PROTOCOL §2.1): `{ pair, pub }`. */
 export async function newKey(extractable = false) {

@@ -3,12 +3,12 @@
 // agent); nobody attaches to the task's own run; a page that watches the conversations hears of the task's; a page
 // that left the agent but stays connected is still told. A fake agent (fake-agent.mjs): no quota spent.
 // node tests/e2e/tasks-terminals.mjs <webacp> <root>      (WEBACP_E2E_RELAY: the local relay, default ws://127.0.0.1:8787)
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RELAY, b64, sleep, within, check, finish, pairDevice, sealedSocket } from "./lib.mjs";
+import { sleep, check, finish, startDevice } from "./lib.mjs";
+import { pages, takeEvent } from "./pages.mjs";
 
 const [bin, root] = process.argv.slice(2);
 const ORIGIN = "https://cards.example";
@@ -29,51 +29,21 @@ env = { FAKE_AGENT_LOG = ${str(path.join(home, "agent.jsonl"))} }
 const env = { ...process.env, WEBACP_HOME: home, RUST_LOG: "webacp=info" };
 
 // A browser of the app: its key, paired.
-async function newBrowser() {
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
-  const key = b64(await crypto.subtle.exportKey("raw", pair.publicKey));
-  const { status: { device, devicePub } } = await pairDevice({ bin, env, key, origin: ORIGIN });
-  return { pair, key, device, devicePub };
-}
-
-// A page of that browser: one connection. `next(method, wanted)`: the next notification of that kind `wanted` takes,
-// those that came before it was asked for included.
+const { newPage, open: connect } = pages(bin, env);
 async function open(browser) {
-  const page = { nextId: 1, pending: new Map(), got: [], waiters: [] };
-  const ts = Date.now();
-  const sig = b64(await crypto.subtle.sign("Ed25519", browser.pair.privateKey, new TextEncoder().encode(`webacp/connect/v1\n${browser.device}\n${ts}`)));
-  page.ws = sealedSocket(`${RELAY}/v1/connect?device=${browser.device}&key=${browser.key}&ts=${ts}&sig=${sig}`, { headers: { Origin: ORIGIN } }, { signingKey: browser.pair.privateKey, device: browser.device, devicePub: browser.devicePub });
-  await within(new Promise((online) => page.ws.addEventListener("message", (e) => {
-    const m = JSON.parse(e.data);
-    if (m.method === "_webacp/status") { if (m.params.device === "online") online(); return; }
-    if (m.id !== undefined && !m.method) return page.pending.get(m.id)?.(m);
-    if (!m.method) return;
-    page.got.push(m);
-    page.waiters = page.waiters.filter((w) => !w());
-  })), 8000);
-  page.request = (method, params = {}) => {
-    const id = page.nextId++;
-    const answer = new Promise((r) => page.pending.set(id, r));
-    page.ws.send(str({ jsonrpc: "2.0", id, method, params }));
-    return within(answer, 20000);
+  const page = await connect({ ...browser });
+  // Consume one matching notification, including those received before next().
+  page.next = async (method, wanted, ms) => {
+    const matches = m => m.method === method && wanted(m.params);
+    const m = await takeEvent(page, matches, ms);
+    return m === "timeout" ? m : m.params;
   };
-  page.next = (method, wanted, ms = 30000) => within(new Promise((r) => {
-    const look = () => {
-      const at = page.got.findIndex((m) => m.method === method && wanted(m.params));
-      if (at < 0) return false;
-      r(page.got.splice(at, 1)[0].params);
-      return true;
-    };
-    if (!look()) page.waiters.push(look);
-  }), ms);
   return page;
 }
 
-const [deskBrowser, phoneBrowser] = [await newBrowser(), await newBrowser()];
-const up = spawn(bin, ["up", "--root", root], { env, stdio: ["ignore", "ignore", "pipe"] });
-let upLog = ""; up.stderr.on("data", (d) => (upLog += d));
-for (let i = 0; i < 200 && !upLog.includes("connected to the relay"); i++) await sleep(100);
-check(upLog.includes("connected to the relay"), "device is up", upLog);
+const [deskBrowser, phoneBrowser] = [await newPage(ORIGIN), await newPage(ORIGIN)];
+const up = startDevice(bin, root, env);
+check(await up.ready === true, "device is up", up.log);
 
 try {
   // The desk's page starts an agent and a session; the phone's page attaches to it; a third page watches the
