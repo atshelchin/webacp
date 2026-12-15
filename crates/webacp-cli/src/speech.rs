@@ -501,7 +501,21 @@ impl Speech {
         let east = matches!(heard.1.as_deref(), Some("zh" | "yue" | "ja" | "ko"));
         let other = models.iter().find(|m| **m != first).cloned();
         match other {
-            Some(other) if !east => self.recognize(wav, other, None).await,
+            Some(other) if !east => match self.recognize(wav, other, None).await {
+                // Nothing from it where the first heard words (Parakeet now and then
+                // hears nothing in a room's faint noise): those words.
+                Ok(second) if !second.0.trim().is_empty() || heard.0.trim().is_empty() => {
+                    Ok(second)
+                }
+                Ok(_) => Ok(heard),
+                Err(error) if heard.0.trim().is_empty() => Err(error),
+                Err(error) => {
+                    tracing::warn!(
+                        "the second recognizer failed ({error}); the first one's words are kept"
+                    );
+                    Ok(heard)
+                }
+            },
             _ => Ok(heard),
         }
     }

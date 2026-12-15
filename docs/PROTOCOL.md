@@ -508,6 +508,60 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
 **旧方法。** `_webacp/speak`（0.3 的整段朗读）仍回答 `-32002`，旧页面据此改用浏览器的声音。
 
+### 3.8.1 通话（未发布）
+
+像打电话一样跟 agent 说话：页面只管把麦克风听到的声音一直发给设备，再把设备发来的声音放出来，**判断都在设备上**：
+
+- 只有人声算数：键盘、鼠标、风扇、房间的底噪都不算（Silero VAD，内置在 webacp 里，不用等语音程序）。
+- 停顿多久算说完，由这个人自己选（`pause`）；边想边说、讲得很长时等得更久，从不比选的短。
+- 说完后设备识别出文字，自己作为一轮 `session/prompt` 交给 agent，再把回复边写边念（只念要点，约 320 个字符，读到那一句的句末）。
+- agent 在说话时这个人开口：先压低它的声音，确认是人在说话（约 200 毫秒）就停下朗读、取消 agent 这一轮；下一轮提示里告诉 agent 这个人听到了哪里。
+- agent 在用工具干活时说的话不打断它，等这一轮结束后一起发出。
+
+`_webacp/info` 的 `speech.call` 不为空（`{"rate": 16000}`）就是支持通话；还要装了至少一种语言（`speech.languages`）。
+
+```json
+→ {"jsonrpc":"2.0","id":5,"method":"_webacp/voice/call","params":{"sessionId":"sess-1","pause":1.5,"lang":"zh"}}
+← {"jsonrpc":"2.0","id":5,"result":{"rate":16000,"encoding":"s16le"}}
+→ {"jsonrpc":"2.0","method":"_webacp/voice/hear","params":{"data":"<base64>"}}                       （一直发）
+← {"jsonrpc":"2.0","method":"_webacp/voice/hearing","params":{"on":true}}
+← {"jsonrpc":"2.0","method":"_webacp/voice/heard","params":{"turn":"webacp-call-7-1","text":"明天天气怎么样？","lang":"zh"}}
+← {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-1","update":{"sessionUpdate":"agent_message_chunk", …}}}
+← {"jsonrpc":"2.0","method":"_webacp/speech/audio","params":{"stream":"call-1","seq":0, …}}
+→ {"jsonrpc":"2.0","method":"_webacp/voice/hear","params":{"data":"<base64>","playing":{"stream":"call-1","seq":3}}}
+← {"jsonrpc":"2.0","method":"_webacp/voice/barge","params":{"action":"duck"}}
+← {"jsonrpc":"2.0","method":"_webacp/voice/barge","params":{"action":"interrupt"}}
+← {"jsonrpc":"2.0","method":"_webacp/voice/turn_ended","params":{"turn":"webacp-call-7-1","stopReason":"cancelled","error":null}}
+```
+
+**页面发的。**
+
+- `_webacp/voice/call {sessionId, pause?, lang?, voices?, spoken?, endOn?, context?}`：在这个频道的一个会话里开始通话；已经在这个会话里通话时，只改设置（换会话就挂掉原来的）。
+  - `pause`：停顿多少秒算说完（默认 1.5，0.5–30）。
+  - `lang`：识别和朗读用的语言提示（BCP-47），不给就自动判别；朗读用听到的语言（没装就用默认的）。`voices`：同 `_webacp/speech/say`。
+  - `spoken`：每个回复最多念多少个字符（到那一句的句末；默认 320，`0` 全念）。
+  - `endOn`：`"pause"`（默认）停顿就算说完；`"tap"` 只有 `_webacp/voice/tap` 才算。
+  - `context`：每一轮都放在这个人的话后面的内容块（页面自己的上下文），会写进对话记录。
+  - 没有这个会话（还没 `session/new` / `load` 的回答）时回答 `-32602`，没装语音时回答 `-32002`。回答 `{rate: 16000, encoding: "s16le"}`。
+- `_webacp/voice/hear {data, playing?}`（通知）：麦克风的声音，16 kHz 单声道 16 位小端 PCM，base64，每段多长都行（建议 50–100 毫秒）。页面一直发，不做任何判断；要打开浏览器的回声消除（`echoCancellation: true`），朗读的声音就不会被当成这个人的。
+  - `playing`：录这一段时页面正在放的朗读片段 `{stream, seq}`，没在放就不给。设备据此知道哪些声音可能是回声、这个人听到了哪里。
+  - 设备的时钟就是收到的声音：一段一段晚到、成批到，判断都一样；页面不发，时间就不走。
+- `_webacp/voice/tap`：这个人点了一下：说了话就算说完；没说话就当插话（停下朗读和 agent 这一轮）。
+- `_webacp/voice/mute {on}`：静音：听到的都扔掉，什么也不判断。
+- `_webacp/voice/next {prompt}`：只放进下一轮的内容块（比如页面上刚选中的东西）。
+- `_webacp/voice/hangup`：结束通话，停下正在念的。页面离开、agent 退出时设备自己结束（后者发 `_webacp/voice/ended {reason}`）。
+
+**设备发的。**
+
+- `_webacp/voice/hearing {on}`：这个人开始说话了（`true`）；或者刚才那点声音什么也不是（`false`：咳嗽、敲桌子）。
+- `_webacp/voice/heard {turn, text, lang, queued?}`：这个人说的话，马上作为一轮提示交给 agent（页面把它画成这个人的消息）。`queued: true`：agent 正在用工具，这句话等这一轮结束后再发（那时再来一个带 `turn` 的 `heard`）。`turn` 是这一轮提示的 id。
+- `session/update`：agent 的回复照常转给页面；这一轮提示的**回答不转给页面**，换成 `_webacp/voice/turn_ended {turn, stopReason, error}`。
+- `_webacp/speech/audio` / `done`：朗读的声音，`stream` 是 `call-<n>`，和 3.8 一样按 `seq` 排着放；页面收到就放。被打断的那个回复还在路上的片段，设备不再转给页面。页面自己的 `_webacp/speech/say` 不要用 `call-` 开头的流名。
+- `_webacp/voice/barge {action}`：`duck` 把朗读的音量压低（演示页压到 1/4），`release` 恢复，`interrupt` 立刻停下、扔掉还没放的片段。
+- `_webacp/voice/error {message}`：比如这一轮没能识别。
+
+页面自己发的 `session/prompt` 照常转发；它进行时设备当作 agent 在忙，这个人说的话等它结束。设备发的提示在这个人的话前后还带两段说明（只给 agent，不写进对话记录）：通话的说明（回复会被念出来，用口语、短句），和上次被打断时这个人听到了哪里。
+
 ### 3.9 目录（0.1.2 起）
 
 首次安装之后，换目录都在页面上完成，不需要登录到电脑上：
@@ -657,6 +711,8 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/speech/audio` / `done` / `error` / `progress` | 设备 → 浏览器 | 通知 | 朗读出的音频段、读完、出错、安装进度（3.8） |
 | `_webacp/speech/transcribe` | 浏览器 → 设备 | 请求 | 在这台电脑上识别一段录音（3.8） |
 | `_webacp/speak` | 浏览器 → 设备 | 请求 | 0.3 的整段朗读，0.7 起回答 `-32002`（3.8） |
+| `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | 浏览器 → 设备 | 请求（`hear` 是通知） | 通话：一直发麦克风的声音，设备判断、识别、交给 agent、朗读（3.8.1，未发布） |
+| `_webacp/voice/hearing` / `heard` / `barge` / `turn_ended` / `error` / `ended` | 设备 → 浏览器 | 通知 | 通话里这个人开口、说的话、插话、这一轮结束（3.8.1） |
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
 | `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |

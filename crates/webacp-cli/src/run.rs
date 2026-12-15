@@ -300,6 +300,13 @@ impl AgentRun {
 
     /// Pass a message from the page to the agent.
     pub fn send_from_page(&mut self, message: &Value) {
+        self.send_recorded(message, Vec::new());
+    }
+
+    /// Pass a prompt to the agent as the page's (a voice call's turn,
+    /// `crate::call`): `unrecorded` blocks go after its own, to the agent
+    /// only, not into the conversation's record.
+    pub fn send_recorded(&mut self, message: &Value, unrecorded: Vec<Value>) {
         self.recorder.page_said(message);
         // A session's first prompt gets, in front (not in the record): where
         // the app keeps its data and the rules of its folder (not every agent
@@ -315,7 +322,7 @@ impl AgentRun {
             .flatten();
         let context = session.as_ref().and_then(|s| self.context.remove(s));
         let earlier = self.recorder.take_handoff(message);
-        if context.is_none() && earlier.is_none() {
+        if context.is_none() && earlier.is_none() && unrecorded.is_empty() {
             self.send(message);
             return;
         }
@@ -324,6 +331,7 @@ impl AgentRun {
             .pointer_mut("/params/prompt")
             .and_then(Value::as_array_mut)
         {
+            prompt.extend(unrecorded);
             if let Some(earlier) = earlier {
                 prompt.insert(0, serde_json::json!({ "type": "text", "text": earlier }));
             }

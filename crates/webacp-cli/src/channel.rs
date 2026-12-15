@@ -22,12 +22,16 @@
 //!   `crate::workspace`): sessions may open there though it is not shared,
 //!   the agent is told the folder's rules, and their conversations are
 //!   recorded there.
+//! - A voice call (`_webacp/voice/*`, `crate::call`): the page sends what
+//!   its microphone hears; the device notices the person's turns, prompts
+//!   the agent itself (prompts with the device's own ids, whose answers the
+//!   page does not get) and reads the reply aloud.
 //! - Permission requests the page leaves unanswered are cancelled after
 //!   [`crate::run::PERMISSION_TIMEOUT`].
 //! - When the page goes away the run is parked; `_webacp/resume` from the
 //!   same browser key takes it back, with what the agent said meanwhile.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -103,6 +107,9 @@ pub fn spawn(
             terms: HashMap::new(),
             next_term: 0,
             push_tx,
+            call: None,
+            own_prompts: HashSet::new(),
+            speaker: None,
         };
         let revoked = cfg.revoked.subscribe();
         state.run_loop(rx, cancels, late, revoked, push).await;
@@ -154,6 +161,19 @@ struct Channel {
     next_term: u64,
     /// Notifications for the page from other threads (terminal output).
     push_tx: mpsc::UnboundedSender<(String, Value)>,
+    /// The voice call on this channel (§3.8.1).
+    call: Option<crate::call::Call>,
+    /// The device's own prompts (a call's turns) still unanswered: their
+    /// answers stay here, also after the call ended.
+    own_prompts: HashSet<String>,
+    /// What a call says, in order (`speech.say` / `stop`, one after another).
+    speaker: Option<mpsc::UnboundedSender<Speak>>,
+}
+
+/// Speech for a call, in the order it was decided.
+enum Speak {
+    Say(Value),
+    Stop(String),
 }
 
 type Refusal = (i64, String);
@@ -320,6 +340,23 @@ impl Channel {
                 Some((method, params)) = push.recv() => {
                     if method == crate::terminal::EXIT {
                         self.terms.remove(params["term"].as_str().unwrap_or_default());
+                    }
+                    if method == crate::call::WORDS {
+                        tracing::debug!(channel = self.channel(), "a call's words: {params}");
+                        let effects = self.call.as_mut().map(|c| c.words(&params)).unwrap_or_default();
+                        self.call_effects(effects);
+                        continue;
+                    }
+                    if method.starts_with("_webacp/speech/") {
+                        // A call's reply that was stopped (or a call that ended): its pieces still on their way stay here.
+                        let pass = match self.call.as_mut() {
+                            Some(call) => call.speech(&method, &params),
+                            None => method != "_webacp/speech/audio"
+                                || !params["stream"].as_str().is_some_and(|s| s.starts_with(crate::call::STREAM_PREFIX)),
+                        };
+                        if !pass {
+                            continue;
+                        }
                     }
                     self.notify_page(&method, params);
                 }
@@ -643,7 +680,11 @@ impl Channel {
         }
         if method.starts_with("_webacp/") {
             let params = message.get("params").cloned().unwrap_or(Value::Null);
-            let outcome = self.local(&method, &params).await;
+            let outcome = if method.starts_with("_webacp/voice/") {
+                self.voice(&method, &params).await
+            } else {
+                self.local(&method, &params).await
+            };
             if let Some(id) = &id {
                 match &outcome {
                     Ok(result) => self.reply(id, result.clone()),
@@ -739,7 +780,14 @@ impl Channel {
             }
         };
         match checked {
-            Ok(()) => self.pass_to_agent(&message),
+            Ok(()) => {
+                if method == "session/prompt"
+                    && let Some(call) = self.call.as_mut()
+                {
+                    call.page_prompt(&message);
+                }
+                self.pass_to_agent(&message)
+            }
             Err((code, text)) => {
                 tracing::info!(channel = self.channel(), method, "refused: {text}");
                 if let Some(id) = id {
@@ -959,7 +1007,9 @@ impl Channel {
                 "parked": self.info.key.as_deref().map(|key| self.cfg.lot.list(key)).unwrap_or_default(),
                 "limits": { "agents": self.cfg.max_agents, "runningAgents": self.cfg.running.count() },
                 // Speech on this computer (§18): what is installed.
-                "speech": { "engine": "webacp-speech", "languages": self.cfg.speech.languages() },
+                "speech": { "engine": "webacp-speech", "languages": self.cfg.speech.languages(),
+                            // Voice calls (§3.8.1): the page sends its microphone, 16 kHz.
+                            "call": { "rate": crate::call::silero::RATE } },
                 "workspace": self.workspace(),
                 "memory": self.cfg.memory.as_ref().map(|m| json!({
                     "updating": m.updating().is_some_and(|dir| Some(dir) == self.workspace()),
@@ -1663,10 +1713,190 @@ impl Channel {
             tracing::debug!(channel = self.channel(), "agent stdout (not JSON): {line}");
             return;
         };
-        let forward = self.run.as_mut().is_some_and(|run| run.observe(&message));
+        let mut forward = self.run.as_mut().is_some_and(|run| run.observe(&message));
+        // The answer to a call's own prompt is the device's, not the page's.
+        if message.get("method").is_none()
+            && let Some(id) = message.get("id").and_then(Value::as_str)
+            && self.own_prompts.remove(id)
+        {
+            forward = false;
+        }
         if forward {
             self.send_to_page(&line);
         }
+        if let Some(call) = self.call.as_mut() {
+            let effects = call.agent_said(&message);
+            self.call_effects(effects);
+        }
+    }
+
+    /// `_webacp/voice/*` (§3.8.1).
+    async fn voice(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
+        let no_call = || {
+            (
+                INVALID_PARAMS,
+                "No voice call on this channel (`_webacp/voice/call`)".to_string(),
+            )
+        };
+        let effects = match method {
+            "_webacp/voice/call" => {
+                let session = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .ok_or((
+                        INVALID_PARAMS,
+                        "sessionId: the session to talk in".to_string(),
+                    ))?
+                    .to_string();
+                let run = self.run.as_ref().ok_or((
+                    AGENT_UNAVAILABLE,
+                    "No agent is running on this channel".to_string(),
+                ))?;
+                if !run.sessions.contains(&session) {
+                    return Err((
+                        INVALID_PARAMS,
+                        format!("No session {session:?} on this channel"),
+                    ));
+                }
+                if self.cfg.speech.languages().is_empty() {
+                    return Err((
+                        AGENT_UNAVAILABLE,
+                        "No speech is installed on this computer (`_webacp/speech/install`)"
+                            .to_string(),
+                    ));
+                }
+                let mut effects = Vec::new();
+                match self.call.as_mut() {
+                    Some(call) if call.session == session => call.settings(params),
+                    _ => {
+                        if let Some(mut old) = self.call.take() {
+                            effects = old.hangup();
+                        }
+                        tracing::info!(channel = self.channel(), "voice call");
+                        self.call = Some(crate::call::Call::new(session, self.channel(), params));
+                    }
+                }
+                self.call_effects(effects);
+                // Its models loaded now, not at the first words.
+                self.cfg
+                    .speech
+                    .warm(params.get("lang").and_then(Value::as_str))
+                    .await;
+                return Ok(json!({ "rate": crate::call::silero::RATE, "encoding": "s16le" }));
+            }
+            "_webacp/voice/hear" => {
+                // Audio after the call ended (on its way meanwhile): nothing to hear it.
+                let Some(call) = self.call.as_mut() else {
+                    return Ok(json!({}));
+                };
+                call.hear(params).map_err(|e| (INVALID_PARAMS, e))?
+            }
+            "_webacp/voice/tap" => self.call.as_mut().ok_or_else(no_call)?.tap(),
+            "_webacp/voice/mute" => {
+                let on = params.get("on").and_then(Value::as_bool).unwrap_or(true);
+                self.call.as_mut().ok_or_else(no_call)?.mute(on)
+            }
+            "_webacp/voice/next" => {
+                let blocks = params
+                    .get("prompt")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                self.call.as_mut().ok_or_else(no_call)?.next(blocks);
+                Vec::new()
+            }
+            "_webacp/voice/hangup" => match self.call.take() {
+                Some(mut call) => {
+                    tracing::info!(channel = self.channel(), "voice call ended");
+                    call.hangup()
+                }
+                None => Vec::new(),
+            },
+            _ => return Err((METHOD_NOT_FOUND, format!("Unknown method {method}"))),
+        };
+        self.call_effects(effects);
+        Ok(json!({}))
+    }
+
+    /// Carry out what the call decided.
+    fn call_effects(&mut self, effects: Vec<crate::call::Effect>) {
+        use crate::call::Effect;
+        for effect in effects {
+            match effect {
+                Effect::Notify(method, params) => self.notify_page(method, params),
+                Effect::Prompt {
+                    id,
+                    message,
+                    hidden,
+                } => match self.run.as_mut() {
+                    Some(run) => {
+                        self.own_prompts.insert(id);
+                        run.send_recorded(&message, hidden);
+                    }
+                    None => self.notify_page(
+                        "_webacp/voice/error",
+                        json!({ "message": "the agent is not running" }),
+                    ),
+                },
+                Effect::ToAgent(message) => {
+                    if let Some(run) = &self.run {
+                        run.send(&message);
+                    }
+                }
+                Effect::Say(params) => self.speak(Speak::Say(params)),
+                Effect::Stop(stream) => self.speak(Speak::Stop(stream)),
+                Effect::Transcribe { turn, wav, lang } => {
+                    tracing::debug!(
+                        channel = self.channel(),
+                        turn,
+                        bytes = wav.len(),
+                        "a call's turn: hearing its words"
+                    );
+                    let speech = self.cfg.speech.clone();
+                    let push = self.push_tx.clone();
+                    tokio::spawn(async move {
+                        let words = match speech.transcribe(&wav, lang.as_deref()).await {
+                            Ok((text, lang)) => json!({ "turn": turn, "text": text, "lang": lang }),
+                            Err(error) => json!({ "turn": turn, "error": error }),
+                        };
+                        let _ = push.send((crate::call::WORDS.into(), words));
+                    });
+                }
+            }
+        }
+    }
+
+    /// Speech for the call, said in order by one task of this channel's.
+    fn speak(&mut self, job: Speak) {
+        let speaker = self.speaker.get_or_insert_with(|| {
+            let (tx, mut rx) = mpsc::unbounded_channel::<Speak>();
+            let speech = self.cfg.speech.clone();
+            let push = self.push_tx.clone();
+            let channel = self.info.channel.to_string();
+            tokio::spawn(async move {
+                while let Some(job) = rx.recv().await {
+                    match job {
+                        Speak::Say(mut params) => {
+                            let mut said = speech.say(&channel, &push, &params).await;
+                            // The language heard is not one this computer speaks: its default one.
+                            if said.is_err() && params.get("lang").is_some() {
+                                params.as_object_mut().map(|p| p.remove("lang"));
+                                said = speech.say(&channel, &push, &params).await;
+                            }
+                            if let Err(message) = said {
+                                let _ = push.send((
+                                    "_webacp/speech/error".into(),
+                                    json!({ "stream": params["stream"], "message": message }),
+                                ));
+                            }
+                        }
+                        Speak::Stop(stream) => speech.stop(&channel, Some(&stream)).await,
+                    }
+                }
+            });
+            tx
+        });
+        let _ = speaker.send(job);
     }
 
     async fn agent_exited(&mut self) {
@@ -1682,6 +1912,14 @@ impl Channel {
             "agent exited"
         );
         self.cfg.status.set_agent(self.channel(), None);
+        if let Some(mut call) = self.call.take() {
+            let effects = call.hangup();
+            self.call_effects(effects);
+            self.notify_page(
+                "_webacp/voice/ended",
+                json!({ "reason": "the agent exited" }),
+            );
+        }
         self.notify_page(
             "_webacp/agent_exited",
             json!({ "agent": run.spec.id, "code": code, "stderr": stderr }),

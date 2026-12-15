@@ -1,0 +1,779 @@
+//! A voice call (PROTOCOL.md §3.8.1, DESIGN.md §18.8): the page only sends
+//! what its microphone hears and plays what it is sent; this computer
+//! listens, notices when the person has finished (or talks over the agent),
+//! hears their words, prompts the agent itself and reads the reply aloud as
+//! it streams.
+//!
+//! [`Call`] decides; the channel carries out what it decides ([`Effect`]):
+//! notifications for the page, the prompt and `session/cancel` for the
+//! agent, speech to say or stop, recordings to transcribe.
+
+pub mod ear;
+pub mod silero;
+
+use std::collections::VecDeque;
+
+use base64::Engine as _;
+use serde_json::{Value, json};
+
+use ear::{END_SILENCE_MS, Ear, Floor, Heard};
+
+/// Internal: a transcription done (pushed on the channel's own queue).
+pub const WORDS: &str = "\u{1f}call/words";
+/// Speech streams of a call are named `call-<turn>`.
+pub const STREAM_PREFIX: &str = "call-";
+/// A reply's gist read aloud (characters; the rest stays on the page).
+const SPOKEN_CHARS: usize = 320;
+/// How much of what was heard an interruption note quotes.
+const NOTE_CHARS: usize = 100;
+/// Ahead of each turn's words (agent-facing; not in the conversation's record).
+pub const PREAMBLE: &str = "(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask.)";
+
+/// The note for the agent after the person stopped its reply: what they heard of it.
+pub fn interruption_note(heard: &str, continued: bool) -> String {
+    let said = heard.split_whitespace().collect::<Vec<_>>().join(" ");
+    if said.is_empty() && continued {
+        return "(Voice conversation: the person had not finished: this message continues their previous one, which you began answering before they went on. Take both together as one request.)".into();
+    }
+    if said.is_empty() {
+        return "(Voice conversation: the person stopped your last reply before any of it was read aloud; they heard none of it.)".into();
+    }
+    let chars: Vec<char> = said.chars().collect();
+    let tail = if chars.len() > NOTE_CHARS {
+        format!(
+            "…{}",
+            chars[chars.len() - NOTE_CHARS..].iter().collect::<String>()
+        )
+    } else {
+        said
+    };
+    format!(
+        "(Voice conversation: the person stopped your last spoken reply. They heard it up to \"{tail}\"; nothing after that was heard, so do not assume they know it.)"
+    )
+}
+
+/// What the channel is to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// A notification for the page.
+    Notify(&'static str, Value),
+    /// A prompt for the agent (`id` is the device's own); `hidden` blocks go
+    /// to the agent after the recorded ones and stay out of the record.
+    Prompt {
+        id: String,
+        message: Value,
+        hidden: Vec<Value>,
+    },
+    /// A notification for the agent (`session/cancel`).
+    ToAgent(Value),
+    /// `_webacp/speech/say` params, for this channel.
+    Say(Value),
+    /// Stop a speech stream of this channel.
+    Stop(String),
+    /// Hear a recording (WAV, base64), then `WORDS {turn, text, lang}` or `{turn, error}`.
+    Transcribe {
+        turn: u64,
+        wav: String,
+        lang: Option<String>,
+    },
+}
+
+/// The agent's reply being read aloud.
+#[derive(Default)]
+struct Reading {
+    stream: String,
+    /// Characters given to speech so far.
+    said: usize,
+    /// `more: false` sent: nothing more of this reply is read.
+    closed: bool,
+    /// Speech said everything it was given, or stopped.
+    done: bool,
+    /// Sentences by the seq of their first piece.
+    sentences: Vec<(u64, String)>,
+    /// The piece the page last said it played.
+    played: Option<u64>,
+}
+
+pub struct Call {
+    pub session: String,
+    ear: Ear,
+    /// The language to hear and speak, when the page knows it.
+    lang: Option<String>,
+    voices: Option<Value>,
+    spoken: usize,
+    /// Blocks after every turn's words (the page's own context).
+    context: Vec<Value>,
+    /// Blocks after the next turn's words only.
+    next: Vec<Value>,
+    prefix: String,
+    /// Turns heard, and prompts sent (the ids of both).
+    turns: u64,
+    sent: u64,
+    /// The device's prompt in flight: its id, and the language heard.
+    prompt: Option<(String, Option<String>)>,
+    /// The page's own prompts in flight in this session.
+    page_prompts: Vec<String>,
+    /// Words that wait for the agent's turn to end (it was working with a tool).
+    queue: VecDeque<(String, Option<String>)>,
+    /// For the next turn: what the person heard of the reply they stopped.
+    note: Option<String>,
+    reading: Option<Reading>,
+    /// The rest of a stopped reply is not read.
+    hush: bool,
+    /// The agent's last tool call, and whether it is still working with it
+    /// (not thinking): then the person's words wait for its turn to end.
+    tool: Option<(String, bool)>,
+}
+
+impl Call {
+    /// `_webacp/voice/call` params (the channel checked the session).
+    pub fn new(session: String, channel: u32, params: &Value) -> Call {
+        let mut call = Call {
+            session,
+            ear: Ear::new(END_SILENCE_MS),
+            lang: None,
+            voices: None,
+            spoken: SPOKEN_CHARS,
+            context: Vec::new(),
+            next: Vec::new(),
+            prefix: format!("webacp-call-{channel}-"),
+            turns: 0,
+            sent: 0,
+            prompt: None,
+            page_prompts: Vec::new(),
+            queue: VecDeque::new(),
+            note: None,
+            reading: None,
+            hush: false,
+            tool: None,
+        };
+        call.settings(params);
+        call
+    }
+
+    /// The settings a page may change during the call.
+    pub fn settings(&mut self, params: &Value) {
+        if let Some(pause) = params.get("pause").and_then(Value::as_f64) {
+            self.ear.set_pause((pause * 1000.0).clamp(500.0, 30_000.0));
+        }
+        if let Some(lang) = params.get("lang") {
+            self.lang = lang.as_str().filter(|l| !l.is_empty()).map(str::to_owned);
+        }
+        if let Some(voices) = params.get("voices") {
+            self.voices = voices.is_object().then(|| voices.clone());
+        }
+        if let Some(spoken) = params.get("spoken").and_then(Value::as_u64) {
+            self.spoken = spoken as usize;
+        }
+        if let Some(end) = params.get("endOn").and_then(Value::as_str) {
+            self.ear.auto = end != "tap";
+        }
+        if let Some(context) = params.get("context").and_then(Value::as_array) {
+            self.context = context.clone();
+        }
+    }
+
+    /// The prompt ids that are the device's.
+    #[cfg(test)]
+    pub fn owns(&self, id: &str) -> bool {
+        id.starts_with(&self.prefix)
+    }
+
+    /// The agent has a turn under way (the device's or the page's).
+    fn agent_busy(&self) -> bool {
+        self.prompt.is_some() || !self.page_prompts.is_empty()
+    }
+
+    fn floor(&self, playing: bool) -> Floor {
+        let reading = self.reading.as_ref().is_some_and(|r| !r.done);
+        let working = self.tool.as_ref().is_some_and(|t| t.1);
+        Floor {
+            playing,
+            agent: playing || reading || (self.agent_busy() && !working),
+        }
+    }
+
+    /// `_webacp/voice/hear {data, playing?}`: audio from the page.
+    pub fn hear(&mut self, params: &Value) -> Result<Vec<Effect>, String> {
+        let data = params.get("data").and_then(Value::as_str).unwrap_or("");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|_| "data: 16-bit PCM as base64".to_string())?;
+        let pcm: Vec<i16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        let playing = params.get("playing").filter(|p| p.is_object());
+        if let (Some(p), Some(r)) = (playing, self.reading.as_mut())
+            && p.get("stream").and_then(Value::as_str) == Some(r.stream.as_str())
+        {
+            r.played = p.get("seq").and_then(Value::as_u64).or(r.played);
+        }
+        let heard = self.ear.hear(&pcm, self.floor(playing.is_some()));
+        if !heard.is_empty() {
+            let what: Vec<String> = heard
+                .iter()
+                .map(|h| match h {
+                    Heard::Turn { audio } => format!("Turn({} samples)", audio.len()),
+                    h => format!("{h:?}"),
+                })
+                .collect();
+            tracing::debug!(frames = self.ear.frames(), "a call heard {what:?}");
+        }
+        Ok(self.apply(heard))
+    }
+
+    /// `_webacp/voice/tap`: what they said goes out; else the agent stops.
+    pub fn tap(&mut self) -> Vec<Effect> {
+        let (sent, heard) = self.ear.tap();
+        let mut out = self.apply(heard);
+        if !sent {
+            out.extend(self.interrupt(false));
+        }
+        out
+    }
+
+    pub fn mute(&mut self, on: bool) -> Vec<Effect> {
+        let heard = self.ear.set_muted(on);
+        self.apply(heard)
+    }
+
+    /// `_webacp/voice/next {prompt}`: blocks for the next turn only.
+    pub fn next(&mut self, blocks: Vec<Value>) {
+        self.next = blocks;
+    }
+
+    fn apply(&mut self, heard: Vec<Heard>) -> Vec<Effect> {
+        let mut out = Vec::new();
+        for h in heard {
+            match h {
+                Heard::Hearing(on) => {
+                    out.push(Effect::Notify("_webacp/voice/hearing", json!({ "on": on })))
+                }
+                Heard::Duck => out.push(Effect::Notify(
+                    "_webacp/voice/barge",
+                    json!({ "action": "duck" }),
+                )),
+                Heard::Release => out.push(Effect::Notify(
+                    "_webacp/voice/barge",
+                    json!({ "action": "release" }),
+                )),
+                Heard::Interrupt { continued } => out.extend(self.interrupt(continued)),
+                Heard::Turn { audio } => {
+                    self.turns += 1;
+                    out.push(Effect::Transcribe {
+                        turn: self.turns,
+                        wav: base64::engine::general_purpose::STANDARD.encode(wav(&audio)),
+                        lang: self.lang.clone(),
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// The person took the floor: the reply's voice stops, the agent's turn too.
+    fn interrupt(&mut self, continued: bool) -> Vec<Effect> {
+        let mut out = vec![Effect::Notify(
+            "_webacp/voice/barge",
+            json!({ "action": "interrupt" }),
+        )];
+        let reading = self
+            .reading
+            .as_ref()
+            .filter(|r| !r.done || r.played.is_some());
+        let heard = reading.map(|r| {
+            let upto = r.played.unwrap_or(0);
+            r.sentences
+                .iter()
+                .filter(|(seq, _)| *seq <= upto && r.played.is_some())
+                .map(|(_, s)| s.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+        let speaking = reading.is_some();
+        if let Some(r) = self.reading.as_mut() {
+            if !r.done {
+                out.push(Effect::Stop(r.stream.clone()));
+            }
+            r.closed = true;
+            r.done = true;
+        }
+        self.reading = None;
+        let busy = self.agent_busy();
+        if !speaking && !busy {
+            return out;
+        }
+        // A second interruption before the person's words went out keeps the first note.
+        if speaking || self.note.is_none() {
+            self.note = Some(interruption_note(heard.as_deref().unwrap_or(""), continued));
+        }
+        if busy {
+            self.hush = true;
+            out.push(Effect::ToAgent(json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": self.session } })));
+        }
+        out
+    }
+
+    /// The words of a turn (`WORDS`).
+    pub fn words(&mut self, params: &Value) -> Vec<Effect> {
+        let text = params
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let lang = params
+            .get("lang")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if let Some(error) = params.get("error").and_then(Value::as_str) {
+            return vec![Effect::Notify(
+                "_webacp/voice/error",
+                json!({ "message": format!("could not hear what was said: {error}") }),
+            )];
+        }
+        if text.is_empty() {
+            return vec![Effect::Notify(
+                "_webacp/voice/hearing",
+                json!({ "on": false }),
+            )];
+        }
+        self.queue.push_back((text, lang));
+        self.flush()
+    }
+
+    /// Send what waits, unless the agent has a turn under way.
+    fn flush(&mut self) -> Vec<Effect> {
+        if self.agent_busy() || self.queue.is_empty() {
+            if let Some((text, lang)) = self.queue.back().filter(|_| self.agent_busy()) {
+                return vec![Effect::Notify(
+                    "_webacp/voice/heard",
+                    json!({ "text": text, "lang": lang, "queued": true }),
+                )];
+            }
+            return Vec::new();
+        }
+        let (mut text, lang) = self.queue.pop_front().unwrap();
+        while let Some((more, _)) = self.queue.pop_front() {
+            text.push('\n');
+            text.push_str(&more);
+        }
+        self.sent += 1;
+        let id = format!("{}{}", self.prefix, self.sent);
+        let mut prompt = vec![json!({ "type": "text", "text": text })];
+        prompt.append(&mut std::mem::take(&mut self.next));
+        prompt.extend(self.context.iter().cloned());
+        let mut hidden = vec![json!({ "type": "text", "text": PREAMBLE })];
+        if let Some(note) = self.note.take() {
+            hidden.push(json!({ "type": "text", "text": note }));
+        }
+        let message = json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
+                              "params": { "sessionId": self.session, "prompt": prompt } });
+        self.prompt = Some((id.clone(), lang.clone()));
+        self.hush = false;
+        self.tool = None;
+        self.reading = None;
+        vec![
+            Effect::Notify(
+                "_webacp/voice/heard",
+                json!({ "turn": id, "text": text, "lang": lang }),
+            ),
+            Effect::Prompt {
+                id,
+                message,
+                hidden,
+            },
+        ]
+    }
+
+    /// The page sent a prompt of its own in this session.
+    pub fn page_prompt(&mut self, message: &Value) {
+        if message.pointer("/params/sessionId").and_then(Value::as_str)
+            == Some(self.session.as_str())
+            && let Some(id) = message.get("id")
+        {
+            self.page_prompts.push(crate::run::id_key(id));
+        }
+    }
+
+    /// A line from the agent (after the channel noted it).
+    pub fn agent_said(&mut self, message: &Value) -> Vec<Effect> {
+        let mut out = Vec::new();
+        if message.get("method").is_none() {
+            let Some(raw) = message.get("id") else {
+                return out;
+            };
+            let id = crate::run::id_key(raw);
+            if let Some(own) = raw
+                .as_str()
+                .filter(|own| self.prompt.as_ref().is_some_and(|(p, _)| p == own))
+            {
+                let id = own.to_string();
+                self.prompt = None;
+                self.tool = None;
+                if let Some(r) = self.reading.as_mut().filter(|r| !r.closed) {
+                    r.closed = true;
+                    out.push(Effect::Say(
+                        json!({ "stream": r.stream, "text": "", "more": false }),
+                    ));
+                }
+                let reason = message
+                    .pointer("/result/stopReason")
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                let error = message.pointer("/error/message").cloned();
+                out.push(Effect::Notify(
+                    "_webacp/voice/turn_ended",
+                    json!({ "turn": id, "stopReason": reason, "error": error }),
+                ));
+            } else if let Some(at) = self.page_prompts.iter().position(|p| *p == id) {
+                self.page_prompts.remove(at);
+                self.tool = None;
+            } else {
+                return out;
+            }
+            out.extend(self.flush());
+            return out;
+        }
+        if message.get("method").and_then(Value::as_str) != Some("session/update")
+            || message.pointer("/params/sessionId").and_then(Value::as_str)
+                != Some(self.session.as_str())
+        {
+            return out;
+        }
+        let update = &message["params"]["update"];
+        match update["sessionUpdate"].as_str() {
+            Some("agent_message_chunk") if self.prompt.is_some() && !self.hush => {
+                if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
+                    out.extend(self.read(text));
+                }
+            }
+            Some("tool_call") => {
+                let open = !matches!(update["status"].as_str(), Some("completed" | "failed"));
+                let id = update["toolCallId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                self.tool = Some((id, open && update["kind"].as_str() != Some("think")));
+            }
+            Some("tool_call_update") => {
+                if let Some(t) = self.tool.as_mut()
+                    && update["toolCallId"].as_str() == Some(t.0.as_str())
+                    && matches!(update["status"].as_str(), Some("completed" | "failed"))
+                {
+                    t.1 = false;
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// Read more of the reply aloud: its gist (`spoken` characters, to the
+    /// end of that sentence).
+    fn read(&mut self, text: &str) -> Vec<Effect> {
+        let lang = self
+            .prompt
+            .as_ref()
+            .and_then(|p| p.1.clone())
+            .or_else(|| self.lang.clone());
+        let stream = format!("{STREAM_PREFIX}{}", self.sent);
+        let r = self.reading.get_or_insert_with(|| Reading {
+            stream,
+            ..Reading::default()
+        });
+        if r.closed {
+            return Vec::new();
+        }
+        let mut piece = text.to_string();
+        let mut last = false;
+        if self.spoken > 0 && r.said + text.chars().count() > self.spoken {
+            let from = self.spoken.saturating_sub(r.said);
+            if let Some((i, c)) = text
+                .char_indices()
+                .skip(from)
+                .find(|(_, c)| matches!(c, '.' | '!' | '?' | '。' | '！' | '？' | '\n'))
+            {
+                piece = text[..i + c.len_utf8()].to_string();
+                last = true;
+            }
+        }
+        r.said += piece.chars().count();
+        r.closed = last;
+        let mut params = json!({ "stream": r.stream, "text": piece, "more": !last });
+        if let Some(lang) = lang {
+            params["lang"] = json!(lang);
+        }
+        if let Some(voices) = &self.voices {
+            params["voices"] = voices.clone();
+        }
+        vec![Effect::Say(params)]
+    }
+
+    /// Speech of this channel (`_webacp/speech/audio` / `done`, before they go to the page);
+    /// whether it goes on to the page. A piece of a reply that was stopped (it was on its way
+    /// when the person took the floor) does not: the page plays whatever it gets.
+    pub fn speech(&mut self, method: &str, params: &Value) -> bool {
+        let stream = params["stream"].as_str().unwrap_or_default();
+        let current = self.reading.as_mut().filter(|r| r.stream == stream);
+        match (method, current) {
+            ("_webacp/speech/audio", Some(r)) => {
+                if let (Some(seq), Some(text)) = (params["seq"].as_u64(), params["text"].as_str()) {
+                    r.sentences.push((seq, text.to_string()));
+                }
+                true
+            }
+            ("_webacp/speech/audio", None) => !stream.starts_with(STREAM_PREFIX),
+            ("_webacp/speech/done" | "_webacp/speech/error", Some(r)) => {
+                r.done = true;
+                true
+            }
+            _ => true,
+        }
+    }
+
+    /// The call ends: what is being said stops.
+    pub fn hangup(&mut self) -> Vec<Effect> {
+        let mut out = Vec::new();
+        if let Some(r) = self.reading.take().filter(|r| !r.done) {
+            out.push(Effect::Stop(r.stream));
+        }
+        out.extend(
+            self.ear
+                .set_muted(true)
+                .into_iter()
+                .filter_map(|h| match h {
+                    Heard::Release => Some(Effect::Notify(
+                        "_webacp/voice/barge",
+                        json!({ "action": "release" }),
+                    )),
+                    _ => None,
+                }),
+        );
+        out
+    }
+}
+
+/// 16 kHz mono 16-bit WAV.
+fn wav(samples: &[i16]) -> Vec<u8> {
+    let data = samples.len() as u32 * 2;
+    let mut out = Vec::with_capacity(44 + data as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&silero::RATE.to_le_bytes());
+    out.extend_from_slice(&(silero::RATE * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data.to_le_bytes());
+    for s in samples {
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call() -> Call {
+        Call::new("s1".into(), 7, &json!({ "pause": 1.5 }))
+    }
+
+    fn chunk(session: &str, text: &str) -> Value {
+        json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": session,
+                "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } } } })
+    }
+
+    fn prompted(c: &mut Call) -> String {
+        let out = c.words(&json!({ "turn": 1, "text": "what time is it", "lang": "en" }));
+        let Some(Effect::Prompt {
+            id,
+            message,
+            hidden,
+        }) = out.last()
+        else {
+            panic!("{out:?}")
+        };
+        assert_eq!(message["params"]["prompt"][0]["text"], "what time is it");
+        assert_eq!(hidden[0]["text"], PREAMBLE);
+        assert!(c.owns(id));
+        id.clone()
+    }
+
+    #[test]
+    fn words_become_the_agents_prompt_and_its_reply_is_read_aloud() {
+        let mut c = call();
+        let id = prompted(&mut c);
+        let says = c.agent_said(&chunk("s1", "It is three. "));
+        assert_eq!(
+            says,
+            vec![Effect::Say(
+                json!({ "stream": "call-1", "text": "It is three. ", "more": true, "lang": "en" })
+            )]
+        );
+        // Another session's words are not read.
+        assert!(c.agent_said(&chunk("s2", "elsewhere")).is_empty());
+        let end = c.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
+        );
+        assert!(end.contains(&Effect::Say(
+            json!({ "stream": "call-1", "text": "", "more": false })
+        )));
+        assert!(matches!(
+            end.last(),
+            Some(Effect::Notify("_webacp/voice/turn_ended", _))
+        ));
+    }
+
+    #[test]
+    fn only_the_gist_is_read() {
+        let mut c = call();
+        prompted(&mut c);
+        let long = "word ".repeat(70) + "end of it. And more after.";
+        let out = c.agent_said(&chunk("s1", &long));
+        let Some(Effect::Say(p)) = out.first() else {
+            panic!()
+        };
+        assert!(p["text"].as_str().unwrap().ends_with("end of it."));
+        assert_eq!(p["more"], false);
+        assert!(c.agent_said(&chunk("s1", "Later words.")).is_empty());
+    }
+
+    #[test]
+    fn talking_over_it_stops_the_voice_and_the_turn_and_tells_the_agent_what_was_heard() {
+        let mut c = call();
+        prompted(&mut c);
+        c.agent_said(&chunk("s1", "First sentence. Second sentence."));
+        c.speech(
+            "_webacp/speech/audio",
+            &json!({ "stream": "call-1", "seq": 0, "text": "First sentence." }),
+        );
+        c.speech(
+            "_webacp/speech/audio",
+            &json!({ "stream": "call-1", "seq": 1 }),
+        );
+        c.speech(
+            "_webacp/speech/audio",
+            &json!({ "stream": "call-1", "seq": 2, "text": "Second sentence." }),
+        );
+        c.reading.as_mut().unwrap().played = Some(1);
+        let out = c.interrupt(false);
+        assert!(out.contains(&Effect::Stop("call-1".into())));
+        assert!(
+            out.iter()
+                .any(|e| matches!(e, Effect::ToAgent(m) if m["method"] == "session/cancel"))
+        );
+        // What follows of that reply is not read.
+        assert!(c.agent_said(&chunk("s1", "more")).is_empty());
+        let note = c.note.clone().unwrap();
+        assert!(note.contains("\"First sentence.\""), "{note}");
+        assert!(!note.contains("Second"));
+    }
+
+    #[test]
+    fn pieces_of_a_stopped_reply_on_their_way_are_not_passed_on() {
+        let mut c = call();
+        prompted(&mut c);
+        c.agent_said(&chunk("s1", "First sentence. Second sentence."));
+        assert!(c.speech(
+            "_webacp/speech/audio",
+            &json!({ "stream": "call-1", "seq": 0, "text": "First sentence." })
+        ));
+        c.interrupt(false);
+        assert!(!c.speech(
+            "_webacp/speech/audio",
+            &json!({ "stream": "call-1", "seq": 1 })
+        ));
+        // Speech the page asked for itself is not the call's.
+        assert!(c.speech(
+            "_webacp/speech/audio",
+            &json!({ "stream": "reply-3", "seq": 0 })
+        ));
+        assert!(c.speech(
+            "_webacp/speech/done",
+            &json!({ "stream": "call-1", "stopped": true })
+        ));
+    }
+
+    #[test]
+    fn words_wait_while_the_agent_works_with_a_tool_then_go_together() {
+        let mut c = call();
+        let id = prompted(&mut c);
+        c.agent_said(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1",
+            "update": { "sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "status": "in_progress" } } }));
+        assert!(
+            !c.floor(false).agent,
+            "working with a tool: the floor is free"
+        );
+        let out = c.words(&json!({ "text": "also check mail" }));
+        assert!(
+            matches!(&out[..], [Effect::Notify("_webacp/voice/heard", p)] if p["queued"] == true)
+        );
+        c.words(&json!({ "text": "and the calendar" }));
+        let out = c.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
+        );
+        let Some(Effect::Prompt { message, .. }) = out.last() else {
+            panic!("{out:?}")
+        };
+        assert_eq!(
+            message["params"]["prompt"][0]["text"],
+            "also check mail\nand the calendar"
+        );
+    }
+
+    #[test]
+    fn the_pages_own_context_goes_with_every_turn_next_only_once() {
+        let mut c = Call::new(
+            "s1".into(),
+            1,
+            &json!({ "context": [{ "type": "text", "text": "ctx" }] }),
+        );
+        c.next(vec![json!({ "type": "text", "text": "once" })]);
+        let out = c.words(&json!({ "text": "hi" }));
+        let Some(Effect::Prompt { id, message, .. }) = out.last() else {
+            panic!()
+        };
+        assert_eq!(message["params"]["prompt"].as_array().unwrap().len(), 3);
+        let id = id.clone();
+        c.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
+        );
+        let out = c.words(&json!({ "text": "again" }));
+        let Some(Effect::Prompt { message, .. }) = out.last() else {
+            panic!()
+        };
+        assert_eq!(message["params"]["prompt"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn nothing_heard_sends_nothing() {
+        let mut c = call();
+        let out = c.words(&json!({ "text": "  " }));
+        assert!(!out.iter().any(|e| matches!(e, Effect::Prompt { .. })));
+    }
+
+    #[test]
+    fn notes() {
+        assert!(interruption_note("", true).contains("continues"));
+        assert!(interruption_note("", false).contains("none of it"));
+        let long = "x".repeat(300);
+        assert!(interruption_note(&long, false).contains(&format!("…{}", "x".repeat(100))));
+    }
+
+    #[test]
+    fn a_wav_header() {
+        let w = wav(&[0, 1, -1]);
+        assert_eq!(&w[0..4], b"RIFF");
+        assert_eq!(w.len(), 44 + 6);
+        assert_eq!(u32::from_le_bytes(w[24..28].try_into().unwrap()), 16_000);
+    }
+}
