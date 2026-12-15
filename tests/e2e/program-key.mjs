@@ -243,6 +243,8 @@ try {
   check(r?.error?.code === -32001, "nor test one", str(r));
   r = await program.request("_webacp/attach", { sessionId: "no-such-session" });
   check(r?.error?.code === -32002, "it may attach as a page of its app may (here: no such agent)", str(r));
+  r = await program.request("_webacp/voice/call", { sessionId: "none" });
+  check(r?.error?.code === -32002, "it may make a voice call as a page may (here: it has no agent yet)", str(r));
   r = await program.request("_webacp/manage");
   check(r?.error?.code === -32001, "manage methods are refused", str(r));
   r = await program.request("_webacp/account/keys/add", { name: "x", grant });

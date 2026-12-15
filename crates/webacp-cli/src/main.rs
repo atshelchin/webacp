@@ -2,6 +2,7 @@
 
 mod account;
 mod agents;
+mod call;
 mod channel;
 mod e2e;
 mod folders;

@@ -11,6 +11,7 @@ const log = (entry) => fs.appendFileSync(process.env.FAKE_AGENT_LOG, `${JSON.str
 const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 const waiting = new Map();
 const folders = new Map();
+const cancelled = new Set();
 let nextId = 1000;
 
 function ask(sessionId, path, call = { title: path, kind: "edit", locations: [{ path }] }) {
@@ -28,6 +29,8 @@ const echo = (text) => /ECHO<<([\s\S]*?)>>ECHO/.exec(text)?.[1] ?? "done";
 readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const m = JSON.parse(line);
   if (!m.method) return waiting.get(m.id)?.(m.result?.outcome);
+  // A turn stopped (`session/cancel`): noted; a reply being written ends with `cancelled`.
+  if (m.method === "session/cancel") return log({ cancel: m.params.sessionId }), cancelled.add(m.params.sessionId);
   if (m.method === "initialize") return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
   if (m.method === "session/new") {
     const sessionId = `fake-${process.pid}-${nextId++}`;
@@ -67,7 +70,9 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
       const every = Number(process.env.FAKE_AGENT_CHUNK_MS ?? 60);
       const chars = [...reply];
       log({ replyStarted: Date.now() });
+      cancelled.delete(sessionId);
       for (let i = 0; i < chars.length; i += 4) {
+        if (cancelled.delete(sessionId)) return send({ id: m.id, result: { stopReason: "cancelled" } });
         send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chars.slice(i, i + 4).join("") } } } });
         await new Promise((r) => setTimeout(r, every));
       }

@@ -4181,6 +4181,12 @@ mod tests {
             .ask("_webacp/attach", json!({ "sessionId": "fake-session-1" }))
             .await;
         assert_eq!(refused["error"]["code"], AGENT_UNAVAILABLE, "{refused}");
+        // Nor is a voice call made on it: a call is on the agent a page is on.
+        let call = json!({ "sessionId": "fake-session-1" });
+        let refused = watcher.ask("_webacp/voice/call", call.clone()).await;
+        assert_eq!(refused["error"]["code"], AGENT_UNAVAILABLE, "{refused}");
+        let refused = desk.ask("_webacp/voice/call", call).await;
+        assert_eq!(refused["error"]["code"], INVALID_PARAMS, "{refused}");
         let info = watcher.ask("_webacp/info", json!({})).await["result"].clone();
         assert_eq!(
             (info["running"].clone(), info["parked"].clone()),

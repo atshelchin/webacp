@@ -314,8 +314,24 @@ impl AgentRun {
     }
 
     /// Pass a message from the page to the agent.
+    /// Blocks of a prompt the device marked `_meta.webacp.unrecorded` (its
+    /// own words in a prompt it sends itself: a voice call's turn,
+    /// `crate::call`) go to the agent only, not into the conversation's
+    /// record.
     pub fn send_from_page(&mut self, message: &Value) {
-        self.recorder.page_said(message);
+        let prompt = message.pointer("/params/prompt");
+        let hidden = message.get("method").and_then(Value::as_str) == Some("session/prompt")
+            && prompt
+                .and_then(Value::as_array)
+                .is_some_and(|blocks| blocks.iter().any(crate::workspace::record::is_unrecorded));
+        if hidden {
+            let mut recorded = message.clone();
+            recorded["params"]["prompt"] =
+                crate::workspace::record::shown(prompt.unwrap_or(&Value::Null));
+            self.recorder.page_said(&recorded);
+        } else {
+            self.recorder.page_said(message);
+        }
         // A session's first prompt gets, in front (not in the record): where
         // the app keeps its data and the rules of its folder (not every agent
         // reads the MCP server's instructions: Codex does not), then the
@@ -719,7 +735,7 @@ fn notice(method: &str, params: Value) -> String {
 /// A queued prompt's blocks as shown to the terminals: without the bytes
 /// of pictures and sounds, long texts of files cut.
 fn preview(prompt: Option<&Value>) -> Value {
-    let mut blocks = prompt.cloned().unwrap_or(json!([]));
+    let mut blocks = crate::workspace::record::shown(prompt.unwrap_or(&Value::Null));
     for block in blocks.as_array_mut().into_iter().flatten() {
         if let Some(data) = block.get("data").and_then(Value::as_str).map(str::len)
             && let Some(map) = block.as_object_mut()
@@ -944,10 +960,10 @@ impl State {
             .pointer("/params/sessionId")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let prompt = message
-            .pointer("/params/prompt")
-            .cloned()
-            .unwrap_or(json!([]));
+        // As recorded: without what the device keeps for the agent only.
+        let prompt = crate::workspace::record::shown(
+            message.pointer("/params/prompt").unwrap_or(&Value::Null),
+        );
         let key = self
             .agent_id(terminal, &mut message)
             .map(|id| id_key(&id))
@@ -1270,6 +1286,34 @@ impl Live {
                     Ok(())
                 }
             }
+        })
+    }
+
+    /// Whether terminal `terminal`'s prompt with its own id `id` waits in
+    /// the queue (another turn is under way).
+    pub fn waits(&self, terminal: u32, id: &Value) -> bool {
+        self.locked(|st| {
+            st.queue
+                .iter()
+                .any(|item| item.terminal == terminal && item.message.get("id") == Some(id))
+        })
+    }
+
+    /// Pass `cancel` (a `session/cancel`) to the agent if the turn under
+    /// way is one terminal `terminal` started; whether it was. For what the
+    /// device cancels for a page by itself (a voice call's cut-in): never
+    /// another page's turn.
+    pub fn cancel_own(&self, terminal: u32, cancel: &Value) -> bool {
+        self.locked(|st| {
+            let own = st.end.is_none()
+                && st
+                    .turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.terminal == terminal);
+            if own && let Some(run) = st.run.as_mut() {
+                run.send_from_page(cancel);
+            }
+            own
         })
     }
 

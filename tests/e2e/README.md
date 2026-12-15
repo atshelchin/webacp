@@ -90,3 +90,10 @@ The goal loop is the demo's since 0.8 (DESIGN.md §13): its tests are the demo's
 `web/tests/unit/loop.test.mjs` for reading goals and proposals). The real-agent tests of the built-in loop
 (`loop.mjs`, `problems.mjs`) went with it.
 
+```sh
+# a voice call (PROTOCOL.md §3.8.1): the page sends its microphone; the device
+# hears the turn end, prompts the agent, reads the reply aloud; talking over it
+# stops it. Needs the speech program, English and German installed, and two
+# 16 kHz mono 16-bit WAV recordings of people talking (a few seconds each)
+node tests/e2e/call.mjs target/debug/webacp /tmp/webacp-e2e ~/.local/share/webacp/speech/models english.wav german.wav
+```

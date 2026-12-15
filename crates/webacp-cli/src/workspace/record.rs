@@ -264,6 +264,42 @@ pub fn is_context(block: &Value) -> bool {
     block.pointer("/_meta/webacp/context") == Some(&Value::Bool(true))
 }
 
+/// Whether the device keeps a prompt's block out of the record and from
+/// the other pages (`_meta.webacp.unrecorded`): its own words to the agent
+/// in a prompt it sends itself (a voice call's turn, `crate::call`).
+pub fn is_unrecorded(block: &Value) -> bool {
+    block.pointer("/_meta/webacp/unrecorded") == Some(&Value::Bool(true))
+}
+
+/// A block marked as the device's own words that go to the agent only.
+pub fn unrecorded(text: &str) -> Value {
+    json!({ "type": "text", "text": text, "_meta": { "webacp": { "context": true, "unrecorded": true } } })
+}
+
+/// A page cannot keep a block out of the record: take that mark off a
+/// block it sent.
+pub fn recorded_mark(block: &mut Value) {
+    if let Some(webacp) = block
+        .pointer_mut("/_meta/webacp")
+        .and_then(Value::as_object_mut)
+    {
+        webacp.remove("unrecorded");
+    }
+}
+
+/// The blocks of a prompt as they are recorded and shown to other pages:
+/// without those the device keeps out ([`is_unrecorded`]).
+pub fn shown(prompt: &Value) -> Value {
+    json!(
+        prompt
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|block| !is_unrecorded(block))
+            .collect::<Vec<_>>()
+    )
+}
+
 /// Take the device's own marks (`_meta.webacp`) off a content block before
 /// it goes to the agent; other `_meta` stays.
 pub fn unmark(block: &mut Value) {

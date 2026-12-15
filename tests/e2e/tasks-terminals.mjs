@@ -120,6 +120,12 @@ try {
   check(r?.result?.running === null && r.result.parked?.length === 0 && r.result.limits?.runningAgents === 2, "it is no page's running or parked agent; it counts as one running agent", str({ running: r?.result?.running, parked: r?.result?.parked, limits: r?.result?.limits }));
   r = await desk.request("_webacp/info");
   check(str(r?.result?.running?.sessions) === str([own]), "the first page's own agent is as before", str(r?.result?.running));
+  // A voice call (§3.8.1) is made on the agent a page is on: not on the task's run; on its own agent it gets as far
+  // as this computer having no speech installed.
+  r = await watcher.request("_webacp/voice/call", { sessionId: run });
+  check(r?.error?.code === -32002, "no voice call on the task's run", str(r));
+  r = await desk.request("_webacp/voice/call", { sessionId: own });
+  check(r?.error?.code === -32002 && /speech/i.test(r.error.message) && (await desk.request("_webacp/info"))?.result?.speech?.call?.rate === 16000, "a call on the page's own agent needs only speech installed here", str(r));
   r = await watcher.request("_webacp/tasks");
   check(r?.result?.tasks?.[0]?.running === true, "the task is seen running", str(r?.result?.tasks?.[0]));
   r = await watcher.request("_webacp/conversations/read", { sessionId: run });
