@@ -95,10 +95,16 @@ async function login(w) {
   const p = spawn(bin, ["login", "--relay", RELAY], { env, stdio: ["ignore", "ignore", "pipe"] });
   let log = ""; p.stderr.on("data", (d) => (log += d));
   for (let i = 0; i < 100 && !log.includes("/login?"); i++) await sleep(100);
-  const loopback = new URL(decodeURIComponent(/return=([^\s]+)/.exec(log)?.[1] ?? "")).origin;
+  const back = decodeURIComponent(/return=([^\s]+)/.exec(log)?.[1] ?? "");
+  const loopback = new URL(back).origin;
   const siwe = signIn(w, loopback, null, { kind: "plain" });
   const result = { address: w.address, token: token(w.address.toLowerCase(), loopback), expiresAt: 0, siwe };
-  await fetch(`${loopback}/result`, { method: "POST", body: b64(Buffer.from(str(result))) });
+  // As the callback page does: the nonce it is served, the result beside it, as JSON.
+  const nonce = /const nonce = "([^"]+)"/.exec(await (await fetch(back)).text())?.[1];
+  await fetch(new URL("result", back), {
+    method: "POST", headers: { Origin: loopback, "content-type": "application/json" },
+    body: str({ result: b64(Buffer.from(str(result))), nonce }),
+  });
   const code = await new Promise((r) => p.on("exit", r));
   return { code, log };
 }

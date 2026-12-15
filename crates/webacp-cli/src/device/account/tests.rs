@@ -1024,3 +1024,145 @@ fn labels_are_shown_without_escapes() {
     assert_eq!(clean_label(" a\u{202e}b\u{2066} "), "ab");
     assert_eq!(clean_label("机器人 🤖"), "机器人 🤖");
 }
+
+// --- `webacp login`'s loopback address ---
+
+/// A plain sign-in for `audience`, signed now with `key`, as sub3's page
+/// hands it back (base64url JSON).
+fn login_result(key: &k256::ecdsa::SigningKey, address: &str, audience: &str) -> String {
+    let message = SignIn {
+        domain: "sub3.dev".into(),
+        address: checksum(address).unwrap(),
+        statement: format!("Sign in to {audience} with sub3."),
+        uri: "https://sub3.dev/login".into(),
+        chain_id: 5042,
+        nonce: "n".repeat(64),
+        issued_at: format_time(now_ms() / 1000),
+        expiration: None,
+        resources: vec![audience.into()],
+    }
+    .text();
+    let result =
+        json!({ "siwe": { "message": message, "signature": sign(key, &message) }, "token": "t" });
+    webacp_proto::auth::b64(result.to_string().as_bytes())
+}
+
+fn percent_decode(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let hex: String = [bytes.next().unwrap(), bytes.next().unwrap()]
+                .iter()
+                .map(|&c| c as char)
+                .collect();
+            out.push(u8::from_str_radix(&hex, 16).unwrap());
+        } else {
+            out.push(b);
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
+#[tokio::test]
+async fn only_the_sign_in_page_hands_back_the_result() {
+    let dir = temp_home("login").dir().to_path_buf();
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let task = {
+        let dir = dir.clone();
+        tokio::spawn(async move {
+            login_with(&Home::at(dir), &test_sub3(), move |url| {
+                let _ = tx.send(url.to_string());
+            })
+            .await
+        })
+    };
+    let url = rx.await.unwrap();
+    let back = percent_decode(url.split("return=").nth(1).unwrap());
+    let origin = back.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+    assert!(origin.starts_with("http://127.0.0.1:"), "{origin}");
+    let http = reqwest::Client::new();
+
+    // Another website open in the browser meanwhile: a simple cross-origin
+    // POST (no preflight) with its own wallet's signature for this address.
+    let stranger = k256::ecdsa::SigningKey::from_bytes(&[0x22u8; 32].into()).unwrap();
+    let point = stranger.verifying_key().to_encoded_point(false);
+    let stranger_address = format!(
+        "0x{}",
+        hex(&Keccak256::digest(&point.as_bytes()[1..])[12..])
+    );
+    let forged = login_result(&stranger, &stranger_address, &origin);
+    let _ = http
+        .post(format!("{origin}/result"))
+        .header("Origin", "https://evil.example")
+        .header("Content-Type", "text/plain")
+        .body(forged.clone())
+        .send()
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        Home::at(dir.clone()).owner().unwrap().is_none(),
+        "a cross-origin page made itself the owner"
+    );
+    assert!(!task.is_finished(), "a cross-origin page ended the sign-in");
+
+    // Even knowing the return address (sub3 sees it): only the callback
+    // page's own request counts, as JSON, with the nonce it was served.
+    let result_url = back.replace("/callback", "/result");
+    let as_json =
+        |result: &str, nonce: &str| json!({ "result": result, "nonce": nonce }).to_string();
+    let post = |origin: &str, site: &str, kind: &str, body: String| {
+        http.post(&result_url)
+            .header("Origin", origin)
+            .header("Sec-Fetch-Site", site)
+            .header("Content-Type", kind)
+            .body(body)
+            .send()
+    };
+    let refused = |origin: &str, site: &str, kind: &str, nonce: &str| {
+        post(origin, site, kind, as_json(&forged, nonce))
+    };
+    let status = |r: reqwest::Result<reqwest::Response>| r.unwrap().status().as_u16();
+    let evil = "https://evil.example";
+    let json_type = "application/json";
+    assert_eq!(
+        status(refused(evil, "cross-site", json_type, "x").await),
+        403
+    );
+    assert_eq!(
+        status(refused(&origin, "cross-site", json_type, "x").await),
+        403
+    );
+    assert_eq!(
+        status(refused(&origin, "same-origin", "text/plain", "x").await),
+        415
+    );
+    assert_eq!(
+        status(refused(&origin, "same-origin", json_type, "x").await),
+        403
+    );
+    assert!(!task.is_finished());
+
+    // The callback page as the browser runs it.
+    let page = http.get(&back).send().await.unwrap().text().await.unwrap();
+    let nonce = page
+        .split("const nonce = \"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the callback page carries its nonce")
+        .to_string();
+    assert!(nonce.len() >= 32);
+    let (key, address) = wallet();
+    let mine = as_json(&login_result(&key, &address, &origin), &nonce);
+    assert_eq!(
+        status(post(&origin, "same-origin", json_type, mine).await),
+        200
+    );
+    let (owner, _) = task.await.unwrap().unwrap();
+    assert_eq!(owner.owner, address);
+
+    // Then nobody is listening any more.
+    let late = refused(&origin, "same-origin", json_type, &nonce).await;
+    assert!(late.is_err() || !late.unwrap().status().is_success());
+    assert_eq!(Home::at(dir).owner().unwrap().unwrap().owner, address);
+}

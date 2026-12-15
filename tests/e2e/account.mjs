@@ -96,7 +96,12 @@ async function login(w, { audience } = {}) {
   const loopback = new URL(back).origin;
   const siwe = signIn(w, audience ?? loopback);
   const result = { address: w.address, token: token(w.address.toLowerCase(), loopback), expiresAt: 0, siwe };
-  await fetch(`${loopback}/result`, { method: "POST", body: b64(Buffer.from(str(result))) });
+  // As the callback page does: the nonce it is served, the result beside it, as JSON.
+  const nonce = /const nonce = "([^"]+)"/.exec(await (await fetch(back)).text())?.[1];
+  await fetch(new URL("result", back), {
+    method: "POST", headers: { Origin: loopback, "content-type": "application/json" },
+    body: str({ result: b64(Buffer.from(str(result))), nonce }),
+  });
   const code = await new Promise((r) => p.on("exit", r));
   return { code, log };
 }

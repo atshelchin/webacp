@@ -1147,22 +1147,78 @@ pub fn forget(home: &Home, key: &str, issued: u64) -> anyhow::Result<()> {
 
 // --- signing in on this computer ---
 
+/// The page sub3 sends the browser back to. It hands the result to the
+/// address beside it (`result`, under the same secret path), as JSON, with
+/// the nonce it was served: another website can neither send JSON here
+/// without a preflight this address never answers, nor read the nonce.
 const CALLBACK_PAGE: &str = r##"<!doctype html><meta charset="utf-8"><title>webacp</title>
 <body style="font:16px system-ui;max-width:32em;margin:15vh auto;padding:0 1em">
 <p id="m">…</p>
 <script>
+const nonce = "{NONCE}";
 const h = location.hash; history.replaceState(null, "", location.pathname);
 const say = (t) => (document.getElementById("m").textContent = t);
 if (h.startsWith("#sub3=")) {
-  fetch("/result", { method: "POST", body: h.slice(6) })
+  fetch("result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ result: h.slice(6), nonce }) })
     .then((r) => r.text()).then(say, () => say("webacp stopped waiting. Run `webacp login` again."));
 } else say("Sign-in cancelled. You can close this tab.");
 </script>"##;
+
+/// 32 random bytes, base64url.
+fn random_token() -> anyhow::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
+    Ok(webacp_proto::auth::b64(&bytes))
+}
+
+/// `a == b` in a time that does not tell how much of a secret was right.
+fn same_secret(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Whether a request to the loopback address is the callback page's own
+/// (`origin` is the loopback address's): any other page in the browser can
+/// reach this address too, while the sign-in waits. `Err` is the refusal.
+fn from_callback_page(
+    headers: &axum::http::HeaderMap,
+    origin: &str,
+) -> Result<(), (axum::http::StatusCode, &'static str)> {
+    use axum::http::StatusCode;
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    // Browsers name the requesting page; a request without `Origin` is not
+    // the callback page's fetch.
+    if header("sec-fetch-site").is_some_and(|s| s != "same-origin")
+        || header("origin") != Some(origin)
+    {
+        return Err((StatusCode::FORBIDDEN, "Only the sign-in page can send this"));
+    }
+    let json = header("content-type")
+        .and_then(|t| t.split(';').next())
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json"));
+    if !json {
+        return Err((StatusCode::UNSUPPORTED_MEDIA_TYPE, "Expected JSON"));
+    }
+    Ok(())
+}
 
 /// Sign in on this computer: open sub3's page in the browser, wait for the
 /// result on a loopback address, check the signature here, keep the owner.
 /// Returns the owner and the sub3 token (for telling the relay).
 pub async fn login(home: &Home, sub3: &Sub3) -> anyhow::Result<(Owner, String)> {
+    login_with(home, sub3, |url| {
+        eprintln!("  Sign in with your wallet in the browser:\n  {url}\n");
+        open_in_browser(url);
+    })
+    .await
+}
+
+/// [`login`], with `show` given the sign-in page's address (tests take it
+/// instead of a browser).
+async fn login_with(
+    home: &Home,
+    sub3: &Sub3,
+    show: impl FnOnce(&str),
+) -> anyhow::Result<(Owner, String)> {
     use axum::Router;
     use axum::routing::{get, post};
 
@@ -1170,19 +1226,45 @@ pub async fn login(home: &Home, sub3: &Sub3) -> anyhow::Result<(Owner, String)> 
         .await
         .context("opening a local address for the sign-in")?;
     let origin = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(1);
+    // Any page in the browser can reach this address while the sign-in
+    // waits. Only the return address given to sub3 knows `secret`; only the
+    // callback page it serves knows `nonce`; the first result that passes
+    // is the only one taken.
+    let secret = random_token()?;
+    let nonce = random_token()?;
+    let page = CALLBACK_PAGE.replace("{NONCE}", &nonce);
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let tx = std::sync::Arc::new(std::sync::Mutex::new(Some(tx)));
+    let expected = origin.clone();
     let app = Router::new()
         .route(
-            "/callback",
-            get(|| async { axum::response::Html(CALLBACK_PAGE) }),
+            &format!("/{secret}/callback"),
+            get(move || async move { axum::response::Html(page) }),
         )
         .route(
-            "/result",
-            post(move |body: String| {
+            &format!("/{secret}/result"),
+            post(move |headers: axum::http::HeaderMap, body: String| {
+                use axum::http::StatusCode;
                 let tx = tx.clone();
+                let expected = expected.clone();
+                let nonce = nonce.clone();
                 async move {
-                    let _ = tx.send(body).await;
-                    "Signed in. You can close this tab and go back to the terminal."
+                    from_callback_page(&headers, &expected)?;
+                    let sent: Value = serde_json::from_str(&body)
+                        .map_err(|_| (StatusCode::BAD_REQUEST, "Expected JSON"))?;
+                    let (Some(result), Some(given)) =
+                        (sent["result"].as_str(), sent["nonce"].as_str())
+                    else {
+                        return Err((StatusCode::BAD_REQUEST, "Expected {result, nonce}"));
+                    };
+                    if !same_secret(given.as_bytes(), nonce.as_bytes()) {
+                        return Err((StatusCode::FORBIDDEN, "Only the sign-in page can send this"));
+                    }
+                    let Some(tx) = tx.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+                        return Err((StatusCode::GONE, "webacp already has a sign-in result"));
+                    };
+                    let _ = tx.send(result.to_string());
+                    Ok("Signed in. You can close this tab and go back to the terminal.")
                 }
             }),
         );
@@ -1190,14 +1272,14 @@ pub async fn login(home: &Home, sub3: &Sub3) -> anyhow::Result<(Owner, String)> 
     let url = format!(
         "{}/login?lang=auto&return={}",
         sub3.base,
-        urlencode(&format!("{origin}/callback"))
+        urlencode(&format!("{origin}/{secret}/callback"))
     );
-    eprintln!("  Sign in with your wallet in the browser:\n  {url}\n");
-    open_in_browser(&url);
-    let body = tokio::time::timeout(Duration::from_secs(15 * 60), rx.recv())
+    show(&url);
+    let body = tokio::time::timeout(Duration::from_secs(15 * 60), rx)
         .await
         .context("no sign-in within 15 minutes")?
         .context("the sign-in page went away")?;
+    // One result: nothing more is listened to.
     server.abort();
 
     let bytes =
