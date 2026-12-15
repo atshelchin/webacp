@@ -290,6 +290,19 @@ describe('0.4: the queue, Stop, leaving', () => {
 		await until(() => b.c().items.peek().some((i) => i.kind === 'agent' && i.text.includes('B goes on')));
 	});
 
+	test('catch-up refreshes a tool even when the old card had the same title, status and content length', async () => {
+		const { world, state } = await world04();
+		const { b } = await two(state, world, tool('ui_toast', { message: 'New' }));
+		const current = () => b.c().items.peek().find(i => i.kind === 'tool');
+		const row = current()!;
+		expect(row.rawInput).toEqual({ message: 'New' });
+		b.c().thread.update<typeof row>(row.id, () => ({ rawInput: { message: 'Old' } }));
+		const conn = world.conns.find(c => c.attached && c.label === 'iPhone')!;
+		conn.live!.detach(conn);
+		await until(() => state.attaches.length === 2 && b.c().phase.peek() === 'ready', 'attached again');
+		expect(current()?.rawInput).toEqual({ message: 'New' });
+	});
+
 	test('detached (fell behind): B attaches again by itself and keeps the thread', async () => {
 		const { world, state } = await world04();
 		const { a, b } = await two(state, world);

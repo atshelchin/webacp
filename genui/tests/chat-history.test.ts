@@ -352,7 +352,12 @@ describe('opening past conversations', () => {
 		t.state.recorded = [{ sessionId: 'r2', agent: 'codex', cwd: '/home/u/projects/site', title: 'Recorded talk', started: 1, updated: 5, file: 'r2.jsonl', segments: [{ sessionId: 'r1', agent: 'claude' }, { sessionId: 'r2', agent: 'codex' }] }];
 		const prompt = (text: string) => ({ t: 1, from: 'page', msg: { method: 'session/prompt', params: { prompt: [{ type: 'text', text: '<genui-guide>\nG\n</genui-guide>' }, { type: 'text', text }] } } });
 		const update = (u: unknown) => ({ t: 2, from: 'agent', msg: { method: 'session/update', params: { update: u } } });
-		t.state.records.set('r1', [prompt('first question'), update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'first answer' } })]);
+		// Different agents may both start numbering their calls at x1.
+		t.state.records.set('r1', [
+			prompt('first question'),
+			update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'first answer' } }),
+			update({ sessionUpdate: 'tool_call', toolCallId: 'x1', title: 'First tool', status: 'failed' }),
+		]);
 		t.state.records.set('r2', [
 			prompt('The person used the interface in this page. …\n<genui-event>{"name":"go","document":"rec","revision":1,"label":"Pressed go"}</genui-event>'),
 			update({ sessionUpdate: 'tool_call', toolCallId: 'x1', title: 'mcp__webacp__ui_render', rawInput: render }),
@@ -366,9 +371,11 @@ describe('opening past conversations', () => {
 		await until(() => c.phase.peek() === 'ready');
 		await t.hub.openHistory('r2');
 		await until(() => c.items.peek().some((i) => i.kind === 'ui'));
-		expect(c.items.peek().map((i) => i.kind)).toEqual(['user', 'agent', 'action', 'tool', 'ui', 'agent']);
+		expect(c.items.peek().map((i) => i.kind)).toEqual(['user', 'agent', 'tool', 'action', 'tool', 'ui', 'agent']);
 		expect(c.items.peek()[0]).toMatchObject({ text: 'first question' });
-		expect(c.items.peek()[2]).toMatchObject({ label: 'Pressed go', name: 'go', documentId: 'rec' });
+		expect(c.items.peek()[2]).toMatchObject({ title: 'First tool', status: 'failed' });
+		expect(c.items.peek()[4]).toMatchObject({ status: 'completed', own: 'ui_render' });
+		expect(c.items.peek()[3]).toMatchObject({ label: 'Pressed go', name: 'go', documentId: 'rec' });
 		expect(t.surfaces().ids()).toEqual(['rec']);
 		expect(c.restored.peek()).toMatchObject({ sessionId: 'r2', agent: 'codex', record: 'r2.jsonl' });
 		// The other agent is chosen: the next message goes on in a new session that continues the record.
@@ -378,6 +385,15 @@ describe('opening past conversations', () => {
 		expect(t.state.news.at(-1)._meta).toEqual({ webacp: { continues: 'r2' } });
 		expect(t.hub.history.peek()[0]).toMatchObject({ title: 'Recorded talk', segments: ['r1', 'r2', c.sessionId.peek()] });
 		expect(t.hub.history.peek().length).toBe(1);
+		// A fresh live agent can reuse x1 too. It cannot rewrite either record.
+		const sessionId = c.sessionId.peek();
+		const conn = t.world.conns.find((conn) => !conn.gone && conn.sessionIds.includes(sessionId))!;
+		const notify = (update: object) => conn.notify('session/update', { sessionId, update });
+		await notify({ sessionUpdate: 'tool_call', toolCallId: 'x1', title: 'Third tool' });
+		await notify({ sessionUpdate: 'tool_call_update', toolCallId: 'x1', status: 'completed' });
+		await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'third answer' } });
+		await until(() => c.items.peek().some((i) => i.kind === 'agent' && i.text.includes('third answer')), 'fresh agent response');
+		expect(c.items.peek().filter((i) => i.kind === 'tool' && i.callId === 'x1')).toHaveLength(3);
 	});
 
 	test('no kept copy and no record: session/load with the replay shown and blocks rebuilt from ui_render / ui_patch', async () => {

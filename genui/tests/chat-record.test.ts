@@ -169,6 +169,14 @@ describe('the person\'s words', () => {
 });
 
 describe('a record → the thread and its blocks', () => {
+	test('a shared long ID prefix cannot combine two files or their final states', () => {
+		const prefix = 'x'.repeat(200);
+		const entries = [...writeCall(prefix + '1', 'one.md', true), ...writeCall(prefix + '2', 'two.md', false)];
+		const rows = recordSteps(entries, { s, names, now: clock }).flatMap(step =>
+			step.op === 'push' && step.item.kind === 'tool' ? [[step.item.title, step.item.status]] : []);
+		expect(rows).toEqual([['Write one.md', 'completed'], ['Write two.md', 'pending']]);
+	});
+
 	test('every item kind, tool rows with their final state, blocks only from calls that worked', () => {
 		const steps = recordSteps(lessonRecord(), { s, names, now: clock });
 		const items = steps.filter((x) => x.op === 'push').map((x: any) => x.item);

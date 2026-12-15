@@ -18,14 +18,21 @@ export class Thread {
 		return this.items.peek();
 	}
 
+	#thoughtChecked = false;
+
 	set(items: readonly Item[]) {
+		this.#publish(items);
+	}
+
+	#publish(items: readonly Item[], changed?: Item) {
+		if (!changed || (changed.kind === 'thought' && changed.ended === undefined)) this.#thoughtChecked = false;
 		this.items.set(items);
 		this.onChange();
 	}
 
 	push<T extends NewItem>(fields: T): T & { id: number } {
-		const item = { ...fields, id: newId() } as T & { id: number };
-		this.set([...this.list, item as unknown as Item]);
+		const item = { ...fields, id: newId() } as T & Item;
+		this.#publish([...this.list, item], item);
 		return item;
 	}
 
@@ -39,7 +46,7 @@ export class Thread {
 		const next = { ...list[at], ...changes } as T;
 		const copy = list.slice();
 		copy[at] = next;
-		this.set(copy);
+		this.#publish(copy, next);
 		return next;
 	}
 
@@ -79,13 +86,14 @@ export class Thread {
 		}
 		this.closeThought();
 		if (kind === 'thought') this.push({ kind, text, started: this.now() });
-		else if (kind === 'user') this.push({ kind, text });
 		else this.push({ kind, text });
 	}
 
 	/** A thought ends when anything else follows. */
 	closeThought() {
+		if (this.#thoughtChecked) return;
 		const last = this.findLast('thought');
-		if (last && !last.ended) this.update<ThoughtItem>(last.id, () => ({ ended: this.now() }));
+		this.#thoughtChecked = true;
+		if (last && last.ended === undefined) this.update<ThoughtItem>(last.id, () => ({ ended: this.now() }));
 	}
 }

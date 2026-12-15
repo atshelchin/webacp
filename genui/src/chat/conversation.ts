@@ -66,6 +66,7 @@ import { atLeast, clip, isObject, message, newId, readJson, recordFile, str, wri
 import { type CallStart, VoiceController } from './voice-controller.ts';
 import type { HubImpl } from './hub.ts';
 
+const ownNames = new Set(ALL_TOOLS.map((t) => t.name));
 /** The WebACP connection (clients/ts/connection.ts): a chunk the build preloads beside the entry. */
 const loadConnection = () => import('../../../clients/ts/connection.ts').then((m) => m.WebAcpConnection);
 /** The record reader (./record-read.ts): a chunk, loaded when a whole record or replay is read. */
@@ -182,6 +183,8 @@ export class ConversationImpl implements Conversation {
 	#cancelledEarly = false;
 	#pendingOptions = new Map<string, string>();
 	/** Permission requests waiting: item id → how to answer. */
+	// A continued session can start its tool numbering at the same ID.
+	#toolRows = new Map<string, number>();
 	#permissions = new Map<number, { id: RpcId; options: PermissionOption[] }>();
 	/** Page tool calls running: rpc id → how to close their card. */
 	#calls = new Map<string, () => void>();
@@ -545,6 +548,7 @@ export class ConversationImpl implements Conversation {
 		this.#elsewhere.clear();
 		this.surfaces.clear();
 		this.#savedDocs.clear();
+		this.#indexTools(items);
 		this.thread.set(items);
 		if (documents.length) this.surfaces.restore(documents);
 	}
@@ -679,7 +683,7 @@ export class ConversationImpl implements Conversation {
 			if (!init?.agentCapabilities?.loadSession) throw new Error('cannot reopen sessions');
 			const loaded = await this.#conn!.request('session/load', { sessionId: restored.sessionId, cwd: restored.cwd, mcpServers: [] });
 			// The agent's replay goes through the same reading as a device record.
-			if (replay === 'show') this.#rebuild(await this.#steps((await readRecords()).replayEntries(this.#replayed, this.env.now())));
+			if (replay === 'show') this.#rebuild(await this.#steps([(await readRecords()).replayEntries(this.#replayed, this.env.now())]));
 			batch(() => {
 				this.sessionId.set(restored.sessionId);
 				this.modes.set(readModes(loaded));
@@ -1092,7 +1096,7 @@ export class ConversationImpl implements Conversation {
 	/** The voice conversation is on in this conversation. */
 	get voiceMode() {
 		const phase = this.voice.conversation.peek()?.phase;
-		return this.hub.voiceActive.peek() === this && phase !== 'starting' && phase !== 'error';
+		return this.hub.voiceActive.peek() === this && !!phase && phase !== 'starting' && phase !== 'error';
 	}
 
 	/**
@@ -1603,6 +1607,7 @@ export class ConversationImpl implements Conversation {
 			});
 			if (typeof session?.sessionId !== 'string' || !session.sessionId) throw new Error('The agent gave no session id.');
 			batch(() => {
+				this.#toolRows.clear();
 				this.sessionId.set(session.sessionId);
 				this.modes.set(readModes(session));
 				this.#takeOptions(session.configOptions);
@@ -2545,13 +2550,10 @@ export class ConversationImpl implements Conversation {
 				const sessionId = typeof answer.record.sessionId === 'string' ? answer.record.sessionId : restored.sessionId;
 				const lines = typeof answer.record.lines === 'number' && answer.record.lines >= 0 ? answer.record.lines : 0;
 				try {
-					const entries: unknown[] = [];
-					// Earlier segments (continued with another agent) are over: read whole.
-					for (const id of (segments ?? []).filter((x) => x !== sessionId)) await this.#readRecord(conn, id, Infinity, entries);
-					await this.#readRecord(conn, sessionId, lines, entries);
-					// A turn going on: its calls are not over, however quiet the record is.
-					const { recordSteps } = await readRecords();
-					this.#rebuild(recordSteps(entries, { s: this.s, names: this.#ownNames(), now: this.env.now(), live: true, ...(answer.turn ? { staleAfter: Infinity } : {}) }), true);
+					const records: unknown[][] = [];
+					for (const id of segments ?? []) if (id !== sessionId) records.push(await this.#readRecord(conn, id, Infinity));
+					records.push(await this.#readRecord(conn, sessionId, lines));
+					this.#rebuild(await this.#steps(records, true, !!answer.turn), true);
 				} catch {
 					// Not readable now: what is shown stays, and the rest comes live.
 				}
@@ -2602,25 +2604,28 @@ export class ConversationImpl implements Conversation {
 
 	/** Read at most the first `lines` entries. A history click reports progress and
 	 * can be superseded by another click. Live catch-up reads a fixed snapshot. */
-	async #readRecord(conn: WebAcpConnection, sessionId: string, lines: number, into: unknown[], generation?: number) {
+	async #readRecord(conn: WebAcpConnection, sessionId: string, lines: number, generation?: number) {
+		const into: unknown[] = [];
+		const before = this.loading.peek()?.read ?? 0;
 		let offset = 0;
 		for (let pages = 0; offset < lines && pages < 100; pages++) {
 			const page: any = await conn.request('_webacp/conversations/read', { sessionId, offset, ...(Number.isFinite(lines) ? { limit: lines - offset } : {}) });
-			if (generation !== undefined && generation !== this.#generation) return;
+			if (generation !== undefined && generation !== this.#generation) return [];
 			const entries = Array.isArray(page?.entries) ? page.entries : [];
 			const count = Math.min(entries.length, lines - offset, 20_000);
 			for (let i = 0; i < count; i++) into.push(entries[i]);
-			if (generation !== undefined) this.loading.set({ from: 'computer', read: into.length });
+			if (generation !== undefined) this.loading.set({ from: 'computer', read: before + into.length });
 			else if (!count || page?.next < offset + count) break;
 			if (typeof page?.next !== 'number' || !(page.next > offset)) break;
 			offset = page.next;
 		}
+		return into;
 	}
 
 	/** The thread drawn again from a record in one change: items equal to what is shown keep their
 	 * identity (nothing flickers), and what only this browser had (permission cards, notices…) stays
 	 * where it was; blocks are brought to the record's revision in place. */
-	#rebuild(steps: RecordStep[], live = false) {
+	#rebuild({ steps, tools }: { steps: RecordStep[]; tools: number }, live = false) {
 		if (!live) this.#show([], []);
 		const old = this.thread.list;
 		const next: Item[] = [];
@@ -2678,6 +2683,7 @@ export class ConversationImpl implements Conversation {
 				}
 			}
 		}
+		this.#indexTools(merged, tools);
 		this.thread.set(merged);
 	}
 
@@ -2912,8 +2918,14 @@ export class ConversationImpl implements Conversation {
 	}
 
 	// ---- From the agent -------------------------------------------------------------------------
-	#ownNames() {
-		return new Set(ALL_TOOLS.map((t) => t.name));
+	#indexTools(rows: readonly Item[], count = Infinity) {
+		this.#toolRows.clear();
+		for (let i = rows.length - 1; count && i >= 0; i--) {
+			const row = rows[i]!;
+			if (row.kind !== 'tool') continue;
+			if (!this.#toolRows.has(row.callId)) this.#toolRows.set(row.callId, row.id);
+			count--;
+		}
 	}
 
 	#onUpdate(u: Record<string, any>) {
@@ -2947,17 +2959,16 @@ export class ConversationImpl implements Conversation {
 			case 'tool_call': {
 				if (typeof u.toolCallId !== 'string') return;
 				this.thread.closeThought();
-				const existing = this.thread.findLast('tool', (i) => i.callId === u.toolCallId);
-				const fields = toolCallFields(u, this.#ownNames());
-				if (existing) this.thread.update<ToolItem>(existing.id, () => fields);
-				else this.thread.push({ kind: 'tool', callId: clip(u.toolCallId, 200), ...fields });
+				const existing = this.#toolRows.get(u.toolCallId);
+				const fields = toolCallFields(u, ownNames);
+				if (existing !== undefined) this.thread.update<ToolItem>(existing, () => fields);
+				else this.#toolRows.set(u.toolCallId, this.thread.push({ kind: 'tool', callId: u.toolCallId, ...fields }).id);
 				return;
 			}
 			case 'tool_call_update': {
 				if (typeof u.toolCallId !== 'string') return;
-				const item = this.thread.findLast('tool', (i) => i.callId === u.toolCallId);
-				if (!item) return;
-				this.thread.update<ToolItem>(item.id, (i) => toolUpdateFields(u, i, this.#ownNames()));
+				const id = this.#toolRows.get(u.toolCallId);
+				if (id !== undefined) this.thread.update<ToolItem>(id, (i) => toolUpdateFields(u, i, ownNames));
 				return;
 			}
 			case 'plan': {
@@ -2985,10 +2996,14 @@ export class ConversationImpl implements Conversation {
 
 	// ---- Permission requests (answered in the page, §3.5) -----------------------------------
 	#permission(params: any, rpcId: RpcId): unknown {
-		const options: PermissionOption[] = (Array.isArray(params?.options) ? params.options : [])
-			.filter((o: any) => isObject(o) && typeof o.optionId === 'string' && typeof o.kind === 'string')
-			.slice(0, 10)
-			.map((o: any) => ({ optionId: o.optionId, name: typeof o.name === 'string' ? clip(o.name, 120) : o.optionId, kind: o.kind }));
+		const options: PermissionOption[] = [];
+		for (const o of Array.isArray(params?.options) ? params.options : []) {
+			if (!isObject(o) || typeof o.optionId !== 'string' || typeof o.kind !== 'string') continue;
+			// An answer carries only the ID. It must select exactly one option,
+			// even when one of its meanings falls outside the visible ten.
+			if (options.some((seen) => seen.optionId === o.optionId)) return { outcome: { outcome: 'cancelled' } };
+			if (options.length < 10) options.push({ optionId: o.optionId, name: typeof o.name === 'string' ? clip(o.name, 120) : o.optionId, kind: o.kind });
+		}
 		const call = isObject(params?.toolCall) ? params.toolCall : undefined;
 		// The page's own harmless tools only draw in the page the person is looking
 		// at: allowed once, here. Never "always" on the person's behalf (§3.5).
@@ -2998,24 +3013,18 @@ export class ConversationImpl implements Conversation {
 		if (!options.length) return { outcome: { outcome: 'cancelled' } };
 		// A card kept across a reload, for the same request still open on the agent (§3.13 catch-up): answerable again.
 		const kept = this.thread.findLast('permission', (i) => !i.answer && i.rpcId === String(rpcId) && !this.#permissions.has(i.id));
-		if (kept) {
-			this.#permissions.set(kept.id, { id: rpcId, options });
-			return NO_REPLY;
-		}
-		this.thread.closeThought();
+		if (!kept) this.thread.closeThought();
 		const callId = typeof call?.toolCallId === 'string' ? call.toolCallId : undefined;
 		const rawInput = call?.rawInput;
 		const detail = rawInput === undefined ? undefined : clip(typeof rawInput === 'string' ? rawInput : (safeJson(rawInput) ?? ''), 2000);
-		const title = typeof call?.title === 'string' && call.title.trim() ? clip(call.title.trim(), 200) : ((callId && this.thread.findLast('tool', (i) => i.callId === callId)?.title) || this.s.agentWantsToAct);
-		const item = this.thread.push({
-			kind: 'permission',
-			rpcId: String(rpcId),
-			...(callId ? { callId } : {}),
-			title,
-			...(detail ? { detail } : {}),
-			options,
-			expiresAt: this.env.now() + PERMISSION_LIFE,
-		});
+		const toolId = callId && this.#toolRows.get(callId);
+		const tool = toolId && this.thread.byId(toolId);
+		const title = typeof call?.title === 'string' && call.title.trim() ? clip(call.title.trim(), 200) : tool && tool.kind === 'tool' ? tool.title : this.s.agentWantsToAct;
+		// A restored card may predate this request. Refresh the options AND
+		// their description before showing it or making a voice decision.
+		const fields = { callId, title, detail, options };
+		const item = kept ? this.thread.update<PermissionItem>(kept.id, () => fields)! :
+			this.thread.push({ kind: 'permission', rpcId: String(rpcId), ...fields, expiresAt: this.env.now() + PERMISSION_LIFE });
 		this.#permissions.set(item.id, { id: rpcId, options });
 		// In a voice conversation the person is talking, not reading cards.
 		if (this.voiceMode) this.#allowForVoice(item as PermissionItem);
@@ -3025,8 +3034,9 @@ export class ConversationImpl implements Conversation {
 	/** A voice conversation answers "allow once" for the person (only that: never
 	 * "always", which would change the agent's settings on the computer). */
 	#allowForVoice(item: PermissionItem) {
-		if (item.answer) return;
-		const option = item.options.find((o) => o.kind === 'allow_once');
+		const pending = this.#permissions.get(item.id);
+		if (item.answer || !pending) return;
+		const option = pending.options.find((o) => o.kind === 'allow_once');
 		if (!option) return;
 		this.answerPermission(item.id, option.optionId);
 		const answer = fill(this.s.allowedForVoice, { option: option.name });
@@ -3207,7 +3217,7 @@ export class ConversationImpl implements Conversation {
 	 * right after the page loads comes before it is up). 'missing': the device cannot
 	 * read it (the agent's replay is the only way left); 'failed': not now (said). */
 	async #showRecord(sessionIds: string[], generation: number): Promise<'shown' | 'missing' | 'failed'> {
-		const records: unknown[] = [];
+		const records: unknown[][] = [];
 		this.loading.set({ from: 'computer', read: 0 });
 		void readRecords().catch(() => {}); // on its way while the record is read
 		try {
@@ -3217,14 +3227,14 @@ export class ConversationImpl implements Conversation {
 			if (generation !== this.#generation) return 'shown';
 			const conn = this.#online();
 			for (const sessionId of sessionIds) {
-				await this.#readRecord(conn, sessionId, Infinity, records, generation);
+				records.push(await this.#readRecord(conn, sessionId, Infinity, generation));
 				if (generation !== this.#generation) return 'shown';
 			}
 		} catch (error) {
 			if (generation !== this.#generation) return 'shown';
 			if (error instanceof RpcError) return 'missing';
 			const offline = this.status.peek() !== 'online';
-			this.loading.set({ from: 'computer', read: records.length, failed: offline ? 'offline' : 'error', error: message(error) });
+			this.loading.set({ from: 'computer', read: this.loading.peek()?.read ?? 0, failed: offline ? 'offline' : 'error', error: message(error) });
 			return 'failed';
 		}
 		const steps = await this.#steps(records);
@@ -3234,9 +3244,20 @@ export class ConversationImpl implements Conversation {
 		return 'shown';
 	}
 
-	async #steps(entries: unknown[]): Promise<RecordStep[]> {
+	async #steps(records: unknown[][], live = false, running = false) {
 		const { recordSteps } = await readRecords();
-		return recordSteps(entries, { s: this.s, names: this.#ownNames(), now: this.env.now() });
+		// Documents survive a continuation, tool IDs belong to just one session.
+		const known = new Map<string, JsonObject>();
+		const options = { s: this.s, names: ownNames, now: this.env.now() };
+		let tools = 0;
+		const read = (entries: unknown[], i: number) => {
+			if (i + 1 < records.length) return recordSteps(entries, { ...options, staleAfter: -Infinity }, known);
+			const steps = recordSteps(entries, { ...options, live, ...(running ? { staleAfter: Infinity } : {}) }, known);
+			for (const step of steps) if (step.op === 'push' && step.item.kind === 'tool') tools++;
+			return steps;
+		};
+		const steps = records.length === 1 ? read(records[0]!, 0) : records.flatMap(read);
+		return { steps, tools };
 	}
 
 	/** What the person had entered in a block when they used it: its state then, on
@@ -3326,7 +3347,7 @@ const LOCAL_ONLY: ReadonlySet<string> = new Set(['permission', 'device', 'update
 /** `next` (from a record) with the objects of `old` wherever an item is the same (outline), and
  * `old`'s local-only items kept in place: the thread changes only where it differs. */
 function mergeKept(old: readonly Item[], next: Item[]): Item[] {
-	const key = (i: Item) => JSON.stringify(outline([i]));
+	const key = (i: Item) => JSON.stringify(i.kind === 'tool' ? { ...i, id: undefined } : outline([i]));
 	const keys = old.map(key);
 	const out: Item[] = [];
 	let j = 0;

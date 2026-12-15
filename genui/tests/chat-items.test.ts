@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { effect } from '../src/signal.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
+import { Thread } from '../src/chat/thread.ts';
 import { registerGuide } from '../src/core/guides.ts';
 import type { FormItem, Item, PermissionItem, ToolItem } from '../src/chat/types.ts';
 import { until } from './chat-kit.ts';
@@ -83,6 +84,37 @@ describe('items', () => {
 		expect(withAgent[0]![1]).not.toBe(withAgent.at(-1)![1]);
 		expect(withAgent[0]![0]).toBe(withAgent.at(-1)![0]);
 		expect(c.textOf(withAgent.at(-1)![1]!.id)).toBe('abcdefghijklmnopqrstuvwxyz');
+	});
+
+	test('a closed thought stays closed at time zero, with one search between bulk replacements', () => {
+		let now = 0, reads = 0;
+		const thread = new Thread(() => now);
+		thread.push({ kind: 'thought', started: 0, text: 'thinking' });
+		thread.closeThought();
+		now = 42;
+		thread.closeThought();
+		expect(thread.list[0]).toMatchObject({ ended: 0 });
+		const marker = { id: 7001, get kind() { reads++; return 'agent' as const; }, text: 'before' };
+		thread.set([marker]);
+		for (let i = 0; i < 100; i++) {
+			thread.closeThought();
+			thread.push({ kind: 'tool', callId: String(i), title: 'tool', status: 'pending', content: [] });
+		}
+		expect(reads).toBeLessThanOrEqual(1);
+		thread.set([{ kind: 'thought', id: 7002, started: 1, text: 'again' }, marker]);
+		thread.closeThought();
+		expect(thread.list[0]).toMatchObject({ ended: 42 });
+	});
+
+	test('a streamed call keeps its full identity when two IDs share a long prefix', async () => {
+		const { c, world } = await ready();
+		const notify = (update: object) => world.conns.at(-1)!.notify('session/update', { update });
+		const prefix = 'x'.repeat(200);
+		for (const title of ['First', 'Second']) await notify({ sessionUpdate: 'tool_call', toolCallId: prefix + title, title, status: 'pending' });
+		await notify({ sessionUpdate: 'tool_call_update', toolCallId: prefix + 'First', status: 'completed' });
+		await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+		await until(() => last(c.items.peek(), 'agent')?.text === 'ok');
+		expect(c.items.peek().filter(i => i.kind === 'tool').map(i => i.status)).toEqual(['completed', 'pending']);
 	});
 
 	test('hostile frames never throw or wedge the connection', async () => {
@@ -166,6 +198,25 @@ describe('permissions', () => {
 		c.answerPermission(c.waitingItem.peek()!.id, 'reject');
 		await turn;
 		expect(state.permissionAnswers[1]).toEqual({ outcome: { outcome: 'selected', optionId: 'reject' } });
+	});
+
+	test('voice permissions use only the current request, never a stale card or an ambiguous option', async () => {
+		const { c, world } = await ready({ version: '0.6.0' });
+		const once = { optionId: 'x', kind: 'allow_once', name: 'Once' };
+		const always = { optionId: 'x', kind: 'allow_always', name: 'Always' };
+		const old = c.thread.push({ kind: 'permission', rpcId: 'resume', title: 'Old', options: [once], expiresAt: Date.now() + 60_000 });
+		const conn = world.conns.at(-1)!;
+		const result = conn.request('session/request_permission', { toolCall: { title: 'New' }, options: [always] }, 'resume');
+		await conn.send({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'synced' } } } });
+		await until(() => last(c.items.peek(), 'agent')?.text === 'synced');
+		await c.voice.converse(true);
+		expect(c.thread.byId(old.id)).toMatchObject({ title: 'New', options: [always] });
+		expect(c.waitingItem.peek()?.id).toBe(old.id);
+		c.answerPermission(old.id, null);
+		expect((await result).result).toEqual({ outcome: { outcome: 'cancelled' } });
+		const ambiguous = await conn.request('session/request_permission', { options: [once, always] });
+		expect(ambiguous.result).toEqual({ outcome: { outcome: 'cancelled' } });
+		c.voice.stop();
 	});
 
 	test('a voice conversation (a device that transcribes, before 0.7) allows once automatically, never "always"', async () => {

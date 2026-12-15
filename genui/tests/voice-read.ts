@@ -11,6 +11,7 @@ import { type Span, languageFor, unitShapes, wordUnits } from '../src/chat/speec
 import { memoryPrefs } from '../src/chat/util.ts';
 import { base64, encodeWav } from '../src/chat/voice.ts';
 import { type VoiceLike, loadVoices, pickVoice } from '../src/chat/voices.ts';
+import { fakeMic } from './chat-kit.ts';
 import { World, chatAgent } from './fake-relay.ts';
 
 (globalThis as any).Bun ??= { sleep: (ms: number) => new Promise((r) => setTimeout(r, ms)) };
@@ -142,6 +143,7 @@ world.handlers['session/prompt'] = async (p: any, conn: any, message: any) => {
 const prefs = memoryPrefs();
 prefs.setItem('genui:voice-read:chat.voiceOut', 'computer');
 const { c, ui, hub } = await local(world, { prefs });
+hub.env.openMic = async () => fakeMic();
 const snaps = new Map<number, { html: string; nodes: Node[] }>();
 const bodyOf = (id: number) => document.querySelector<HTMLElement>(`[data-item-id="${id}"] .c-agent-text`);
 const allNodes = (root: Node) => {
@@ -251,10 +253,7 @@ const rangeOf = (name: string) => {
 	lastBoundary: () => lastBoundary,
 	realVoices: () => realVoices.length,
 	realPicks: () => Object.fromEntries(['en-US', 'en-GB', 'zh-CN', 'zh-TW', 'zh-HK', 'ja-JP', 'de-DE'].map((l) => [l, pickVoice(realVoices, l)?.voice.name ?? null])),
-	voiceMode(on: boolean) {
-		(hub as any).voiceActive.set(on ? c() : null);
-		(c() as any).onVoiceMode(on);
-	},
+	voiceMode: (on: boolean) => c().voice.converse(on),
 	firstBlock: (id: number) => bodyOf(id)?.firstElementChild ?? null,
 	active: () => (document.activeElement as HTMLElement | null)?.getAttribute('aria-label') ?? document.activeElement?.className ?? '',
 	settings() {

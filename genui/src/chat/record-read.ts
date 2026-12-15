@@ -124,7 +124,7 @@ const updateOf = (l: Line) => (l.from === 'agent' && l.msg.method === 'session/u
 const endOf = (l: Line) => (l.from === 'agent' && l.msg.method === undefined && isObject(l.msg.result) && typeof l.msg.result.stopReason === 'string' ? (l.msg.result.stopReason as string) : undefined);
 
 /** The conversation a record holds, as steps for the thread and its blocks. */
-export function recordSteps(entries: unknown, o: RecordOptions): RecordStep[] {
+export function recordSteps(entries: unknown, o: RecordOptions, known = new Map<string, JsonObject>()): RecordStep[] {
 	const list = lines(entries);
 	const s = o.s;
 	// Pass 1: every call's final state (agents stream a call's input and report its end later).
@@ -133,7 +133,7 @@ export function recordSteps(entries: unknown, o: RecordOptions): RecordStep[] {
 		const l = list[i]!;
 		const u = updateOf(l);
 		if (!u || typeof u.toolCallId !== 'string') continue;
-		const id = clip(u.toolCallId, 200);
+		const id = u.toolCallId;
 		const hasInput = isObject(u.rawInput) ? Object.keys(u.rawInput).length > 0 : u.rawInput !== undefined && u.rawInput !== null;
 		let call = calls.get(id);
 		if (u.sessionUpdate === 'tool_call') {
@@ -185,7 +185,6 @@ export function recordSteps(entries: unknown, o: RecordOptions): RecordStep[] {
 	const seen = new Set<string>();
 	// What the agent knew of each block's state, as the page tracked it when it sent the
 	// events (src/core/surfaces.ts): an event's delta folds into it into a whole state.
-	const known = new Map<string, JsonObject>();
 	const stateStep = (document: string, state: JsonObject | undefined, delta: StateDelta | undefined) => {
 		const whole = state ?? (delta ? applyDelta(known.get(document) ?? {}, delta) : undefined);
 		if (!whole) return;
@@ -247,7 +246,7 @@ export function recordSteps(entries: unknown, o: RecordOptions): RecordStep[] {
 			case 'tool_call':
 			case 'tool_call_update': {
 				if (typeof u.toolCallId !== 'string') break;
-				const id = clip(u.toolCallId, 200);
+				const id = u.toolCallId;
 				const call = calls.get(id);
 				if (!call) break;
 				if (!seen.has(id)) {
