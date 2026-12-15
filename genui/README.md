@@ -11,7 +11,7 @@
 
 > **位置**：GenUI 自 2026-12-15 起在 WebACP 仓库里维护，是它的一个顶层目录（`genui/`），有自己的 Bun 工具链和测试；之前是一个没有提交记录的独立目录，所以这里没有更早的版本历史。本文里的路径都相对于 `genui/`。
 >
-> **`docs/webacp/` 里的补丁**是 GenUI 需要、但还没有进入本仓库设备代码（`crates/`）的改动。它们不随这次迁入合并：每一份将各自成为一个分支，分开审。定时任务与推送那一份已经应用在这个分支（`tasks-push`）上，说明见 `docs/webacp/tasks-push.md`。其余的，2026-12-15 对 0.10.4（`fa06a11`）的核对：`voice-call-on-0.10.3`、`parakeet-front-end-on-0.10.3` 能直接应用；`terminals-on-0.9.0`、`program-keys-on-0.9.0`、`program-keys-device-only` 不能，需要先移植。
+> **`docs/webacp/` 里的补丁**（合并中，见下一次提交的最终说法）。
 
 ## 目录
 
@@ -394,7 +394,7 @@ agent 不能自己注册能力，只能在 `call` 动作里点名；动作在人
 
 ### 6.5 程序密钥（让自己的程序使用电脑）
 
-完整说明（给写程序的人，含线路层步骤和测试向量）见 [docs/programs.md](docs/programs.md)。**设备一侧是未发布的补丁（`docs/webacp/program-keys-on-0.9.0.patch`），sub3 一侧是一种通用登录消息（“带用途标签的钥匙”，WebACP 用标签 `program-<设备 id>`），已在 sub3 仓库的工作区里实现、尚未提交和部署；今天只在测试替身上运行**（第 12、13.5 节）。
+完整说明（给写程序的人，含线路层步骤和测试向量）见 [docs/programs.md](docs/programs.md)。**设备一侧在本仓库的 `program-keys` 分支上，未发布（`crates/webacp-cli`；说明见 `docs/webacp/program-keys.md`），sub3 一侧是一种通用登录消息（“带用途标签的钥匙”，WebACP 用标签 `program-<设备 id>`），已在 sub3 仓库的工作区里实现、尚未提交和部署；今天只在测试替身上运行**（第 12、13.5 节）。
 
 - 登录并连上电脑的人在设置 → 程序里生成一把密钥：名字、有效期 30 / 90 / 365 天（默认 30，没有永久），sub3 弹窗里签一次名，页面**只显示一次**密钥字符串（`wacp_sk_1_…`），“完成”或关闭对话框即清除；列表里有创建、到期、最近使用，可吊销。`chat.programKeys: false` 去掉这一节。
 - 不能生成时只有一句原因：没连上电脑 / 没登录 / 用配对码连接、没有账号 / 电脑没用这个钱包登录 WebACP / 电脑上的 WebACP 太旧（`_webacp/info` 没有 `programKeys`，已发布的 0.9.0 就是这样）/ sub3 还不能生成（它回的是普通登录）。

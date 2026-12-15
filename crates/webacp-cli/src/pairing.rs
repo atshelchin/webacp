@@ -419,6 +419,73 @@ fn app_folder(
     dir.join(".webacp").is_dir().then_some(dir)
 }
 
+/// The relay, for program keys (`account::Registry`, `docs/PROTOCOL.md`
+/// §2.10): the device registers a key the owner made for a program as a
+/// program pairing of its own, through the endpoints a program pairing uses,
+/// and removes it with the device-signed revocation. The relay sees a
+/// program pairing; only the device knows whose key it is and for which
+/// origin.
+pub struct Registry<'a> {
+    pub relay: &'a str,
+    pub identity: &'a crate::home::Identity,
+    /// This computer's name, as `webacp pair` gives it.
+    pub device_name: &'a str,
+}
+
+impl crate::account::Registry for Registry<'_> {
+    async fn register(&self, key: &str, name: &str) -> anyhow::Result<()> {
+        let base = http_base(self.relay);
+        let http = client();
+        // As a program asks: no `Origin`, with a name.
+        let response = http
+            .post(format!("{base}/v1/pair"))
+            .json(&json!({ "key": key, "name": name }))
+            .send()
+            .await
+            .with_context(|| format!("cannot reach the relay at {base}"))?;
+        if !response.status().is_success() {
+            bail!("{}", failure(response).await);
+        }
+        let created: serde_json::Value = response.json().await?;
+        let code = created["code"]
+            .as_str()
+            .and_then(code::normalize)
+            .context("the relay sent no pairing code")?;
+        let identity = self.identity;
+        let ts = now_ms();
+        let sig = identity.sign(&auth::approve_text(&code, &identity.device, ts));
+        let response = http
+            .post(format!("{base}/v1/pair/approve"))
+            .json(&json!({ "code": code, "device": identity.device, "pub": identity.public, "name": self.device_name, "ts": ts, "sig": sig }))
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            bail!("{}", failure(response).await);
+        }
+        let approved: Approved = response.json().await?;
+        if approved.key != key || approved.origin.is_some() {
+            bail!("the relay approved another key than the one asked for");
+        }
+        Ok(())
+    }
+
+    async fn unregister(&self, key: &str) -> anyhow::Result<()> {
+        let identity = self.identity;
+        let ts = now_ms();
+        let sig = identity.sign(&auth::revoke_text(&identity.device, key, ts));
+        let response = client()
+            .post(format!("{}/v1/revoke", http_base(self.relay)))
+            .json(&json!({ "device": identity.device, "pub": identity.public, "key": key, "ts": ts, "sig": sig }))
+            .send()
+            .await
+            .context("cannot reach the relay")?;
+        if !response.status().is_success() {
+            bail!("{}", failure(response).await);
+        }
+        Ok(())
+    }
+}
+
 /// Remove the pairings matching `which` (an origin, a program's name, or
 /// the start of a key) here and at the relay, which disconnects their pages
 /// at once.

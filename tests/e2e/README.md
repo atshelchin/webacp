@@ -52,6 +52,15 @@ node --experimental-strip-types tests/e2e/account.mjs target/debug/webacp /tmp/w
 ```
 
 ```sh
+# program keys (PROTOCOL.md §2.10, not released yet): a page signed in as the owner makes a key
+# for a program; the program connects with it (no Origin, no token) as the page's app, never
+# manages, and is cut off when the page, `webacp revoke` or `webacp logout` revokes it. The
+# same relay and stand-in sub3 as account.mjs (any free membership settings); WEBACP_E2E_RELAY
+# and WEBACP_E2E_SUB3_PORT move them off 8787 / 8799.
+node --experimental-strip-types tests/e2e/program-key.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
+```
+
+```sh
 # managing the computer from a page (DESIGN.md §16): install, sign in with a
 # link, a code and a pasted code, API keys, refusals (a fake agent and login)
 node --experimental-strip-types tests/e2e/manage.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts

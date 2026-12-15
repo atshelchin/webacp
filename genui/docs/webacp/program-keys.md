@@ -1,5 +1,48 @@
 # 程序钥匙补丁（基于 0.9.0）
 
+## 在 `program-keys` 这个分支上（2026-12-15）
+
+这份改动已经从 0.9.0 移到现在的代码上，**直接在 `crates/` 里**，不再是补丁文件。分支 `program-keys` 的基准是 `82d6da5`（`v0.10.4` 加上搬进来的 `genui/`）；改动是工作区里没有提交的修改，等你看过再提交。原来的两个补丁文件（`program-keys-on-0.9.0.patch`、`program-keys-device-only.patch`）已经从这个分支删掉，它们的内容就是这个分支。下面第 0 到第 6 节是 0.9.0 时写的，除了这里说到的地方，仍然成立；第 0 节讲的文件和 `e404a0f` 上的命令是当时的情况。
+
+**移过来的是设备那一份**（`program-keys-device-only.patch`）。10 个文件（1 个新增，`tests/e2e/program-key.mjs`），+2598 / −176。
+
+**relay 上可选的那一处改动**（第 3 节）单独放在 `program-keys-relay.patch` 里，是对着这个分支的文件树生成的（1 个文件，+8 / −1，SHA-256 `3846fc4bf53885118773f21bf0b913b96d6813ab5eab38f3fd931ad747e68ef1`），**没有应用在工作区里**。relay 是单独部署的，要不要它由你另定。
+
+### 移植时遇到的
+
+- 用的是三方合并（`git apply --3way`，补丁里记着 `e404a0f` 上每个文件的原样），不是照着抄。`e404a0f` 到 `v0.10.4` 之间 `crates/webacp-cli/src` 改了 6 个文件（语音、文件链接）。
+- 9 个文件自动合上，**只有一处冲突**，在 `channel.rs`：补丁把 `_webacp/info` 的回答搬进了 `info_answer()`，而 0.10 改了其中 `speech` 那一行（设备又有了自己的语音）。解决办法：用补丁的结构，`info_answer()` 里的 `speech` 用 0.10 的写法。
+- 0.10 在 `channel.rs` 里新加的东西（语音的几个方法、`~/` 开头的文件路径）没有新的"按 origin 或钥匙做决定"的地方，所以补丁里抽出来的那几个决定函数不用再补。程序连接用语音、读文件，和签发它的那个网页一样。
+- 节号没有变：PROTOCOL §2.10、DESIGN §14.8，和 0.10.4 里已有的不冲突。和 `tasks-push` 分支以后合并时：那边给 `_webacp/info` 加了 `features`、给 PROTOCOL 加了 3.13 / 3.14，这边加的是 `programKeys: true` 和 §2.10，位置不同，但两边都改 `channel.rs` 的 `_webacp/info` 和方法分发，没有试过合并。
+- **和 0.9.0 的补丁相比，行为上的差别只有一处**：`_webacp/info` 的 `speech` 是 0.10 的值（`{"engine":"webacp-speech","languages":[…]}`），不再是 `{"engine":null}`。这是 0.10 自己的变化。
+- 顺手改了测试的一处错（不是设备的错）：`tests/e2e/program-key.mjs` 里"名字全是控制字符"用的名字是 `" \u001b[2J "`，去掉控制字符以后还剩 `[2J`，设备按规定收下了它；测试却期待被拒绝，后面几步也跟着错。改成了真正只有控制字符的名字。设备的做法（去掉控制字符，剩下的留着；一个不剩才拒绝）和它的单元测试一致，没有动。
+
+### 这次实际跑过的
+
+都在这个工作区里，`WEBACP_HOME` 和 `TMPDIR` 设在临时目录。macOS 27.2（arm64），rustc 1.100.0。
+
+| 检查 | 结果 |
+|---|---|
+| `cargo fmt --check` | 通过 |
+| `cargo clippy --all-targets --locked -- -D warnings` | 无警告 |
+| `cargo test --locked` | cli 72 个、proto 10 个通过，0 失败（基准 `82d6da5` 是 57 + 10；多出来的 15 个就是补丁带的那 15 个） |
+| `tests/e2e/program-key.mjs` | **这次跑了，第一次**：改掉上面那一处以后 40 项全部通过，连跑两遍结果相同。用的是本地 relay（现成的已发布构建，wrangler 4.171.0，`127.0.0.1:8797`，带 `--var SUB3:http://127.0.0.1:8799 --var SUB3_PRODUCT:webacp/test`）、测试自己起的替身 sub3、假 agent，钱包签名用 Foundry 的 `cast` |
+| relay 那一处改动：`git apply --3way` 到这个分支，再 `cargo clippy -p webacp-relay --target wasm32-unknown-unknown --locked -- -D warnings` | 干净地合上（relay 的代码从 `e404a0f` 到现在没有变过）；无警告。之后撤掉了，工作区里没有它 |
+
+基准（`82d6da5` 上的 57 + 10、clippy 无警告）这次没有重跑，用的是交给我时说的数。
+
+### 仍然没有验证的
+
+- **relay 那一处改动没有运行过。** 只编译过（wasm 的 clippy）。`worker-build` 在这台机器上是坏的，没有构建出带这处改动的 relay，所以"电脑离线期间吊销的钥匙，电脑回来后 relay 先挡住"这件事没有跑过。上面的端到端测试用的是不带这处改动的 relay。
+- 真实的 relay、真实的 sub3（替身 sub3 认每个人都是会员）、智能账户（ERC-1271 / ERC-6492）的签名。
+- 真实的 agent：测试里是假 agent。
+- `pairing::Registry` 里真正发 HTTP 的那几行仍然没有单元测试；这次端到端测试经过了它们（登记、撤销都走了本地 relay）。
+- Windows 和 Linux。
+- 和 GenUI 的页面（`genui/src/chat/program-keys.ts`）、无界面客户端（`genui/headless/`）连起来跑。看了一眼它们用的东西：`_webacp/info` 的 `programKeys`、`_webacp/account/keys/add {name, grant}`，和这个分支一致，按理不用改；没有运行。
+- 和 `tasks-push`、`terminals` 分支合并以后的结果。
+
+---
+
 给 WebACP 的作者看。这份补丁让用户在网页里给自己的程序签发一把钥匙，程序凭它不经浏览器直接连这台电脑，身份是同一个应用、同一个账号。协议正文在补丁里的 `docs/PROTOCOL.md` §2.10 和 `docs/DESIGN.md` §14.8，这里只写怎么用这份补丁、它动了什么、查过什么、没查什么。
 
 ## 0. 文件和基准
