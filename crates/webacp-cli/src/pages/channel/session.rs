@@ -311,6 +311,26 @@ impl Channel {
             (POLICY_DENIED, format!("{cwd:?} is not inside a folder this device shares (see `_webacp/info` roots) nor the app's own folder (`_webacp/workspace`)"))
         })?;
         params.insert("cwd".into(), json!(resolved));
+        // More folders for the session: each, as `cwd`, inside a shared
+        // folder or the app's own.
+        if let Some(more) = params.get("additionalDirectories") {
+            let Some(more) = more.as_array() else {
+                return Err((
+                    INVALID_PARAMS,
+                    "`additionalDirectories` must be an array of paths".into(),
+                ));
+            };
+            let resolved: Vec<PathBuf> = more
+                .iter()
+                .map(|dir| {
+                    let typed = dir.as_str().unwrap_or_default();
+                    inside_roots(Path::new(typed), &allowed).ok_or_else(|| {
+                        (POLICY_DENIED, format!("{dir} (in `additionalDirectories`) is not inside a folder this device shares nor the app's own folder"))
+                    })
+                })
+                .collect::<Result<_, _>>()?;
+            params.insert("additionalDirectories".into(), json!(resolved));
+        }
         // Every session of an app is told where the app keeps its data: in
         // its folder, the folder's rules; elsewhere, that the app's data goes
         // to its folder, not into the project folder (an agent asked to keep

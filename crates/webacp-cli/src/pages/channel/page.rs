@@ -3,7 +3,35 @@
 
 use super::*;
 
+/// Requests besides session setup that set how the agent works: what the
+/// page puts in their `_meta` does not reach the agent either
+/// ([`Channel::page_meta`]).
+const CONFIGURES: &[&str] = &["session/set_model", "authenticate", "providers/set"];
+
 impl Channel {
+    /// Take `_meta` off a request that starts or sets up a session (or sets
+    /// how the agent works): its `webacp` part, the device's own, is
+    /// returned; nothing else of it reaches the agent. Agents take settings
+    /// there that run commands with no question (Claude Code's
+    /// `_meta.claudeCode.options`: stdio MCP servers, hooks, `env`, extra
+    /// arguments) or reach folders that are not shared (`additionalRoots`),
+    /// which a page may not choose (`docs/PROTOCOL.md` §6).
+    pub(super) fn page_meta(&self, method: &str, params: &mut Map<String, Value>) -> Option<Value> {
+        let Value::Object(mut meta) = params.remove("_meta")? else {
+            return None;
+        };
+        let webacp = meta.remove("webacp");
+        if !meta.is_empty() {
+            let keys: Vec<&String> = meta.keys().collect();
+            tracing::warn!(
+                channel = self.channel(),
+                method,
+                "dropped `_meta` the page sent: {keys:?}"
+            );
+        }
+        webacp
+    }
+
     pub(super) async fn on_page_message(&mut self, payload: &str) {
         let Ok(message) = serde_json::from_str::<Value>(payload) else {
             tracing::warn!(channel = self.channel(), "dropped a frame that is not JSON");
@@ -46,13 +74,18 @@ impl Channel {
                     ),
                 },
                 Err(error) => {
-                    // Out of order or tampered with: nothing after it can be trusted.
+                    // Out of order or tampered with: nothing after it can be
+                    // trusted, so the channel ends here, on the device. Asking
+                    // the relay to close it is not enough: a relay that did
+                    // not would go on in the clear, as this page.
                     tracing::warn!(
                         channel = self.channel(),
-                        "ending the channel's encryption: {error}"
+                        "ending the channel, its encryption broke: {error}"
                     );
                     self.e2e = None;
+                    self.admitted = None;
                     self.unlist_page();
+                    self.ended = true;
                     let close = proto::Control::Close {
                         channel: self.channel(),
                         reason: Some(format!("end-to-end: {error}")),
@@ -69,11 +102,17 @@ impl Channel {
             );
             return;
         }
-        // A program key's channel is always encrypted (§2.10).
-        if self.cfg.require_e2e || self.program.is_some() {
+        // A program key's channel is always encrypted (§2.10); a page that
+        // encrypted once is taken only encrypted (§2.5).
+        if self.must_encrypt() {
             if let Some(id) = message.get("id") {
                 let id = id.clone();
-                self.reply_error(&id, E2E_REQUIRED, "This device accepts only end-to-end encrypted connections (`_webacp/e2e/offer`)");
+                let text = if self.cfg.require_e2e || self.program.is_some() {
+                    "This device accepts only end-to-end encrypted connections (`_webacp/e2e/offer`)"
+                } else {
+                    "This page encrypted end to end before: this device takes it only encrypted (`_webacp/e2e/offer`)"
+                };
+                self.reply_error(&id, E2E_REQUIRED, text);
             }
             return;
         }
@@ -162,7 +201,9 @@ impl Channel {
                 self.e2e = None;
                 self.notify_page(e2e::ACCEPT, params);
                 self.e2e = Some(session);
+                self.encrypted_once = true;
                 tracing::info!(channel = self.channel(), "end-to-end encryption on");
+                self.note_encrypted();
             }
             Err(error) => {
                 tracing::warn!(
@@ -176,6 +217,33 @@ impl Channel {
                     self.notify_page("_webacp/e2e/refused", json!({ "reason": error }));
                 }
             }
+        }
+    }
+
+    /// Keep with the pairing that its page encrypted (trust on first use,
+    /// §2.5): from then on the device takes the key only encrypted, on any
+    /// channel. The other channels of the key hear it (`revoked` rings
+    /// whenever the pairings change).
+    fn note_encrypted(&self) {
+        if self.info.account.is_some() || self.program.is_some() {
+            return;
+        }
+        let Some(key) = self.info.key.as_deref() else {
+            return;
+        };
+        match self.cfg.home.note_encrypted(key) {
+            Ok(true) => {
+                tracing::info!(
+                    channel = self.channel(),
+                    "this page encrypted: its key is taken only encrypted from now on"
+                );
+                let _ = self.cfg.revoked.send(());
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!(
+                channel = self.channel(),
+                "could not note that this page encrypts: {e:#}"
+            ),
         }
     }
 
@@ -291,23 +359,12 @@ impl Channel {
                         _ => None,
                     };
                     // `_meta.webacp.continues`: the recorded session this one goes on from (§11.4).
-                    let continues = params
-                        .get_mut("_meta")
-                        .and_then(Value::as_object_mut)
-                        .and_then(|meta| meta.remove("webacp"))
-                        .and_then(|webacp| {
-                            webacp
-                                .get("continues")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned)
-                        });
-                    if params
-                        .get("_meta")
-                        .and_then(Value::as_object)
-                        .is_some_and(Map::is_empty)
-                    {
-                        params.remove("_meta");
-                    }
+                    let continues = self.page_meta(&method, params).and_then(|webacp| {
+                        webacp
+                            .get("continues")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    });
                     let checked = self
                         .with_run(|run| self.session_setup(run, params))
                         .unwrap_or_else(|| Err(crate::agents::run::no_agent()));
@@ -328,14 +385,23 @@ impl Channel {
                         })
                     })
                 }
-                ("session/set_mode", Some(params)) => self
-                    .check_mode(params.get("modeId").and_then(Value::as_str))
-                    .map(|()| None),
-                ("session/set_config_option", Some(params))
-                    if params.get("configId").and_then(Value::as_str) == Some(MODE_CONFIG_ID) =>
-                {
-                    self.check_mode(params.get("value").and_then(Value::as_str))
+                ("session/set_mode", Some(params)) => {
+                    self.page_meta(&method, params);
+                    self.check_mode(params.get("modeId").and_then(Value::as_str))
                         .map(|()| None)
+                }
+                ("session/set_config_option", Some(params)) => {
+                    self.page_meta(&method, params);
+                    if params.get("configId").and_then(Value::as_str) == Some(MODE_CONFIG_ID) {
+                        self.check_mode(params.get("value").and_then(Value::as_str))
+                            .map(|()| None)
+                    } else {
+                        Ok(None)
+                    }
+                }
+                (method, Some(params)) if CONFIGURES.contains(&method) => {
+                    self.page_meta(method, params);
+                    Ok(None)
                 }
                 _ => Ok(None),
             }

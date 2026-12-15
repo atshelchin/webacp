@@ -9,10 +9,16 @@
 //!   client capabilities: the page cannot reach this machine's files, so
 //!   the agent uses its own tools for them.
 //! - Session setup (`session/new`, `load`, `resume`, `fork`): the `cwd`
-//!   must lie inside a configured root; the page's `mcpServers` are dropped
-//!   (a stdio server would be a command run on this machine) and the
-//!   device's own endpoint for page tools is put in; the agent's asking
-//!   mode is set unless the page chose one.
+//!   (and any `additionalDirectories`) must lie inside a configured root;
+//!   the page's `mcpServers` are dropped (a stdio server would be a command
+//!   run on this machine) and the device's own endpoint for page tools is
+//!   put in; the agent's asking mode is set unless the page chose one. Its
+//!   `_meta` reaches the agent only as far as it is the device's own
+//!   (`webacp`), here and on mode, model and option changes: agents take
+//!   settings there that run commands.
+//! - A page that encrypted is taken only encrypted: on its channel, and
+//!   with its paired key on any later one; a frame that does not open ends
+//!   the channel here.
 //! - Mode changes into a mode the device denies are refused.
 //! - A voice message (an `audio` block in `session/prompt`) for an agent
 //!   that does not take audio is saved here as a file, and the block becomes
@@ -144,6 +150,20 @@ impl ChannelHandle {
     pub fn send(&self, payload: &str) {
         let _ = self.tx.send(payload.to_string());
     }
+
+    /// The channel ended on this device (its encryption broke, its page was
+    /// let go): it takes nothing more, whatever the relay sends on it.
+    pub fn ended(&self) -> bool {
+        self.tx.is_closed()
+    }
+
+    /// The handle of a channel that ended (tests).
+    #[cfg(all(test, unix))]
+    pub fn of_ended() -> ChannelHandle {
+        ChannelHandle {
+            tx: mpsc::unbounded_channel().0,
+        }
+    }
 }
 
 /// Start the channel's task. Dropping the handle ends the channel; its run
@@ -171,6 +191,9 @@ pub fn spawn(
         let (cancels_tx, cancels) = mpsc::unbounded_channel();
         let (late_tx, late) = mpsc::unbounded_channel();
         let (push_tx, push) = mpsc::unbounded_channel();
+        let encrypted_once = info.account.is_none()
+            && program.is_none()
+            && pairing_encrypted(&cfg, info.key.as_deref());
         let mut state = Channel {
             info,
             cfg: cfg.clone(),
@@ -185,6 +208,8 @@ pub fn spawn(
             late_tx,
             after_reply: Vec::new(),
             e2e: None,
+            encrypted_once,
+            ended: false,
             admitted: None,
             program,
             terms: HashMap::new(),
@@ -249,6 +274,12 @@ struct Channel {
     /// Set once the page and the device agreed on keys: every message
     /// after that is encrypted, both ways.
     e2e: Option<e2e::Session>,
+    /// The page encrypted on this channel, or its paired key did before
+    /// (`Pairing::encrypted`): nothing in the clear is taken from it.
+    encrypted_once: bool,
+    /// The channel ended on this device (its encryption broke): the task
+    /// stops, and with it the channel, whatever the relay does.
+    ended: bool,
     /// For a page that came in as an account: the owner's permission it
     /// showed. Until then it may only offer end-to-end keys with one.
     admitted: Option<Grant>,
@@ -326,9 +357,24 @@ impl Channel {
                         let _ = self.out.send(close.frame());
                         return;
                     }
+                    // Its key encrypted on another channel meanwhile: from
+                    // now on nothing in the clear here either.
+                    if !self.encrypted_once
+                        && self.info.account.is_none()
+                        && self.program.is_none()
+                        && pairing_encrypted(&self.cfg, self.info.key.as_deref())
+                    {
+                        self.encrypted_once = true;
+                        self.unlist_page();
+                    }
                 }
                 payload = from_page.recv() => match payload {
-                    Some(payload) => self.on_page_message(&payload).await,
+                    Some(payload) => {
+                        self.on_page_message(&payload).await;
+                        if self.ended {
+                            return;
+                        }
+                    }
                     None => return,
                 },
                 event = async {
@@ -577,7 +623,13 @@ impl Channel {
     /// only once admitted), and encrypting if this device demands it.
     fn in_standing(&self) -> bool {
         (self.info.account.is_none() || self.admitted.is_some())
-            && (self.e2e.is_some() || !(self.cfg.require_e2e || self.program.is_some()))
+            && (self.e2e.is_some() || !self.must_encrypt())
+    }
+
+    /// Whether this page is taken only encrypted: the device requires it, a
+    /// program key always is (§2.10), or the page encrypted once (§2.5).
+    fn must_encrypt(&self) -> bool {
+        self.cfg.require_e2e || self.program.is_some() || self.encrypted_once
     }
 
     /// Pushes go to browsers: a program's connection (a program key, or a
@@ -686,15 +738,31 @@ impl Channel {
     }
 }
 
-/// `dir` resolved (symlinks, `..`) if it exists and lies inside one of the
-/// (already resolved) `roots`.
-pub fn inside_roots(dir: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
-    if !dir.is_absolute() {
-        return None;
-    }
-    let resolved = dir.canonicalize().ok()?;
-    (resolved.is_dir() && roots.iter().any(|root| resolved.starts_with(root))).then_some(resolved)
+/// Whether the page paired with `key` encrypted end to end before
+/// (`Pairing::encrypted`).
+fn pairing_encrypted(cfg: &Config, key: Option<&str>) -> bool {
+    let Some(key) = key else { return false };
+    cfg.home
+        .pairings()
+        .map(|pairings| pairings.iter().any(|p| p.key == key && p.encrypted))
+        .unwrap_or(false)
 }
+
+/// `dir` resolved (symlinks, `..`) if it is a folder and lies inside one of
+/// the (already resolved) `roots` (`crate::paths`).
+pub fn inside_roots(dir: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+    let (resolved, _) = crate::paths::inside_any(roots, dir, SHARED).ok()?;
+    resolved.is_dir().then_some(resolved)
+}
+
+/// What a page may name inside the shared folders: anything there, `..`
+/// and links resolved first; files that hold secrets are refused apart
+/// (`files::sensitive`).
+pub const SHARED: crate::paths::Allow = crate::paths::Allow {
+    hidden: true,
+    up: true,
+    missing: false,
+};
 
 #[cfg(test)]
 mod tests {
@@ -765,6 +833,8 @@ mod tests {
 
 #[cfg(all(test, unix))]
 pub mod harness;
+#[cfg(all(test, unix))]
+mod security;
 #[cfg(all(test, unix))]
 mod terminals;
 #[cfg(all(test, unix))]

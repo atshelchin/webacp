@@ -1198,6 +1198,7 @@ async fn device(name: &str, tasks: TasksConfig) -> Device {
         origin: Some(origin.into()),
         name: "App".into(),
         created: 1,
+        encrypted: false,
     };
     home.save_pairings(&[
         pairing("key-desk", "https://a.example"),

@@ -15,7 +15,7 @@
 //! so also drives an app's scheduled tasks (`super::tasks`), by their rule.
 
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -801,14 +801,16 @@ fn allowed(params: &Value, dir: &Path, setup: Option<&Setup>) -> bool {
     if paths.is_empty() {
         return false;
     }
+    // Where the path leads, links followed and no `..` (`crate::paths`): a
+    // link in `memory/` can lead anywhere.
+    let dir = &crate::paths::resolve(dir).unwrap_or_else(|| dir.to_path_buf());
     let inside = |path: &str, within: &Path| {
-        let path = Path::new(path);
-        let path = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            dir.join(path)
+        let allow = crate::paths::Allow {
+            hidden: true,
+            up: false,
+            missing: true,
         };
-        !path.components().any(|c| matches!(c, Component::ParentDir)) && path.starts_with(within)
+        crate::paths::inside(within, &crate::paths::named(dir, path), allow).is_ok()
     };
     match kind {
         "read" | "search" => paths.iter().all(|p| inside(p, dir)),
@@ -844,6 +846,31 @@ mod tests {
 
     fn ask(kind: &str, path: &str) -> Value {
         json!({ "toolCall": { "kind": kind, "locations": [{ "path": path }] } })
+    }
+
+    /// A link in `memory/` that leads out of the app's folder is outside
+    /// it: the path is followed, not only read.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_memory_is_outside() {
+        let base = std::env::temp_dir().join(format!("webacp-memory-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("apps/a.example");
+        std::fs::create_dir_all(dir.join("memory")).unwrap();
+        std::fs::create_dir_all(base.join("outside")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        std::os::unix::fs::symlink(base.join("outside"), dir.join("memory/out")).unwrap();
+        std::os::unix::fs::symlink(base.join("outside"), dir.join("seen")).unwrap();
+        assert!(allowed(&ask("edit", "memory/person.md"), &dir, None));
+        assert!(!allowed(&ask("edit", "memory/out/x.md"), &dir, None));
+        assert!(!allowed(
+            &ask("edit", &dir.join("memory/out/x.md").display().to_string()),
+            &dir,
+            None
+        ));
+        assert!(!allowed(&ask("read", "seen/secret.txt"), &dir, None));
+        assert!(!allowed(&ask("read", "memory/out"), &dir, None));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

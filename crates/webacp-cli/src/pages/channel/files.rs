@@ -1,6 +1,6 @@
 //! Files a page gets from this computer: opened to look at
-//! (`_webacp/file/read`) or attached to a page tool call, never ones that
-//! hold secrets (`docs/DESIGN.md` §17).
+//! (`_webacp/file/read`) or attached to a page tool call, both through
+//! [`Channel::page_file`]: never ones that hold secrets (`docs/DESIGN.md` §17).
 
 use super::*;
 
@@ -14,11 +14,14 @@ const MAX_PREVIEW: u64 = 2_000_000;
 /// One part of a file, read with `offset` (1 MiB; base64 in a relay message).
 const MAX_RANGE: u64 = 1 << 20;
 
-/// Whether a file, by its path inside a shared folder, likely holds passwords
-/// or keys: `.env` files, SSH, GPG and cloud credentials, private keys and
-/// certificates, password stores, git's own folder. Pages never get these,
-/// even inside a shared folder: an agent may name one by mistake, or be led
-/// to.
+/// Whether a file, by its path, likely holds passwords, keys, logins or what
+/// was typed: `.env` files, SSH, GPG and cloud credentials, tokens of
+/// command line tools (`gh`, `gcloud`, Claude Code, cargo, npm, Docker,
+/// Kubernetes, Terraform, Solana), private keys and certificates, wallet
+/// keystores, password stores and keychains, browsers' cookies and saved
+/// logins, shell histories, git's own folder. Pages never get these, even
+/// inside a shared folder: an agent may name one by mistake, or be led to.
+/// Looked at on the whole path, whichever folder is shared.
 fn sensitive(path: &Path) -> bool {
     const FOLDERS: &[&str] = &[
         ".ssh",
@@ -30,6 +33,16 @@ fn sensitive(path: &Path) -> bool {
         ".docker",
         ".git",
         ".password-store",
+        ".terraform.d",
+        ".zsh_sessions",
+    ];
+    // Folders by the names on the way to them.
+    const PLACES: &[&[&str]] = &[
+        &[".config", "gh"],
+        &[".config", "gcloud"],
+        &[".config", "solana"],
+        &["library", "keychains"],
+        &[".local", "share", "keyrings"],
     ];
     const NAMES: &[&str] = &[
         ".netrc",
@@ -38,13 +51,31 @@ fn sensitive(path: &Path) -> bool {
         ".pgpass",
         ".git-credentials",
         ".htpasswd",
+        ".histfile",
         "credentials",
         "credentials.json",
+        "credentials.toml",
+        ".credentials.json",
         "secrets.json",
         "secrets.yaml",
         "secrets.yml",
         "service-account.json",
         "auth.json",
+        // Browsers' stores: Chrome, Chromium, Brave, Edge; Firefox.
+        "cookies",
+        "login data",
+        "login data for account",
+        "web data",
+        "local state",
+        "cookies.sqlite",
+        "logins.json",
+        "logins-backup.json",
+        "signons.sqlite",
+        "key3.db",
+        "key4.db",
+        // Histories without a dot.
+        "fish_history",
+        "consolehost_history.txt",
     ];
     const ENDINGS: &[&str] = &[
         ".pem",
@@ -57,6 +88,8 @@ fn sensitive(path: &Path) -> bool {
         ".ovpn",
         ".gpg",
         ".asc",
+        ".keychain",
+        ".keychain-db",
     ];
     let names: Vec<String> = path
         .components()
@@ -65,7 +98,21 @@ fn sensitive(path: &Path) -> bool {
     let Some((file, folders)) = names.split_last() else {
         return false;
     };
-    if folders.iter().any(|f| FOLDERS.contains(&f.as_str())) || NAMES.contains(&file.as_str()) {
+    if folders.iter().any(|f| FOLDERS.contains(&f.as_str()))
+        || PLACES.iter().any(|place| {
+            folders
+                .windows(place.len())
+                .any(|w| w.iter().zip(place.iter()).all(|(a, b)| a == b))
+        })
+    {
+        return true;
+    }
+    // A database's journal holds what the database does (`Cookies-journal`).
+    let store = ["-journal", "-wal", "-shm"]
+        .iter()
+        .find_map(|end| file.strip_suffix(end))
+        .unwrap_or(file);
+    if NAMES.contains(&file.as_str()) || NAMES.contains(&store) {
         return true;
     }
     let example = [".example", ".sample", ".template", ".dist"]
@@ -76,6 +123,10 @@ fn sensitive(path: &Path) -> bool {
         || file.starts_with("id_ed25519")
         || file.starts_with("id_ecdsa")
         || file.starts_with("id_dsa")
+        // Ethereum keystores (`keystore/UTC--2016-…--<address>`).
+        || file.starts_with("utc--")
+        // Shell and REPL histories (`.zsh_history`, `.python_history`).
+        || file.starts_with('.') && file.ends_with("_history")
         || ENDINGS.iter().any(|e| file.ends_with(e)) && !file.ends_with(".pub.asc")
 }
 
@@ -211,18 +262,21 @@ impl Channel {
         Ok(out)
     }
 
-    /// The file `params.path` names (relative to the conversation's folder,
-    /// from the home folder with `~/`, or absolute), resolved: a file inside a shared folder or this app's own,
-    /// and not one that holds secrets.
+    /// The file `params.path` names, for the page (see [`Channel::page_file`]).
     pub(super) fn shared_file(
         &self,
         params: &Value,
     ) -> Result<(PathBuf, std::fs::Metadata), Refusal> {
-        let raw = params
-            .get("path")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
+        let raw = params.get("path").and_then(Value::as_str).unwrap_or("");
+        self.page_file(raw)
+    }
+
+    /// The file `raw` names (relative to the conversation's folder, from the
+    /// home folder with `~/`, or absolute), resolved: a file inside a shared
+    /// folder or this app's own, and not one that holds secrets nor one of
+    /// webacp's own settings. Every way file bytes reach a page comes here.
+    pub(super) fn page_file(&self, raw: &str) -> Result<(PathBuf, std::fs::Metadata), Refusal> {
+        let raw = raw.trim();
         if raw.is_empty() {
             return Err((INVALID_PARAMS, "`path` is empty".into()));
         }
@@ -237,30 +291,29 @@ impl Channel {
                     "this computer has no home folder".to_string(),
                 ))?
                 .join(rest.trim_start_matches(['/', '\\'])),
-            None if Path::new(raw).is_absolute() => PathBuf::from(raw),
-            None => self.cwd.clone().unwrap_or_default().join(raw),
+            None => crate::paths::named(&self.cwd.clone().unwrap_or_default(), raw),
         };
-        let file = path
-            .canonicalize()
-            .map_err(|_| (INVALID_PARAMS, format!("{}: no such file", path.display())))?;
         let workspace = self.workspace();
-        let in_workspace = workspace.as_ref().is_some_and(|w| file.starts_with(w));
-        let Some(root) = self
+        let folders: Vec<PathBuf> = self
             .cfg
             .roots()
             .into_iter()
             .chain(workspace.clone())
-            .filter(|root| file.starts_with(root))
-            .max_by_key(|root| root.components().count())
-        else {
-            return Err((
-                INVALID_PARAMS,
-                format!(
-                    "{} is not inside a folder this computer shares",
-                    file.display()
-                ),
-            ));
-        };
+            .collect();
+        let (file, _) = crate::paths::inside_any(&folders, &path, SHARED).map_err(|_| {
+            if path.is_absolute() && path.exists() {
+                (
+                    INVALID_PARAMS,
+                    format!(
+                        "{} is not inside a folder this computer shares",
+                        path.display()
+                    ),
+                )
+            } else {
+                (INVALID_PARAMS, format!("{}: no such file", path.display()))
+            }
+        })?;
+        let in_workspace = workspace.as_ref().is_some_and(|w| file.starts_with(w));
         // webacp's own settings and keys, wherever the shared folders are.
         let own = self
             .cfg
@@ -268,7 +321,7 @@ impl Channel {
             .dir()
             .canonicalize()
             .is_ok_and(|home| file.starts_with(home));
-        if (own && !in_workspace) || sensitive(file.strip_prefix(&root).unwrap_or(&file)) {
+        if (own && !in_workspace) || sensitive(&file) {
             return Err((
                 POLICY_DENIED,
                 format!(
@@ -290,8 +343,8 @@ impl Channel {
     }
 
     /// For each argument whose schema says `"x-webacp-file": true`, read the
-    /// file the agent named (inside the shared folders; relative to the
-    /// session's folder) and pass `{path, bytes, base64}` instead.
+    /// file the agent named (as [`Channel::page_file`] allows) and pass
+    /// `{path, bytes, base64}` instead.
     pub(super) fn attach_files(&self, tool: &str, arguments: &mut Value) -> Result<(), String> {
         let Some(schema) = self
             .tools
@@ -316,34 +369,12 @@ impl Channel {
             let Some(typed) = args.get(key).and_then(Value::as_str).map(str::to_owned) else {
                 continue;
             };
-            let path = Path::new(&typed);
-            let path = if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                self.cwd.clone().unwrap_or_default().join(path)
-            };
-            let file = path
-                .canonicalize()
-                .map_err(|_| format!("{}: no such file", path.display()))?;
-            let workspace = self.workspace();
-            if !self
-                .cfg
-                .roots()
-                .iter()
-                .chain(workspace.as_ref())
-                .any(|root| file.starts_with(root))
-            {
-                return Err(format!(
-                    "{} is not inside a folder this computer shares",
-                    file.display()
-                ));
-            }
-            let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
-            if bytes > MAX_ATTACHED_FILE {
+            let (file, meta) = self.page_file(&typed).map_err(|(_, text)| text)?;
+            if meta.len() > MAX_ATTACHED_FILE {
                 return Err(format!(
                     "{} is {} MB; a page takes files up to {} MB",
                     file.display(),
-                    bytes / 1_000_000,
+                    meta.len() / 1_000_000,
                     MAX_ATTACHED_FILE / 1_000_000
                 ));
             }
@@ -391,6 +422,53 @@ mod tests {
             ".netrc",
             "vault.kdbx",
             "auth.json",
+            // What else holds a login, a key or what was typed.
+            ".config/gh/hosts.yml",
+            "/home/lin/.config/gcloud/application_default_credentials.json",
+            ".config/gcloud/legacy_credentials/lin@example.com/adc.json",
+            ".gcloud/credentials.db",
+            ".claude/.credentials.json",
+            ".cargo/credentials",
+            ".cargo/credentials.toml",
+            ".config/solana/id.json",
+            "Library/Keychains/login.keychain-db",
+            "/Users/lin/Library/Keychains/ABCD/keychain-2.db",
+            "Library/Application Support/Google/Chrome/Default/Cookies",
+            "Library/Application Support/Google/Chrome/Default/Login Data",
+            "Library/Application Support/Google/Chrome/Default/Login Data-journal",
+            ".config/chromium/Default/Cookies",
+            "Library/Application Support/BraveSoftware/Brave-Browser/Default/Login Data",
+            "AppData/Local/Microsoft/Edge/User Data/Default/Login Data For Account",
+            "AppData/Local/Google/Chrome/User Data/Default/Web Data",
+            "AppData/Local/Google/Chrome/User Data/Local State",
+            ".mozilla/firefox/x.default/logins.json",
+            "Library/Application Support/Firefox/Profiles/x.default/key4.db",
+            "Library/Application Support/Firefox/Profiles/x.default/cookies.sqlite",
+            ".ethereum/keystore/UTC--2016-03-22T12-57-55.920751759Z--7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+            "geth/keystore/utc--2020-01-01T00-00-00.0Z--abc",
+            ".zsh_history",
+            ".bash_history",
+            ".python_history",
+            ".node_repl_history",
+            ".psql_history",
+            ".local/share/fish/fish_history",
+            "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+            ".zsh_sessions/ABC.history",
+            ".netrc",
+            ".npmrc",
+            ".pypirc",
+            ".docker/config.json",
+            ".kube/config",
+            ".aws/config",
+            ".azure/accessTokens.json",
+            ".terraform.d/credentials.tfrc.json",
+            "deploy/server.pem",
+            "deploy/server.key",
+            "deploy/client.p12",
+            "deploy/client.pfx",
+            ".git-credentials",
+            ".password-store/mail.gpg",
+            ".local/share/keyrings/login.keyring",
         ] {
             assert!(sensitive(Path::new(path)), "{path} should be refused");
         }
@@ -406,6 +484,11 @@ mod tests {
             ".github/workflows/ci.yml",
             ".gitignore",
             "photos/id_card.jpg",
+            ".config/nvim/init.lua",
+            "src/history.ts",
+            "docs/cookies.md",
+            "keystore/README.md",
+            ".claude/settings.json",
         ] {
             assert!(!sensitive(Path::new(path)), "{path} should be allowed");
         }

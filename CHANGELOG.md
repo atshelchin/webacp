@@ -24,6 +24,10 @@ These device changes came in with GenUI (`genui/`) on 2026-12-15. They are merge
 
 ### Security
 - Unattended task runs refuse any path that goes up (`..`) by checking the path's text, on Windows too. Before this fix, `data/../notes.md` passed the check on Windows, although the path still had to resolve inside the app's folder.
+- A relay can no longer downgrade an encrypted page to plaintext. When an encrypted message does not decrypt, the computer now ends the connection itself, together with any account sign-in on it. Before this fix it only dropped the encryption and asked the relay to close, so a relay that kept the connection could go on in plaintext as the owner's page. A paired key that has encrypted once is now accepted only encrypted, on any connection (PROTOCOL §2.5).
+- A page can no longer pass `_meta` settings to the agent when it starts or configures a session. Only the device's own `_meta.webacp` is kept. Before this fix, Claude Code's `_meta.claudeCode.options` (MCP servers, hooks, `env`) reached the agent, so a paired page could run any command without a prompt. `additionalDirectories` must lie inside the shared folders, like `cwd` (PROTOCOL §6).
+- More files that hold secrets are refused to pages: tokens of `gh`, `gcloud`, Claude Code, cargo and Solana; keychains; browsers' cookies and saved logins; Ethereum keystores; shell histories. The check now looks at the whole path and also covers files attached to page tool calls (`x-webacp-file`). Before this fix, those attachments could carry `.env` files or webacp's own settings (PROTOCOL §3.12).
+- Every check of whether a path is inside a folder now follows links. Before this fix, the memory upkeep checked only the path's text, so a link in `memory/` that pointed outside the app's folder passed.
 
 ## [0.10.4] - 2026-12-15
 

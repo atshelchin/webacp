@@ -28,7 +28,7 @@
 
 use std::collections::HashSet;
 use std::io::Write as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1492,7 +1492,8 @@ pub(super) fn permitted(call: &Value, dir: &Path) -> Result<(), String> {
 
 /// Whether `path` (absolute, or relative to `dir`) is a place in the app's
 /// folder `dir` (resolved) a task run may read, or with `change` write:
-/// after following links, and by no way that goes up (`..`).
+/// after following links, and by no way that goes up (`..`); to change, not
+/// hidden (`crate::paths`).
 fn inside(dir: &Path, path: &str, change: bool) -> Result<(), &'static str> {
     let outside = if change {
         "change a file outside the app's folder"
@@ -1500,74 +1501,23 @@ fn inside(dir: &Path, path: &str, change: bool) -> Result<(), &'static str> {
         "read a file outside the app's folder"
     };
     // `~` is the home folder to some tools and a name to others.
-    if path.is_empty() || path.contains('\0') || path.starts_with('~') {
+    if path.is_empty() || path.starts_with('~') {
         return Err(outside);
     }
-    // No way that goes up, by the text itself and whichever separator: `dir`
-    // is resolved, which on Windows makes it a verbatim path (`\\?\C:\…`),
-    // and joined to one `/` is no separator, so `Path::components` would not
-    // see the `..` in `data/../x`.
-    if path.split(['/', '\\']).any(|part| part == "..") {
-        return Err(outside);
-    }
-    // For the same reason the path is given Windows' own separator there.
-    let text = if cfg!(windows) {
-        path.replace('/', "\\")
-    } else {
-        path.to_string()
+    let allow = crate::paths::Allow {
+        hidden: !change,
+        up: false,
+        missing: true,
     };
-    let given = Path::new(&text);
-    let full = if given.is_absolute() {
-        given.to_path_buf()
-    } else {
-        dir.join(given)
+    let real = match crate::paths::inside(dir, &crate::paths::named(dir, path), allow) {
+        Ok(real) => real,
+        Err(crate::paths::Refused::Hidden) => return Err("change a hidden file"),
+        Err(crate::paths::Refused::Outside) => return Err(outside),
     };
-    if full
-        .components()
-        .any(|part| matches!(part, Component::ParentDir))
-    {
-        return Err(outside);
-    }
-    let real = resolve(&full).ok_or(outside)?;
-    let Ok(within) = real.strip_prefix(dir) else {
-        return Err(outside);
-    };
-    if !change {
-        return Ok(());
-    }
-    if within.as_os_str().is_empty() {
+    if change && real == dir {
         return Err("change the app's folder itself");
     }
-    let hidden = |path: &Path| {
-        path.components()
-            .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
-    };
-    // By where it leads, and by the name asked for (a link into `.webacp`,
-    // or one named `.x`).
-    if hidden(within) || full.strip_prefix(dir).is_ok_and(hidden) {
-        return Err("change a hidden file");
-    }
     Ok(())
-}
-
-/// `path` with its links followed, as far as it exists; what is not there
-/// yet is taken as named. `None` when something on the way is there but
-/// leads nowhere known (a link to nothing).
-fn resolve(path: &Path) -> Option<PathBuf> {
-    let mut there = path.to_path_buf();
-    let mut rest = Vec::new();
-    loop {
-        match there.canonicalize() {
-            Ok(real) => return Some(rest.iter().rev().fold(real, |path, name| path.join(name))),
-            Err(_) if there.symlink_metadata().is_ok() => return None,
-            Err(_) => {
-                rest.push(there.file_name()?.to_owned());
-                if !there.pop() {
-                    return None;
-                }
-            }
-        }
-    }
 }
 
 // Many tests here start a fake agent as a child process and are Unix only; where they are left

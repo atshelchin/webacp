@@ -136,6 +136,18 @@ impl Home {
             .with_context(|| format!("writing {}", self.dir.join(name).display()))
     }
 
+    /// Note that the page with `key` encrypted end to end
+    /// ([`Pairing::encrypted`]). `true` when that is new.
+    pub fn note_encrypted(&self, key: &str) -> anyhow::Result<bool> {
+        let mut pairings = self.pairings()?;
+        let Some(pairing) = pairings.iter_mut().find(|p| p.key == key && !p.encrypted) else {
+            return Ok(false);
+        };
+        pairing.encrypted = true;
+        self.save_pairings(&pairings)?;
+        Ok(true)
+    }
+
     pub fn save_pairings(&self, pairings: &[Pairing]) -> anyhow::Result<()> {
         self.ensure_dir()?;
         write_private(
@@ -254,6 +266,11 @@ pub struct Pairing {
     pub name: String,
     /// Unix ms.
     pub created: u64,
+    /// The page encrypted end to end with this key once: from then on the
+    /// device takes it only encrypted (trust on first use, `docs/PROTOCOL.md`
+    /// §2.5), so a relay that knows the key cannot speak for it in the clear.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub encrypted: bool,
 }
 
 pub struct Identity {
@@ -367,6 +384,7 @@ mod tests {
             origin: Some("https://a.example".into()),
             name: "A".into(),
             created: 1,
+            encrypted: false,
         };
         home.save_pairings(std::slice::from_ref(&pairing)).unwrap();
         assert_eq!(

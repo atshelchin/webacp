@@ -139,7 +139,8 @@ const r1 = await within(p1.request("session/prompt", { sessionId, prompt: [{ typ
 check(r1?.result?.stopReason === "end_turn" && /marmalade/i.test(p1.text()), "a prompt round trip, encrypted", p1.text().trim().slice(0, 40));
 
 // ---- Agent limit (max_agents = 1) -------------------------------------------
-const p2 = await new Page(key, device, { idBase: 2000 }).open();
+// Encrypted: this key encrypted on p1, so the device takes it only encrypted now (2.5).
+const p2 = await new Page(key, device, { devicePub: pa.status.devicePub, idBase: 2000 }).open({ e2e: true });
 const second = await within(p2.request("initialize", { protocolVersion: 1, clientCapabilities: {}, _meta: { webacp: { agent: "claude" } } }), 10000);
 check(second?.error?.code === -32002 && /limit/.test(second.error.message), "a second agent is refused at the limit", second?.error?.message);
 
@@ -231,6 +232,7 @@ const upA2 = up(A);
 await upA2.ready;
 const plain = await new Page(key, device, { idBase: 7000 }).open();
 const refused = await within(plain.request("_webacp/info"), 5000);
+// (This key encrypted before, so it would be refused anyway: 2.5.)
 check(refused?.error?.code === -32004, "require_e2e: a plaintext request is refused", refused?.error?.message);
 plain.close();
 const enc = await new Page(key, device, { devicePub: pa.status.devicePub, idBase: 8000 }).open({ e2e: true });

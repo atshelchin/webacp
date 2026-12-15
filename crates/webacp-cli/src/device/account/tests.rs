@@ -674,6 +674,7 @@ async fn making_a_program_key() {
         origin: None,
         name: "p".into(),
         created: 0,
+        encrypted: false,
     }])
     .unwrap();
     refuses(

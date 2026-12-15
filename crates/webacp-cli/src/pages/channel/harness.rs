@@ -32,6 +32,7 @@ impl Device {
             origin: Some(origin.into()),
             name: "A".into(),
             created: 1,
+            encrypted: false,
         };
         home.save_pairings(&[
             pair("k1", ORIGIN),
@@ -89,6 +90,7 @@ impl Device {
             origin: Some(origin.into()),
             name: "A".into(),
             created: 1,
+            encrypted: false,
         });
         self.cfg.home.save_pairings(&pairings).unwrap();
     }

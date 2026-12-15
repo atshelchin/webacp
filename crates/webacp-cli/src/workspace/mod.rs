@@ -529,12 +529,14 @@ mod tests {
                 origin: Some("https://a.example".into()),
                 name: "A".into(),
                 created: 1,
+                encrypted: false,
             },
             crate::device::home::Pairing {
                 key: "program".into(),
                 origin: None,
                 name: "My Bot".into(),
                 created: 1,
+                encrypted: false,
             },
         ])
         .unwrap();

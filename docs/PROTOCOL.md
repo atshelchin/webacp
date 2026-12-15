@@ -189,7 +189,8 @@ relay 默认只是转发，但它能看到明文。加密之后，relay 只能�
 - relay 自己发的 `_webacp/status` 和 `_webacp/closed` 始终是明文。
 - 发出 offer 之后、收到 accept 之前，不要发别的消息（`_webacp/info` 也不行）。设备不要求加密时，这期间的明文消息会照常处理，relay 也就看得到；要求加密时会收到 `-32004`。
 - 设备拒绝握手时（许可不对、签名验不过等）回一条明文通知 `_webacp/e2e/refused`，`params.reason` 是给人看的原因（offer 带了 `id` 时则是一个 `-32004` 错误）。这时连接没有加密：不要退回明文继续，关闭连接，把原因告诉用户。
-- 握手完成后，设备丢弃所有明文消息。
+- 握手完成后，设备丢弃所有明文消息。解不开的消息（乱序、重放、被改过）会让设备自己结束这条连接：它请 relay 关掉连接，无论 relay 关不关，这条连接上都不再接受任何消息。
+- 一把钥匙加密过之后，设备就拒绝它的明文：设备在配对记录里记下这个页面会加密（首次使用即信任），此后这把钥匙在任何连接上发来的明文请求都回 `-32004`，即使没有设 `require_e2e`。这样知道这把钥匙的 relay 也不能以明文冒充页面。从来没加密过的页面照常可用；重新配对这把钥匙会清掉这条记录。
 - 新的 offer 会替换旧的密钥。
 - 加密后消息会因为 base64 变大约三分之一，单条原文的上限因此约为 24 MiB。
 - 参考实现：`clients/ts/e2e.ts`。
@@ -421,7 +422,7 @@ wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
 ← {"jsonrpc":"2.0","id":2,"result":{"registered":1}}
 ```
 
-- **文件参数**（0.1.7 起）：在某个参数的 schema 里加 `"x-webacp-file": true`，agent 就只需要传文件路径（相对会话目录，或共享目录内的绝对路径）。设备转发给页面之前读出这个文件，把参数换成 `{"path": "...", "bytes": 1234, "base64": "..."}`。文件必须在共享目录内，最大 16 MB；找不到、超出共享目录或太大时，设备直接给 agent 回错误，不转发。agent 搬运不了大段二进制，这样它生成的模型、图片、文档才能交给页面。
+- **文件参数**（0.1.7 起）：在某个参数的 schema 里加 `"x-webacp-file": true`，agent 就只需要传文件路径（相对会话目录，或共享目录内的绝对路径）。设备转发给页面之前读出这个文件，把参数换成 `{"path": "...", "bytes": 1234, "base64": "..."}`。文件必须在共享目录内，最大 16 MB，而且不能是存着密码或钥匙的文件（同 `_webacp/file/read`，3.12）；找不到、超出共享目录、是这类文件或太大时，设备直接给 agent 回错误，不转发。agent 搬运不了大段二进制，这样它生成的模型、图片、文档才能交给页面。
 - **等人回答的工具**（未发布）：在 `inputSchema` 顶层加 `"x-webacp-person": true`。几个页面接在同一个 agent 上时，这样的调用发给每个页面，人在哪一端就在哪一端回答（3.13）。
 - `instructions`（可选，最多 8000 个字符）：告诉 agent 这些工具是干什么的、什么时候该用。它会作为 `webacp` MCP 服务的 `instructions` 交给 agent（Claude Code 会放进系统提示）。演示页用它告诉 agent：可以用 `show_widget` 在对话里画出可交互的界面、用 `ask_user` 弹出表单，等等（`web/src/lib/demo/tools/tools.ts`）。
 
@@ -812,7 +813,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 ← {"jsonrpc":"2.0","id":12,"result":{"path":"/Users/lin/talk.mp4","name":"talk.mp4","mime":"video/mp4","size":73400320,"modified":1796911442607,"offset":1048576,"base64":"…"}}
 
 - 只读 `roots` 和这个应用自己的 `workspace` 里的文件；路径先 `canonicalize`（解析 `..` 和符号链接），落在别处就拒绝（`-32602`）。
-- **存着密码或钥匙的文件一律不给**（0.9 起，`-32001`，共享目录里也不给）：`.env`、`.env.*`、`*.env`（`.env.example` 这类样例除外），`.ssh/`、`.gnupg/`、`.aws/`、`.azure/`、`.gcloud/`、`.kube/`、`.docker/`、`.git/`、`.password-store/` 里的任何文件，`id_rsa*`、`id_ed25519*` 等 SSH 钥匙，`*.pem`、`*.key`、`*.p12`、`*.pfx`、`*.jks`、`*.keystore`、`*.kdbx`、`*.ovpn`、`*.gpg`、`*.asc`，`.netrc`、`.npmrc`、`.pypirc`、`.pgpass`、`.git-credentials`、`.htpasswd`、`credentials`、`credentials.json`、`secrets.json`、`secrets.y(a)ml`、`service-account.json`、`auth.json`；还有 webacp 自己的设置目录（应用自己的目录除外）。按共享目录里的相对路径判断，不能配置放开：agent 可能误引用，也可能被诱导去引用。
+- **存着密码或钥匙的文件一律不给**（0.9 起，`-32001`，共享目录里也不给）：`.env`、`.env.*`、`*.env`（`.env.example` 这类样例除外），`.ssh/`、`.gnupg/`、`.aws/`、`.azure/`、`.gcloud/`、`.kube/`、`.docker/`、`.git/`、`.password-store/`、`.terraform.d/`、`.zsh_sessions/`、`.config/gh/`、`.config/gcloud/`、`.config/solana/`、`Library/Keychains/`、`.local/share/keyrings/` 里的任何文件，`id_rsa*`、`id_ed25519*` 等 SSH 钥匙，`*.pem`、`*.key`、`*.p12`、`*.pfx`、`*.jks`、`*.keystore`、`*.kdbx`、`*.ovpn`、`*.gpg`、`*.asc`、`*.keychain`、`*.keychain-db`，以太坊 keystore（`UTC--*`），`.netrc`、`.npmrc`、`.pypirc`、`.pgpass`、`.git-credentials`、`.htpasswd`、`credentials`、`credentials.json`、`credentials.toml`、`.credentials.json`、`secrets.json`、`secrets.y(a)ml`、`service-account.json`、`auth.json`，浏览器的存储（`Cookies`、`Login Data`、`Login Data For Account`、`Web Data`、`Local State`、`cookies.sqlite`、`logins.json`、`key3.db`、`key4.db`、`signons.sqlite` 以及它们的 journal 文件），shell 历史（`.*_history`、`fish_history`、`ConsoleHost_history.txt`、`.histfile`）；还有 webacp 自己的设置目录（应用自己的目录除外）。按完整路径判断，不管共享的是哪个目录，不能配置放开：agent 可能误引用，也可能被诱导去引用。`x-webacp-file` 参数也按这条规则（3.2）。
 - 只给普通文件；`mime` 按扩展名给，`modified` 是修改时间（毫秒）。
 - 整个读：文本类（`text/*`、`application/json`）放在 `text`，其他放在 `base64`。`preview: true` 时最多 2 MB，否则沿用 16 MB；超过就报错（不截断）。
 - 分段读：给了 `offset` 就是分段读，`length` 缺省或超过时按 1 MiB 算；从 `offset` 起最多 `length` 字节放在 `base64`，读到文件末尾为止（`offset` 在末尾之后就是空串）。`length: 0` 只问大小、类型和时间。
@@ -1137,7 +1138,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 |---|---|
 | `-32001` | 设备的规则拒绝了这个请求：`cwd` 不在允许的目录里、权限模式被设备禁止、频道里已经有 agent 在运行；未发布的还有：排队已满、agent 上的页面已满、会话正在 `session/load`（3.13），定时任务被设备主人关掉或已满 16 个（3.14） |
 | `-32002` | 没有可用的 agent：没先 `initialize`、找不到 agent 的命令、启动失败、设备同时运行的 agent 已达上限、没有可以续接的 agent；未发布的还有：没有可以接上的 agent（`_webacp/attach`）、这个页面已经不在 agent 上、排着的提示没轮到 agent 就退出了（3.13），`_webacp/tasks/run` 的任务已经在跑或在排队（3.14） |
-| `-32004` | 设备只接受端到端加密的连接（`require_e2e`），或者加密握手失败；未发布的还有：没有加密的连接接不上有加密页面的 agent（`_webacp/attach`，3.13） |
+| `-32004` | 设备只接受端到端加密的连接（`require_e2e`），这个页面的钥匙以前加密过（2.5），或者加密握手失败；未发布的还有：没有加密的连接接不上有加密页面的 agent（`_webacp/attach`，3.13） |
 | `-32005` | 用账号连进来的页面还没出示主人的许可（2.8） |
 | `-32601` / `-32602` | JSON-RPC 标准错误：方法不存在 / 参数不对 |
 
@@ -1152,12 +1153,14 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 1. **`initialize`**：`clientCapabilities.fs` 和 `terminal` 一律改为不支持。浏览器读不到用户机器上的文件，agent 会用它自己的工具读写文件、运行命令。agent 如果仍然发来 `fs/*`、`terminal/*` 请求，设备直接回绝，不会转给浏览器。
 2. **`session/new` / `load` / `resume` / `fork`**：
    - `cwd` 会先解析掉符号链接和 `..`，必须落在 `roots` 之内或这个应用自己的目录里（3.11），否则返回 `-32001`。
+   - 给了 `additionalDirectories` 时，按 `cwd` 的规则检查：里面每个目录解析后都必须在 `roots` 之内或这个应用自己的目录里，否则返回 `-32001`。
    - 浏览器给的 `mcpServers` **全部丢弃**：一个 stdio 类型的 MCP 服务，就等于在用户机器上运行一条命令。注册过页面工具时，设备会换上自己的 `webacp` 服务。
+   - `_meta` **只有 `webacp`** 会传给 agent（设备自己的：`continues`，3.11），其余的键全部丢弃。agent 会从这里读取设置，有的会不经询问就运行命令（Claude Code 的 `_meta.claudeCode.options`：MCP 服务、hooks、`env`、额外参数），有的会打开没有共享的目录（`additionalRoots`）。`session/set_mode`、`session/set_model`、`session/set_config_option`、`authenticate` 和 `providers/set` 也一样。`_webacp/*` 方法不会把 `_meta` 传给 agent：设备自己开的会话（定时任务、记忆整理）只带设备自己的。
    - 没有指定权限模式时，设备会设成这个 agent 会询问用户的模式（Claude Code 为 `default`，Codex 为 `read-only`，goose 为 `approve`）。
 3. **切换权限模式**：不限制。会话从会询问用户的模式开始，页面可以切换到任何模式，包括 `bypassPermissions` 这类不再询问的模式。设备的主人可以指定禁止的模式，这些模式会出现在 `_webacp/info` 的 `deniedModes` 里，切换时返回 `-32001`；内置的 agent 默认都不禁止。
 4. **同时运行的 agent 有上限**（默认 4 个，等待续接的不算），超出时 `initialize` 返回 `-32002`。设备主人可以修改这个上限（`config.toml` 的 `max_agents`），以及等待续接的 agent 保留多久、最多几个（`park_minutes`、`max_parked`，3.7）。
 5. **语音消息**：agent 不接受音频时，`session/prompt` 里的 `audio` 内容块由设备转写成文字（没有识别模型时换成一段请 agent 转写的说明），见 3.8。
-6. **可以只接受加密连接**（设备设置 `require_e2e`），见 2.5。
+6. **可以只接受加密连接**（设备设置 `require_e2e`）；加密过一次的钥匙总是只接受加密连接，见 2.5。
 7. **用户自己的 agent 规则仍然有效。** 用户在 agent 里设过"总是允许"的操作（例如 goose 的 `permission.yaml`、Claude Code 的 `permissions.allow`），agent 不会再询问，浏览器也就收不到对应的权限请求。
 8. **定时任务没有人看着**（3.14，未发布）：它的权限请求由设备代答，只放行读应用目录、改应用目录里不隐藏的文件，其余一律拒绝并记下来给人看；只回答"这一次"。设备有办法的 agent（现在是 Claude Code）在任务里从一开始就被关住：不带用户自己的放行规则，没有 Shell 和联网的工具；结果里的 `contained` 说明这一次是不是这样。只有设备现在还放行的应用的任务才会跑；设备主人可以整个关掉（`config.toml` 的 `[tasks] enabled = false`）。`webacp apps` 列出每个应用登记了哪些任务。
 9. **推送只发给推送服务**（3.15，未发布）：页面给的 `endpoint` 必须是已知推送服务的 `https` 地址，设备不跟随重定向。

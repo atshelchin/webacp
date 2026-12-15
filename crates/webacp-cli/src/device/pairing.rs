@@ -165,6 +165,7 @@ pub async fn pair(
         origin: approved.origin.clone(),
         name: approved.name,
         created: approved.created,
+        encrypted: false,
     });
     home.save_pairings(&pairings)?;
     let mut config = home.config()?;

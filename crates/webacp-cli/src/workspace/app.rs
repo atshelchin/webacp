@@ -145,16 +145,19 @@ pub fn files(dir: &Path, params: &Value) -> Result<Value, String> {
     } else {
         plain(relative)?
     };
-    let at = dir
-        .join(&relative)
-        .canonicalize()
-        .map_err(|_| format!("{}: no such folder", relative.display()))?;
-    if !at.starts_with(dir) {
-        return Err(format!(
-            "{} is not inside the app's folder",
-            relative.display()
-        ));
-    }
+    // Where it leads, not hidden there either (`crate::paths`).
+    let allow = crate::paths::Allow {
+        hidden: false,
+        up: false,
+        missing: false,
+    };
+    let at = crate::paths::inside(dir, &dir.join(&relative), allow).map_err(|_| {
+        if dir.join(&relative).exists() {
+            format!("{} is not inside the app's folder", relative.display())
+        } else {
+            format!("{}: no such folder", relative.display())
+        }
+    })?;
     let mut entries: Vec<(String, std::fs::Metadata)> = std::fs::read_dir(&at)
         .map_err(|e| format!("cannot list {}: {e}", relative.display()))?
         .filter_map(Result::ok)

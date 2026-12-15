@@ -149,8 +149,11 @@ where
     };
     if channel != proto::CONTROL {
         match channels.get(&channel) {
-            Some(handle) => handle.send(payload),
-            None => {
+            Some(handle) if !handle.ended() => handle.send(payload),
+            // Unknown, or ended on this device: its handle goes, and every
+            // frame on it after that is refused.
+            _ => {
+                channels.remove(&channel);
                 // The relay thinks this browser is here; tell it otherwise.
                 let close = Control::Close {
                     channel,
@@ -162,7 +165,10 @@ where
         return Ok(());
     }
     let open = |channels: &mut HashMap<u32, ChannelHandle>, info: ChannelInfo| {
-        if channels.contains_key(&info.channel) {
+        if channels
+            .get(&info.channel)
+            .is_some_and(|handle| !handle.ended())
+        {
             return;
         }
         let program = match authorized(&cfg.home, &info) {
@@ -226,6 +232,42 @@ mod tests {
 
     const OWNER: &str = "0x00000000000000000000000000000000000000ab";
 
+    /// A channel that ended on this device (its encryption broke) takes
+    /// nothing the relay sends on it after: its handle goes, the relay is
+    /// told the channel is unknown.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn frames_for_a_channel_that_ended_are_refused() {
+        let device = crate::pages::channel::harness::Device::new("relay-ended");
+        let (out_tx, _out_rx) = mpsc::unbounded_channel();
+        let mut channels = HashMap::new();
+        channels.insert(5, ChannelHandle::of_ended());
+        let sent = std::sync::Mutex::new(Vec::new());
+        let mut sink = Box::pin(futures_util::sink::unfold((), |(), message: Message| {
+            sent.lock().unwrap().push(message);
+            async { Ok::<_, tokio_tungstenite::tungstenite::Error>(()) }
+        }));
+        let frame = proto::encode(5, r#"{"jsonrpc":"2.0","id":1,"method":"_webacp/info"}"#);
+        on_frame(&frame, &device.cfg, &out_tx, &mut channels, &mut sink)
+            .await
+            .unwrap();
+        assert!(channels.is_empty(), "its handle is dropped");
+        drop(sink);
+        let sent = sent.into_inner().unwrap();
+        let Some(Message::Text(close)) = sent.first() else {
+            panic!("{sent:?}");
+        };
+        let (channel, payload) = proto::decode(close.as_str()).unwrap();
+        assert_eq!(channel, proto::CONTROL);
+        assert!(
+            matches!(
+                serde_json::from_str(payload),
+                Ok(Control::Close { channel: 5, .. })
+            ),
+            "{payload}"
+        );
+    }
+
     #[test]
     fn programs_paired_by_code_are_as_before() {
         let home = home("paired");
@@ -235,6 +277,7 @@ mod tests {
             origin: None,
             name: "billing".into(),
             created: 1,
+            encrypted: false,
         }])
         .unwrap();
         assert_eq!(authorized(&home, &info(&key, None, None)), Ok(None));

@@ -8,6 +8,7 @@
 //! - `workspace/`: each app's folder, its memory and its scheduled tasks.
 //! - `speech/`: speech, voice messages and voice calls.
 //! - `admin/`: managing the computer from a page, updates, the service.
+//! - `paths`: whether a path is inside a folder, for every place that asks.
 //! - `ui`: terminal output.
 
 mod admin;
@@ -19,6 +20,7 @@ mod commands;
 pub mod config;
 mod device;
 mod pages;
+mod paths;
 mod speech;
 mod ui;
 mod workspace;
