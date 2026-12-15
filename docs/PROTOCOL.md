@@ -317,6 +317,7 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 - `name`：设备的名字。
 - `lockRoots`、`autoUpdate`（0.1.2 起）：页面能否增删共享目录（3.9）、设备是否自动更新（3.10）。
 - `speech`（0.1.1 起）：0.7 起总是 `{"engine": null}`：设备不再朗读，语音由页面自己做（3.8）。
+- `features`（未发布）：字符串数组，设备另外会做的事。`"tasks"`：定时任务（3.13），设备主人关掉时没有这一项；`"push"`：设备直接发 Web Push（3.14）。以前的设备没有这个字段，当作空数组。
 
 ### 3.2 注册页面提供的工具（可选）
 
@@ -567,6 +568,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
   - `next` 不为 `null` 时，从它接着读。一次最多返回 `limit` 条（默认 1000）、约 8 MB。
   - `usage_update`、`session_info_update` 也不记。
   - 列表里一段对话是一项：最新那一段的 `sessionId`、`agent`、`file`，第一段的 `title` 和 `started`，以及 `segments`（按时间先后的各段 `{sessionId, agent, file}`）。显示整段对话时，按 `segments` 的顺序逐段 `read`。
+  - 定时任务的一次运行（3.13，未发布）也是一段对话：列表项多一个 `task`（任务的 `id`），`title` 是任务的标题。页面接着它聊下去以后，这一项仍然带着 `task`。
 - **换 agent 接着聊**：同一个 agent、它自己的会话还在时，用 `session/load`。否则（换了 agent、换了电脑）开新会话，并声明它接着哪一段：
 
 ```json
@@ -630,6 +632,141 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 - 页面据 `mime` 处理。演示页：小的图片和文本就地显示，其他放进文件查看页（`webacp.dev/f/`，`docs/DESIGN.md` 第 17 节）。
 - 不认识这个方法的旧设备返回 `-32601`，页面提示更新 webacp；0.9 以前的设备不认识 `offset`，会把它当整个读，所以页面先看设备版本。
 
+### 3.13 定时任务（未发布）
+
+应用可以登记一些到点就做的事：每天早上整理复习清单，每小时检查一次。到点时设备在这个应用自己的目录（3.11）里启动一个 agent 去做，**不管有没有页面连着**；做完记成这个应用的一段对话，再把结果告诉页面：连着的页面收到通知，没连着的浏览器收到推送（3.14）。设计见 DESIGN.md 第 19 节。`_webacp/info` 的 `features` 里有 `"tasks"` 才能用。
+
+一个任务，页面拿到的样子：
+
+```json
+{
+  "id": "daily-review",
+  "title": "Daily review",
+  "prompt": "Prepare today's review list …",
+  "schedule": {"kind": "daily", "time": "08:00", "days": [1,2,3,4,5]},
+  "enabled": true,
+  "agent": "claude",
+  "created": 1796628473841,
+  "next": 1796714400000,
+  "running": false,
+  "last": {"at": 1796628000000, "ended": 1796628042000, "status": "needs_you", "sessionId": "3c8f…",
+           "summary": "12 cards due; list is in data/today.md",
+           "refused": ["run a command: curl https://example.com/cards"], "seen": false, "contained": true}
+}
+```
+
+- `id`：页面自己起，`^[a-z0-9][a-z0-9-]{0,62}$`。`title`：1–80 个字符，一行。`prompt`：1–8000 个字符。
+- `schedule` 三选一：
+  - `{"kind":"daily","time":"HH:MM","days":[0..6]}`：电脑的本地时间；`days` 可以不给（0 是星期天），不给或给空数组就是每天。设备返回时 `days` 排好序、去掉重复，每天的就不带这个字段。
+  - `{"kind":"interval","minutes":N}`：15 ≤ N ≤ 10080，从上一次定时运行**结束**算起（第一次从创建算起）。
+  - `{"kind":"once","at":<Unix 毫秒>}`：登记时必须在将来；跑过以后任务还在，`next` 为 `null`。
+- `enabled`：不给就是 `true`。`agent`：可选的 agent id；没给时这个字段不出现，设备自己挑：这个应用里的人最近用的那个，其次 Claude Code，再其次任何一个装了的。指定的 agent 没装时，那次运行记为 `failed`。**设备没法让它"先问再做"的 agent 不用来跑任务**（内置的里面是 Grok Build 和 Antigravity：设备不知道它们有会询问的模式）：指定了它就记为 `failed`，自动挑时跳过。设备主人自己在 `config.toml` 里加的 agent 不受这一条限制。
+- `next`：下一次运行的时间；已经到点、正等着跑时是那个（已经过去的）时间；停用、`once` 已经跑过或错过、设备主人关掉了任务时为 `null`。
+- `running`：这个任务的一次运行正在进行。排在别的任务后面等的时候还是 `false`。
+- `last`：上一次运行，没跑过时为 `null`。
+  - `status`：`"done"`（这一轮正常结束，没有被拒绝的请求）、`"needs_you"`（结束了，但设备拒绝过它至少一个权限请求）、`"failed"`（agent 没起来、中途退出、超时、没有正常结束）。
+  - `summary`：agent 最后一段话里第一行有内容的字，去掉行首的 `#`、`*`、`-`、`>`，最多 200 个字符；没有就是空串。`failed` 时是设备写的一句英文原因，例如 `Timed out after 15 minutes.`、`The agent "x" is not installed on this computer.`。
+  - `refused`：被拒绝的请求，最多 8 行，每行最多 200 个字符，写给人看（格式见下面"权限"）。
+  - `sessionId`：这次运行记成的那段对话（3.11）；没开成会话时为 `null`。
+  - `seen`：页面调用 `_webacp/tasks/seen` 之前为 `false`。
+  - `contained`：这次运行的 agent 是不是**从一开始就被关住**的（见下面"运行"）。`true`：设备按这个 agent 自己的办法启动了它，它没有运行命令和联网的手段，用户自己的放行规则也没有生效；`false`：设备没有这样的办法（或者运行在开会话之前就失败了），agent 不来问设备的那些操作，按的是它自己的规则。没有这个字段时当作 `false`。页面据此决定怎么向人说明这次结果。
+
+**方法**（都是请求；只看得到、改得到**自己这个应用**的任务，按 origin 分，和应用目录一样）：
+
+| 方法 | 参数 | 结果 |
+|---|---|---|
+| `_webacp/tasks` | 无 | `{"tasks":[…], "limits":{"tasks":16,"minInterval":15}, "now":<Unix 毫秒>, "utcOffset":<电脑此刻比 UTC 早多少分钟>}`，按 `created` 排 |
+| `_webacp/tasks/put` | `{id, title, prompt, schedule, enabled?, agent?}` | `{"task":…}`。新建；`id` 已有时整个替换它的定义，`created` 和 `last` 不变。应用目录还没有时顺便建好 |
+| `_webacp/tasks/remove` | `{id}` | `{"removed":true\|false}`；正在跑的那次运行会被停掉，不留结果 |
+| `_webacp/tasks/run` | `{id}` | `{"started":true}`：现在跑一次，不改变它的定时。排上队就回答，不等跑完 |
+| `_webacp/tasks/seen` | `{ids?}`（不给就是全部） | `{}`：把 `last.seen` 记为 `true` |
+
+- `put` 有任何一项不合要求就什么都不写，返回 `-32602`，`message` 里写明是哪一项。设备主人关掉了任务（`config.toml` 的 `[tasks] enabled = false`），或者这个应用已经有 16 个任务而这个 `id` 是新的，返回 `-32001`。
+- 替换定义时 `schedule` 没变，定时照原来的接着算（改个标题不会让 `interval` 重新计时，也不会让跑过的 `once` 再跑一次；同一个已经过去的 `once` 原样再 `put` 不报错）。`schedule` 变了，或者从停用改回启用，就从现在算起：停用期间错过的不补。
+- `run`：这个任务正在跑或已经在排队时返回 `-32002`；`id` 不认识返回 `-32602`；设备主人关掉了任务返回 `-32001`。停用的任务也可以这样手动跑。
+- `tasks`、`remove`、`seen` 在设备主人关掉任务以后照样能用（以前登记的还列得出、删得掉，只是 `next` 都是 `null`）。
+
+**通知**。这个应用的任务被 `put`、被删除、开始跑、跑完时，设备通知它每一个连着的页面（同一个 origin 的所有连接）：
+
+```json
+{"jsonrpc":"2.0","method":"_webacp/tasks/changed","params":{"id":"daily-review","task":{…}}}
+{"jsonrpc":"2.0","method":"_webacp/tasks/changed","params":{"id":"daily-review","removed":true}}
+```
+
+- 一条连接从它发出第一个 `_webacp/*` 请求起才算"连着"、才收得到通知（通常是 `_webacp/info`）：那时它已经通过了设备的检查，加密的连接也已经握完手。3.14 里"连着的浏览器不推送"按的也是这个。
+- `seen` 不发通知。
+
+**什么时候跑。**
+
+- 调度在设备进程里（`webacp up` / 后台服务），和浏览器连没连无关。设备每 15 秒看一次，所以最多晚 15 秒。
+- 整台设备**一次只跑一个任务**，到点的按到点的先后排队；已经在排队或在跑的任务不会排第二次。
+- 一次运行占一个 agent 名额（第 6 节）。名额满了就等，每 10 秒再试，不算失败。
+- **错过的**（电脑关着或睡着）：设备发现一个 `daily` 或 `once` 的时间过去了而没有跑，就补跑**一次**（不是每错过一次补一次），前提是错过的那个时间离现在不到 24 小时；更早的不补。`interval` 到点就跑，晚了也只跑一次。
+- `daily` 每次都按电脑当时的本地时间现算，不累计误差。夏令时切换那天也对：那天没有这个钟点（时钟拨快跳过去了）就在跳过之后的第一刻跑；有两个这个钟点（时钟拨慢）只在第一个跑。
+- 一次运行最多 15 分钟，到时停掉，记为 `failed`。
+- **只有设备现在还放行的应用的任务才会跑**：配对还在，或者主人的账号许可（2.8）还没过期、没被吊销。撤销配对以后，任务留在应用目录里，不再运行；正在跑的那一次在 10 秒内被停掉，不留结果。
+
+**运行。**
+
+- **先把 agent 关住，再让它干活。** 设备只能拒绝 agent 来**问**的操作；agent 不问就做的那些（用户自己放行过的命令和工具、它认为只读的命令），设备看不到。所以每个 agent 可以带一份"没人看着时怎么启动"的参数，任务开会话时放进 `session/new` 的 `_meta`（页面开的会话不带）。带了并且会话开成了，`last.contained` 就是 `true`。
+  - 内置的 **Claude Code** 有这份参数：不读用户、项目、本地三处设置文件（里面的放行规则、钩子、插件都不生效，所以每个要许可的操作都会来问设备）；内置工具只留读、写、改、按名字找、按内容找这五个文件工具，没有 Shell、没有联网、没有子 agent；不接设备没给的 MCP 服务；文件工具在任何模式下都出不了会话目录。代价：登录状态不在设置文件里，不受影响，但靠设置文件里的 `apiKeyHelper` 或 `env` 认证的用法在任务里不生效；应用目录的 `CLAUDE.md` 不会自动读（目录的规矩照旧在第一条提示里）。
+  - 其他内置 agent（Codex、goose、OpenCode、CodeBuddy Code、DeepSeek Harness）没有：设备不知道它们的适配器有这样的入口。它们照样能跑任务，`contained` 是 `false`，问到设备的照样按下面的规则答，不问的按它们自己的规则。
+  - 设备主人自己加的 agent 可以在 `config.toml` 的 `[[agents]]` 里写 `unattended_meta = { … }`（一张表，原样放进 `_meta`）。
+  - `<webacp-task>` 里的话跟着变：关住了的，说"别的事在这次运行里做不了或会被拒绝"；没关住的，说"别的事来问会被拒绝，不问也不许做，这次运行没有人看着"。后一句只是嘱咐，不是限制。
+- 开会话以后、发提示之前，设备先确认 agent 处在会询问的模式（Claude Code 的 `default`、Codex 的 `read-only` 等）：会话的回答里写着别的模式，或者没写而设备又没能在开会话时带上，就再设一次；设不上，这次运行记为 `failed`，什么都不让它做。
+- 设备在应用目录里开一个会话，和页面在那里开的会话一样：第一条提示最前面是目录的规矩（`<webacp-context>`，含应用用 `workspace/setup` 带的 `rules`），然后是设备的一段说明（`<webacp-task>`：这是定时运行，没有人在，不能提问，没有页面工具，能做什么、不能做什么，最后请它用一行话写出结果），再后面才是任务的 `prompt`。
+- **权限由设备代答**（没有人可以点）：
+  - 放行：读应用目录里的文件；新建、修改、删除应用目录里的文件，隐藏路径除外（路径里任何一段以 `.` 开头，例如 `.webacp/`，那里有任务本身和应用的 `setup`）。
+  - 其余一律拒绝：运行命令、访问网络、移动文件、目录以外的任何位置、没说清楚自己是什么操作或动哪些文件的请求。请求里带着命令或网址（`rawInput` 的 `command`、`cmd`、`script`、`url`）时，不管它自称是哪种操作都拒绝。
+  - 一个请求点到的**每一个**位置都要过关：`locations`、差异内容（`content` 里每一项的 `path`，改名的新名字只出现在这里）、`rawInput` 里名字以 `path` 结尾的字段。路径先解析符号链接再判断，带 `..` 或以 `~` 开头的一律拒绝。
+  - 请求里没写操作种类（`kind`）时，用 agent 之前在 `tool_call` 里对同一个 `toolCallId` 说过的；都没有就拒绝。
+  - 只回答"这一次"（`allow_once` / `reject_once`），从不回答"总是"。
+  - 每拒绝一次，记一行给人看的话进 `last.refused`，写成"做什么: 对象"：`run a command: <命令>`、`use the network: <地址或标题>`、`move a file: <标题>`、`change a file outside the app's folder: <路径>`、`read a file outside the app's folder: <路径>`、`change a hidden file: <路径>`、`change the app's folder itself: <路径>`、`change files without saying which: <标题>`、`read files without saying which: <标题>`、`use a tool (<kind>): <标题>`、`use a tool that does not say what it does: <标题>`，以及 `do something it could only be allowed for good: <标题>`（本来可以放行，但 agent 只给了"总是允许"这一个选项）。相同的行只记一次。
+  - agent 发来的 `fs/*`、`terminal/*` 请求照旧直接回绝（第 6 节）。
+  - 这些规则只管 agent **问**到设备的。没被关住的 agent（`contained: false`）在用户设过"总是允许"的操作上不会问，设备也就拦不住（第 6 节第 7 条）；关住了的 agent 没有那些手段，剩下要许可的都会来问。
+- **记录**：这次运行和页面开的会话一样记进应用目录（3.11），`_webacp/conversations` 列得出，`conversations/read` 读得到。它的列表项多一个 `"task":"<任务 id>"`，`title` 是任务的标题。记录里的那条提示就是任务的 `prompt`；`<webacp-context>` 和 `<webacp-task>` 不进记录。对话后的记忆整理照常做。
+- 运行结束后 agent 进程就停了。页面以后可以用 `session/load` 把这段会话接回来，有人在的时候接着聊（和别的已经结束的会话一样，前提是 agent 支持）。
+
+### 3.14 设备发出的推送（未发布）
+
+页面关着的时候，设备也能告诉这个人一件事：它把一条 Web Push 消息直接发给浏览器的推送服务，**不经过 relay**。现在用来发任务的结果；消息里有 `kind`，以后别的事也可以用。`_webacp/info` 的 `features` 里有 `"push"` 才能用。设计见 DESIGN.md 第 19 节。
+
+做法：页面用**浏览器自己生成的一对 VAPID 密钥**（P-256）订阅推送，把订阅和这对密钥一起交给设备（走端到端加密的连接）。设备用它签 VAPID 的令牌（RFC 8292），把内容加密给这个订阅（RFC 8291，`aes128gcm`），直接 POST 到推送服务。这对密钥只能用来给这一个浏览器发推送。
+
+```json
+→ {"jsonrpc":"2.0","id":21,"method":"_webacp/push/subscribe","params":{
+     "endpoint":"https://fcm.googleapis.com/fcm/send/…",
+     "keys":{"p256dh":"<base64url，65 字节，未压缩的 P-256 点>","auth":"<base64url，16 字节>"},
+     "vapid":{"publicKey":"<base64url，65 字节>","privateKey":"<base64url，32 字节>"},
+     "subject":"mailto:me@example.com","lang":"zh"}}
+← {"jsonrpc":"2.0","id":21,"result":{"subscribed":true}}
+```
+
+| 方法 | 参数 | 结果 |
+|---|---|---|
+| `_webacp/push/subscribe` | 见上；`subject`、`lang`（`"en"` 或 `"zh"`，不给是 `"en"`）可选 | `{"subscribed":true}`。同一个 `endpoint` 再订阅就是替换。每个应用最多 8 个订阅，再多就去掉最早的 |
+| `_webacp/push/unsubscribe` | `{endpoint}` | `{"removed":true\|false}` |
+| `_webacp/push/test` | `{endpoint?}` | `{"sent":<n>,"failed":[{"endpoint":"<只有主机名>","status":410,"error":"…"}]}`：给这个浏览器在这个应用下的订阅（或指定的那一个）发一条测试消息，等推送服务回答（每个最多 10 秒）。`status` 为 0 表示没连上 |
+
+- 都按应用（origin）和**浏览器**分：订阅属于登记它的那个浏览器，认的是这条连接的浏览器公钥（2.1）。`unsubscribe` 和 `test` 只碰这个浏览器自己的订阅；指定了别人的 `endpoint` 时，`test` 返回 `-32602`，`unsubscribe` 回答 `removed: false`。
+- `subscribe` 有任何一项不对就返回 `-32602`，什么都不存：字段缺了或格式不对，公钥不是 P-256 上的点，`vapid.privateKey` 和 `vapid.publicKey` 不是一对，`endpoint` 不被允许（下一条）。
+- **`endpoint` 只能是推送服务的地址**：`https`，默认端口，不带用户名密码，主机名必须正好是下面之一或它的子域名：`fcm.googleapis.com`、`push.services.mozilla.com`、`push.apple.com`、`notify.windows.com`。IP 地址不行。设备主人可以在 `config.toml` 里加：`[push] hosts = ["push.example.com"]`。发送时不跟随重定向。这是因为地址由页面给、请求由用户的电脑发，不限制的话页面就能让电脑去访问它内网里的任何地址。
+- 订阅里有密钥，所以存在设备自己的设置目录里（`push.json`，只有用户自己能读），不放在应用目录。配对被撤销、账号许可被吊销或过期以后，那个浏览器的订阅在设备下一次要发推送之前（以及启动时）删掉。
+- **发给谁**：任务每次运行结束（三种 `status` 都发），发给这个应用的每一个订阅，**此刻有页面连着这个应用的浏览器除外**（那个页面收到的是 `_webacp/tasks/changed`，由它自己告诉这个人）。"连着"的含义见 3.13 的通知。`_webacp/push/test` 不管这一条。
+- 推送服务回答 `404` 或 `410`，设备就删掉这个订阅。别的失败记一行日志（只有主机名和状态码），30 秒后再试一次，然后放弃。设备的日志和给页面的回答里都不出现完整的 `endpoint` 和密钥。
+
+**请求**（给实现 Service Worker 的人）：`POST <endpoint>`，`TTL: 86400`，`Urgency: normal`，`Content-Encoding: aes128gcm`，`Content-Type: application/octet-stream`，`Authorization: vapid t=<JWT>, k=<vapid.publicKey>`。JWT 用 ES256，`aud` 是 `endpoint` 的 origin，`exp` 是现在加 12 小时，`sub` 是给的 `subject`（必须以 `https:` 或 `mailto:` 开头，否则用 `https://webacp.dev`）。任务的消息还带 `Topic: <SHA-256("task:" + 任务 id) 前 24 字节的 base64url>`，同一个任务还没送达的旧结果会被新的替换。正文只有一条记录，明文不超过约 3000 字节（超了就截短 `body`）。
+
+**内容**（JSON，UTF-8）。任务结果：
+
+```json
+{"v":1,"kind":"task","origin":"https://app.example","device":"ppsqvu…","deviceName":"lins-mac",
+ "task":"daily-review","title":"Daily review","body":"12 cards due; list is in data/today.md",
+ "status":"needs_you","sessionId":"3c8f…","t":1796628042000}
+```
+
+`body` 是 `last.summary`；它为空时是设备按订阅的 `lang` 写的一句话（"Done." / "已完成。" 之类）。`origin` 对程序（2.6）为 `null`。测试消息：`{"v":1,"kind":"test","origin":…,"device":…,"deviceName":…,"t":…}`。`device` 就是页面认识的设备 ID。遇到不认识的 `kind` 就忽略。
+
 ## 4. webacp 的方法一览
 
 | 方法 | 方向 | 类型 | 用途 |
@@ -657,6 +794,9 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/speech/audio` / `done` / `error` / `progress` | 设备 → 浏览器 | 通知 | 朗读出的音频段、读完、出错、安装进度（3.8） |
 | `_webacp/speech/transcribe` | 浏览器 → 设备 | 请求 | 在这台电脑上识别一段录音（3.8） |
 | `_webacp/speak` | 浏览器 → 设备 | 请求 | 0.3 的整段朗读，0.7 起回答 `-32002`（3.8） |
+| `_webacp/tasks` / `tasks/put` / `tasks/remove` / `tasks/run` / `tasks/seen` | 浏览器 → 设备 | 请求 | 应用的定时任务：列出、登记或替换、删除、现在跑一次、标为已看（3.13，未发布） |
+| `_webacp/tasks/changed` | 设备 → 浏览器 | 通知 | 这个应用的一个任务变了：`{id, task}` 或 `{id, removed: true}`（3.13，未发布） |
+| `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | 浏览器 → 设备 | 请求 | 这个浏览器的推送订阅：登记、取消、发一条测试（3.14，未发布） |
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
 | `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |
@@ -672,8 +812,8 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 
 | 代码 | 含义 |
 |---|---|
-| `-32001` | 设备的规则拒绝了这个请求：`cwd` 不在允许的目录里、权限模式被设备禁止、频道里已经有 agent 在运行 |
-| `-32002` | 没有可用的 agent：没先 `initialize`、找不到 agent 的命令、启动失败、设备同时运行的 agent 已达上限、没有可以续接的 agent |
+| `-32001` | 设备的规则拒绝了这个请求：`cwd` 不在允许的目录里、权限模式被设备禁止、频道里已经有 agent 在运行、定时任务被设备主人关掉或已满 16 个（3.13） |
+| `-32002` | 没有可用的 agent：没先 `initialize`、找不到 agent 的命令、启动失败、设备同时运行的 agent 已达上限、没有可以续接的 agent；`_webacp/tasks/run` 的任务已经在跑或在排队（3.13） |
 | `-32004` | 设备只接受端到端加密的连接（`require_e2e`），或者加密握手失败 |
 | `-32005` | 用账号连进来的页面还没出示主人的许可（2.8） |
 | `-32601` / `-32602` | JSON-RPC 标准错误：方法不存在 / 参数不对 |
@@ -694,6 +834,8 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 5. **语音消息**：agent 不接受音频时，`session/prompt` 里的 `audio` 内容块由设备转写成文字（没有识别模型时换成一段请 agent 转写的说明），见 3.8。
 6. **可以只接受加密连接**（设备设置 `require_e2e`），见 2.5。
 7. **用户自己的 agent 规则仍然有效。** 用户在 agent 里设过"总是允许"的操作（例如 goose 的 `permission.yaml`、Claude Code 的 `permissions.allow`），agent 不会再询问，浏览器也就收不到对应的权限请求。
+8. **定时任务没有人看着**（3.13，未发布）：它的权限请求由设备代答，只放行读应用目录、改应用目录里不隐藏的文件，其余一律拒绝并记下来给人看；只回答"这一次"。设备有办法的 agent（现在是 Claude Code）在任务里从一开始就被关住：不带用户自己的放行规则，没有 Shell 和联网的工具；结果里的 `contained` 说明这一次是不是这样。只有设备现在还放行的应用的任务才会跑；设备主人可以整个关掉（`config.toml` 的 `[tasks] enabled = false`）。`webacp apps` 列出每个应用登记了哪些任务。
+9. **推送只发给推送服务**（3.14，未发布）：页面给的 `endpoint` 必须是已知推送服务的 `https` 地址，设备不跟随重定向。
 
 ## 7. 限制
 
@@ -707,6 +849,8 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | 断线 | 页面断开后，agent 保留 5 分钟等它续接（3.7），期间缓存最多 16 MiB；每台设备最多同时保留 8 个。设备与 relay 之间的短暂断线不影响正在进行的会话（消息会排队，重连后补发） |
 | 同时运行的 agent | 每台设备默认 4 个（不含等待续接的） |
 | `instructions` | 8000 个字符 |
+| 定时任务（未发布） | 每个应用 16 个；`interval` 最短 15 分钟、最长 7 天；`title` 80 个字符，`prompt` 8000 个字符；一次运行最多 15 分钟；整台设备一次跑一个；错过的在 24 小时内补一次 |
+| 推送订阅（未发布） | 每个应用 8 个；明文约 3000 字节；推送服务保留 24 小时（`TTL`） |
 | 加密后的单条原文 | 约 24 MiB（base64 的开销） |
 
 ## 8. 给接入方的提醒

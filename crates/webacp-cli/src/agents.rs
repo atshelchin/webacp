@@ -13,6 +13,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentSpec {
@@ -45,6 +46,14 @@ pub struct AgentSpec {
     /// (`crate::managed`); `command`/`args` (`npx`) serve until it is.
     #[serde(skip)]
     pub npm: Option<crate::managed::NpmAgent>,
+    /// What a run nobody watches (a scheduled task, `docs/DESIGN.md` §19.8)
+    /// adds to the `_meta` of its `session/new`, to start the agent
+    /// contained: without the person's own allow rules, and without the
+    /// tools that act unasked. The device can only refuse what an agent
+    /// asks for; this is for what it would not ask. None: the agent's own
+    /// rules apply to such a run. Never sent for a page's session.
+    #[serde(skip)]
+    pub unattended_meta: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -102,6 +111,8 @@ impl AgentSpec {
 /// command = "my-agent"
 /// args = ["--acp"]
 /// env = { MY_AGENT_LOG = "debug" }
+/// # For a scheduled task (nobody watches): added to `session/new`'s `_meta`.
+/// unattended_meta = { myAgent = { tools = ["read", "write"] } }
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomAgent {
@@ -125,6 +136,12 @@ pub struct CustomAgent {
     /// Environment variables a management page may set (API keys).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<String>,
+    /// What a run nobody watches adds to the `_meta` of its `session/new`
+    /// ([`AgentSpec::unattended_meta`]): a table, as the agent's own ACP
+    /// adapter takes it, e.g.
+    /// `unattended_meta = { myAgent = { tools = ["read", "write"] } }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unattended_meta: Option<Value>,
 }
 
 /// The `configId` of the permission mode option (Claude Code, Codex).
@@ -159,7 +176,36 @@ pub fn test_spec(id: &str, command: &str, args: &[&str]) -> AgentSpec {
         detect: Detect::default(),
         custom: false,
         npm: None,
+        unattended_meta: None,
     }
+}
+
+/// How Claude Code starts for a run nobody watches (`_meta.claudeCode.options`
+/// are options of the Claude Agent SDK, which claude-agent-acp passes on
+/// over its own defaults):
+/// - `settingSources: []`: the person's, the project's and the local settings
+///   files are not read, so none of their allow rules, hooks or plugins is in
+///   force and every tool that needs permission asks the device. (The login
+///   is not in those files; an `apiKeyHelper` or `env` there is.)
+/// - `tools`: the built-in tools there are: the file tools only. No shell
+///   (Claude Code runs commands it takes for read-only unasked), no network,
+///   no subagents, skills or anything a later version adds.
+/// - `disallowedTools`: the same for the three that matter most, should
+///   `tools` not be taken.
+/// - `strictMcpConfig`: no MCP servers but the ones the device passes (none).
+/// - `settings.permissions.block…OutsideWorkingDirectories`: the file tools
+///   are refused outside the session's folder in every mode.
+fn claude_unattended() -> Value {
+    json!({ "claudeCode": { "options": {
+        "settingSources": [],
+        "tools": ["Read", "Write", "Edit", "Glob", "Grep"],
+        "disallowedTools": ["Bash", "WebFetch", "WebSearch"],
+        "strictMcpConfig": true,
+        "settings": { "permissions": {
+            "blockReadsOutsideWorkingDirectories": true,
+            "blockWritesOutsideWorkingDirectories": true,
+        } },
+    } } })
 }
 
 pub fn builtin() -> Vec<AgentSpec> {
@@ -174,6 +220,7 @@ pub fn builtin() -> Vec<AgentSpec> {
         detect: Detect::default(),
         custom: false,
         npm: None,
+        unattended_meta: None,
     };
     let strings = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
     vec![
@@ -183,6 +230,7 @@ pub fn builtin() -> Vec<AgentSpec> {
         // person's own Claude Code login.
         AgentSpec {
             ask_mode: Some("default".into()),
+            unattended_meta: Some(claude_unattended()),
             detect: Detect {
                 commands: strings(&["claude"]),
                 home_dirs: strings(&[".claude"]),
@@ -203,6 +251,8 @@ pub fn builtin() -> Vec<AgentSpec> {
         // codex-acp's own default `agent` lets a model approve for the
         // person; `read-only` asks before writes and network access. The
         // adapter reads INITIAL_AGENT_MODE for every session it opens.
+        // (It takes nothing from a session's `_meta` that would contain an
+        // unattended run: in `read-only` it still reads any file unasked.)
         AgentSpec {
             env: vec![("INITIAL_AGENT_MODE".into(), "read-only".into())],
             ask_mode: Some("read-only".into()),
@@ -300,6 +350,7 @@ fn deepseek_harness() -> AgentSpec {
         detect: Detect::default(),
         custom: false,
         npm: None,
+        unattended_meta: None,
     }
 }
 
@@ -319,28 +370,35 @@ fn dsh_account_patch() -> Option<PathBuf> {
 pub fn all(custom: &[CustomAgent]) -> Vec<AgentSpec> {
     let mut agents = builtin();
     for c in custom {
-        let spec = AgentSpec {
-            id: c.id.clone(),
-            name: if c.name.is_empty() {
-                c.id.clone()
-            } else {
-                c.name.clone()
-            },
-            command: c.command.clone(),
-            args: c.args.clone(),
-            env: c.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            ask_mode: None,
-            denied_modes: Vec::new(),
-            detect: Detect::default(),
-            custom: true,
-            npm: None,
-        };
+        let spec = custom_spec(c);
         match agents.iter_mut().find(|a| a.id == c.id) {
             Some(existing) => *existing = spec,
             None => agents.push(spec),
         }
     }
     agents
+}
+
+/// An agent of `config.toml` as the device runs it.
+fn custom_spec(c: &CustomAgent) -> AgentSpec {
+    AgentSpec {
+        id: c.id.clone(),
+        name: if c.name.is_empty() {
+            c.id.clone()
+        } else {
+            c.name.clone()
+        },
+        command: c.command.clone(),
+        args: c.args.clone(),
+        env: c.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        ask_mode: None,
+        denied_modes: Vec::new(),
+        detect: Detect::default(),
+        custom: true,
+        npm: None,
+        // `_meta` is an object: anything else is not sent.
+        unattended_meta: c.unattended_meta.clone().filter(Value::is_object),
+    }
 }
 
 /// Find `command` on `path` (a `PATH`-style list). A command with a path
@@ -398,6 +456,7 @@ mod tests {
                 login: vec![],
                 status: vec![],
                 keys: vec![],
+                unattended_meta: None,
             },
             CustomAgent {
                 id: "goose".into(),
@@ -409,6 +468,7 @@ mod tests {
                 login: vec![],
                 status: vec![],
                 keys: vec![],
+                unattended_meta: None,
             },
         ];
         let all = all(&custom);
@@ -418,10 +478,57 @@ mod tests {
             "My goose"
         );
         assert_eq!(all.last().unwrap().name, "mine");
+        // Only Claude Code is started contained for a run nobody watches;
+        // for the others the device knows no way.
+        let contained: Vec<&str> = all
+            .iter()
+            .filter(|a| a.unattended_meta.is_some())
+            .map(|a| a.id.as_str())
+            .collect();
+        assert_eq!(contained, ["claude"]);
+        let options = &all[0].unattended_meta.as_ref().unwrap()["claudeCode"]["options"];
+        assert_eq!(options["settingSources"], json!([]));
+        assert_eq!(
+            options["tools"],
+            json!(["Read", "Write", "Edit", "Glob", "Grep"])
+        );
+        assert_eq!(
+            options["disallowedTools"],
+            json!(["Bash", "WebFetch", "WebSearch"])
+        );
+        assert_eq!(options["strictMcpConfig"], true);
+        assert_eq!(
+            options["settings"]["permissions"],
+            json!({ "blockReadsOutsideWorkingDirectories": true, "blockWritesOutsideWorkingDirectories": true })
+        );
         let parsed: CustomAgent =
             toml::from_str("id = \"x\"\ncommand = \"x\"\nargs = [\"--acp\"]\nenv = { A = \"1\" }")
                 .unwrap();
         assert_eq!(parsed.env["A"], "1");
+        assert_eq!(custom_spec(&parsed).unattended_meta, None);
+    }
+
+    #[test]
+    fn an_owners_agent_says_how_it_starts_when_nobody_watches() {
+        let config: crate::home::Config = toml::from_str(
+            "[[agents]]\nid = \"mine\"\ncommand = \"my-agent\"\n\
+             unattended_meta = { myAgent = { tools = [\"read\", \"write\"], settings = { network = false }, sources = [] } }\n\
+             [[agents]]\nid = \"odd\"\ncommand = \"odd\"\nunattended_meta = \"contained\"\n",
+        )
+        .unwrap();
+        let wanted = json!({ "myAgent": { "tools": ["read", "write"], "settings": { "network": false }, "sources": [] } });
+        let spec = custom_spec(&config.agents[0]);
+        assert_eq!(spec.unattended_meta, Some(wanted.clone()));
+        assert!(spec.custom);
+        assert_eq!(
+            custom_spec(&config.agents[1]).unattended_meta,
+            None,
+            "what is not a table is not sent"
+        );
+        // It survives the config file being written again.
+        let written = toml::to_string(&config).unwrap();
+        let again: crate::home::Config = toml::from_str(&written).unwrap();
+        assert_eq!(again.agents[0].unattended_meta, Some(wanted));
     }
 
     #[cfg(unix)]

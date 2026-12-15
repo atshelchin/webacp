@@ -57,6 +57,12 @@ node --experimental-strip-types tests/e2e/account.mjs target/debug/webacp /tmp/w
 node --experimental-strip-types tests/e2e/manage.mjs target/debug/webacp /tmp/webacp-e2e $PWD/web/src/lib/e2e.ts
 ```
 
+```sh
+# scheduled tasks and push subscriptions over a real channel (docs/PROTOCOL.md §3.13, §3.14): put, run now, what the
+# device refused, the record, another app's page, a task whose time comes (a fake agent: no quota; nothing is pushed)
+node tests/e2e/tasks.mjs target/debug/webacp /tmp/webacp-e2e
+```
+
 Each test makes its own `WEBACP_HOME` folders and removes them; `sessions.mjs` imports the demo's own `e2e.ts`, so it checks the page code that ships.
 
 The goal loop is the demo's since 0.8 (DESIGN.md §13): its tests are the demo's (`web/tests/e2e/demo.mjs`, and

@@ -26,10 +26,13 @@
 //!   [`crate::run::PERMISSION_TIMEOUT`].
 //! - When the page goes away the run is parked; `_webacp/resume` from the
 //!   same browser key takes it back, with what the agent said meanwhile.
+//! - A page is told what the device did for its app by itself
+//!   (`_webacp/tasks/changed`, `crate::workspace::tasks`): [`Pages`] lists
+//!   the pages that are connected.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -54,6 +57,75 @@ pub const E2E_REQUIRED: i64 = -32004;
 /// A page that came in as an account has not shown (or no longer has) the
 /// owner's permission (§14).
 pub const ACCOUNT_REFUSED: i64 = -32005;
+
+/// The pages connected now, by channel: which app and which browser each
+/// is, and how to tell it what the device did by itself (a scheduled task
+/// started, ended). A page is listed from its first `_webacp/*` request on:
+/// by then it has been let in, and agreed on keys if it encrypts, so
+/// nothing reaches it earlier or in the clear.
+#[derive(Default)]
+pub struct Pages(Mutex<HashMap<u32, Page>>);
+
+struct Page {
+    /// The app's folder name.
+    app: String,
+    /// The browser's key.
+    browser: Option<String>,
+    tell: mpsc::UnboundedSender<(String, Value)>,
+}
+
+impl Pages {
+    fn open(
+        &self,
+        channel: u32,
+        app: &str,
+        browser: Option<&str>,
+        tell: mpsc::UnboundedSender<(String, Value)>,
+    ) {
+        self.0.lock().unwrap().insert(
+            channel,
+            Page {
+                app: app.to_string(),
+                browser: browser.map(str::to_owned),
+                tell,
+            },
+        );
+    }
+
+    fn close(&self, channel: u32) {
+        self.0.lock().unwrap().remove(&channel);
+    }
+
+    /// Send a notification to every connected page of `app`.
+    pub fn notify(&self, app: &str, method: &str, params: &Value) {
+        for page in self.0.lock().unwrap().values().filter(|p| p.app == app) {
+            let _ = page.tell.send((method.to_string(), params.clone()));
+        }
+    }
+
+    /// The browsers (their keys) with a page of `app` connected now.
+    pub fn browsers(&self, app: &str) -> HashSet<String> {
+        let pages = self.0.lock().unwrap();
+        pages
+            .values()
+            .filter(|page| page.app == app)
+            .filter_map(|page| page.browser.clone())
+            .collect()
+    }
+
+    /// A page of `app` for a test: what it is told.
+    #[cfg(test)]
+    pub fn watch(
+        &self,
+        channel: u32,
+        app: &str,
+        browser: Option<&str>,
+    ) -> mpsc::UnboundedReceiver<(String, Value)> {
+        let (tell, told) = mpsc::unbounded_channel();
+        self.open(channel, app, browser, tell);
+        told
+    }
+}
 
 pub struct ChannelHandle {
     tx: mpsc::UnboundedSender<String>,
@@ -103,6 +175,7 @@ pub fn spawn(
             terms: HashMap::new(),
             next_term: 0,
             push_tx,
+            listed: false,
         };
         let revoked = cfg.revoked.subscribe();
         state.run_loop(rx, cancels, late, revoked, push).await;
@@ -116,6 +189,7 @@ pub fn spawn(
             }
         }
         cfg.speech.forget(&channel.to_string()).await;
+        cfg.pages.close(channel);
         cfg.status.close(channel);
         tracing::info!(channel, "page gone");
     });
@@ -154,6 +228,8 @@ struct Channel {
     next_term: u64,
     /// Notifications for the page from other threads (terminal output).
     push_tx: mpsc::UnboundedSender<(String, Value)>,
+    /// Whether this page is among the connected ones ([`Pages`]).
+    listed: bool,
 }
 
 type Refusal = (i64, String);
@@ -321,6 +397,11 @@ impl Channel {
                     if method == crate::terminal::EXIT {
                         self.terms.remove(params["term"].as_str().unwrap_or_default());
                     }
+                    // What the device did by itself is for a page still let
+                    // in, and never in the clear where that is refused.
+                    if method == crate::workspace::tasks::CHANGED && !self.in_standing() {
+                        continue;
+                    }
                     self.notify_page(&method, params);
                 }
                 Some((id, outcome)) = late.recv() => match outcome {
@@ -403,6 +484,74 @@ impl Channel {
         };
         let name = crate::workspace::dir_name(origin.as_deref(), &label)?;
         Some((name, origin, label))
+    }
+
+    /// This page's app, for what is kept per app (tasks, push subscriptions).
+    fn own_app(&self) -> Result<crate::workspace::tasks::App, Refusal> {
+        let (name, origin, label) = self.app().ok_or((
+            POLICY_DENIED,
+            "This connection has no app to keep that for".to_string(),
+        ))?;
+        Ok(crate::workspace::tasks::App {
+            name,
+            origin,
+            label,
+        })
+    }
+
+    /// List this page among the connected ones, once (see [`Pages`]).
+    fn list_page(&mut self) {
+        if !self.listed
+            && let Some((app, ..)) = self.app()
+        {
+            self.cfg.pages.open(
+                self.channel(),
+                &app,
+                self.info.key.as_deref(),
+                self.push_tx.clone(),
+            );
+            self.listed = true;
+        }
+    }
+
+    /// This page no longer counts as connected: it lost its standing (its
+    /// encryption broke, the owner's permission is gone). A later request
+    /// that is let through lists it again.
+    fn unlist_page(&mut self) {
+        if self.listed {
+            self.cfg.pages.close(self.channel());
+            self.listed = false;
+        }
+    }
+
+    /// Whether this page may be told things now: let in (an account's page
+    /// only once admitted), and encrypting if this device demands it.
+    fn in_standing(&self) -> bool {
+        (self.info.account.is_none() || self.admitted.is_some())
+            && (!self.cfg.require_e2e || self.e2e.is_some())
+    }
+
+    /// `_webacp/push/test {endpoint?}` → `{sent, failed}`, answered when the
+    /// push services have (`crate::push`).
+    fn push_test(&mut self, id: Option<Value>, params: Value) {
+        let Some(id) = id else { return };
+        let (app, browser) = match (self.own_app(), self.info.key.clone()) {
+            (Ok(app), Some(browser)) => (app, browser),
+            (Err((code, text)), _) => return self.reply_error(&id, code, &text),
+            (_, None) => {
+                return self.reply_error(&id, POLICY_DENIED, "This connection has no browser key");
+            }
+        };
+        let cfg = self.cfg.clone();
+        let late = self.late_tx.clone();
+        tokio::spawn(async move {
+            let message = crate::push::message(&cfg, "test", app.origin.as_deref());
+            let outcome = cfg
+                .push
+                .test(&cfg.home, &app.name, &browser, &params, message)
+                .await;
+            let _ = late.send((id, outcome));
+        });
     }
 
     /// This page's app folder, if it exists (resolved).
@@ -488,6 +637,7 @@ impl Channel {
                         "ending the channel's encryption: {error}"
                     );
                     self.e2e = None;
+                    self.unlist_page();
                     let close = proto::Control::Close {
                         channel: self.channel(),
                         reason: Some(format!("end-to-end: {error}")),
@@ -549,6 +699,7 @@ impl Channel {
                 }
                 Err(reason) => {
                     self.admitted = None;
+                    self.unlist_page();
                     outcome = Err(reason);
                 }
             }
@@ -621,6 +772,14 @@ impl Channel {
             return;
         };
 
+        if method.starts_with("_webacp/") {
+            self.list_page();
+        }
+        if method == "_webacp/push/test" {
+            let params = message.get("params").cloned().unwrap_or(Value::Null);
+            self.push_test(id, params);
+            return;
+        }
         if method == "_webacp/speak" {
             // Reading aloud is the page's (0.7): a page that still asks uses its own voice.
             if let Some(id) = id {
@@ -964,7 +1123,32 @@ impl Channel {
                 "memory": self.cfg.memory.as_ref().map(|m| json!({
                     "updating": m.updating().is_some_and(|dir| Some(dir) == self.workspace()),
                 })),
+                // What this device does besides (§3.13, §3.14).
+                "features": features(self.cfg.tasks.enabled),
             })),
+            // The app's scheduled tasks (`workspace::tasks`).
+            "_webacp/tasks"
+            | "_webacp/tasks/put"
+            | "_webacp/tasks/remove"
+            | "_webacp/tasks/run"
+            | "_webacp/tasks/seen" => {
+                let app = self.own_app()?;
+                crate::workspace::tasks::handle(&self.cfg, &app, method, params)
+            }
+            // This browser's push subscription for the app (`crate::push`).
+            "_webacp/push/subscribe" | "_webacp/push/unsubscribe" => {
+                let app = self.own_app()?.name;
+                let browser = self.info.key.as_deref().ok_or((
+                    POLICY_DENIED,
+                    "This connection has no browser key".to_string(),
+                ))?;
+                let (push, home) = (&self.cfg.push, &self.cfg.home);
+                if method == "_webacp/push/subscribe" {
+                    push.subscribe(home, &app, browser, params)
+                } else {
+                    push.unsubscribe(home, &app, browser, params)
+                }
+            }
             "_webacp/workspace" => self.open_workspace(),
             // The app's own rules and files for its folder (`workspace::app`).
             // The app writes a text file of its own folder (`workspace::app::write`, 0.8).
@@ -1794,6 +1978,17 @@ impl Channel {
     }
 }
 
+/// `_webacp/info.features`: what this device does besides serving agents.
+/// `tasks` is missing when its owner turned scheduled tasks off.
+fn features(tasks: bool) -> Vec<&'static str> {
+    let mut features = Vec::new();
+    if tasks {
+        features.push("tasks");
+    }
+    features.push("push");
+    features
+}
+
 /// `dir` resolved (symlinks, `..`) if it exists and lies inside one of the
 /// (already resolved) `roots`.
 pub fn inside_roots(dir: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
@@ -1835,6 +2030,45 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_device_says_what_else_it_does() {
+        assert_eq!(features(true), ["tasks", "push"]);
+        assert_eq!(features(false), ["push"]);
+    }
+
+    #[test]
+    fn pages_are_told_by_app_and_counted_by_browser() {
+        let pages = Pages::default();
+        let mut desk = pages.watch(1, "a.example", Some("key-desk"));
+        let mut tab = pages.watch(2, "a.example", Some("key-desk"));
+        let mut other = pages.watch(3, "b.example", Some("key-b"));
+        let _program = pages.watch(4, "program-bot", None);
+        pages.notify("a.example", "_webacp/tasks/changed", &json!({ "id": "t" }));
+        for page in [&mut desk, &mut tab] {
+            let (method, params) = page.try_recv().unwrap();
+            assert_eq!(
+                (method.as_str(), params),
+                ("_webacp/tasks/changed", json!({ "id": "t" }))
+            );
+        }
+        assert!(other.try_recv().is_err(), "another app's page is not told");
+        assert_eq!(
+            pages.browsers("a.example"),
+            HashSet::from(["key-desk".to_string()])
+        );
+        assert!(pages.browsers("program-bot").is_empty());
+        pages.close(1);
+        assert_eq!(
+            pages.browsers("a.example").len(),
+            1,
+            "its other tab is still here"
+        );
+        pages.close(2);
+        assert!(pages.browsers("a.example").is_empty());
+        pages.notify("a.example", "x", &Value::Null);
+        assert!(tab.try_recv().is_err());
     }
 
     #[test]

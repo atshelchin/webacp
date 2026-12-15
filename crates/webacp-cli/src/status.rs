@@ -68,6 +68,7 @@ impl Status {
             "parked": cfg.lot.len(),
             "maxAgents": cfg.max_agents,
             "memory": cfg.memory.as_ref().map(|m| json!({ "updating": m.updating() })),
+            "tasks": { "running": cfg.tasks.running() },
         })
     }
 }

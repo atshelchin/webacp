@@ -394,6 +394,14 @@ pub fn list(home: &Home) -> anyhow::Result<()> {
                     crate::workspace::human_size(crate::workspace::size(&dir))
                 ))
             );
+            // What it has this computer do when no page is open.
+            let tasks = crate::workspace::tasks::scheduled(&dir);
+            if !tasks.is_empty() {
+                println!(
+                    "    {}",
+                    paint.dim(&format!("scheduled tasks: {}", tasks.join(", ")))
+                );
+            }
         }
     }
     println!();

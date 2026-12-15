@@ -300,6 +300,13 @@ impl AgentRun {
 
     /// Pass a message from the page to the agent.
     pub fn send_from_page(&mut self, message: &Value) {
+        self.send_prompt(message, None);
+    }
+
+    /// As [`AgentRun::send_from_page`], for a prompt the device sends itself
+    /// (a scheduled task): `device` goes in front of it too, after the
+    /// folder's rules, and like them is not recorded.
+    pub fn send_prompt(&mut self, message: &Value, device: Option<String>) {
         self.recorder.page_said(message);
         // A session's first prompt gets, in front (not in the record): where
         // the app keeps its data and the rules of its folder (not every agent
@@ -315,7 +322,7 @@ impl AgentRun {
             .flatten();
         let context = session.as_ref().and_then(|s| self.context.remove(s));
         let earlier = self.recorder.take_handoff(message);
-        if context.is_none() && earlier.is_none() {
+        if context.is_none() && earlier.is_none() && device.is_none() {
             self.send(message);
             return;
         }
@@ -326,6 +333,9 @@ impl AgentRun {
         {
             if let Some(earlier) = earlier {
                 prompt.insert(0, serde_json::json!({ "type": "text", "text": earlier }));
+            }
+            if let Some(device) = device {
+                prompt.insert(0, serde_json::json!({ "type": "text", "text": device }));
             }
             if let Some(context) = context {
                 prompt.insert(0, serde_json::json!({ "type": "text", "text": format!("<webacp-context>\n{context}\n</webacp-context>") }));

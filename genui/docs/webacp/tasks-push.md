@@ -1,4 +1,6 @@
-# 定时任务和设备推送补丁（基于 0.10.4）
+# 定时任务和设备推送（基于 0.10.4）
+
+> **在 `tasks-push` 分支上**：这份改动已经应用在本分支的 `crates/webacp-cli`、`docs/` 和 `tests/e2e/` 里（一次提交，内容就是原来的 `tasks-push-on-0.10.4.patch`，SHA-256 `a62d07a6aa95b916fd830668cc8dc8511ceea29b5b005549c3788d90b75ac2b9`），补丁文件本身在这个分支上已经删掉。下面的说明原样保留，供审这个分支时看；文中说“补丁”的地方，指的就是这个分支相对 `main` 的设备改动。
 
 给 WebACP 的作者看。这份补丁给设备加了两样东西：应用登记的定时任务（到点由设备自己起一个 agent 去做，不管页面开没开），和设备直接发出的 Web Push（任务做完告诉没开页面的浏览器）。协议正文在补丁里的 `docs/PROTOCOL.md` §3.13、§3.14，设计和取舍在 `docs/DESIGN.md` §19。这里只写怎么用这份补丁、它动了什么、查过什么、没查什么、哪些要你定。
 
@@ -372,3 +374,19 @@ cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo
 - 通知被点击后打开那段对话（无头浏览器里点不了系统通知）。
 - 设备“不给此刻连着的浏览器发推送”：只看到了它的反面（离开后收到了）；连着时不发，这次没有单独确认。
 - `404` / `410` 之后删除订阅、30 秒后重试、经代理发出。
+
+## 11. 在 `tasks-push` 分支上（2026-12-15）
+
+改动作为分支进了仓库之后，在分支的工作目录里重新跑了一遍，`WEBACP_HOME` 设在临时目录。
+
+| 检查 | 结果 |
+|---|---|
+| `git apply --check`、`git apply`（在 `main` 的 `82d6da5` 上，即 `fa06a11` 加上 genui 的迁入） | 通过 |
+| `cargo fmt --check` | 通过 |
+| `cargo clippy --all-targets --locked -- -D warnings` | 无警告 |
+| `cargo test --locked` | cli 91 个、proto 10 个通过，0 失败 |
+| `node tests/e2e/tasks.mjs`（真实的 `webacp`、本地 relay、假 agent） | **第一次真的跑了。** 37 项里 34 项通过、3 项失败；3 项都是测试自己的问题：它把结果转成文字再比较，而设备写出的 JSON 对象按键名排序（`limits`、提示块、`push/test` 的结果）。改成逐个字段比较后 37 项全部通过，连跑两遍 |
+
+第 5 节里“`tests/e2e/tasks.mjs` 没有运行过”这一条因此不再成立。本地 relay 用的仍是仓库里现成的构建（`crates/webacp-relay/build/`，2026-12-10 的）加 wrangler 4.171.0，端口 8797；`worker-build` 在这台机器上的 `Malformed Mach-o file` 没有解决。
+
+这个分支和工作区里还没提交的语音通话改动会改到同几个文件（`channel.rs`、`main.rs`、`run.rs`、`docs/PROTOCOL.md`、`docs/DESIGN.md`、`tests/e2e/fake-agent.mjs`、`tests/e2e/README.md`），后合并的那一个需要手工合。
