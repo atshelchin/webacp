@@ -42,10 +42,21 @@
 			<button class="secondary" onclick={() => chat.pairThroughRelay()}>Pair through {hostOf(chat.relayAsk.relay)}</button>
 			{#if !chat.adding}<button class="link" onclick={() => chat.cancelPairing()}>Cancel</button>{/if}
 		</div>
+	{:else if chat.pairCheck && chat.pairState === 'waiting'}
+		<!-- The pairing check (PROTOCOL §2.2): the person compares the digits on the computer and approves there. -->
+		<div class="check" role="status">
+			<p>Your computer now shows a check code. It must be the same as this one:</p>
+			<strong class="digits">{chat.pairCheck}</strong>
+			<p class="hint">
+				The same? Answer <code>y</code> in the terminal. Different? Answer no: something between this page and your computer is
+				pretending to be one of them.
+			</p>
+			<div class="waiting"><span class="pulse"></span>Waiting for you to confirm on the computer</div>
+		</div>
 	{:else if chat.joining && (chat.pairState === 'waiting' || chat.pairState === 'starting')}
 		<div class="joining">
 			<div class="waiting"><span class="pulse"></span>Connecting to your computer…</div>
-			<p>Confirm in its terminal (press Enter). Then check that it shows the same six-digit code as this page.</p>
+			<p>As soon as it answers, this page shows a six-digit check code; your terminal shows it too.</p>
 		</div>
 	{:else if chat.pairState === 'waiting' && chat.commands}
 		<div class="steps">
@@ -224,10 +235,19 @@
 	.relay-ask p {
 		margin: 0;
 	}
-	.joining {
+	.joining,
+	.check {
 		display: grid;
 		gap: 8px;
 		margin-top: 8px;
+	}
+	.check p {
+		margin: 0;
+	}
+	.digits {
+		font-size: 34px;
+		letter-spacing: 0.08em;
+		font-variant-numeric: tabular-nums;
 	}
 	.joining p {
 		margin: 0;

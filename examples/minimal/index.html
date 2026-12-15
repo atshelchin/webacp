@@ -129,22 +129,31 @@ async function deviceIdOf(devicePub) {
   return out;
 }
 
-// §2.2 The six-digit check code the computer shows too: equal codes mean
-// nobody (the relay included) swapped a key during pairing.
-async function checkCode(pageKey, devicePub) {
-  const digest = await sha256(enc.encode(`webacp/pair-check/v1\n${pageKey}\n${devicePub}`));
+// §2.2 The pairing check, commit then reveal. The page draws a secret nonce
+// and sends only its commitment; the computer answers with its key and a
+// nonce of its own; only then does the page reveal its nonce. Both show six
+// digits over the origin, both keys and both nonces: a relay that swapped
+// keys had to fix its nonces before seeing the other side's, so it gets one
+// guess at the code (one in a million), not a search.
+const commitment = async (key, nonce) => b64url(await sha256(enc.encode(`webacp/pair-commit/v2\n${key}\n${nonce}`)));
+async function checkCode(origin, pageKey, devicePub, pageNonce, deviceNonce) {
+  const digest = await sha256(enc.encode(`webacp/pair-check/v2\n${origin}\n${pageKey}\n${devicePub}\n${pageNonce}\n${deviceNonce}`));
   const n = new DataView(digest.buffer).getUint32(0) % 1_000_000;
   return `${String(Math.floor(n / 1000)).padStart(3, "0")} ${String(n % 1000).padStart(3, "0")}`;
 }
+const validNonce = (n) => typeof n === "string" && /^[A-Za-z0-9_-]{43}$/.test(n);
 
-// ── §2.2 Pairing: ask the relay for a code, show the person the command to
-// run on their computer, poll until they approve there.
+// ── §2.2 Pairing: ask the relay for a code (with the commitment), show the
+// person the command to run on their computer, poll: once the computer
+// answers, fix its key and nonce, reveal ours, show the code; then wait for
+// the person to compare it there and approve.
 $("pair").onclick = async () => {
   const relay = $("relay").value.trim().replace(/\/$/, "");
   const pairing = await pageKey(relay);
+  const nonce = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const response = await fetch(`${httpBase(relay)}/v1/pair`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ key: pairing.key, name: "webacp minimal example" }),
+    body: JSON.stringify({ key: pairing.key, name: "webacp minimal example", commit: await commitment(pairing.key, nonce) }),
   });
   const body = await response.json();
   if (!response.ok) return ($("pairing").textContent = body.error ?? `The relay answered ${response.status}`);
@@ -157,21 +166,40 @@ $("pair").onclick = async () => {
     <pre>curl -fsSL "${site}/install.sh?${query}" | sh      # macOS / Linux, installs webacp
 irm "${site}/install.ps1?${query}" | iex             # Windows
 webacp pair ${code}${other}                       # already installed</pre>
-    <p>Waiting for you to approve it there…</p>`;
+    <p>Waiting for your computer…</p>`;
+  let check = null; // the computer's key and nonce, fixed before our nonce goes out
   for (;;) {
     await new Promise((r) => setTimeout(r, 2000));
     const poll = await fetch(`${httpBase(relay)}/v1/pair/status?code=${encodeURIComponent(code)}&key=${pairing.key}`);
     if (poll.status === 404) return ($("pairing").textContent = "The code expired. Pair again.");
     const status = await poll.json();
-    if (status.status === "rejected") return ($("pairing").textContent = "Refused on the computer.");
+    if (status.status === "rejected") {
+      return ($("pairing").textContent = status.reason === "device_outdated"
+        ? "That computer's webacp is older than this page's pairing check: run `webacp update` there, then pair again."
+        : "Refused on the computer.");
+    }
+    if (status.status === "check") {
+      // The device key must be the one its id stands for, and stays the same from now on.
+      if (typeof status.devicePub !== "string" || !validNonce(status.nonce) ||
+          (await deviceIdOf(status.devicePub).catch(() => "")) !== status.device) return ($("pairing").textContent = "The device key does not match its id: not paired.");
+      if (check && (check.devicePub !== status.devicePub || check.nonce !== status.nonce)) return ($("pairing").textContent = "The relay changed the computer during the check: not paired.");
+      if (!check) {
+        check = { device: status.device, devicePub: status.devicePub, nonce: status.nonce,
+                  code: await checkCode(location.origin, pairing.key, status.devicePub, nonce, status.nonce) };
+        await fetch(`${httpBase(relay)}/v1/pair/reveal`, { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code: body.code, key: pairing.key, nonce }) });
+        $("pairing").innerHTML = `<p>Your computer shows a check code. Approve there only if it is <span class="check">${check.code}</span></p>`;
+      }
+      continue;
+    }
     if (status.status !== "approved") continue;
-    // Check the device key against the device id before trusting it. Without the key nothing
-    // could be encrypted or checked, so a relay that leaves it out gets no pairing either.
-    if (typeof status.devicePub !== "string") return ($("pairing").textContent = "The relay did not send the device key: not saved.");
-    if ((await deviceIdOf(status.devicePub).catch(() => "")) !== status.device) return ($("pairing").textContent = "The device key does not match its id: not saved.");
-    Object.assign(pairing, { device: status.device, devicePub: status.devicePub, deviceName: status.deviceName });
+    // Approved: the computer the check was made with, or nothing. Approved without a check is a
+    // computer older than it (or a relay leaving it out): nothing to trust, nothing kept.
+    if (!check) return ($("pairing").textContent = "Approved without the pairing check: update webacp on that computer, then pair again.");
+    if (status.device !== check.device || status.devicePub !== check.devicePub) return ($("pairing").textContent = "The relay approved another computer than the one checked: not saved.");
+    Object.assign(pairing, { device: check.device, devicePub: check.devicePub, deviceName: status.deviceName });
     await savePairing(pairing);
-    $("pairing").innerHTML = `Paired with <b>${esc(status.deviceName ?? status.device)}</b>. Check code (the terminal shows it too): <span class="check">${await checkCode(pairing.key, status.devicePub)}</span>`;
+    $("pairing").innerHTML = `Paired with <b>${esc(status.deviceName ?? status.device)}</b>, check code <span class="check">${check.code}</span>.`;
     $("connect").disabled = false;
     return;
   }

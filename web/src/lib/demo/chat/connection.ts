@@ -84,12 +84,21 @@ export class Connection {
 			chat.status = 'closed';
 			return;
 		}
+		if (!target.pub) {
+			// Paired before pages kept the computer's key: nothing could be encrypted, which every computer requires.
+			chat.status = 'closed';
+			chat.pairNote = `${target.name ?? target.id} was paired before this page kept its key. Pair it again.`;
+			chat.pairState = 'ended';
+			chat.computers.dropDevice(target.id);
+			return;
+		}
+		const devicePub = target.pub;
 		const grant = account ? { grant: account.grant, label: browserLabel() } : {};
 		const mine: WebAcp = new WebAcp({
 			// Through the device's own relay when a join link named one (computers.svelte.ts join).
 			url: await connectUrl(relayFor(current, target), target.id, account?.token),
-			// End to end whenever the page knows the device's key (always, for a sign-in).
-			e2e: target.pub ? { signingKey: current.keys.privateKey, device: target.id, devicePub: target.pub, ...grant } : undefined,
+			// End to end, as every computer requires.
+			e2e: { signingKey: current.keys.privateKey, device: target.id, devicePub, ...grant },
 			onStatus: (next, detail) => {
 				if (chat.conn !== mine) return;
 				chat.status = next;

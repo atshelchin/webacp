@@ -40,7 +40,7 @@ export async function signInHere(relay: string) {
 
 export type Opened = { reader: Reader; close: () => void };
 
-/** Connect; resolves once the computer answers (end-to-end encrypted when the page knows its key), rejects with
+/** Connect; resolves once the computer answers (end-to-end encrypted, as every computer requires), rejects with
  * why it would not. `onWaiting`: the computer is offline for now (it may come back); `onClosed`: the connection
  * ended after it opened. */
 export function open(
@@ -59,11 +59,10 @@ export function open(
 			} else onClosed(why);
 		};
 		(async () => {
+			if (!device.pub) return fail(`${device.name ?? 'This computer'} was paired before pages kept its key: pair it again in the demo`);
 			const conn: WebAcp = new WebAcp({
 				url: await connectUrl(relayFor(pairing, device), device.id, account?.token),
-				e2e: device.pub
-					? { signingKey: pairing.keys.privateKey, device: device.id, devicePub: device.pub, ...(account ? { grant: account.grant, label: `${browserLabel()} (files)` } : {}) }
-					: undefined,
+				e2e: { signingKey: pairing.keys.privateKey, device: device.id, devicePub: device.pub, ...(account ? { grant: account.grant, label: `${browserLabel()} (files)` } : {}) },
 				onStatus: (status, detail) => {
 					if (status === 'online' && !settled) {
 						settled = true;

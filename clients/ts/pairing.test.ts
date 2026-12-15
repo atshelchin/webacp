@@ -1,10 +1,11 @@
 // Pairing, signed URLs, presence and the install commands (docs/PROTOCOL.md
 // §2.2, §2.3, §2.7), against a stand-in fetch that records what it is asked.
 import { describe, expect, test } from 'bun:test';
-import { unb64url } from './base64url.ts';
+import { b64url, unb64url } from './base64url.ts';
 import { installCommands, updateCommands } from './install.ts';
 import { FakeDevice } from './fake-device.ts';
-import { type Fetch, approvedDevice, connectUrl, httpBase, newPairing, pairingStatus, presence, requestPairing, signedQuery } from './pairing.ts';
+import { checkCode, commitment } from './keys.ts';
+import { type Fetch, type PairingRequest, approvedDevice, connectUrl, httpBase, newPairing, pairingStatus, presence, rejectionText, requestPairing, signedQuery } from './pairing.ts';
 
 type Asked = { url: string; init?: RequestInit };
 
@@ -23,15 +24,21 @@ function fakeFetch(answer: (url: string, init?: RequestInit) => Response | Promi
 const reply = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status });
 
 describe('pairing (§2.2)', () => {
-	test('the request names the app (at most 80 characters) and carries an invite', async () => {
+	test('the request names the app (at most 80 characters), commits to a secret nonce and carries an invite', async () => {
 		const pairing = await newPairing('wss://relay.example.com/');
 		const { fetch, asked } = fakeFetch(() => reply(200, { code: 'K7QM-2XPD', expires: 1234 }));
-		expect(await requestPairing(fetch, pairing, 'Lesson app', 'INVITE-1')).toEqual({ code: 'K7QM-2XPD', expires: 1234 });
+		const request = await requestPairing(fetch, pairing, 'Lesson app', 'INVITE-1', 'https://app.example');
+		expect(request).toEqual({ code: 'K7QM-2XPD', expires: 1234, origin: 'https://app.example', nonce: request.nonce });
+		expect(request.nonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
 		expect(asked[0]!.url).toBe('https://relay.example.com/v1/pair');
 		expect(asked[0]!.init?.method).toBe('POST');
-		expect(asked[0]!.init?.body).toBe(JSON.stringify({ key: pairing.key, name: 'Lesson app', invite: 'INVITE-1' }));
-		await requestPairing(fetch, pairing, 'x'.repeat(100));
-		expect(JSON.parse(String(asked[1]!.init?.body))).toEqual({ key: pairing.key, name: 'x'.repeat(80) });
+		// The nonce itself does not go out, only its commitment.
+		expect(asked[0]!.init?.body).toBe(JSON.stringify({ key: pairing.key, name: 'Lesson app', commit: await commitment(pairing.key, request.nonce), invite: 'INVITE-1' }));
+		expect(String(asked[0]!.init?.body)).not.toContain(request.nonce);
+		const second = await requestPairing(fetch, pairing, 'x'.repeat(100));
+		expect(second.nonce).not.toBe(request.nonce);
+		expect(second.origin).toBe(''); // no page here: as a program
+		expect(JSON.parse(String(asked[1]!.init?.body))).toEqual({ key: pairing.key, name: 'x'.repeat(80), commit: await commitment(pairing.key, second.nonce) });
 	});
 
 	test("the relay's refusal is told in its own words", async () => {
@@ -40,18 +47,114 @@ describe('pairing (§2.2)', () => {
 		await expect(requestPairing(fakeFetch(() => new Response('<html>', { status: 502 })).fetch, pairing, 'App')).rejects.toThrow('The relay answered 502');
 	});
 
-	test('the status: pending, approved (with the device), rejected, expired (404)', async () => {
+	/** A relay and a device, as the protocol has them (§2.2): the device answers with its key and
+	 * a nonce, the page reveals, the device checks the commitment and computes the same code. */
+	async function honest(origin = 'https://app.example') {
 		const pairing = await newPairing('ws://127.0.0.1:8787');
-		let next: Response = reply(200, { status: 'pending', expires: 1 });
-		const { fetch, asked } = fakeFetch(() => next);
-		expect(await pairingStatus(fetch, pairing, 'K7QM-2XPD')).toEqual({ status: 'pending' });
-		expect(asked[0]!.url).toBe(`http://127.0.0.1:8787/v1/pair/status?code=K7QM-2XPD&key=${pairing.key}`);
-		next = reply(200, { status: 'approved', device: 'ppsqvu', devicePub: 'PUB', deviceName: 'lins-mac' });
-		expect(await pairingStatus(fetch, pairing, 'K7QM-2XPD')).toEqual({ status: 'approved', device: 'ppsqvu', devicePub: 'PUB', deviceName: 'lins-mac' });
+		const device = await FakeDevice.make();
+		const deviceNonce = b64url(crypto.getRandomValues(new Uint8Array(32)));
+		let commit = '';
+		let revealed: string | undefined;
+		let stage: 'pending' | 'check' | 'approved' = 'pending';
+		const { fetch, asked } = fakeFetch(async (url, init) => {
+			if (url.endsWith('/v1/pair')) {
+				commit = JSON.parse(String(init?.body)).commit;
+				return reply(200, { code: 'K7QM-2XPD', expires: Date.now() + 600_000 });
+			}
+			if (url.endsWith('/v1/pair/reveal')) {
+				const body = JSON.parse(String(init?.body));
+				if (stage === 'pending') return reply(409, { error: 'The computer has not answered yet' });
+				if ((await commitment(pairing.key, body.nonce)) !== commit) return reply(400, { error: 'does not match' });
+				revealed = body.nonce;
+				return reply(200, { ok: true });
+			}
+			if (stage === 'pending') return reply(200, { status: 'pending', expires: 1 });
+			if (stage === 'check') return reply(200, { status: 'check', device: device.id, devicePub: device.pub, deviceName: 'mac', nonce: deviceNonce, revealed: !!revealed });
+			return reply(200, { status: 'approved', device: device.id, devicePub: device.pub, deviceName: 'mac' });
+		});
+		const request = await requestPairing(fetch, pairing, 'App', undefined, origin);
+		/** The code the device shows, once the page revealed (undefined before). */
+		const deviceCode = async () => (revealed === undefined ? undefined : checkCode(origin, pairing.key, device.pub, revealed, deviceNonce));
+		return { pairing, device, request, fetch, asked, deviceNonce, deviceCode, next: (s: typeof stage) => (stage = s) };
+	}
+
+	test('commit, then reveal: both sides show the same six digits, the nonce going out only after the computer answered', async () => {
+		const world = await honest();
+		expect(await pairingStatus(world.fetch, world.pairing, world.request)).toEqual({ status: 'pending' });
+		expect(world.asked[1]!.url).toBe(`http://127.0.0.1:8787/v1/pair/status?code=K7QM-2XPD&key=${world.pairing.key}`);
+		expect(world.asked.some((a) => a.url.endsWith('/reveal'))).toBe(false);
+		expect(await world.deviceCode()).toBeUndefined();
+		world.next('check');
+		const checking = await pairingStatus(world.fetch, world.pairing, world.request);
+		const code = await world.deviceCode();
+		expect(code).toMatch(/^\d{3} \d{3}$/);
+		expect(checking).toEqual({ status: 'check', device: world.device.id, devicePub: world.device.pub, deviceName: 'mac', checkCode: code! });
+		// The computer's key and nonce were fixed before the reveal went out.
+		const reveal = world.asked.findIndex((a) => a.url.endsWith('/v1/pair/reveal'));
+		expect(reveal).toBeGreaterThan(0);
+		expect(world.request.check).toEqual({ device: world.device.id, devicePub: world.device.pub, nonce: world.deviceNonce, code: code! });
+		expect(JSON.parse(String(world.asked[reveal]!.init?.body))).toEqual({ code: 'K7QM-2XPD', key: world.pairing.key, nonce: world.request.nonce });
+		// Revealed once: the next polls only read.
+		await pairingStatus(world.fetch, world.pairing, world.request);
+		expect(world.asked.filter((a) => a.url.endsWith('/reveal')).length).toBe(1);
+		world.next('approved');
+		const approved = await pairingStatus(world.fetch, world.pairing, world.request);
+		expect(approved).toEqual({ status: 'approved', device: world.device.id, devicePub: world.device.pub, deviceName: 'mac', checkCode: code! });
+		expect(await approvedDevice(approved as Extract<typeof approved, { status: 'approved' }>)).toEqual({ id: world.device.id, name: 'mac', pub: world.device.pub });
+	});
+
+	test('the code covers the origin: a page that is not what the computer was shown sees other digits', async () => {
+		const world = await honest('https://app.example');
+		world.next('check');
+		const shown = await pairingStatus(world.fetch, world.pairing, world.request);
+		const elsewhere = await checkCode('https://evil.example', world.pairing.key, world.device.pub, world.request.nonce, world.deviceNonce);
+		expect(shown.status === 'check' && shown.checkCode).not.toBe(elsewhere);
+	});
+
+	test('a relay that changes the computer after the check, or approves another one, ends the pairing', async () => {
+		const other = await FakeDevice.make();
+		const nonce = b64url(new Uint8Array(32).fill(7));
+		for (const [label, later] of [
+			['another key', { status: 'check', device: other.id, devicePub: other.pub, nonce }],
+			['another nonce', { status: 'check', nonce: b64url(new Uint8Array(32).fill(8)) }],
+			['another approved key', { status: 'approved', device: other.id, devicePub: other.pub }],
+		] as const) {
+			const world = await honest();
+			world.next('check');
+			await pairingStatus(world.fetch, world.pairing, world.request);
+			const changed = { device: world.device.id, devicePub: world.device.pub, ...later };
+			const { fetch } = fakeFetch(() => reply(200, changed));
+			expect(await pairingStatus(fetch, world.pairing, world.request), label).toEqual({ status: 'rejected', reason: 'changed' });
+		}
+		// A key that is not the device's own (its id is the key's hash), or a malformed nonce: not even shown.
+		for (const body of [
+			{ status: 'check', device: 'mzuhvlpymk6xo3epygfy5h4o', devicePub: other.pub, nonce },
+			{ status: 'check', device: other.id, devicePub: other.pub, nonce: 'short' },
+		]) {
+			const pairing = await newPairing('wss://r');
+			const request: PairingRequest = { code: 'K7QM-2XPD', expires: 1, origin: '', nonce };
+			const { fetch, asked } = fakeFetch(() => reply(200, body));
+			expect(await pairingStatus(fetch, pairing, request)).toEqual({ status: 'rejected', reason: 'changed' });
+			expect(asked.some((a) => a.url.endsWith('/reveal'))).toBe(false);
+		}
+	});
+
+	test('an approval without a check is an older computer; rejections say why; 404 is expired', async () => {
+		const pairing = await newPairing('ws://127.0.0.1:8787');
+		const request: PairingRequest = { code: 'K7QM-2XPD', expires: 1, origin: '', nonce: b64url(new Uint8Array(32)) };
+		let next: Response = reply(200, { status: 'approved', device: 'ppsqvu', devicePub: 'PUB', deviceName: 'lins-mac' });
+		const { fetch } = fakeFetch(() => next);
+		expect(await pairingStatus(fetch, pairing, request)).toEqual({ status: 'rejected', reason: 'device_outdated' });
+		next = reply(200, { status: 'rejected', reason: 'device_outdated' });
+		expect(await pairingStatus(fetch, pairing, request)).toEqual({ status: 'rejected', reason: 'device_outdated' });
+		next = reply(200, { status: 'rejected', reason: 'whatever' });
+		expect(await pairingStatus(fetch, pairing, request)).toEqual({ status: 'rejected' });
 		next = reply(200, { status: 'rejected' });
-		expect(await pairingStatus(fetch, pairing, 'K7QM-2XPD')).toEqual({ status: 'rejected' });
+		expect(await pairingStatus(fetch, pairing, request)).toEqual({ status: 'rejected' });
 		next = reply(404);
-		expect(await pairingStatus(fetch, pairing, 'K7QM-2XPD')).toEqual({ status: 'expired' });
+		expect(await pairingStatus(fetch, pairing, request)).toEqual({ status: 'expired' });
+		expect(rejectionText('device_outdated')).toContain('webacp update');
+		expect(rejectionText(undefined)).toBe('The computer declined the pairing.');
 	});
 });
 

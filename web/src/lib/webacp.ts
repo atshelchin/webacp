@@ -12,9 +12,10 @@ export type DeviceStatus = 'connecting' | ConnectionStatus;
 export interface ConnectOptions {
 	/** The signed connection URL (clients/ts/pairing.ts `connectUrl`). */
 	url: string;
-	/** Encrypt end to end (docs/PROTOCOL.md §2.5). A page that came in as
-	 * a wallet sign-in shows the owner's permission with its offer (§2.8). */
-	e2e?: { signingKey: CryptoKey; device: string; devicePub: string; grant?: AccountGrant; label?: string };
+	/** End-to-end encryption (docs/PROTOCOL.md §2.5), which every computer
+	 * requires. A page that came in as a wallet sign-in shows the owner's
+	 * permission with its offer (§2.8). */
+	e2e: { signingKey: CryptoKey; device: string; devicePub: string; grant?: AccountGrant; label?: string };
 	/** `closed` comes with the close code and reason when there is one. */
 	onStatus: (status: DeviceStatus, detail?: { code: number; reason: string }) => void;
 	onRequest: (method: string, params: any, id: RpcId) => Promise<unknown>;
@@ -29,7 +30,7 @@ export class WebAcp extends WebAcpConnection {
 		const e2e = opts.e2e;
 		super({
 			...opts,
-			e2e: e2e && {
+			e2e: {
 				signingKey: e2e.signingKey,
 				device: e2e.device,
 				devicePub: e2e.devicePub,

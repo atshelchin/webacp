@@ -8,8 +8,8 @@ import { CLOSE_ACCOUNT_REFUSED, CLOSE_E2E_FAILED, MAX_MESSAGE, NO_REPLY, RpcErro
 
 type Log = { statuses: [string, { code: number; reason: string } | undefined][]; requests: [string, unknown][]; notes: [string, unknown][] };
 
-/** A page connection to a fresh fake device; `e2e` encrypts, `account` comes in as the owner. */
-async function open(o: { e2e?: boolean; account?: NonNullable<ConnectionOptions['e2e']>['account']; onRequest?: ConnectionOptions['onRequest']; handshakeTimeout?: number; answerOffers?: boolean } = {}) {
+/** A page connection to a fresh fake device, encrypting as every page must; `account` comes in as the owner. */
+async function open(o: { e2e?: boolean; account?: ConnectionOptions['e2e']['account']; onRequest?: ConnectionOptions['onRequest']; handshakeTimeout?: number; answerOffers?: boolean } = {}) {
 	const page = await newPageKey();
 	const device = await FakeDevice.make();
 	const log: Log = { statuses: [], requests: [], notes: [] };
@@ -17,7 +17,7 @@ async function open(o: { e2e?: boolean; account?: NonNullable<ConnectionOptions[
 	const strays: unknown[] = [];
 	const conn = new WebAcpConnection({
 		url: 'wss://relay.example.com/v1/connect?…',
-		e2e: o.e2e || o.account ? { signingKey: page.keys.privateKey, device: device.id, devicePub: device.pub, ...(o.account ? { account: o.account } : {}) } : undefined,
+		e2e: { signingKey: page.keys.privateKey, device: device.id, devicePub: device.pub, ...(o.account ? { account: o.account } : {}) },
 		socket: () => {
 			socket = new FakeSocket(device, page.key);
 			socket.answerOffers = o.answerOffers ?? true;
@@ -37,23 +37,28 @@ async function open(o: { e2e?: boolean; account?: NonNullable<ConnectionOptions[
 	/** The device answers every request it gets with `{echo: method}`. */
 	const echo = () =>
 		(socket.onMessage = async (m) => {
-			if (m.id !== undefined && m.method) await (conn.encrypted ? socket.sealed({ jsonrpc: '2.0', id: m.id, result: { echo: m.method } }) : socket.plain({ jsonrpc: '2.0', id: m.id, result: { echo: m.method } }));
+			if (m.id !== undefined && m.method) await socket.sealed({ jsonrpc: '2.0', id: m.id, result: { echo: m.method } });
 		});
 	return { conn, socket, device, page, log, status, online, echo, strays };
 }
 
-describe('plaintext', () => {
+describe('messages', () => {
+	test("no connection without encryption: every device refuses pages in the clear (§2.5)", () => {
+		const opts = { url: 'wss://r/v1/connect', onStatus() {}, onRequest: async () => null, onNotification() {}, socket: () => new FakeSocket(new FakeDevice(), '') };
+		expect(() => new WebAcpConnection({ ...opts, e2e: undefined } as unknown as ConnectionOptions)).toThrow("the computer's key is needed");
+	});
+
 	test('online, then requests and notifications both ways', async () => {
 		const { conn, socket, log, status, online, echo } = await open();
 		echo();
 		expect(status()).toBeUndefined(); // nothing until the relay says
 		await online();
-		expect(conn.encrypted).toBe(false);
+		expect(conn.encrypted).toBe(true);
 		expect(await conn.request('_webacp/info')).toEqual({ echo: '_webacp/info' });
 		conn.notify('session/cancel', { sessionId: 's' });
 		await until(() => socket.received.length === 2);
 		expect(socket.received[1]).toEqual({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 's' } });
-		socket.plain({ jsonrpc: '2.0', method: 'session/update', params: { u: 1 } });
+		await socket.sealed({ jsonrpc: '2.0', method: 'session/update', params: { u: 1 } });
 		await until(() => log.notes.length === 1);
 		expect(log.notes[0]).toEqual(['session/update', { u: 1 }]);
 	});
@@ -72,11 +77,11 @@ describe('plaintext', () => {
 		};
 		const { conn, socket, online } = await open({ onRequest: (method) => answers[method]!() });
 		await online();
-		for (const [i, method] of Object.keys(answers).entries()) socket.plain({ jsonrpc: '2.0', id: `r${i}`, method, params: {} });
-		await until(() => socket.frames.length === 4);
+		for (const [i, method] of Object.keys(answers).entries()) await socket.sealed({ jsonrpc: '2.0', id: `r${i}`, method, params: {} });
+		await until(() => socket.received.length === 4);
 		conn.respond('r4', { late: true });
-		await until(() => socket.frames.length === 5);
-		expect(socket.frames.map((f) => JSON.parse(f))).toEqual([
+		await until(() => socket.received.length === 5);
+		expect(socket.received).toEqual([
 			{ jsonrpc: '2.0', id: 'r0', result: { fine: 1 } },
 			{ jsonrpc: '2.0', id: 'r1', result: null },
 			{ jsonrpc: '2.0', id: 'r2', error: { code: -32601, message: 'not here' } },
@@ -88,11 +93,11 @@ describe('plaintext', () => {
 	test('an error answer rejects with an RpcError; an answer to no request of this connection is a stray (§3.7)', async () => {
 		const { conn, socket, online, strays } = await open();
 		await online();
-		socket.onMessage = (m) => socket.plain({ jsonrpc: '2.0', id: m.id, error: { code: -32004, message: 'encrypt first', data: { x: 1 } } });
+		socket.onMessage = (m) => socket.sealed({ jsonrpc: '2.0', id: m.id, error: { code: -32001, message: 'not in the shared folders', data: { x: 1 } } });
 		const error = await conn.request('session/new').catch((e) => e);
 		expect(error).toBeInstanceOf(RpcError);
-		expect([error.code, error.message, error.data]).toEqual([-32004, 'encrypt first', { x: 1 }]);
-		socket.plain({ jsonrpc: '2.0', id: 12, result: 'old' });
+		expect([error.code, error.message, error.data]).toEqual([-32001, 'not in the shared folders', { x: 1 }]);
+		await socket.sealed({ jsonrpc: '2.0', id: 12, result: 'old' });
 		await until(() => strays.length === 1);
 		expect(strays[0]).toEqual([12, { result: 'old' }]);
 	});
@@ -103,17 +108,18 @@ describe('plaintext', () => {
 		const ids: (string | number)[] = [];
 		const a = conn.request('session/prompt', {}, (id) => ids.push(id)).catch((e) => e);
 		const b = conn.request('session/prompt', {}, (id) => ids.push(id)).catch((e) => e);
-		socket.plain({ jsonrpc: '2.0', method: '_webacp/message_dropped', params: { id: ids[0], bytes: 40_000_000 } });
+		await socket.sealed({ jsonrpc: '2.0', method: '_webacp/message_dropped', params: { id: ids[0], bytes: 40_000_000 } });
 		expect(await a).toMatchObject({ code: -32003, message: 'The answer was too large (40000000 bytes)' });
-		socket.plain({ jsonrpc: '2.0', method: '_webacp/agent_exited', params: { agent: 'x', code: 1 } });
+		await socket.sealed({ jsonrpc: '2.0', method: '_webacp/agent_exited', params: { agent: 'x', code: 1 } });
 		expect(await b).toMatchObject({ code: -32002 });
 	});
 
 	test('a message too large to send is refused before it goes', async () => {
 		const { conn, socket, online } = await open();
 		await online();
+		const sent = socket.frames.length; // the offer
 		await expect(conn.request('big', { text: 'x'.repeat(MAX_MESSAGE) })).rejects.toThrow('too large to send');
-		expect(socket.frames).toEqual([]);
+		expect(socket.frames.length).toBe(sent);
 	});
 });
 
@@ -208,6 +214,27 @@ describe('end to end (§2.5)', () => {
 		await online();
 		expect(await held).toEqual({ echo: '_webacp/info' });
 		expect(device.offers.length).toBe(2);
+	});
+
+	test('after a short drop, what the device sealed with the old keys still opens, until its new accept', async () => {
+		const { conn, socket, device, online } = await open();
+		await online();
+		socket.onMessage = () => {}; // the device answers later, below
+		const asked = conn.request('_webacp/info');
+		await until(() => socket.received.length === 1);
+		// The device seals its answer, then its link to the relay drops; it sends the answer once back.
+		const late = await device.seal(JSON.stringify({ jsonrpc: '2.0', id: socket.received[0].id, result: { late: true } }));
+		socket.plain({ jsonrpc: '2.0', method: '_webacp/status', params: { device: 'offline' } });
+		socket.answerOffers = false;
+		socket.plain({ jsonrpc: '2.0', method: '_webacp/status', params: { device: 'online' } });
+		await until(() => device.offers.length === 1 && socket.frames.filter((f) => f.includes('_webacp/e2e/offer')).length === 2);
+		socket.deliver(late);
+		expect(await asked).toEqual({ late: true });
+		// Then its answer to the new offer: new keys both ways.
+		const offer = JSON.parse(socket.frames.filter((f) => f.includes('_webacp/e2e/offer')).at(-1)!).params;
+		socket.plain({ jsonrpc: '2.0', method: '_webacp/e2e/accept', params: await device.accept(offer, socket.pageKey) });
+		socket.onMessage = async (m) => void (m.id !== undefined && (await socket.sealed({ jsonrpc: '2.0', id: m.id, result: { fresh: true } })));
+		expect(await conn.request('_webacp/info')).toEqual({ fresh: true });
 	});
 
 	test('no answer to the offer: encryption failed, never plaintext', async () => {

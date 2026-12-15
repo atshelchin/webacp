@@ -41,13 +41,48 @@ globalThis.indexedDB = {
 			})
 		})
 };
+globalThis.location = { origin: 'http://localhost:5291' };
+// The relay: the first status says the computer answered the check (§2.2), the next ones that it approved; or
+// what `statuses` lists, in order.
 let approved = {};
+let statuses = null;
+let polls = 0;
+let commit = '';
+let revealed = '';
+const asked = [];
+const DEVICE_NONCE = Buffer.from(new Uint8Array(32).fill(2)).toString('base64url');
 globalThis.fetch = async (url, init) => {
+	asked.push(url);
 	const json = (body) => new Response(JSON.stringify(body), { status: 200 });
-	if (url.endsWith('/v1/pair') && init?.method === 'POST') return json({ code: 'K7QM-2XPD' });
-	if (url.includes('/v1/pair/status')) return json({ status: 'approved', ...approved });
+	if (url.endsWith('/v1/pair') && init?.method === 'POST') {
+		commit = JSON.parse(init.body).commit;
+		return json({ code: 'K7QM-2XPD' });
+	}
+	if (url.endsWith('/v1/pair/reveal')) {
+		revealed = JSON.parse(init.body).nonce;
+		return json({ ok: true });
+	}
+	if (url.includes('/v1/pair/status')) {
+		polls++;
+		if (statuses) return json(statuses[Math.min(polls, statuses.length) - 1]);
+		return json(polls === 1 ? { status: 'check', ...approved, nonce: DEVICE_NONCE } : { status: 'approved', ...approved });
+	}
 	return new Response(null, { status: 404 });
 };
+const sha = async (text) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+/** What the computer shows (§2.2). */
+async function deviceCode(key, devicePub, pageNonce) {
+	const digest = await sha(`webacp/pair-check/v2\n${location.origin}\n${key}\n${devicePub}\n${pageNonce}\n${DEVICE_NONCE}`);
+	const n = new DataView(digest.buffer).getUint32(0) % 1_000_000;
+	return `${String(Math.floor(n / 1000)).padStart(3, '0')} ${String(n % 1000).padStart(3, '0')}`;
+}
+function fresh() {
+	pairings.clear();
+	polls = 0;
+	statuses = null;
+	revealed = '';
+	asked.length = 0;
+}
 let socket;
 globalThis.WebSocket = class {
 	constructor(url) {
@@ -89,18 +124,51 @@ async function deviceKey() {
 	return { id, pub };
 }
 
-test('an approval without the device key is refused and said so: nothing kept, Connect stays off', async () => {
-	pairings.clear();
+test('an answer without the device key is refused and said so: nothing kept, Connect stays off', async () => {
+	fresh();
 	const $ = await load();
 	approved = { device: (await deviceKey()).id };
 	await $('pair').onclick();
-	assert.equal($('pairing').textContent, 'The relay did not send the device key: not saved.');
+	assert.equal($('pairing').textContent, 'The device key does not match its id: not paired.');
 	assert.equal(pairings.get(RELAY)?.device, undefined);
 	assert.equal($('connect').disabled, true);
+	assert.equal(revealed, '', 'the nonce never went out');
+});
+
+test('commit, then reveal: the page shows the code the computer computes, revealing its nonce only after the answer', async () => {
+	fresh();
+	const $ = await load();
+	const device = await deviceKey();
+	approved = { device: device.id, devicePub: device.pub, deviceName: 'mac' };
+	await $('pair').onclick();
+	const key = pairings.get(RELAY).key;
+	const opened = Buffer.from(await sha(`webacp/pair-commit/v2\n${key}\n${revealed}`)).toString('base64url');
+	assert.equal(opened, commit, 'the revealed nonce opens the commitment sent with the code');
+	assert.ok(asked.findIndex((u) => u.endsWith('/v1/pair/reveal')) > asked.findIndex((u) => u.includes('/v1/pair/status')));
+	assert.match($('pairing').innerHTML, new RegExp(await deviceCode(key, device.pub, revealed)));
+	assert.equal(pairings.get(RELAY).device, device.id);
+});
+
+test('a relay that changes the computer after the check, or an approval without one: nothing kept', async () => {
+	const device = await deviceKey();
+	const other = await deviceKey();
+	for (const [list, said] of [
+		[[{ status: 'check', device: device.id, devicePub: device.pub, nonce: DEVICE_NONCE }, { status: 'approved', device: other.id, devicePub: other.pub }], /another computer/],
+		[[{ status: 'check', device: device.id, devicePub: device.pub, nonce: DEVICE_NONCE }, { status: 'check', device: other.id, devicePub: other.pub, nonce: DEVICE_NONCE }], /changed the computer/],
+		[[{ status: 'approved', device: device.id, devicePub: device.pub }], /without the pairing check/],
+		[[{ status: 'rejected', reason: 'device_outdated' }], /webacp update/]
+	]) {
+		fresh();
+		statuses = list;
+		const $ = await load();
+		await $('pair').onclick();
+		assert.match($('pairing').textContent, said);
+		assert.equal(pairings.get(RELAY)?.device, undefined);
+	}
 });
 
 test("the relay's names never become markup; plaintext it writes is dropped on an encrypted page", async () => {
-	pairings.clear();
+	fresh();
 	const $ = await load();
 	const device = await deviceKey();
 	approved = { device: device.id, devicePub: device.pub, deviceName: '<img src=x onerror=alert(1)>' };

@@ -18,6 +18,8 @@ export class Shared {
 	online = $state<Record<string, boolean | undefined>>({});
 	pairState = $state<'idle' | 'starting' | 'waiting' | 'ended'>('idle');
 	pairCode = $state('');
+	/** The pairing check's six digits, once the computer answered (§2.2): the person compares them there. */
+	pairCheck = $state('');
 	pairNote = $state('');
 	/** The wallet sign-in for this relay (account.ts), and what the relay says of it. */
 	account = $state<Account | null>(null);

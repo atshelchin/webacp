@@ -2,8 +2,7 @@
 // computer (a code, or an invitation from `webacp link`), their online
 // status, switching between them and dropping one.
 
-import { checkCode } from '../../../../../clients/ts/keys.ts';
-import { approvedDevice } from '../../../../../clients/ts/pairing.ts';
+import { approvedDevice, rejectionText } from '../../../../../clients/ts/pairing.ts';
 import { loadAccount } from '../../account.ts';
 import { type Device, type Pairing, forgetPairing, loadPairing, pairingStatus, presence, relayFor, savePairing, startPairing } from '../../pairing.ts';
 import type { Chat } from './chat.svelte.ts';
@@ -105,6 +104,7 @@ export class Computers {
 		chat.adding = adding;
 		chat.joining = !!invite;
 		chat.pairState = 'starting';
+		chat.pairCheck = '';
 		chat.pairNote = '';
 		chat.relayAsk = null;
 		try {
@@ -116,9 +116,15 @@ export class Computers {
 			while (run === chat.s.pairRun) {
 				await sleep(2000);
 				if (run !== chat.s.pairRun) return;
-				const answer = await pairingStatus(started.via, started.code);
+				const answer = await pairingStatus(started.via, started.request);
 				if (answer.status === 'pending') continue;
+				if (answer.status === 'check') {
+					// Shown while the person compares it on the computer and approves there.
+					chat.pairCheck = answer.checkCode;
+					continue;
+				}
 				chat.pairCode = '';
+				chat.pairCheck = '';
 				if (answer.status === 'approved') {
 					// Only with the computer's own key: else nothing could be encrypted or checked (thrown, shown below).
 					const added: Device = { ...(await approvedDevice(answer)), ...(through ? { relay: through } : {}) };
@@ -129,14 +135,14 @@ export class Computers {
 					chat.adding = false;
 					chat.joining = false;
 					chat.items = [];
-					chat.checkNotice = `Paired with ${added.name ?? added.id}. Check code ${await checkCode(started.pairing.key, added.pub!)}: your terminal shows the same six digits.`;
+					chat.checkNotice = `Paired with ${added.name ?? added.id}, check code ${answer.checkCode ?? ''}. Everything between this page and it is encrypted end to end.`;
 					chat.conversations.loadHistory();
 					await chat.connect();
 					this.refreshPresence();
 				} else {
 					chat.pairState = 'ended';
 					chat.joining = false;
-					chat.pairNote = answer.status === 'rejected' ? 'The pairing was declined on the computer.' : 'The code expired. Try again.';
+					chat.pairNote = answer.status === 'rejected' ? rejectionText(answer.reason) : 'The code expired. Try again.';
 				}
 				return;
 			}
@@ -144,6 +150,7 @@ export class Computers {
 			if (run === chat.s.pairRun) {
 				chat.pairState = 'ended';
 				chat.joining = false;
+				chat.pairCheck = '';
 				chat.pairNote = message(error);
 			}
 		}
@@ -156,6 +163,7 @@ export class Computers {
 		chat.adding = false;
 		chat.joining = false;
 		chat.pairCode = '';
+		chat.pairCheck = '';
 		chat.pairState = 'idle';
 	}
 

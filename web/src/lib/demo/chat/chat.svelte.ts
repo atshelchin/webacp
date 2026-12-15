@@ -67,6 +67,8 @@ export class Chat implements Host {
 	set pairState(value: 'idle' | 'starting' | 'waiting' | 'ended') { this.s.pairState = value; }
 	get pairCode(): string { return this.s.pairCode; }
 	set pairCode(value: string) { this.s.pairCode = value; }
+	get pairCheck(): string { return this.s.pairCheck; }
+	set pairCheck(value: string) { this.s.pairCheck = value; }
 	get pairNote(): string { return this.s.pairNote; }
 	get account(): Account | null { return this.s.account; }
 	set account(value: Account | null) { this.s.account = value; }

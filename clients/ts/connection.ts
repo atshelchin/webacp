@@ -19,10 +19,12 @@ export type WebSocketFactory = (url: string) => WebSocketLike;
 export interface ConnectionOptions {
 	/** The signed connection URL (pairing.ts `connectUrl`). */
 	url: string;
-	/** Encrypt end to end (§2.5). `account`: a page that came in as the computer's owner shows the
-	 * owner's permission in its offer (§2.8); `send: false` leaves it out while the device is
-	 * believed to remember this key (offered again, once, if the device refuses). */
-	e2e?: { signingKey: CryptoKey; device: string; devicePub: string; account?: { grant: AccountGrant | null; label: string; send: boolean; onAccepted?(withGrant: boolean): void } };
+	/** End-to-end encryption (§2.5), which every device requires of every page: the page's
+	 * signing key and the device's key, checked against its id. `account`: a page that came in as
+	 * the computer's owner shows the owner's permission in its offer (§2.8); `send: false` leaves
+	 * it out while the device is believed to remember this key (offered again, once, if the
+	 * device refuses). */
+	e2e: { signingKey: CryptoKey; device: string; devicePub: string; account?: { grant: AccountGrant | null; label: string; send: boolean; onAccepted?(withGrant: boolean): void } };
 	socket?: WebSocketFactory;
 	/** How long the device has to answer an encryption offer. */
 	handshakeTimeout?: number;
@@ -49,7 +51,12 @@ export class WebAcpConnection {
 	#opts: ConnectionOptions;
 	#closed = false;
 	#pending = new Map<RpcId, Pending>();
+	/** The keys messages are sealed with: none while a handshake is due (sends wait for it). */
 	#session: E2eSession | null = null;
+	/** The keys messages are opened with: the last agreed ones, until a new accept replaces them. The
+	 * device may still send frames sealed with them after a short drop (it queued them meanwhile, §2.3):
+	 * they come before its answer to the new offer, and are still the device's. */
+	#recvSession: E2eSession | null = null;
 	/** Resolves when messages may be sent (keys agreed, if encrypting). */
 	#ready: Promise<void> = Promise.resolve();
 	#release: (() => void) | null = null;
@@ -64,8 +71,9 @@ export class WebAcpConnection {
 	#recvChain: Promise<unknown> = Promise.resolve();
 
 	constructor(opts: ConnectionOptions) {
+		if (!opts.e2e) throw new Error("Every connection is encrypted end to end: the computer's key is needed (pair it again)");
 		this.#opts = opts;
-		if (opts.e2e) this.#hold();
+		this.#hold();
 		this.#ws = (opts.socket ?? ((url) => new WebSocket(url) as unknown as WebSocketLike))(opts.url);
 		this.#ws.onmessage = (event) => {
 			if (typeof event.data !== 'string') return;
@@ -124,12 +132,23 @@ export class WebAcpConnection {
 			onError?.(new RpcError(-32600, 'The message is too large to send'));
 			return;
 		}
-		// In order, after the keys (if any), each sealed in turn.
+		// In order, after the keys, each sealed in turn; never in the clear. Keys replaced while
+		// sealing (the device came back): sealed again with the new ones.
 		this.#sendChain = this.#sendChain
-			.then(() => this.#ready)
 			.then(async () => {
-				const frame = this.#session ? await this.#session.seal(text) : text;
-				if (!this.#closed && this.#ws.readyState === 1) this.#ws.send(frame);
+				for (;;) {
+					await this.#ready;
+					if (this.#closed) return;
+					const session = this.#session;
+					if (!session) {
+						if (!this.#release) return; // no keys and none coming
+						continue;
+					}
+					const frame = await session.seal(text);
+					if (this.#session !== session) continue;
+					if (!this.#closed && this.#ws.readyState === 1) this.#ws.send(frame);
+					return;
+				}
 			})
 			.catch(() => {});
 	}
@@ -165,6 +184,7 @@ export class WebAcpConnection {
 			const session = await finishOffer(offer, await accepted, e2e.device, e2e.devicePub);
 			if (attempt !== this.#handshakes || this.#closed) return; // a newer offer replaced this one
 			this.#session = session;
+			this.#recvSession = session;
 			this.#release?.();
 			this.#release = null;
 			account?.onAccepted?.(withGrant);
@@ -208,15 +228,12 @@ export class WebAcpConnection {
 				return;
 			case '_webacp/status':
 				if (params?.device === 'online') {
-					if (this.#opts.e2e) void this.#handshake();
-					else this.#opts.onStatus('online');
+					void this.#handshake();
 				} else if (params?.device === 'offline') {
 					// Sends wait for the next handshake: the device may come back with new keys.
-					if (this.#opts.e2e) {
-						this.#handshakes++;
-						this.#session = null;
-						this.#hold();
-					}
+					this.#handshakes++;
+					this.#session = null;
+					this.#hold();
 					this.#opts.onStatus('offline');
 				}
 				return;
@@ -226,7 +243,6 @@ export class WebAcpConnection {
 				await this.#handshaking;
 				return;
 			case '_webacp/e2e/refused': {
-				if (!this.#opts.e2e) return;
 				const reason = typeof params?.reason === 'string' ? params.reason.slice(0, 300) : '';
 				const account = this.#opts.e2e.account;
 				if (account) {
@@ -244,9 +260,9 @@ export class WebAcpConnection {
 				return;
 			}
 			case '_webacp/e2e': {
-				if (!this.#session) return; // from before the keys: ignore
+				if (!this.#recvSession) return; // from before any keys: ignore
 				try {
-					message = JSON.parse(await this.#session.open(params));
+					message = JSON.parse(await this.#recvSession.open(params));
 				} catch (error) {
 					this.#end(CLOSE_E2E_FAILED, `End-to-end encryption failed: ${errorText(error)}`);
 					return;
@@ -255,9 +271,9 @@ export class WebAcpConnection {
 				break;
 			}
 			default:
-				// Encrypting: only the relay's own notices travel in plaintext;
-				// anything else could have been written by the relay.
-				if (this.#opts.e2e) return;
+				// Only the relay's own notices travel in plaintext; anything
+				// else could have been written by the relay.
+				return;
 		}
 		this.#dispatch(message);
 	}

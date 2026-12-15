@@ -5,7 +5,7 @@
 // stand in for the browser's.
 
 import { b64url } from './base64url.ts';
-import { deviceIdOf, newPageKey } from './keys.ts';
+import { checkCode, commitment, deviceIdOf, newNonce, newPageKey, validNonce } from './keys.ts';
 
 export const PUBLIC_RELAY = 'wss://relay.webacp.dev';
 
@@ -29,11 +29,48 @@ export interface Pairing {
 	current?: string;
 }
 
+/** A pairing being made (§2.2): its code, and what the page keeps for the
+ * check until the person approved. Kept in memory only: after a reload the
+ * page asks for a new code. */
+export interface PairingRequest {
+	code: string;
+	expires: number;
+	/** The origin the relay records for this page (`''`: a program). */
+	origin: string;
+	/** The page's secret nonce: committed to, revealed once the computer answered. */
+	nonce: string;
+	/** Fixed before the reveal: the computer's key and nonce, and the six digits. */
+	check?: { device: string; devicePub: string; nonce: string; code: string };
+	/** The nonce went out (`POST /v1/pair/reveal`). */
+	revealed?: boolean;
+}
+
+/** Why a pairing ended without a computer: the computer said no; its
+ * webacp, or the relay, is older than the pairing check (`device_outdated`);
+ * the relay changed the computer's key or nonce during the check (`changed`). */
+export type RejectReason = 'declined' | 'device_outdated' | 'page_outdated' | 'changed';
+
 export type PairingStatus =
 	| { status: 'pending' }
-	| { status: 'approved'; device: string; devicePub?: string; deviceName?: string }
-	| { status: 'rejected' }
+	/** The computer answered: show `checkCode`; the person compares it there and approves. */
+	| { status: 'check'; device: string; devicePub: string; deviceName?: string; checkCode: string }
+	| { status: 'approved'; device: string; devicePub?: string; deviceName?: string; checkCode?: string }
+	| { status: 'rejected'; reason?: RejectReason }
 	| { status: 'expired' };
+
+/** What to tell the person when a pairing ended with `reason`. */
+export function rejectionText(reason: RejectReason | undefined): string {
+	switch (reason) {
+		case 'device_outdated':
+			return "That computer's webacp is older than this page's pairing check. Update it (`webacp update`), then pair again with a new code.";
+		case 'page_outdated':
+			return 'The computer refused this page: it pairs only with pages that use the current pairing check.';
+		case 'changed':
+			return "Something between this page and the computer changed the computer's key during the check. Nothing was added; try again, and if it happens again, do not use this relay.";
+		default:
+			return 'The computer declined the pairing.';
+	}
+}
 
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -54,43 +91,80 @@ async function json(response: Response): Promise<any> {
 	}
 }
 
-/** `POST /v1/pair`: a pairing code for this page's key (§2.2). `invite` comes
- * from a device's QR code (§2.2.1); that device then picks up the code by itself. */
-export async function requestPairing(fetch: Fetch, pairing: Pairing, name: string, invite?: string) {
+/** The origin a browser's requests carry, which the relay records: `''`
+ * where there is none (a program). */
+const ownOrigin = () => (typeof location !== 'undefined' && typeof location.origin === 'string' ? location.origin : '');
+
+/** `POST /v1/pair`: a pairing code for this page's key (§2.2), with the
+ * commitment to a fresh secret nonce. `invite` comes from a device's QR code
+ * (§2.2.1); that device then picks up the code by itself. `origin`: the
+ * `Origin` the relay will record, the page's own by default. */
+export async function requestPairing(fetch: Fetch, pairing: Pairing, name: string, invite?: string, origin: string = ownOrigin()): Promise<PairingRequest> {
+	const nonce = newNonce();
 	const response = await fetch(`${httpBase(pairing.relay)}/v1/pair`, {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify({ key: pairing.key, name: name.slice(0, 80), ...(invite ? { invite } : {}) }),
+		body: JSON.stringify({ key: pairing.key, name: name.slice(0, 80), commit: await commitment(pairing.key, nonce), ...(invite ? { invite } : {}) }),
 	});
 	const body = await json(response);
 	if (!response.ok || typeof body?.code !== 'string') {
 		throw new Error(typeof body?.error === 'string' ? body.error : `The relay answered ${response.status}`);
 	}
-	return { code: body.code as string, expires: typeof body.expires === 'number' ? body.expires : Date.now() + 600_000 };
+	return { code: body.code as string, expires: typeof body.expires === 'number' ? body.expires : Date.now() + 600_000, origin, nonce };
 }
 
-/** `GET /v1/pair/status`, polled every 2 seconds while the person decides (§2.2). */
-export async function pairingStatus(fetch: Fetch, pairing: Pairing, code: string): Promise<PairingStatus> {
-	const response = await fetch(`${httpBase(pairing.relay)}/v1/pair/status?code=${encodeURIComponent(code)}&key=${pairing.key}`);
+const REASONS: RejectReason[] = ['device_outdated', 'page_outdated'];
+
+/** `GET /v1/pair/status`, polled every 2 seconds while the person decides
+ * (§2.2). Once the computer answered with its key and nonce, they are fixed
+ * in `request` (with the six digits) and only then is the page's nonce
+ * revealed: from then on the relay can change neither. The status says
+ * `check` while the person compares, then `approved` with the same key. */
+export async function pairingStatus(fetch: Fetch, pairing: Pairing, request: PairingRequest): Promise<PairingStatus> {
+	const base = httpBase(pairing.relay);
+	const response = await fetch(`${base}/v1/pair/status?code=${encodeURIComponent(request.code)}&key=${pairing.key}`);
 	if (response.status === 404) return { status: 'expired' };
 	if (!response.ok) throw new Error(`The relay answered ${response.status}`);
 	const body = await json(response);
+	const deviceName = typeof body?.deviceName === 'string' ? body.deviceName : undefined;
 	if (body?.status === 'approved' && typeof body.device === 'string') {
-		return {
-			status: 'approved',
-			device: body.device,
-			devicePub: typeof body.devicePub === 'string' ? body.devicePub : undefined,
-			deviceName: typeof body.deviceName === 'string' ? body.deviceName : undefined,
-		};
+		const { check } = request;
+		// Approved without a check: a computer (or relay) older than it.
+		if (!check) return { status: 'rejected', reason: 'device_outdated' };
+		if (body.device !== check.device || body.devicePub !== check.devicePub) return { status: 'rejected', reason: 'changed' };
+		return { status: 'approved', device: check.device, devicePub: check.devicePub, ...(deviceName ? { deviceName } : {}), checkCode: check.code };
 	}
-	if (body?.status === 'rejected') return { status: 'rejected' };
-	return { status: 'pending' };
+	if (body?.status === 'rejected') return { status: 'rejected', ...(REASONS.includes(body.reason) ? { reason: body.reason } : {}) };
+	if (body?.status !== 'check') return { status: 'pending' };
+
+	const { device, devicePub, nonce } = body;
+	if (typeof device !== 'string' || typeof devicePub !== 'string' || !validNonce(nonce) || (await deviceIdOf(devicePub).catch(() => '')) !== device) {
+		return { status: 'rejected', reason: 'changed' };
+	}
+	if (!request.check) {
+		request.check = { device, devicePub, nonce, code: await checkCode(request.origin, pairing.key, devicePub, request.nonce, nonce) };
+	} else if (request.check.device !== device || request.check.devicePub !== devicePub || request.check.nonce !== nonce) {
+		return { status: 'rejected', reason: 'changed' };
+	}
+	if (!request.revealed) {
+		const revealed = await fetch(`${base}/v1/pair/reveal`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ code: request.code, key: pairing.key, nonce: request.nonce }),
+		});
+		if (revealed.ok) request.revealed = true;
+		else if (revealed.status === 404) return { status: 'expired' };
+		else if (revealed.status !== 409) {
+			const refused = await json(revealed);
+			throw new Error(typeof refused?.error === 'string' ? refused.error : `The relay answered ${revealed.status}`);
+		}
+	}
+	return { status: 'check', device, devicePub, ...(deviceName ? { deviceName } : {}), checkCode: request.check.code };
 }
 
 /** The device an approved pairing names, once its key is known to be its own: the relay
  * must give `devicePub`, and the device id must be that key's hash (§2.2). Without the key a
- * page could neither encrypt (§2.5) nor show a check code, and a relay could leave it out to
- * read along: so such a pairing is refused, never kept in plaintext. */
+ * page could not encrypt (§2.5), which every device requires: so such a pairing is refused. */
 export async function approvedDevice(answer: Extract<PairingStatus, { status: 'approved' }>): Promise<Device> {
 	if (!answer.devicePub) throw new Error("The relay did not send the computer's key, so nothing could be encrypted or checked. The computer was not added.");
 	if ((await deviceIdOf(answer.devicePub).catch(() => '')) !== answer.device) {

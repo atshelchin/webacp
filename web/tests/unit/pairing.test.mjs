@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { test } from 'node:test';
 import { FakeDevice } from '../../../clients/ts/fake-device.ts';
+import { checkCode, commitment } from '../../../clients/ts/keys.ts';
 
 register('./svelte-hooks.mjs', import.meta.url);
 
@@ -38,14 +39,31 @@ globalThis.indexedDB = {
 			})
 		})
 };
-/** The relay's answers: `approved` is the body of an approved pairing status. */
+/** The relay's answers: `approved` names the computer (its id, key and name). The first status says the computer
+ * answered the check with `DEVICE_NONCE` (§2.2); the next ones, after the page revealed, that it approved; or
+ * `rejected`, when set. */
 let approved = {};
+let rejected = null;
+let polls = 0;
+let commit = '';
+let revealed = '';
+const DEVICE_NONCE = Buffer.from(new Uint8Array(32).fill(2)).toString('base64url');
 const asked = [];
 globalThis.fetch = async (url, init) => {
 	asked.push(url);
 	const json = (body) => new Response(JSON.stringify(body), { status: 200 });
-	if (url.endsWith('/v1/pair') && init?.method === 'POST') return json({ code: 'K7QM-2XPD', expires: Date.now() + 600_000 });
-	if (url.includes('/v1/pair/status')) return json({ status: 'approved', ...approved });
+	if (url.endsWith('/v1/pair') && init?.method === 'POST') {
+		commit = JSON.parse(init.body).commit;
+		return json({ code: 'K7QM-2XPD', expires: Date.now() + 600_000 });
+	}
+	if (url.endsWith('/v1/pair/reveal')) {
+		revealed = JSON.parse(init.body).nonce;
+		return json({ ok: true });
+	}
+	if (url.includes('/v1/pair/status')) {
+		if (rejected) return json(rejected);
+		return json(++polls === 1 ? { status: 'check', ...approved, nonce: DEVICE_NONCE } : { status: 'approved', ...approved });
+	}
 	if (url.includes('/v1/presence')) return json({ online: true });
 	return new Response(null, { status: 404 });
 };
@@ -82,6 +100,9 @@ function reset(hash = '') {
 	pairings.clear();
 	asked.length = 0;
 	location.hash = hash;
+	polls = 0;
+	rejected = null;
+	revealed = '';
 }
 
 test('a join link naming another relay: the page asks first, sends nothing there, and keeps its own relay', async () => {
@@ -115,6 +136,38 @@ test('agreed: the computer is paired through that relay and kept with it; the pa
 	assert.deepEqual(kept.devices, [{ id: device.id, name: 'mac', pub: device.pub, relay: EVIL }], 'the relay belongs to that device');
 	assert.equal(pairings.has(EVIL), false, 'no pairing of the page is made for that relay');
 	assert.equal(chat.connects, 1);
+});
+
+test('the check code: shown once the computer answered, the nonce revealed only then, the same digits as the computer', async () => {
+	reset();
+	const device = await FakeDevice.make();
+	approved = { device: device.id, devicePub: device.pub, deviceName: 'mac' };
+	const chat = chatOn();
+	const shown = [];
+	let check = '';
+	Object.defineProperty(chat, 'pairCheck', { get: () => check, set: (v) => (v && shown.push(v), (check = v)) });
+	await chat.computers.beginPairing(false);
+	const reveal = asked.findIndex((u) => u.endsWith('/v1/pair/reveal'));
+	const firstStatus = asked.findIndex((u) => u.includes('/v1/pair/status'));
+	assert.ok(firstStatus >= 0 && reveal > firstStatus, 'revealed after the computer answered');
+	// What the computer computes: over the origin the relay saw, both keys and both nonces.
+	const key = pairings.get(DEFAULT).key;
+	assert.equal(await commitment(key, revealed), commit, 'the revealed nonce opens the commitment');
+	const expected = await checkCode('', key, device.pub, revealed, DEVICE_NONCE);
+	assert.deepEqual(shown, [expected], 'shown while waiting for the person');
+	assert.match(chat.checkNotice, new RegExp(expected));
+	assert.equal(chat.pairState, 'idle');
+	assert.equal(chat.connects, 1);
+});
+
+test('a computer whose webacp is older than the check: said so, nothing kept', async () => {
+	reset();
+	rejected = { status: 'rejected', reason: 'device_outdated' };
+	const chat = chatOn();
+	await chat.computers.beginPairing(false);
+	assert.equal(chat.pairState, 'ended');
+	assert.match(chat.pairNote, /webacp update/);
+	assert.equal(chat.connects, 0);
 });
 
 for (const [what, answer] of [

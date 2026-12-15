@@ -7,6 +7,7 @@
 import {
 	type Device as PairedDevice,
 	type Pairing as SharedPairing,
+	type PairingRequest,
 	type PairingStatus,
 	newPairing,
 	pairingStatus as askStatus,
@@ -65,18 +66,18 @@ export const forgetPairing = (relay: string) => tx('readwrite', (s) => s.delete(
  * `invite`: from a device's QR code (`webacp link`); that device then
  * picks up the code by itself. `through`: another relay than the page's,
  * for this one device (`via` is the pairing as that relay sees it: ask it
- * for the status). */
+ * for the status). `request` holds the check's secret until it is done. */
 export async function startPairing(relay: string, appName: string, existing?: Pairing, invite?: string, through?: string) {
 	const pairing: Pairing = existing ?? (await newPairing(relay));
 	const via = through ? relayFor(pairing, { id: '', relay: through }) : pairing;
-	const { code, expires } = await requestPairing(fetch, via, appName, invite);
-	return { pairing, via, code, expires };
+	const request = await requestPairing(fetch, via, appName, invite);
+	return { pairing, via, request, code: request.code, expires: request.expires };
 }
 
 /** The pairing as seen by the relay `device` is reached through: the same key, its own relay if it has one. */
 export const relayFor = (pairing: Pairing, device: Device): Pairing => (device.relay ? { ...pairing, relay: device.relay } : pairing);
 
-export const pairingStatus = (pairing: Pairing, code: string): Promise<PairingStatus> => askStatus(fetch, pairing, code);
+export const pairingStatus = (pairing: Pairing, request: PairingRequest): Promise<PairingStatus> => askStatus(fetch, pairing, request);
 
 /** Whether `device` is online (`undefined`: the relay would not say). */
 export const presence = (pairing: Pairing, device: string) => askPresence(fetch, pairing, device);
