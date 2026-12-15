@@ -2,26 +2,153 @@
 // starts in the conversation's session (made first if need be), the guide goes with its first
 // turn, the person's words the computer heard show as theirs, the reply streams as any reply,
 // and the turn ends when the computer says so; the page reads nothing aloud itself.
-import { afterEach, describe, expect, test } from 'bun:test';
-import type { ConversationImpl } from '../src/chat/conversation.ts';
-import { setup, until } from './chat-kit.ts';
+import { describe, expect, test } from 'bun:test';
+import { fakeMic, until } from './chat-kit.ts';
+import { chatFixture } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	for (const s of stops) s();
-	stops = [];
-});
+const { ready } = chatFixture('online');
 
-async function ready(o: Parameters<typeof setup>[0] = {}) {
-	const t = await setup(o);
-	stops.push(() => t.hub.stop());
-	await t.hub.start();
-	const c = t.hub.current.peek() as ConversationImpl;
-	await until(() => c.status.peek() === 'online' && !!t.hub.info.peek(), 'online');
-	return { ...t, c };
+async function withMic() {
+	const t = await ready({ calls: true, page: { timing: { backoff: () => 60_000 } } });
+	const mics: ReturnType<typeof fakeMic>[] = [];
+	let closed = 0;
+	t.c.env.openMic = async () => {
+		const mic = fakeMic();
+		mics.push(mic);
+		return mic;
+	};
+	t.c.env.callPlayer = async () => ({
+		busy: false, play() {}, playing: () => null, duck() {}, flush() {}, close() { closed++; },
+	});
+	return { ...t, mics, closed: () => closed };
 }
 
 describe('a voice call on the computer: the conversation', () => {
+	test('switching computers drops an unfinished voice message before it can reach the next computer', async () => {
+		const mic = fakeMic();
+		const { c, hub, world, state } = await ready({ second: true, page: { mic: () => mic } });
+		await c.voice.record();
+		expect(c.voice.message.peek()).not.toBeNull();
+		await hub.selectDevice(world.devices[1]!.id);
+		await until(() => hub.info.peek()?.name === 'second-pc');
+		expect(mic.closed).toBe(true);
+		expect(c.voice.message.peek()).toBeNull();
+		await c.voice.finish();
+		expect(state.prompts).toHaveLength(0);
+	});
+
+	test('opening history in an empty conversation drops its pending microphone request', async () => {
+		const { c, hub, state } = await ready();
+		state.records.set('old', [{ t: 1, from: 'page', msg: { method: 'session/prompt', params: { prompt: [{ type: 'text', text: 'Hello' }] } } }]);
+		const mic = fakeMic();
+		let grant!: () => void;
+		c.env.openMic = () => new Promise((resolve) => grant = () => resolve(mic));
+		const starting = c.voice.record();
+		await hub.openHistory({ sessionId: 'old', agent: 'claude', agentName: 'Claude Code', cwd: '/w', title: 'Old', updated: 1, record: 'old.jsonl' });
+		grant();
+		await starting;
+		expect(c.conversationId.peek()).toBe('old');
+		expect(mic.closed).toBe(true);
+		expect(c.voice.message.peek()).toBeNull();
+	});
+
+	test('reset during voice message conversion drops the pending recording', async () => {
+		const mic = fakeMic();
+		const { c, state } = await ready({ page: { mic: () => mic } });
+		const recorder = mic.record();
+		let release!: () => void;
+		mic.record = () => ({
+			...recorder,
+			finish: () => new Promise((resolve) => release = () => resolve({ data: 'UklGRg==', mime: 'audio/wav', seconds: 1, url: 'blob:old' })),
+		});
+		await c.voice.record();
+		const sending = c.voice.finish();
+		expect(c.voice.message.peek()?.preparing).toBe(true);
+		await c.reset();
+		expect(mic.closed).toBe(true);
+		expect(c.voice.message.peek()).toBeNull();
+		release();
+		await sending;
+		expect(state.prompts).toHaveLength(0);
+	});
+
+	test('a pending permission stays unanswered while the microphone opens or is denied', async () => {
+		const { c, state } = await ready({ version: '0.6.0' });
+		const turn = c.send('!permission');
+		await until(() => c.waitingItem.peek()?.kind === 'permission');
+		let deny!: () => void;
+		c.env.openMic = () => new Promise((_, reject) => deny = () => reject(new Error('Permission denied')));
+		const start = c.voice.converse(true);
+		await until(() => !!deny);
+		expect(c.voiceMode).toBe(false);
+		deny();
+		await start;
+		expect(c.voiceMode).toBe(false);
+		expect(c.voice.conversation.peek()).toMatchObject({ phase: 'error', problem: 'Permission denied' });
+		expect(state.permissionAnswers).toEqual([]);
+		c.env.openMic = async () => fakeMic();
+		await c.voice.converse(true);
+		await turn;
+		expect(state.permissionAnswers).toEqual([{ outcome: { outcome: 'selected', optionId: 'once' } }]);
+	});
+
+	test('ending during session preparation never starts the cancelled call', async () => {
+		const { c, state, world } = await withMic();
+		const create = world.handlers['session/new']!;
+		let resume!: () => void;
+		world.handlers['session/new'] = async (...args) => {
+			await new Promise<void>((resolve) => resume = resolve);
+			return create(...args);
+		};
+		const start = c.voice.converse(true);
+		await until(() => !!resume);
+		await c.voice.converse(false);
+		resume();
+		await start;
+		expect(state.voiceCalls).toEqual([]);
+	});
+
+	test('ending during call startup hangs up once and preserves the guide for a retry', async () => {
+		const { c, state, world } = await withMic();
+		const begin = world.handlers['_webacp/voice/call']!;
+		let resume!: () => void;
+		world.handlers['_webacp/voice/call'] = async (...args) => {
+			const result = begin(...args);
+			await new Promise<void>((resolve) => resume = resolve);
+			return result;
+		};
+		const start = c.voice.converse(true);
+		await until(() => !!resume);
+		await c.voice.converse(false);
+		world.handlers['_webacp/voice/call'] = begin;
+		await c.voice.converse(true);
+		resume();
+		await start;
+		const sent = world.conns.at(-1)!.received.map((r) => r.method).filter((m) => m?.startsWith('_webacp/voice/'));
+		expect(sent).toEqual(['_webacp/voice/call', '_webacp/voice/hangup', '_webacp/voice/call', '_webacp/voice/next']);
+		expect(state.voiceCalls[2]?.params.prompt).toBeDefined();
+		expect(c.voice.conversation.peek()?.phase).toBe('listening');
+	});
+
+	test('losing the connection releases both devices; retry waits for a connection and another tap', async () => {
+		const { c, mics, closed, world, env } = await withMic();
+		await c.voice.converse(true);
+		world.conns.at(-1)!.dropped();
+		await until(() => c.status.peek() === 'closed');
+		expect(c.voice.conversation.peek()).toMatchObject({ phase: 'error', problem: c.s.deviceOffline });
+		expect(mics[0].closed).toBe(true);
+		expect(closed()).toBe(1);
+		await c.voice.converse(true);
+		expect(mics).toHaveLength(1);
+		env.fire('online');
+		await until(() => c.status.peek() === 'online');
+		expect(c.voice.conversation.peek()?.phase).toBe('error');
+		c.voice.tap();
+		await until(() => c.voice.conversation.peek()?.phase === 'listening');
+		expect(mics).toHaveLength(2);
+		expect(mics[1].closed).toBe(false);
+	});
+
 	test('a computer that takes calls says so; one that does not is not used for them', async () => {
 		expect((await ready({ calls: true })).c.callsOnDevice).toBe(true);
 		expect((await ready()).c.callsOnDevice).toBe(false);

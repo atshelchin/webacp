@@ -79,6 +79,20 @@ afterEach(() => {
 });
 
 describe('browser speech', () => {
+	test('stop while voices load or before a local fallback silences only the cancelled speech', async () => {
+		const said = mockSynth((u) => {
+			if (u.text === 'New sentence.' && u.voice?.name.startsWith('Google')) {
+				u.onerror?.({ error: 'network' });
+				speaker.stop();
+			} else u.onend?.();
+		});
+		const speaker = new Speaker(browserAudioOut(() => 'en-US'), clock());
+		speaker.say('Old sentence.');
+		speaker.stop();
+		await speaker.sample('New sentence.', 'en-US', null);
+		expect(said.map((u) => [u.text, u.voice?.name])).toEqual([['New sentence.', 'Google US English']]);
+	});
+
 	test('a local voice with word boundaries: sentence, then each word start/end in order, from the events', async () => {
 		const said = mockSynth((u) => {
 			setTimeout(() => {
@@ -188,6 +202,21 @@ function fakeOut(o: { align?: AudioOut['align'] } = {}) {
 const b64 = (s: string) => btoa(s);
 
 describe('the computer’s clips', () => {
+	test('a failure after stop does not report a speech error or speak the cancelled sentence', async () => {
+		const f = fakeOut();
+		const speaker = new Speaker(f.out, clock());
+		const errors: string[] = [];
+		speaker.onerror = (error) => void errors.push(error);
+		let fail!: () => void;
+		speaker.synth = () => new Promise((_, reject) => fail = () => reject(new Error('old voice')));
+		speaker.say('Old sentence.');
+		speaker.stop();
+		fail();
+		await Bun.sleep(0);
+		expect(errors).toEqual([]);
+		expect(f.log).not.toContain('speak Old sentence.');
+	});
+
 	test('with word timings from the computer: units follow the clip’s clock exactly', async () => {
 		const f = fakeOut();
 		const c = clock();

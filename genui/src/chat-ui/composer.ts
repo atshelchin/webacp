@@ -42,7 +42,7 @@ const rowsReady = signal(0);
 const loadRows = () =>
 	voiceRows.load().then(
 		() => rowsReady.update((n) => n + 1),
-		() => {}, // the row stays empty; the next update asks again
+		() => {}, // Cancel stays available. The next update retries the import.
 	);
 
 export function createComposer(ctx: Ctx): ComposerView {
@@ -103,13 +103,27 @@ export function createComposer(ctx: Ctx): ComposerView {
 	bar.append(more, attach, options, actions);
 	scope.add(() => (openOptionsPanel()?.close(), openFolderPanel()?.close()));
 	const send = iconButton('arrow-up', s.send, () => submit(), 'c-send');
-	const stop = iconButton('square', s.stop, () => conv().cancel(), 'c-send c-stop', 14);
-	const mic = iconButton('mic', s.record, () => void conv().voice.record(), 'c-round c-mic');
+	const queue = iconButton('clock', s.queuePrompt, () => submit(), 'c-send c-queue-send');
+	queue.append(h('span', '', s.queuePrompt));
+	const stop = iconButton('square', s.stop, () => conv().cancel(), 'c-round c-stop', 14);
+	const opening = signal<{ cv: Conversation } | null>(null);
+	const mic = iconButton('mic', s.record, async () => {
+		const request = { cv: conv() };
+		opening.set(request);
+		try {
+			await request.cv.voice.record();
+		} finally {
+			if (opening.peek() === request) opening.set(null);
+		}
+	}, 'c-round c-mic');
 	const talk = iconButton('audio-lines', s.voiceConversation, () => {
 		void conv().voice.converse(true);
 		// Its replies are read with the highlight: read-along's code comes now (usually already here).
 		void readAlongReady(ctx).catch(() => {});
 	}, 'c-send c-talk');
+	talk.append(h('span', '', s.talk));
+	talk.title = `${s.voiceConversation} · ${s.voicePermission}`;
+	talk.setAttribute('aria-description', s.voicePermission);
 	warmReadAlong(talk, hub);
 	// The microphone's code is in the voice chunk: on its way before the tap.
 	warmReadAlong(mic, hub);
@@ -123,14 +137,15 @@ export function createComposer(ctx: Ctx): ComposerView {
 
 	const grow = () => {
 		input.style.height = 'auto';
-		input.style.height = `${Math.min(input.scrollHeight, MAX_HEIGHT)}px`;
-		input.style.overflowY = input.scrollHeight > MAX_HEIGHT ? 'auto' : 'hidden';
+		const height = input.scrollHeight;
+		input.style.height = `${Math.min(height, MAX_HEIGHT)}px`;
+		input.style.overflowY = height > MAX_HEIGHT ? 'auto' : 'hidden';
 	};
-	const draftText = new DraftSignal(input);
+	const draftText = signal(false);
 
 	function setDraft(text: string, caret: 'start' | 'end' = 'end') {
 		input.value = text;
-		draftText.changed();
+		draftText.set(!!input.value.trim());
 		grow();
 		const at = caret === 'start' ? 0 : text.length;
 		input.setSelectionRange(at, at);
@@ -138,7 +153,7 @@ export function createComposer(ctx: Ctx): ComposerView {
 
 	// Paired is enough: written before the computer answers, a message waits in the queue.
 	const canSend = () => c.indicator.peek() !== 'unpaired';
-	const hasDraft = () => !!input.value.trim() || c.draftAttachments.peek().length > 0;
+	const hasDraft = () => draftText.peek() || c.draftAttachments.peek().length > 0;
 
 	function submit() {
 		if (!hasDraft() || !canSend()) return;
@@ -156,7 +171,7 @@ export function createComposer(ctx: Ctx): ComposerView {
 	scope.on(input, 'keydown', (e: KeyboardEvent) => {
 		// keyCode 229: some browsers end an IME composition with an Enter whose isComposing is false.
 		if (e.isComposing || e.keyCode === 229) return;
-		if (e.key === 'Enter' && !e.shiftKey && !touchDevice()) {
+		if (e.key === 'Enter' && !e.shiftKey && !e.altKey && (!touchDevice() || e.ctrlKey || e.metaKey)) {
 			e.preventDefault();
 			submit();
 		} else if (e.key === 'ArrowUp' && plain(e) && firstLine()) {
@@ -181,7 +196,7 @@ export function createComposer(ctx: Ctx): ComposerView {
 	});
 	scope.on(input, 'input', () => {
 		grow();
-		draftText.changed();
+		draftText.set(!!input.value.trim());
 	});
 	scope.on(input, 'paste', (e: ClipboardEvent) => {
 		const files = [...(e.clipboardData?.files ?? [])];
@@ -220,6 +235,10 @@ export function createComposer(ctx: Ctx): ComposerView {
 	scope.effect(() => {
 		const next = hub.current.get();
 		if (next !== c) {
+			if (opening.peek()?.cv === c) {
+				c.voice.discard();
+				opening.set(null);
+			}
 			drafts.set(c.key, input.value);
 			c = next;
 			setDraft(drafts.get(c.key) ?? '');
@@ -244,7 +263,6 @@ export function createComposer(ctx: Ctx): ComposerView {
 			const list = cv.draftAttachments.get();
 			chips.replaceChildren(...list.map((a) => attachmentChip(a, cv)));
 			chips.hidden = !list.length;
-			draftText.changed();
 		});
 		// queue: this page's, or the computer's (several browsers, the unreleased `terminals` patch). A row is made once per
 		// entry and patched: the queue changes while the pointer is on "Send now" (rebuilt buttons lose clicks).
@@ -313,24 +331,18 @@ export function createComposer(ctx: Ctx): ComposerView {
 		});
 		// send / stop / mic / voice
 		sc.effect(() => {
-			draftText.read();
 			const busy = cv.busy.get();
 			const online = cv.status.get() === 'online';
 			const paired = cv.indicator.get() !== 'unpaired';
-			cv.draftAttachments.get();
-			const agent = cv.agentName.get() || s.theAgent;
-			const draft = hasDraft();
-			if (draft) {
-				send.disabled = !paired;
-				const label = busy ? t(s.sendQueued, { agent }) : s.send;
-				send.setAttribute('aria-label', label);
-				send.title = label;
-				setChildren(actions, [send]);
-			} else if (busy) setChildren(actions, [stop]);
-			else {
-				mic.disabled = talk.disabled = !online;
-				setChildren(actions, [mic, talk]);
+			const draft = draftText.get() || cv.draftAttachments.get().length > 0;
+			if (draft && busy) {
+				const label = t(s.sendQueued, { agent: cv.agentName.get() || s.theAgent });
+				queue.setAttribute('aria-label', label);
+				queue.title = label;
 			}
+			send.disabled = queue.disabled = !paired;
+			mic.disabled = talk.disabled = !online;
+			setChildren(actions, busy ? (draft ? [stop, queue] : [stop]) : draft ? [send] : [mic, talk]);
 		});
 		// a voice message being recorded, and a voice conversation: their rows are
 		// built once when they start and only patched while they run. The engine
@@ -339,7 +351,19 @@ export function createComposer(ctx: Ctx): ComposerView {
 		let recording: RecordingRow | null = null;
 		let talking: VoiceBar | null = null;
 		const rowsCtx: VoiceRowsCtx = { s, hub, recordingRow, voiceRow, input, setDraft };
+		// The browser can leave a microphone request pending indefinitely.
+		// Keep an exit available even while the voice UI chunk is loading.
+		const cancel = iconButton('x', s.cancel, () => {
+			if (cv.voice.conversing.peek()) void cv.voice.converse(false);
+			else {
+				opening.set(null);
+				cv.voice.discard();
+			}
+		}, 'c-round c-rec-discard');
+		const pending = h('span', 'c-rec-opening', s.openingMic);
+		pending.setAttribute('role', 'status');
 		sc.add(() => {
+			talking?.dispose();
 			recording = talking = null;
 			recordingRow.replaceChildren();
 			voiceRow.replaceChildren();
@@ -347,16 +371,22 @@ export function createComposer(ctx: Ctx): ComposerView {
 		sc.effect(() => {
 			const rec = cv.voice.message.get();
 			const conversing = cv.voice.conversing.get();
-			setHidden(recordingRow, !rec);
-			setHidden(input, !!rec || conversing);
-			setHidden(bar, !!rec || conversing);
-			if (!rec) {
-				if (recording) (recording = null), recordingRow.replaceChildren();
+			const waiting = opening.get()?.cv === cv;
+			setHidden(recordingRow, !rec && !waiting);
+			setHidden(input, !!rec || waiting || conversing);
+			setHidden(bar, !!rec || waiting || conversing);
+			if (!rec && !waiting) {
+				recording = null;
+				if (recordingRow.firstChild) recordingRow.replaceChildren();
 				return;
 			}
 			rowsReady.get(); // runs again when the rows' code has come
 			const rows = voiceRows.now();
-			if (!rows) return void loadRows();
+			if (!rows || !rec) {
+				setChildren(recordingRow, [cancel, pending]);
+				if (!rows) void loadRows();
+				return;
+			}
 			recording ??= rows.recordingRowFor(rowsCtx, cv);
 			recording.update(rec);
 		});
@@ -364,13 +394,18 @@ export function createComposer(ctx: Ctx): ComposerView {
 			const on = cv.voice.conversing.get();
 			setHidden(voiceRow, !on);
 			if (!on) {
-				if (talking) (talking = null), voiceRow.replaceChildren();
+				talking?.dispose();
+				talking = null;
+				if (voiceRow.firstChild) voiceRow.replaceChildren();
 				return;
 			}
 			rowsReady.get(); // runs again when the rows' code has come
 			const rows = voiceRows.now();
-			if (!rows) return void loadRows();
-			talking ??= rows.voiceBarFor(rowsCtx, cv, sc);
+			if (!rows) {
+				setChildren(voiceRow, [cancel, pending]);
+				return void loadRows();
+			}
+			talking ??= rows.voiceBarFor(rowsCtx, cv);
 			talking.update();
 		});
 	}
@@ -456,25 +491,4 @@ function setChildren(parent: HTMLElement, nodes: HTMLElement[]) {
 /** Sets `hidden` only when it changes (effects re-run many times a second while recording). */
 export function setHidden(el: HTMLElement, hidden: boolean) {
 	if (el.hidden !== hidden) el.hidden = hidden;
-}
-
-/** Whether the draft is empty, as something effects can depend on. */
-class DraftSignal {
-	#s = signal(0);
-	#input: HTMLTextAreaElement;
-	#empty = true;
-	constructor(input: HTMLTextAreaElement) {
-		this.#input = input;
-	}
-	/** Re-runs readers only when the draft turns empty or non-empty. */
-	changed() {
-		const empty = !this.#input.value.trim();
-		if (empty !== this.#empty) {
-			this.#empty = empty;
-			this.#s.update((n) => n + 1);
-		}
-	}
-	read() {
-		this.#s.get();
-	}
 }

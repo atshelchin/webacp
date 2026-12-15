@@ -4,7 +4,7 @@
 import type { Conversation, Hub, VoiceMessageState } from '../chat/types.ts';
 import { type Strings, t } from '../i18n/i18n.ts';
 import { setHidden } from './composer.ts';
-import { type Scope, clock, dots, h, icon, iconButton, text } from './dom.ts';
+import { type IconName, clock, dots, h, icon, iconButton, text } from './dom.ts';
 import '../i18n/i18n-more.ts';
 
 /** The waveform's bars (the engine keeps the last 48 levels). */
@@ -74,134 +74,145 @@ export function recordingRowFor(o: VoiceRowsCtx, cv: Conversation): RecordingRow
 }
 
 export interface VoiceBar {
-	/** Reads the conversation's voice state (the caller's effect subscribes). */
 	update(): void;
+	dispose(): void;
 }
 
-/** The voice-conversation bar: the round mic (send now / interrupt / stop), where things
- * stand in words with a live meter while listening, mute, stop the agent, end. Built once
- * per conversation; every update only patches text, classes and the meter's transforms. */
-export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation, sc: Scope): VoiceBar {
+/** A short history of real input levels. Only the transforms change, even
+ * while a pointer is held down. Don't carry samples across a pause. */
+function inputMeter() {
+	const bars = Array.from({ length: 23 }, () => h('i'));
+	const el = h('span', 'c-vb-meter', ...bars);
+	el.setAttribute('aria-hidden', 'true');
+	const levels = Array<number>(bars.length).fill(0);
+	return {
+		el,
+		update(level: number | null) {
+			setHidden(el, level === null);
+			if (level === null) return levels.fill(0);
+			levels.pop();
+			levels.unshift(Math.round(Math.sqrt(level) * 20));
+			bars.forEach((bar, i) => {
+				const transform = `scaleY(${Math.max(0.12, levels[i]! / 20)})`;
+				if (bar.style.transform !== transform) bar.style.transform = transform;
+			});
+		},
+	};
+}
+
+/** The primary action follows the conversation. Keep its node stable
+ * throughout a call, including microphone failures and retries. */
+export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 	const { s, hub, voiceRow } = o;
-	const micIcon = h('span', 'c-vb-icon', icon('mic', { size: 20 }));
-	const mic = h('button', 'c-vb-mic', micIcon);
-	mic.type = 'button';
-	mic.addEventListener('click', () => cv.voice.tap());
-	const bars = [h('i'), h('i'), h('i')];
-	const meter = h('span', 'c-vb-meter', ...bars);
-	meter.setAttribute('aria-hidden', 'true');
+	let pressed: string | undefined;
+	const mic = iconButton('audio-lines', s.voiceSendNow, (e) => {
+		// A late reply can turn Send into Interrupt during one touch.
+		if (e.detail && pressed !== undefined && pressed !== mic.title) return;
+		if (cv.voice.conversation.peek()?.phase !== 'muted') return cv.voice.tap();
+		// Returning to text also leaves the call's permission policy.
+		void cv.voice.converse(false);
+		o.input.focus();
+	}, 'c-vb-mic', 21);
+	mic.addEventListener('pointerdown', () => { pressed = mic.title; });
+	const meter = inputMeter();
 	const wait = dots();
+	const paused = h('span', 'c-vb-paused', icon('mic-off', { size: 26 }));
+	paused.setAttribute('aria-hidden', 'true');
 	const words = h('span', 'c-vb-status');
-	words.setAttribute('aria-live', 'polite');
-	const state = h('div', 'c-vb-state', meter, wait, words);
+	const hint = h('span', 'c-vb-hint');
+	const copy = h('div', 'c-vb-copy', words, hint);
+	copy.setAttribute('role', 'status');
+	copy.setAttribute('aria-atomic', 'true');
 	const mute = iconButton('mic', s.voiceMute, () => cv.voice.toggleMute(), 'c-round c-voice-mute');
 	const stop = iconButton('square', s.voiceStopAgent, () => {
 		hub.stopSpeaking();
 		cv.cancel();
 	}, 'c-round c-vb-stop', 14);
-	const end = iconButton('x', s.voiceEnd, () => void cv.voice.converse(false), 'c-round c-voice-end');
-	voiceRow.replaceChildren(mic, state, h('div', 'c-vb-acts', mute, stop, end));
-	const shown = { muted: null as boolean | null, label: '', phase: '', heard: false, meter: '', status: '', mode: '' };
-	// No sound at all for a while (a muted or wrong microphone): say so, as the recording row does.
-	let silentSince = 0;
-	let silentTimer = 0;
+	const end = iconButton('phone', s.voiceEnd, () => void cv.voice.converse(false), 'c-round c-voice-end');
+	voiceRow.replaceChildren(mic, h('div', 'c-vb-state', copy, meter.el, wait, paused), h('div', 'c-vb-acts', mute, stop, end));
+	const work: Record<string, string> = { execute: s.voiceWorkExecute, read: s.voiceWorkRead, edit: s.voiceWorkEdit, search: s.voiceWorkSearch, fetch: s.voiceWorkFetch, think: s.voiceWorkThink };
+	function action(button: HTMLButtonElement, name: IconName, label: string) {
+		if (button.dataset.icon === name && button.title === label) return;
+		button.dataset.icon = name;
+		button.replaceChildren(icon(name, { size: button === mic ? 20 : 18 }));
+		if (button === mic && ['refresh-cw', 'message-square', 'pause', 'arrow-up'].includes(name)) {
+			button.append(h('span', '', label));
+		}
+		button.setAttribute('aria-label', label);
+		button.title = label;
+	}
+
+	let timer = 0;
 	let silent = false;
-	sc.add(() => clearTimeout(silentTimer));
-	const bar = {
+	const bar: VoiceBar = {
+		dispose: () => clearTimeout(timer),
 		update() {
 			const st = cv.voice.conversation.get();
-			const speaking = hub.speaking.get();
-			const busy = cv.busy.get();
-			const working = cv.voice.working.get();
-			const needsChat = cv.voice.needsChat.get();
-			const agent = cv.agentName.peek() || s.theAgent;
 			const phase = st?.phase ?? 'starting';
-			const level = Math.min(1, Math.max(0, st?.level ?? 0));
+			const speaking = !!st?.speaking || hub.speaking.get();
+			const busy = cv.busy.get();
+			const agent = cv.agentName.get() || s.theAgent;
 			const listening = phase === 'listening';
-			// digital silence while listening
-			if (listening && level < 0.001 && !speaking) {
-				if (!silentSince) {
-					silentSince = performance.now();
-					clearTimeout(silentTimer);
-					silentTimer = window.setTimeout(() => {
-						if (!mic.isConnected) return;
-						silent = true;
-						bar.update();
-					}, SILENT_SECONDS * 1000);
-				}
-			} else {
-				silentSince = 0;
+			const muted = phase === 'muted';
+			const heard = listening && !!st?.heard;
+			const level = Math.min(1, Math.max(0, st?.level ?? 0));
+			if (listening && !speaking && !heard && level < 0.001) {
+				timer ||= window.setTimeout(() => {
+					silent = true;
+					bar.update();
+				}, SILENT_SECONDS * 1000);
+			} else if (timer) {
+				clearTimeout(timer);
+				timer = 0;
 				silent = false;
-				clearTimeout(silentTimer);
 			}
-			const work: Record<string, string> = { execute: s.voiceWorkExecute, read: s.voiceWorkRead, edit: s.voiceWorkEdit, search: s.voiceWorkSearch, fetch: s.voiceWorkFetch, think: s.voiceWorkThink };
-			const status =
-				phase === 'error'
-					? s.voiceMicUnavailable
-					: phase === 'starting'
-						? s.voiceStarting
-						: phase === 'muted'
-							? s.voiceMuted
-							: st?.heard && listening && !speaking
-								? hub.voiceSend.get() !== 'tap'
-									? s.voiceHeard
-									: s.voiceHeardTap
-								: speaking
-								? t(s.voiceSpeaking, { agent })
-								: busy
-									? (work[working] ?? (working ? t(s.voiceWorking, { agent }) : s.voiceWorkThink))
-									: needsChat
-										? s.voiceNeedsChat
-										: silent
-											? s.noMicSound
-											: s.voiceListening;
-			if (shown.status !== status) {
-				shown.status = words.textContent = status;
-				words.title = phase === 'error' ? (st?.problem ?? '') : status;
+
+			let status = s.voiceListening;
+			let tip = '';
+			if (phase === 'error') {
+				const offline = cv.status.get() !== 'online';
+				status = offline ? s.statOffline : s.voiceMicUnavailable;
+				if (!offline) tip = s.voiceTryAgain;
+				action(mic, 'refresh-cw', s.retry);
+			} else if (phase === 'starting') {
+				status = s.openingMic;
+				action(mic, 'mic', status);
+			} else if (muted) {
+				status = s.voiceMuted;
+				action(mic, 'message-square', s.typeInstead);
+			} else if (heard) {
+				tip = hub.voiceSend.get() === 'tap' ? s.voiceHeardTap : s.voiceHeard;
+				action(mic, 'arrow-up', s.voiceSendNow);
+			} else if (speaking) {
+				status = t(s.voiceSpeaking, { agent });
+				tip = s.voiceBargeIn;
+				action(mic, 'pause', s.voiceInterrupt);
+			} else if (busy) {
+				const working = cv.voice.working.get();
+				status = work[working] ?? (working ? t(s.voiceWorking, { agent }) : s.voiceWorkThink);
+				action(mic, 'audio-lines', s.voiceStopAgent);
+			} else {
+				if (cv.voice.needsChat.get()) status = s.voiceNeedsChat;
+				else if (silent) status = s.noMicSound;
+				action(mic, 'audio-lines', s.voiceSendNow);
 			}
-			voiceRow.toggleAttribute('data-silent', silent && listening);
-			voiceRow.toggleAttribute('data-error', phase === 'error');
-			// a live meter while listening, dots while the agent works or speaks, nothing when muted
-			const mode = listening && !speaking ? 'meter' : phase === 'muted' || phase === 'error' ? 'none' : 'dots';
-			if (shown.mode !== mode) {
-				shown.mode = mode;
-				setHidden(meter, mode !== 'meter');
-				setHidden(wait, mode !== 'dots');
-			}
-			if (mode === 'meter') {
-				const key = (level * 50).toFixed(0);
-				if (key !== shown.meter) {
-					shown.meter = key;
-					[0.5, 1, 0.7].forEach((f, i) => (bars[i]!.style.transform = `scaleY(${(0.3 + level * 0.7 * f).toFixed(3)})`));
-				}
-			}
-			// the round mic: it sends what was heard, interrupts the voice, or stops the turn
-			const label = st?.heard && listening ? s.voiceSendNow : speaking ? s.voiceInterrupt : busy ? s.voiceStopAgent : s.voiceSendNow;
-			if (shown.label !== label) {
-				shown.label = label;
-				mic.setAttribute('aria-label', label);
-				mic.title = label;
-			}
-			if (shown.phase !== phase) {
-				shown.phase = phase;
+			if (words.textContent !== status) words.textContent = status;
+			if (hint.textContent !== tip) hint.textContent = tip;
+			if (mic.dataset.phase !== phase) {
 				mic.dataset.phase = phase;
-				mic.disabled = mute.disabled = phase === 'error' || phase === 'starting';
+				mic.disabled = phase === 'starting';
+				mute.disabled = phase === 'starting' || phase === 'error';
+				mute.setAttribute('aria-pressed', String(muted));
+				action(mute, muted ? 'mic-off' : 'mic', muted ? s.voiceUnmute : s.voiceMute);
+				voiceRow.toggleAttribute('data-error', phase === 'error');
+				setHidden(paused, !muted && phase !== 'error');
 			}
-			const heard = !!st?.heard && listening;
-			if (shown.heard !== heard) {
-				shown.heard = heard;
-				mic.toggleAttribute('data-heard', heard);
-			}
-			const isMuted = phase === 'muted';
-			if (isMuted !== shown.muted) {
-				shown.muted = isMuted;
-				mute.firstChild!.replaceWith(icon(isMuted ? 'mic-off' : 'mic', { size: 18 }));
-				micIcon.replaceChildren(icon(isMuted ? 'mic-off' : 'mic', { size: 20 }));
-				const words = isMuted ? s.voiceUnmute : s.voiceMute;
-				mute.setAttribute('aria-label', words);
-				mute.title = words;
-				mute.setAttribute('aria-pressed', String(isMuted));
-			}
+			if (phase === 'error') mic.disabled = cv.status.get() !== 'online';
+			if (words.title !== (st?.problem || status)) words.title = st?.problem || status;
+			mic.toggleAttribute('data-heard', heard);
+			voiceRow.toggleAttribute('data-silent', silent && !busy);
+			meter.update(listening && !speaking ? level : null);
+			setHidden(wait, phase !== 'starting' && !(speaking && listening));
 			setHidden(stop, !busy);
 		},
 	};

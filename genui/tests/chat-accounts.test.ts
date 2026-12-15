@@ -2,7 +2,7 @@
 // without a pairing code, against tests/fake-relay.ts with `accounts` (the relay's /v1/devices,
 // the token on connect, the device checking the owner's signed grant in the e2e offer,
 // revocation, 4003 / 4005), and an older relay without accounts.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { privateKeyToAccount } from 'viem/accounts';
 import { createAccount } from '../src/account/account.ts';
 import { accountLink } from '../src/account/account-link.ts';
@@ -18,14 +18,9 @@ import { b64url } from '../../clients/ts/base64url.ts';
 import { ownedDevices } from '../../clients/ts/accounts.ts';
 import { page, until } from './chat-kit.ts';
 import { World, chatAgent, fakeToken, signGrant } from './fake-relay.ts';
+import { accountFixture, fakeDom } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	// Last made, first undone: a test that fakes the DOM twice (two accounts) must end with the real
-	// `document` back, or every test file after this one runs with a fake one.
-	for (const stop of stops.reverse()) stop();
-	stops = [];
-});
+const stops = accountFixture();
 
 const WALLET = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d' as const; // a test key, no funds anywhere
 const OTHER = '0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba' as const;
@@ -230,48 +225,13 @@ async function sub3Token(address: string, iss: string, aud: string) {
 	return `${h}.${p}.${b64url(await crypto.subtle.sign({ name: 'Ed25519' }, idpKeys.privateKey, enc.encode(`${h}.${p}`)))}`;
 }
 
-/** Just enough DOM for the gate's panels (as tests/chat-startup.test.ts). */
-function fakeDom() {
-	class El {
-		children: unknown[] = [];
-		attributes = new Map<string, string>();
-		dataset: Record<string, string> = {};
-		className = '';
-		textContent = '';
-		hidden = false;
-		type = '';
-		disabled = false;
-		isConnected = true;
-		classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
-		append(...c: unknown[]) {
-			this.children.push(...c);
-		}
-		prepend(...c: unknown[]) {
-			this.children.unshift(...c);
-		}
-		replaceChildren(...c: unknown[]) {
-			this.children = c;
-		}
-		replaceWith() {}
-		setAttribute(k: string, v: string) {
-			this.attributes.set(k, v);
-		}
-		removeAttribute(k: string) {
-			this.attributes.delete(k);
-		}
-		toggleAttribute() {}
-		addEventListener() {}
-	}
-	const before = (globalThis as any).document;
-	(globalThis as any).document = { createElement: () => new El(), createTextNode: (text: string) => ({ textContent: text }) };
-	stops.push(() => ((globalThis as any).document = before));
-}
 const textOf = (el: any): string => (typeof el === 'string' ? el : typeof el?.textContent === 'string' && !el.children?.length ? el.textContent : (el?.children ?? []).map(textOf).join(' '));
 
 /** The examples' account (sub3/test-item, only in the sandbox) under `agentSub3` (null: "off"), with sub3 faked in both
  * environments: production signs in, the sandbox holds the product. Popups complete when the test says. */
 async function realAccount(world: World, agentSub3: string | null, o: { wallet?: `0x${string}`; gate?: AccountConfig['gate']; store?: Map<string, string> } = {}) {
-	fakeDom();
+	/** Just enough DOM for the gate's panels (as tests/chat-startup.test.ts). */
+	stops.push(fakeDom());
 	const config: AccountConfig = { provider: 'sub3', product: 'sub3/test-item', sandbox: true, gate: o.gate ?? 'login', minLevel: 0, lang: 'en' };
 	const sites = sub3Sites({ account: config, agent: { e2e: true, sub3: agentSub3 } })!;
 	const wallet = privateKeyToAccount(o.wallet ?? WALLET);

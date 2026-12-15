@@ -1,29 +1,17 @@
 // Context management: the agent's usage reports (or an estimate), its compact command,
 // tidying up (by hand and at chat.context.tidyAt), going on in a fresh conversation with
 // a hand-over, the blocks the page marks as its context, chat.new, and chat.context.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { contextPolicy, readCommands, readUsage, usageLevel } from '../src/chat/context-use.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { readHandover } from '../src/chat/instructions.ts';
 import { newChatCapability } from '../src/chat/new-chat.ts';
 import type { Hub } from '../src/chat/types.ts';
 import { validateConfig } from '../src/app/config.ts';
-import { setup, until } from './chat-kit.ts';
+import { until } from './chat-kit.ts';
+import { chatFixture } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	for (const s of stops) s();
-	stops = [];
-});
-
-async function ready(o: Parameters<typeof setup>[0] = {}) {
-	const t = await setup(o);
-	stops.push(() => t.hub.stop());
-	await t.hub.start();
-	const c = t.hub.current.peek() as ConversationImpl;
-	await until(() => c.phase.peek() === 'ready', 'prepared');
-	return { ...t, c };
-}
+const { ready } = chatFixture();
 
 const update = (u: Record<string, unknown>) => `!update ${JSON.stringify(u)}`;
 const usage = (used: number, size = 200_000, extra = {}) => update({ sessionUpdate: 'usage_update', used, size, ...extra });

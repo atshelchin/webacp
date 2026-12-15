@@ -1,4 +1,4 @@
-import { P } from '../core/protocol.ts';
+import { audioSpec, imageSpec, videoSpec } from './media-spec.ts';
 import type { ComponentDef, Ctx } from '../core/registry.ts';
 import { h, setText, tokens } from './layout.ts';
 
@@ -7,9 +7,6 @@ import { h, setText, tokens } from './layout.ts';
 // URL arrives as undefined and nothing is loaded. The players draw their own
 // controls over a real <audio>/<video> (no `controls`, never autoplay), so media
 // keys and OS integration keep working.
-
-const ratio = P.enum(['auto', 'square', 'landscape', 'wide', 'portrait'], { default: 'auto', doc: 'aspect ratio: 1:1, 4:3, 16:9, 3:4' });
-const caption = P.string({ doc: 'text under the media' });
 
 function setSrc(media: HTMLImageElement | HTMLMediaElement, src: string | undefined): void {
 	if (src) media.setAttribute('src', src);
@@ -254,16 +251,7 @@ function realPeaks(url: string, signal: AbortSignal): Promise<number[]> {
 
 export const media: ComponentDef[] = [
 	{
-		type: 'image',
-		summary: 'Image (lazy-loaded).',
-		children: 'none',
-		props: {
-			src: P.url('image', { required: true }),
-			alt: P.string({ default: '', doc: 'describe the image; "" if decorative' }),
-			ratio,
-			fit: P.enum(['cover', 'contain'], { default: 'cover', doc: 'how it fills a fixed ratio' }),
-			caption,
-		},
+		...imageSpec,
 		create() {
 			const el = h('figure', 'g-media g-image');
 			const img = h('img', 'g-image-img');
@@ -283,15 +271,7 @@ export const media: ComponentDef[] = [
 		},
 	},
 	{
-		type: 'audio',
-		summary: 'Audio player: play button, waveform to seek, time, speed. Never autoplays.',
-		children: 'none',
-		props: {
-			src: P.url('media', { required: true }),
-			title: P.string({ doc: 'small label on the player border' }),
-			caption,
-			download: P.boolean({ default: false, doc: 'show a download button' }),
-		},
+		...audioSpec,
 		create(ctx) {
 			const el = h('figure', 'g-media g-audio');
 			const box = h('fieldset', 'g-player');
@@ -368,16 +348,7 @@ export const media: ComponentDef[] = [
 		},
 	},
 	{
-		type: 'video',
-		summary: 'Video player with its own controls (keyboard, captions, full screen); never autoplays.',
-		children: 'none',
-		props: {
-			src: P.url('media', { required: true }),
-			poster: P.url('image', { doc: 'image shown before playing' }),
-			ratio: P.enum(['square', 'landscape', 'wide', 'portrait'], { default: 'wide' }),
-			caption,
-			captions: P.url('media', { doc: 'WebVTT subtitles' }),
-		},
+		...videoSpec,
 		create(ctx) {
 			const el = h('figure', 'g-media g-video');
 			const box = h('div', 'g-vplayer');

@@ -25,24 +25,33 @@ export class Thread {
 
 	push<T extends NewItem>(fields: T): T & { id: number } {
 		const item = { ...fields, id: newId() } as T & { id: number };
-		this.items.set([...this.items.peek(), item as unknown as Item]);
-		this.onChange();
+		this.set([...this.list, item as unknown as Item]);
 		return item;
 	}
 
 	/** Replaces item `id` with `fn(item)` (when it returns something). */
 	update<T extends Item>(id: number, fn: (item: T) => Partial<T> | null | undefined): T | undefined {
 		const list = this.items.peek();
-		const at = list.findIndex((i) => i.id === id);
+		const at = list.at(-1)?.id === id ? list.length - 1 : list.findIndex((i) => i.id === id);
 		if (at < 0) return undefined;
 		const changes = fn(list[at] as T);
 		if (!changes) return list[at] as T;
 		const next = { ...list[at], ...changes } as T;
 		const copy = list.slice();
 		copy[at] = next;
-		this.items.set(copy);
-		this.onChange();
+		this.set(copy);
 		return next;
+	}
+
+	/** Publish a group of replacements together. No match leaves the array itself untouched. */
+	replaceWhere(replace: (item: Item) => Item | undefined) {
+		const list = this.list;
+		let copy: Item[] | undefined;
+		for (let i = 0; i < list.length; i++) {
+			const next = replace(list[i]!);
+			if (next) (copy ??= list.slice())[i] = next;
+		}
+		if (copy) this.set(copy);
 	}
 
 	find<K extends Item['kind']>(kind: K, test: (item: Extract<Item, { kind: K }>) => boolean = () => true): Extract<Item, { kind: K }> | undefined {

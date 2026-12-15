@@ -1,25 +1,14 @@
 // The thread (items), permission cards, every page tool (incl. ui_ask and the
 // device cards) and hostile frames, against the fake device and agent.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
+import { effect } from '../src/signal.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { registerGuide } from '../src/core/guides.ts';
 import type { FormItem, Item, PermissionItem, ToolItem } from '../src/chat/types.ts';
-import { setup, until } from './chat-kit.ts';
+import { until } from './chat-kit.ts';
+import { chatFixture } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	for (const s of stops) s();
-	stops = [];
-});
-
-async function ready(o: Parameters<typeof setup>[0] = {}) {
-	const t = await setup(o);
-	stops.push(() => t.hub.stop());
-	await t.hub.start();
-	const c = t.hub.current.peek() as ConversationImpl;
-	await until(() => c.phase.peek() === 'ready', 'prepared');
-	return { ...t, c };
-}
+const { ready } = chatFixture();
 
 const last = <K extends Item['kind']>(items: readonly Item[], kind: K) => items.filter((i) => i.kind === kind).at(-1) as Extract<Item, { kind: K }> | undefined;
 const doc = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -42,6 +31,21 @@ const doc = (id: string, extra: Record<string, unknown> = {}) => ({
 const tool = (name: string, args: unknown) => `!tool ${name} ${JSON.stringify(args)}`;
 
 describe('items', () => {
+	test('a turn settles all abandoned tools together, keeping finished calls and the previous snapshot intact', async () => {
+		const { c } = await ready();
+		for (let i = 0; i < 40; i++) c.thread.push({ kind: 'tool', callId: String(i), title: 'Read', content: [], status: i ? 'pending' : 'completed' });
+		const before = c.items.peek();
+		const settled = new Set<number>();
+		const stop = effect(() => {
+			settled.add(c.items.get().filter((i) => i.kind === 'tool' && i.status === 'cancelled').length);
+		});
+		await c.send('!say done');
+		stop();
+		expect(c.items.peek()[0]).toBe(before[0]);
+		expect(before[1]).toMatchObject({ status: 'pending' });
+		expect([...settled]).toEqual([0, 39]);
+	});
+
 	test('thought, streamed text, tool with diff/terminal/text content, plan replaced in place, image, mode and config updates', async () => {
 		const { c } = await ready();
 		await c.send('!think pondering\n!say hello world\n!diff\n!plan\n!image\n!mode\n!config');
@@ -204,10 +208,16 @@ describe('page tools', () => {
 		const { c, state } = await ready();
 		await c.send(tool('ui_toast', { message: 'x'.repeat(1024 * 1024) }));
 		expect(state.toolResults[0].content[0].text).toContain('larger than 1 MiB');
-		const runner = (c as any).hub; // the limit is per conversation: 30 calls inside a second
-		void runner;
+		// The test machine may take over a second to deliver 31 messages.
+		// Give all of them one timestamp, after the previous window.
+		let now = c.hub.env.now() + 1000;
+		c.hub.env.now = () => now;
 		await c.send(Array.from({ length: 31 }, () => tool('ui_get', {})).join('\n'));
+		expect(state.toolResults.at(-2).content[0].text).not.toContain('Too many page tool calls');
 		expect(state.toolResults.at(-1).content[0].text).toContain('Too many page tool calls');
+		now += 1000;
+		await c.send(tool('ui_get', {}));
+		expect(state.toolResults.at(-1).content[0].text).not.toContain('Too many page tool calls');
 	});
 
 	// Queued while busy in the page's own queue (released devices); with the `terminals` patch the

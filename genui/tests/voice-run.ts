@@ -10,77 +10,20 @@
 // With --shots <dir>: screenshots of the bar, popover, badge and phone sheets.
 // Ports 48860 (page) and 48861 (DevTools). Only the server and the Chrome process
 // started here are stopped; the temporary directory is removed.
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, normalize, sep } from 'node:path';
-import { buildVendor } from '../scripts/build.ts';
-import { jsqrFix } from '../src/scan/jsqr-fix.ts';
-import { type Chrome, type Page, launchChrome } from './cdp.ts';
+import { join } from 'node:path';
+import { assert, evaluate, pressWithTiming, runChatPage, shots } from './chat-browser-runner.ts';
 
-const TESTS = import.meta.dir;
-const args = process.argv.slice(2);
-const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1]! : '';
-const work = mkdtempSync(join(process.env.VOICE_TMP ?? tmpdir(), 'genui-voice-'));
-const site = join(work, 'site');
-let chrome: Chrome | null = null;
-let server: ReturnType<typeof Bun.serve> | null = null;
-/** ms the voice chunk is held back (0: served at once). */
-let slowVoice = 0;
-async function cleanup() {
-	await chrome?.close().catch(() => {});
-	server?.stop(true);
-	rmSync(work, { recursive: true, force: true });
-}
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void cleanup().then(() => process.exit(130)));
+const press = pressWithTiming(120, 60);
 
-const results: { name: string; ok: boolean; detail: string }[] = [];
-async function check(name: string, fn: () => Promise<string | void>) {
-	try {
-		const detail = (await fn()) ?? '';
-		results.push({ name, ok: true, detail });
-		console.log(`PASS  ${name}${detail ? `  (${detail})` : ''}`);
-	} catch (e) {
-		results.push({ name, ok: false, detail: e instanceof Error ? e.message : String(e) });
-		console.log(`FAIL  ${name}\n      ${e instanceof Error ? e.message : String(e)}`);
-	}
-}
-function assert(condition: unknown, message: string): asserts condition {
-	if (!condition) throw new Error(message);
-}
-
-/** A real press-and-release at the element's centre, `hold` ms apart (several frames). */
-async function press(page: Page, selector: string, hold = 120) {
-	const box = await page.waitFor<{ x: number; y: number }>(`T.box(${JSON.stringify(selector)})`, `visible ${selector}`, 8000);
-	await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
-	await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', buttons: 1, clickCount: 1 });
-	await Bun.sleep(hold);
-	await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', buttons: 0, clickCount: 1 });
-	await Bun.sleep(60);
-}
-const t = (page: Page) => <T = any>(expr: string) => page.eval<T>(`(async () => (${expr}))()`);
-
-let code = 1;
-try {
-	const r = await Bun.build({ entrypoints: [join(TESTS, 'voice-browser.html')], outdir: site, target: 'browser', plugins: [jsqrFix], splitting: true, naming: { entry: '[name].[ext]', chunk: '[name]-[hash].[ext]', asset: '[name]-[hash].[ext]' } });
-	if (!r.success) throw new AggregateError(r.logs, r.logs.join('\n'));
-	await buildVendor(site);
-	server = Bun.serve({
-		port: 48860,
-		hostname: 'localhost',
-		async fetch(req) {
-			let path = decodeURIComponent(new URL(req.url).pathname);
-			if (path.endsWith('/')) path += 'index.html';
-			const file = normalize(join(site, path));
-			if (!file.startsWith(site + sep) || !(await Bun.file(file).exists())) return new Response('Not found', { status: 404 });
-			// The voice chunk, late on request: its import then happens after the tap that needs it.
-			if (slowVoice && /\/voice-kit-[\w]+\.js$/.test(path)) await Bun.sleep(slowVoice);
-			return new Response(Bun.file(file), { headers: { 'cache-control': 'no-store' } });
-		},
-	});
-	chrome = await launchChrome(48861, work, ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']);
-	console.log(`Chrome pid ${chrome.pid}, page http://localhost:48860/voice-browser.html`);
-	const page = await chrome.page();
-	const T = t(page);
+await runChatPage({
+	entry: 'voice-browser.html',
+	port: 48860,
+	tmp: process.env.VOICE_TMP,
+	prefix: 'genui-voice-',
+	flags: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+}, async (suite) => {
+	const { page, check } = suite;
+	const T = evaluate(page);
 	const open = async (query = '', width = 1024, height = 800, dark = false) => {
 		await page.viewport(width, height, dark);
 		await page.goto(`http://localhost:48860/voice-browser.html${query}`);
@@ -92,13 +35,15 @@ try {
 	// The microphone's code is in the voice chunk (src/chat/voice-kit.ts). Served 400 ms late, it
 	// arrives after the tap: the microphone still opens (getUserMedia after the import) and records.
 	await check('voice message, first use: the voice chunk arrives after the tap (served late); the microphone opens after the import and records', async () => {
-		slowVoice = 400;
+		suite.delays.voice = 400;
 		try {
 			await T('(window.__atClick = null, document.addEventListener("click", () => { window.__atClick ??= T.c().hub.speechLoaded(); }, true), 1)');
 			await press(page, '.c-mic');
 			await page.waitFor('T.visible(".c-recording") === 1', 'recording row', 8000);
 			assert((await T<boolean | null>('window.__atClick')) === false, 'the voice chunk was already there at the tap');
-			await Bun.sleep(1000);
+			// The pending row is immediate. Wait for actual audio after the
+			// delayed import, including the fake microphone's quiet interval.
+			await page.waitFor('T.levels()?.some(l => l > 0.05)', 'non-silent microphone input after loading', 5000);
 			const levels = await T<number[]>('T.levels()');
 			assert(levels.some((l) => l > 0.05), `levels flat: ${levels.slice(-8).join(',')}`);
 			const ctx = await T<any[]>('T.contexts()');
@@ -108,7 +53,7 @@ try {
 			await page.waitFor('T.liveTracks() === 0', 'mic tracks stopped', 3000);
 			return `not loaded at the tap; AudioContext ${ctx.at(-1).created}→${ctx.at(-1).now}; levels up to ${Math.max(...levels).toFixed(2)}`;
 		} finally {
-			slowVoice = 0;
+			suite.delays.voice = 0;
 		}
 	});
 	await open();
@@ -229,13 +174,68 @@ try {
 		await page.waitFor('T.idle()', 'idle', 15_000);
 	});
 
+	await check('cancel while waiting for microphone access, then release a late grant without sending', async () => {
+		const before = await T<number>('T.prompts()');
+		await T(`(() => {
+			const media = navigator.mediaDevices;
+			const get = media.getUserMedia;
+			media.getUserMedia = (options) => new Promise(resolve => {
+				window.grantLater = async () => {
+					media.getUserMedia = get;
+					resolve(await get.call(media, options));
+				};
+			});
+		})()`);
+		await press(page, '.c-mic');
+		await page.waitFor('window.grantLater && T.visible(".c-rec-opening") === 1', 'cancel while waiting');
+		await press(page, '.c-rec-discard');
+		await T('window.grantLater()');
+		await page.waitFor('T.visible(".c-mic") === 1 && T.liveTracks() === 0', 'late grant released');
+		assert(await T('T.prompts()') === before, 'cancelling must not send a message');
+	});
+
+	await check('a refused microphone offers a retry in place, then hangs up cleanly', async () => {
+		await T(`(() => {
+			const media = navigator.mediaDevices;
+			const get = media.getUserMedia;
+			media.getUserMedia = async () => {
+				media.getUserMedia = get;
+				throw new DOMException('Permission denied', 'NotAllowedError');
+			};
+		})()`);
+		await press(page, '.c-talk');
+		await page.waitFor('T.visible(".c-voicebar[data-error] .c-vb-mic[aria-label=Retry]:enabled") === 1', 'retry after error');
+		assert(await T('T.liveTracks()') === 0, 'a refused call holds no tracks');
+		if (shots) await page.screenshot(join(shots, 'desktop-voice-retry.png'));
+		await press(page, '.c-vb-mic');
+		await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening" && T.liveTracks() === 1', 'retry starts one microphone');
+		await press(page, '.c-voice-end');
+		await page.waitFor('!T.c().voice.conversing.peek() && T.liveTracks() === 0', 'mic released');
+	});
+
+	await check('muted → End & type closes the microphone and focuses the composer without a send', async () => {
+		const before = await T<number>('T.prompts()');
+		await press(page, '.c-talk');
+		await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening');
+		await press(page, '.c-voice-mute');
+		await page.waitFor('T.visible(".c-vb-mic[data-phase=muted]:enabled") === 1', 'typing available');
+		await press(page, '.c-vb-mic');
+		await page.waitFor('T.liveTracks() === 0 && document.activeElement === document.querySelector(".c-input")', 'keyboard ready');
+		assert((await T('T.prompts()')) === before, 'switching should not send');
+	});
+
 	await check('while a reply streams: holding the stop button for 300 ms, nothing under the composer is replaced', async () => {
 		await T(`void T.c().send('!say ' + 'Streaming words arrive one chunk after another. '.repeat(120))`);
 		await page.waitFor('T.c().busy.peek() && T.visible(".c-stop") > 0', 'streaming', 8000);
+		await T('T.fill("a follow-up to keep")');
+		await page.waitFor('T.visible(".c-queue-send") && T.visible(".c-stop")', 'Stop and Queue together');
+		if (shots) await page.screenshot(join(shots, 'desktop-streaming-draft.png'));
 		const same = await T<string>('T.sameFor(".c-actions .c-stop", 20)');
 		assert(same === 'same', `stop button ${same}`);
 		await press(page, '.c-actions .c-stop', 300);
 		await page.waitFor('!T.c().busy.peek()', 'stopped', 8000);
+		assert(await T('document.querySelector(".c-input").value') === 'a follow-up to keep', 'Stop lost the draft');
+		await T('T.fill("")');
 		assert(!(await T<string[]>('T.removedWhilePressed()')).length, 'a node was replaced while pressed');
 	});
 
@@ -264,6 +264,26 @@ try {
 	for (const [lang, dark] of [['en', false], ['zh', false], ['zh', true]] as const) {
 		const tag = `phone-${lang}-${dark ? 'dark' : 'light'}`;
 		await open(`?lang=${lang}`, 390, 844, dark);
+		await check(`${tag}: a live meter, mute and hang-up fit without horizontal scrolling`, async () => {
+			await press(page, '.c-talk');
+			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening" && T.visible(".c-vb-meter")', 'input trace visible');
+			const policy = await T<string>('document.querySelector(".c-empty .c-fine").textContent');
+			assert(policy.includes(lang === 'zh' ? '允许一次' : 'Allow once'), 'voice permission disclosure missing');
+			await Bun.sleep(1150);
+			if (shots) await page.screenshot(join(shots, `${tag}-listening.png`));
+			await press(page, '.c-voice-mute');
+			await page.waitFor('T.visible(".c-vb-mic[data-phase=muted]") && !T.visible(".c-vb-meter")', 'muted');
+			assert(await T('Array.from(document.querySelectorAll(".c-voicebar button")).every(b => b.getBoundingClientRect().right <= innerWidth)'), 'button overflows');
+			if (shots) await page.screenshot(join(shots, `${tag}-muted.png`));
+			if (lang === 'zh' && !dark) {
+				await page.viewport(320, 640, dark);
+				await page.waitFor('document.body.scrollWidth <= 320 && T.visible(".c-vb-mic")', 'compact call controls');
+				assert(await T('document.querySelector(".c-voice-end").getBoundingClientRect().right <= 320'), 'hang-up clipped');
+				await page.viewport(390, 844, dark);
+			}
+			await press(page, '.c-voice-end');
+			await page.waitFor('T.liveTracks() === 0 && T.visible(".c-talk")', 'call ended');
+		});
 		await check(`${tag}: "+" opens a short attach-only sheet`, async () => {
 			const bar = await T<string[]>('T.barButtons()');
 			assert(bar.some((b) => b.includes('c-more')) && bar.some((b) => b.includes('c-options-btn')) && !bar.some((b) => b.includes('c-attach')), `bar: ${bar.join(', ')}`);
@@ -330,14 +350,4 @@ try {
 		await page.waitFor('T.visible(".c-options-btn .c-opt-badge") === 1', 'badge');
 		await page.screenshot(join(shots, 'desktop-zh-dark-badge.png'));
 	}
-	const problems = page.problems.filter((p) => p.kind !== 'csp' || !/favicon/.test(p.text));
-	if (problems.length) console.log(`page problems:\n${problems.map((p) => `  [${p.kind}] ${p.text}`).join('\n')}`);
-	const failed = results.filter((r) => !r.ok).length;
-	console.log(`${failed ? 'FAIL' : 'PASS'} ${results.length - failed}/${results.length}`);
-	code = failed ? 1 : 0;
-} catch (e) {
-	console.error(e instanceof Error ? (e.stack ?? e.message) : String(e));
-} finally {
-	await cleanup();
-}
-process.exit(code);
+});

@@ -140,6 +140,7 @@ if (params.has('narrow')) {
 		equal($('.c-greeting')!.textContent, 'Hello there', 'greeting');
 		assert($('.c-empty-slot .c-composer'), 'the composer sits in the empty state');
 		await until(() => !$<HTMLButtonElement>('.c-suggestion')!.disabled, 'suggestions enabled');
+		assert(!$('.c-suggestion')!.hasAttribute('role'), 'suggestions keep native button semantics');
 		$<HTMLButtonElement>('.c-suggestion')!.click();
 		equal(input().value, 'from the suggestion', 'filled');
 		equal(agent.prompts.length, 0, 'nothing sent');
@@ -159,6 +160,7 @@ if (params.has('narrow')) {
 		type('first line');
 		enter({ shiftKey: true });
 		enter({ isComposing: true });
+		enter({ altKey: true });
 		enter({ keyCode: 229 } as KeyboardEventInit);
 		equal(agent.prompts.length, 0, 'not sent yet');
 		enter();
@@ -222,7 +224,9 @@ if (params.has('narrow')) {
 		type('!slow');
 		enter();
 		await until(() => c().busy.peek() && $('.c-stop'), 'busy with Stop', 5000);
+		const stop = $('.c-stop');
 		type('later please');
+		assert($('.c-stop') === stop && $('.c-queue-send'), 'drafting keeps Stop available next to Queue');
 		assert($('.c-send')!.getAttribute('aria-label')!.startsWith('Send when'), 'the send button queues');
 		enter();
 		await until(() => $('.c-queued'), 'queued row');
@@ -337,6 +341,44 @@ if (params.has('narrow')) {
 		enter();
 		await until(atBottom, 'a new message brings the latest into view', 4000);
 		await idle();
+	});
+
+	test('scrolling a streaming reply: jump follows incoming text, keeps keyboard focus and lets the reader scroll away again', async () => {
+		const conv = new ConversationImpl(p.hub as unknown as HubImpl);
+		conv.busy.set(true);
+		conv.thread.push({ kind: 'user', text: 'A long answer please' });
+		conv.thread.append('agent', 'First section.\n\n'.repeat(65));
+		const host = document.createElement('div');
+		host.style.cssText = 'position:fixed;inset:0;display:flex;height:420px';
+		document.body.append(host);
+		const view = createThread(p.ui.ctx, conv);
+		host.append(view.el);
+		try {
+			const scroller = $('.c-scroller', host)!;
+			const jump = $<HTMLButtonElement>('.c-jump', host)!;
+			const gap = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+			await until(() => scroller.scrollTop > 500 && gap() < 2, 'initial bottom');
+			scroller.scrollTop = 100;
+			await until(() => !jump.hidden, 'jump available');
+			jump.focus({ preventScroll: true });
+			jump.click();
+			await until(() => scroller.scrollTop > 100, 'jump started');
+			conv.thread.append('agent', 'Next section.\n\n'.repeat(15));
+			await tick();
+			await until(() => gap() < 2 && jump.hidden, 'following the new bottom');
+			assert(document.activeElement === scroller, 'the disappearing jump button handed focus to the thread');
+			// The next text can arrive before the browser dispatches the scroll event.
+			const away = scroller.scrollTop - 300;
+			scroller.scrollTop = away;
+			conv.thread.append('agent', 'Last section.\n\n'.repeat(8));
+			await tick();
+			equal(scroller.scrollTop, away, 'incoming text did not undo a manual scroll');
+			assert(!jump.hidden, 'another jump is available');
+		} finally {
+			view.dispose();
+			host.remove();
+			conv.dispose();
+		}
 	});
 
 	test('in place: an event from a block further up moves nothing; its reply arriving below shows the jump button; patched only, nothing is added', async () => {
@@ -613,6 +655,51 @@ if (params.has('narrow')) {
 			other.close();
 		}
 	});
+
+	for (const late of [false, true]) {
+		test(late ? 'settings: Programs times out without moving Advanced when it arrives' : 'settings: Programs is ready at first display after a short wait', async () => {
+			await until(() => c().status.peek() === 'online' && p.hub.info.peek(), 'online');
+			const original = p.hub.programKeys;
+			const keys = await p.hub.programKeys();
+			const pending = Promise.withResolvers<typeof keys>();
+			let requested = 0;
+			p.hub.programKeys = () => {
+				requested ||= performance.now();
+				return pending.promise;
+			};
+			const dialog = () => $<HTMLDialogElement>('dialog.c-settings[open]');
+			const summary = () => $('.c-programs-summary')?.offsetHeight;
+			try {
+				$$<HTMLButtonElement>('.c-side-row').find((b) => b.textContent === s.settings)!.click();
+				await until(() => requested, 'Programs requested');
+				await tick();
+				assert(!dialog(), 'do not show an incomplete dialog immediately');
+				if (!late) pending.resolve(keys);
+				const settings = (await until(dialog, 'settings opened even if Programs is still loading', 2000))!;
+				if (late) assert(performance.now() - requested >= 390 && !summary(), 'opened after the 400 ms deadline');
+				else assert(summary(), 'Programs already has content at first display');
+				await Promise.all(settings.getAnimations().map((a) => a.finished));
+				const advanced = $<HTMLDetailsElement>('.c-advanced', settings)!;
+				const button = $('summary', advanced)!;
+				button.scrollIntoView({ block: 'center' });
+				const { top, left, width, height } = button.getBoundingClientRect();
+				const target = () => document.elementFromPoint(left + width / 2, top + height / 2);
+				assert(target() === button, 'the pointer is over Advanced');
+				if (late) pending.resolve(keys);
+				await until(summary, 'Programs filled in');
+				await tick();
+				const moved = button.getBoundingClientRect().top - top;
+				assert(Math.abs(moved) <= 1 && target() === button, `Advanced moved by ${moved}px`);
+				button.click();
+				assert(advanced.open, 'Advanced opens at the original position');
+			} finally {
+				pending.resolve(keys);
+				p.hub.programKeys = original;
+				dialog()?.close();
+				await until(() => !$('.c-settings'), 'settings closed');
+			}
+		});
+	}
 
 	test('narrow viewport (390 px iframe): the sidebar is a drawer, closes after a pick; the "+" sheet replaces the chips', async () => {
 		let result: any = null;

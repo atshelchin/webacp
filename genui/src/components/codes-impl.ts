@@ -1,11 +1,11 @@
 // The DOM side of qrcode and lumencode, loaded on first use; the specs are in codes.ts.
 import { t } from '../i18n/i18n.ts';
 import { icon } from '../icons/icons.ts';
-import type { LumenPlayer, PlayerStats } from '../lumen/player.ts';
 import { type QrCode, type QrEcc, encodeQr } from '../scan/qr.ts';
 import type { ComponentImpl, Ctx, Props } from '../core/registry.ts';
 import { formatBytes, strings } from './codes.ts';
 import { h, setText, tokens } from './layout.ts';
+import { codeButton, lumenControls } from './lumen-controls.ts';
 import '../i18n/i18n-more.ts';
 
 function download(blob: Blob, name: string): void {
@@ -18,14 +18,6 @@ function download(blob: Blob, name: string): void {
 	a.click();
 	a.remove();
 	setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
-function smallButton(cls: string, iconName: Parameters<typeof icon>[0], label: string): HTMLButtonElement {
-	const b = h('button', `g-button g-codes-btn ${cls}`);
-	b.type = 'button';
-	b.dataset.variant = 'secondary';
-	b.append(icon(iconName, { size: 16 }), h('span', 'g-codes-btn-text', label));
-	return b;
 }
 
 // ---- qrcode -------------------------------------------------------------------------
@@ -97,8 +89,8 @@ export const qrcode: ComponentImpl = {
 		error.setAttribute('role', 'alert');
 		error.hidden = true;
 		const actions = h('div', 'g-qrcode-actions');
-		const svgBtn = smallButton('g-qrcode-svg-btn', 'download', s.qrDownloadSvg);
-		const pngBtn = smallButton('g-qrcode-png-btn', 'download', s.qrDownloadPng);
+		const svgBtn = codeButton('g-qrcode-svg-btn', 'download', s.qrDownloadSvg);
+		const pngBtn = codeButton('g-qrcode-png-btn', 'download', s.qrDownloadPng);
 		actions.append(svgBtn, pngBtn);
 		el.append(frame, error, h('figcaption', 'g-qrcode-caption'), actions);
 		const state = { q: null as QrCode | null };
@@ -142,7 +134,6 @@ export const qrcode: ComponentImpl = {
 
 // ---- lumencode ----------------------------------------------------------------------
 
-
 function fromBase64(value: string): Uint8Array | null {
 	let b = value.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
 	if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b) || b.length % 4 === 1) return null;
@@ -158,8 +149,6 @@ function fromBase64(value: string): Uint8Array | null {
 	}
 }
 
-type LumenState = 'empty' | 'preparing' | 'idle' | 'playing' | 'paused' | 'error';
-
 interface LumenInstance {
 	update(p: Props, changed: ReadonlySet<string>): void;
 }
@@ -167,201 +156,29 @@ const lumenInstances = new WeakMap<Element, LumenInstance>();
 
 function lumenInstance(el: HTMLElement, ctx: Ctx): LumenInstance {
 	const s = strings();
-	const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-	const stage = h('div', 'g-lumen-stage');
-	const canvas = h('canvas', 'g-lumen-canvas');
-	canvas.setAttribute('role', 'img');
-	canvas.setAttribute('aria-label', s.lumenLabel);
-	const scrim = h('div', 'g-lumen-scrim');
-	const start = h('button', 'g-button g-lumen-start');
-	start.type = 'button';
-	scrim.append(start);
-	const notice = h('p', 'g-lumen-notice');
-	stage.append(canvas, scrim, notice);
-	const bar = h('div', 'g-lumen-bar');
-	const toggle = smallButton('g-lumen-toggle', 'pause', s.lumenPause);
-	const stop = smallButton('g-lumen-stop', 'square', s.lumenStop);
-	const meta = h('span', 'g-lumen-meta');
-	const full = h('button', 'g-lumen-full');
-	full.type = 'button';
-	bar.append(toggle, stop, meta, full);
-	const warning = h('p', 'g-lumen-warning');
-	const hint = h('p', 'g-lumen-hint', s.lumenBrightness);
 	const caption = h('figcaption', 'g-lumen-caption');
-	const error = h('p', 'g-lumen-error');
-	error.setAttribute('role', 'alert');
-	el.append(stage, bar, warning, hint, caption, error);
-
-	let player: LumenPlayer | null = null;
-	let loading: Promise<LumenPlayer> | null = null;
-	let state: LumenState = 'empty';
 	let props: Props = {};
 	let payloadKey = '';
-	let info = { name: '', size: 0 };
-	let stats: PlayerStats | null = null;
-	let wake: { release(): Promise<void> } | null = null;
-	let destroyed = false;
-	let generation = 0;
+	const controls = lumenControls(el, s, formatBytes, {
+		caption,
+		settings: () => ({ mode: props.mode ?? 'c4', ecc: props.ecc ?? 'medium', fps: typeof props.fps === 'number' ? props.fps : 12 }),
+	});
+	ctx.onCleanup(controls.destroy);
 
-	const settings = () => ({ mode: props.mode ?? 'c4', ecc: props.ecc ?? 'medium', fps: typeof props.fps === 'number' ? props.fps : 12 });
-
-	function render(): void {
-		el.dataset.state = state;
-		const busy = state === 'playing' || state === 'paused';
-		scrim.hidden = state !== 'idle';
-		start.replaceChildren(icon('play', { size: 18 }), reduced.matches ? s.lumenStartAnyway : s.lumenStart);
-		bar.hidden = state === 'empty' || state === 'error';
-		toggle.hidden = !busy;
-		stop.hidden = !busy;
-		const playing = state === 'playing';
-		toggle.replaceChildren(icon(playing ? 'pause' : 'play', { size: 16 }), h('span', 'g-codes-btn-text', playing ? s.lumenPause : s.lumenResume));
-		const fs = document.fullscreenElement === el;
-		full.replaceChildren(icon(fs ? 'minimize' : 'maximize', { size: 18 }));
-		full.setAttribute('aria-label', fs ? s.lumenExitFullscreen : s.lumenFullscreen);
-		full.title = fs ? s.lumenExitFullscreen : s.lumenFullscreen;
-		full.hidden = state === 'empty' || state === 'error' || !document.fullscreenEnabled;
-		const strong = reduced.matches;
-		warning.dataset.strong = String(strong);
-		warning.replaceChildren(icon('triangle-alert', { size: 16 }), h('span', '', `${strong ? s.lumenReducedMotion : s.lumenFlashes} ${s.lumenPublic}`));
-		warning.hidden = state === 'empty' || state === 'error';
-		hint.hidden = !busy;
-		notice.textContent = state === 'preparing' ? s.lumenPreparing : state === 'paused' ? s.lumenPaused : '';
-		notice.hidden = !notice.textContent;
-		const parts = [info.name, formatBytes(info.size)];
-		if (stats) parts.push(`${String(settings().mode).toUpperCase()} · ${Math.round(stats.fps * 10) / 10} fps · ≈ ${formatBytes(Math.round(stats.rate))}/s`);
-		meta.textContent = state === 'empty' || state === 'error' ? '' : parts.join(' · ');
-	}
-
-	function fail(text: string): void {
-		state = text ? 'error' : 'empty';
-		error.textContent = text;
-		error.hidden = !text;
-		player?.pause();
-		releaseWake();
-		render();
-	}
-
-	async function ensurePlayer(): Promise<LumenPlayer> {
-		if (player) return player;
-		loading ??= import('../lumen/player.ts').then(({ LumenPlayer }) => {
-			const p = new LumenPlayer(canvas, settings());
-			p.onStats = (x) => ((stats = x), render());
-			return p;
-		});
-		player = await loading;
-		if (destroyed) player.destroy();
-		return player;
-	}
-
-	async function load(): Promise<void> {
-		const gen = ++generation;
-		pause();
+	function load() {
 		let bytes: Uint8Array | null = null;
 		let name = typeof props.name === 'string' && props.name.trim() ? props.name.trim().slice(0, 120) : '';
 		if (typeof props.data === 'string' && props.data) {
 			bytes = fromBase64(props.data);
-			if (!bytes) return fail(s.lumenBadData);
+			if (!bytes) return controls.clear(s.lumenBadData);
 			name ||= 'file.bin';
 		} else if (typeof props.text === 'string' && props.text) {
 			bytes = new TextEncoder().encode(props.text);
 			name ||= 'message.txt';
 		}
-		if (!bytes) return fail('');
-		error.hidden = true;
-		info = { name, size: bytes.length };
-		stats = null;
-		state = 'preparing';
-		render();
-		try {
-			const p = await ensurePlayer();
-			if (gen !== generation || destroyed) return;
-			p.configure(settings());
-			await p.load(bytes, name);
-			if (gen !== generation || destroyed) return;
-			state = 'idle';
-			render();
-		} catch (e) {
-			if (gen === generation && !destroyed) fail(e instanceof Error ? e.message : String(e));
-		}
+		if (!bytes) return controls.clear();
+		void controls.load(bytes, name);
 	}
-
-	async function requestWake(): Promise<void> {
-		try {
-			const lock = await (navigator as unknown as { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen');
-			if (lock && state === 'playing' && !destroyed) wake = lock;
-			else void lock?.release();
-		} catch {
-			// not allowed here: the screen may dim
-		}
-	}
-	function releaseWake(): void {
-		void wake?.release().catch(() => {});
-		wake = null;
-	}
-
-	function play(): void {
-		if (!player || destroyed || (state !== 'idle' && state !== 'paused')) return;
-		player.play();
-		state = 'playing';
-		void requestWake();
-		render();
-	}
-	function pause(): void {
-		if (state !== 'playing') return;
-		player?.pause();
-		state = 'paused';
-		releaseWake();
-		render();
-	}
-	function stopPlaying(): void {
-		player?.pause();
-		releaseWake();
-		if (document.fullscreenElement === el) void document.exitFullscreen().catch(() => {});
-		if (state === 'playing' || state === 'paused') state = 'idle';
-		render();
-	}
-
-	start.addEventListener('click', play);
-	toggle.addEventListener('click', () => (state === 'playing' ? pause() : play()));
-	stop.addEventListener('click', stopPlaying);
-	full.addEventListener('click', () => {
-		if (document.fullscreenElement === el) void document.exitFullscreen().catch(() => {});
-		else void el.requestFullscreen?.().catch(() => {});
-	});
-
-	// pause when the tab is hidden or the code is scrolled out of view; stop on removal
-	const onVisibility = () => document.hidden && pause();
-	const onFullscreen = () => {
-		render();
-		requestAnimationFrame(() => player?.layout());
-	};
-	document.addEventListener('visibilitychange', onVisibility);
-	document.addEventListener('fullscreenchange', onFullscreen);
-	reduced.addEventListener('change', render);
-	const io = new IntersectionObserver((entries) => {
-		for (const e of entries) if (!e.isIntersecting) pause();
-	});
-	io.observe(stage);
-	let resizeRaf = 0;
-	const ro = new ResizeObserver(() => {
-		cancelAnimationFrame(resizeRaf);
-		resizeRaf = requestAnimationFrame(() => player?.layout());
-	});
-	ro.observe(stage);
-	ctx.onCleanup(() => {
-		destroyed = true;
-		generation++;
-		cancelAnimationFrame(resizeRaf);
-		io.disconnect();
-		ro.disconnect();
-		document.removeEventListener('visibilitychange', onVisibility);
-		document.removeEventListener('fullscreenchange', onFullscreen);
-		reduced.removeEventListener('change', render);
-		if (document.fullscreenElement === el) void document.exitFullscreen().catch(() => {});
-		releaseWake();
-		player?.destroy();
-		player = null;
-	});
 
 	return {
 		update(p, changed) {
@@ -370,11 +187,10 @@ function lumenInstance(el: HTMLElement, ctx: Ctx): LumenInstance {
 			const key = JSON.stringify([p.data ?? null, p.data ? null : (p.text ?? null), p.name ?? null]);
 			if (key !== payloadKey) {
 				payloadKey = key;
-				void load();
+				load();
 				return;
 			}
-			if (changed.has('mode') || changed.has('ecc') || changed.has('fps')) player?.configure(settings());
-			render();
+			if (changed.has('mode') || changed.has('ecc') || changed.has('fps')) controls.configure();
 		},
 	};
 }

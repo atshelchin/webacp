@@ -3,7 +3,7 @@
 // record catch-up, live sync of turns, the device's queue, first answer wins, mirrored page
 // tools, Stop naming the turn, detached → attach again, titles on the device. The same
 // scenarios on a device before 0.4 keep today's behaviour (own agent per browser, session/load).
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { outline } from '../src/chat/record.ts';
 import { memoryTranscripts } from '../src/chat/transcripts.ts';
@@ -12,12 +12,9 @@ import { memoryPrefs } from '../src/chat/util.ts';
 import { memoryBackend } from '../src/storage.ts';
 import { page, until } from './chat-kit.ts';
 import { type ChatAgentState, World, chatAgent, promptTitle } from './fake-relay.ts';
+import { chatFixture } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	for (const stop of stops) stop();
-	stops = [];
-});
+const { stops } = chatFixture();
 
 const tool = (name: string, args: unknown) => `!claude ${name} ${JSON.stringify(args)}`;
 const normal = (items: readonly Item[]) => JSON.parse(JSON.stringify(outline(items)).replace(/"ask-\d+"/g, '"ask"'));
@@ -551,6 +548,37 @@ describe('0.4: a legacy title from injected text', () => {
 		await b.hub.loadRecorded(b.c());
 		expect(reads()).toBe(before);
 	});
+});
+
+test('a delayed rename probe is shared and the latest edit reaches capable devices', async () => {
+	for (const terminals of [false, true]) {
+		const { world } = await world04({ terminals });
+		const a = await browser(world, 'MacBook');
+		await until(() => a.c().phase.peek() === 'ready');
+		await a.c().send('before');
+		const id = a.c().sessionId.peek();
+		const wait = Promise.withResolvers<void>();
+		const requests: string[] = [];
+		world.handlers['_webacp/conversations/rename'] = async ({ title }) => {
+			requests.push(title);
+			await wait.promise;
+			if (!terminals) throw { code: -32601, message: 'unsupported' };
+			return { title, titleBy: 'person' };
+		};
+		const now = Date.now() + 500;
+		a.hub.env.now = () => now;
+		a.hub.rename(id, 'Z');
+		await until(() => requests.length === 1);
+		a.hub.rename(id, 'A');
+		const barrier = () => a.c().connection!.request('_webacp/info');
+		// The first request cannot answer until after the second edit.
+		wait.resolve();
+		await barrier();
+		await barrier();
+		if (terminals) await until(() => requests.length >= 2);
+		expect(requests).toEqual(terminals ? ['Z', 'A'] : ['Z']);
+		expect(a.hub.history.peek().find((e) => e.sessionId === id)?.title).toBe('A');
+	}
 });
 
 describe('a device before 0.4 (no features): today\'s behaviour', () => {

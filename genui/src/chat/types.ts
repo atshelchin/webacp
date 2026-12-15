@@ -423,24 +423,8 @@ export interface InstallGuide {
 
 // ---- History ----------------------------------------------------------------------
 
-export interface HistoryEntry {
-	sessionId: string;
-	agent: string;
-	agentName: string;
-	cwd: string;
-	title: string;
-	/** ms since the epoch. */
-	updated: number;
-	/** The device's record file of it (`.webacp/conversations/`). */
-	record?: string;
-	/** Its segments' session ids, oldest first (conversations continued with another agent). */
-	segments?: string[];
-	/** Who set the title: absent = first prompt / device record; `agent` = set_conversation_title; `user` = renamed (locked). */
-	titleBy?: 'agent' | 'user';
-	titleAt?: number;
-	/** The scheduled task whose run this conversation is (the computer started it, src/chat/tasks.ts). */
-	task?: string;
-}
+import type { HistoryEntry } from '../../../clients/ts/history.ts';
+export type { HistoryEntry };
 
 export interface HistoryGroup {
 	/** today | week (previous 7 days) | older */
@@ -529,6 +513,8 @@ export interface VoiceMessageState {
 /** A continuous voice conversation (VoiceBar). */
 export interface VoiceConversationState {
 	phase: 'starting' | 'listening' | 'muted' | 'error';
+	/** A device call's reply is playing here. The browser's speaker has its own signal. */
+	speaking?: boolean;
 	/** Smoothed mic level 0–1. */
 	level: number;
 	/** The person has spoken in this turn (a pause or a tap sends it). */

@@ -17,15 +17,11 @@
 // - Dialogs and secondary views are chunks of their own, opened through ./lazy.ts
 //   (`lazy(() => import(…))`, then `.open(ctx, trigger, …)`): the first load carries
 //   only what the first screen shows.
-import type { Account } from '../account/account.ts';
-import type { Capability } from '../core/actions.ts';
-import type { Conversation, Hub, HubOptions } from '../chat/types.ts';
-import type { LoadedApp } from '../app/config.ts';
-import { type Strings, t } from '../i18n/i18n.ts';
-import { type ReadonlySignal, type Signal, signal } from '../signal.ts';
-import type { AppearanceMode } from '../styles/theme.ts';
+import type { Conversation, HubOptions } from '../chat/types.ts';
+import { t } from '../i18n/i18n.ts';
+import { type ReadonlySignal, signal } from '../signal.ts';
 import { createComposer } from './composer.ts';
-import type { Ctx, LanguagePref } from './context.ts';
+import type { ChatInputs, Ctx } from './context.ts';
 import { Scope, type View, h, icon, placeInOrder } from './dom.ts';
 import { createEmpty } from './empty.ts';
 import { createHeader } from './header.ts';
@@ -57,21 +53,8 @@ export function blockMounter(): { mountUi: NonNullable<HubOptions['mountUi']>; u
 	};
 }
 
-export interface AppOptions {
-	hub: Hub;
-	s: Strings;
-	lang: 'en' | 'zh';
-	app: LoadedApp;
-	account: Account | null;
-	capabilities: Record<string, Capability>;
-	uiMounts: ReadonlySignal<number>;
-	started: ReadonlySignal<boolean>;
-	appearance: Signal<AppearanceMode>;
-	setAppearance(mode: AppearanceMode): void;
-	language: LanguagePref;
-	setLanguage(pref: LanguagePref): void;
+export interface AppOptions extends ChatInputs {
 	prefs: { getPref(key: string): string | null; setPref(key: string, value: string | null): void };
-	toast(text: string, tone?: string): void;
 }
 
 function media(query: string, scope: Scope): ReadonlySignal<boolean> {
@@ -198,8 +181,11 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 	const dock = h('div', 'c-dock');
 	const fine = h('p', 'c-fine', s.reassure);
 	scope.effect(() => {
-		const free = actsWithoutAsking(hub.current.get());
-		const words = free ? t(s.reassureFree, { mode: free }) : s.reassure;
+		const cv = hub.current.get();
+		const free = actsWithoutAsking(cv);
+		const calling = cv.voice.conversing.get();
+		fine.toggleAttribute('data-call', calling);
+		const words = free ? t(s.reassureFree, { mode: free }) : calling ? s.voicePermission : s.reassure;
 		if (fine.textContent !== words) fine.textContent = words;
 	});
 	const composer = createComposer(ctx);
@@ -305,7 +291,7 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 	});
 	function placeComposer() {
 		const view = shown?.view;
-		const inSlot = !!view?.slot && !phone.peek();
+		const inSlot = !!view?.slot && (!phone.peek() || hub.current.peek().voice.conversing.peek());
 		const target = inSlot ? view!.slot! : dock;
 		if (composer.el.parentNode !== target) target.prepend(composer.el);
 		const kind = root.dataset.view;
@@ -314,6 +300,7 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 	}
 	scope.effect(() => {
 		phone.get();
+		hub.current.get().voice.conversing.get();
 		placeComposer();
 	});
 

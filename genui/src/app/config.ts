@@ -156,7 +156,7 @@ function remoteUrl(v: unknown): string | null {
 	}
 }
 
-export function validateConfig(raw: unknown): Result<AppConfig> {
+function configReaders() {
 	const errs: string[] = [];
 	const err = (at: string, msg: string) => void errs.push(`${at}: ${msg}`);
 	const obj = (v: unknown, at: string, keys: string[]): Record<string, unknown> => {
@@ -180,6 +180,25 @@ export function validateConfig(raw: unknown): Result<AppConfig> {
 		if (typeof v !== 'boolean') return err(at, 'must be true or false'), fallback;
 		return v;
 	};
+	/** A text, or {"en": …, "zh": …} with at least one of them; `max` applies to each language. */
+	const text = (v: unknown, at: string, max: number): Localized | undefined => {
+		if (v === undefined || typeof v === 'string') return str(v, at, max);
+		const shape = 'must be a text, or {"en": …, "zh": …} with at least one of them';
+		if (!isPlainObject(v)) return err(at, shape), undefined;
+		const o = obj(v, at, ['en', 'zh']);
+		const en = str(o.en, `${at}.en`, max);
+		const zh = str(o.zh, `${at}.zh`, max);
+		if (en === undefined && zh === undefined) return err(at, shape), undefined;
+		return { ...(en !== undefined ? { en } : {}), ...(zh !== undefined ? { zh } : {}) };
+	};
+	return { errs, err, obj, str, oneOf, bool, text };
+}
+
+type Readers = ReturnType<typeof configReaders>;
+
+export function validateConfig(raw: unknown): Result<AppConfig> {
+	const readers = configReaders();
+	const { errs, err, obj, str, oneOf, bool } = readers;
 	const file = (v: unknown, at: string) => str(v, at, 200, FILE, 'must be a path to a file beside app.json, e.g. "./logo.svg"');
 	const image = (v: unknown, at: string) =>
 		typeof v === 'string' && v.startsWith('https://') ? (remoteUrl(v) ?? (err(at, 'is not a valid https URL'), undefined)) : file(v, at);
@@ -306,38 +325,14 @@ export function validateConfig(raw: unknown): Result<AppConfig> {
 		allowedOrigins,
 		capabilities,
 		account,
-		chat: top.chat === undefined ? undefined : validateChat(top.chat, obj, str, bool, err),
-		tasks: validateTasks(top.tasks, obj, str, err),
+		chat: top.chat === undefined ? undefined : validateChat(top.chat, readers),
+		tasks: validateTasks(top.tasks, readers),
 	};
 	return errs.length ? { ok: false, errors: errs } : { ok: true, value };
 }
 
-/** A text, or {"en": …, "zh": …} with at least one of them; `max` applies to each language. */
-function localizedText(
-	v: unknown,
-	at: string,
-	max: number,
-	obj: (v: unknown, at: string, keys: string[]) => Record<string, unknown>,
-	str: (v: unknown, at: string, max: number, re?: RegExp, hint?: string) => string | undefined,
-	err: (at: string, msg: string) => void,
-): Localized | undefined {
-	if (v === undefined || typeof v === 'string') return str(v, at, max);
-	const shape = 'must be a text, or {"en": …, "zh": …} with at least one of them';
-	if (!isPlainObject(v)) return err(at, shape), undefined;
-	const o = obj(v, at, ['en', 'zh']);
-	const en = str(o.en, `${at}.en`, max);
-	const zh = str(o.zh, `${at}.zh`, max);
-	if (en === undefined && zh === undefined) return err(at, shape), undefined;
-	return { ...(en !== undefined ? { en } : {}), ...(zh !== undefined ? { zh } : {}) };
-}
-
 /** `tasks`: what the app offers to schedule (the same bounds as the computer's, src/chat/tasks.ts). */
-function validateTasks(
-	raw: unknown,
-	obj: (v: unknown, at: string, keys: string[]) => Record<string, unknown>,
-	str: (v: unknown, at: string, max: number, re?: RegExp, hint?: string) => string | undefined,
-	err: (at: string, msg: string) => void,
-): TaskOffer[] {
+function validateTasks(raw: unknown, { obj, str, text, err }: Readers): TaskOffer[] {
 	if (raw === undefined) return [];
 	if (!Array.isArray(raw) || raw.length > 8) return err('tasks', 'must be a list of at most 8 tasks the app offers to schedule'), [];
 	const out: TaskOffer[] = [];
@@ -348,8 +343,8 @@ function validateTasks(
 		if (t.id === undefined) err(`${at}.id`, 'is required');
 		else if (id && out.some((o) => o.id === id)) err(`${at}.id`, `"${id}" is used twice`);
 		if (t.title === undefined) err(`${at}.title`, 'is required (≤ 80 characters)');
-		const title = localizedText(t.title, `${at}.title`, 80, obj, str, err);
-		const description = localizedText(t.description, `${at}.description`, 300, obj, str, err);
+		const title = text(t.title, `${at}.title`, 80);
+		const description = text(t.description, `${at}.description`, 300);
 		if (t.prompt === undefined) err(`${at}.prompt`, 'is required: what the agent is asked on each run (≤ 8000 characters)');
 		const prompt = str(t.prompt, `${at}.prompt`, 8000);
 		const sc = obj(t.schedule, `${at}.schedule`, ['kind', 'time', 'days', 'minutes']);
@@ -370,26 +365,9 @@ function validateTasks(
 }
 
 /** `chat`: the chat page's texts, starter prompts and page tool defaults. */
-function validateChat(
-	raw: unknown,
-	obj: (v: unknown, at: string, keys: string[]) => Record<string, unknown>,
-	str: (v: unknown, at: string, max: number, re?: RegExp, hint?: string) => string | undefined,
-	bool: (v: unknown, at: string, fallback: boolean) => boolean,
-	err: (at: string, msg: string) => void,
-): ChatConfig {
+function validateChat(raw: unknown, { obj, text, bool, err }: Readers): ChatConfig {
 	const c = obj(raw, 'chat', ['greeting', 'placeholder', 'suggestions', 'tools', 'widgets', 'context', 'programKeys']);
 	const chat: ChatConfig = { suggestions: [], tools: {}, widgets: bool(c.widgets, 'chat.widgets', true), programKeys: bool(c.programKeys, 'chat.programKeys', true) };
-	/** A text, or {"en": …, "zh": …} with at least one of them; `max` applies to each language. */
-	const text = (v: unknown, at: string, max: number): Localized | undefined => {
-		if (v === undefined || typeof v === 'string') return str(v, at, max);
-		const shape = 'must be a text, or {"en": …, "zh": …} with at least one of them';
-		if (!isPlainObject(v)) return err(at, shape), undefined;
-		const o = obj(v, at, ['en', 'zh']);
-		const en = str(o.en, `${at}.en`, max);
-		const zh = str(o.zh, `${at}.zh`, max);
-		if (en === undefined && zh === undefined) return err(at, shape), undefined;
-		return { ...(en !== undefined ? { en } : {}), ...(zh !== undefined ? { zh } : {}) };
-	};
 	const greeting = text(c.greeting, 'chat.greeting', 300);
 	if (greeting !== undefined) chat.greeting = greeting;
 	const placeholder = text(c.placeholder, 'chat.placeholder', 200);

@@ -27,21 +27,24 @@ export function createEmpty(ctx: Ctx, c: Conversation): EmptyView {
 	const sub = h('p', 'c-greeting-sub');
 	const slot = h('div', 'c-empty-slot');
 	const list = h('div', 'c-suggestions');
-	list.setAttribute('role', 'list');
+	list.setAttribute('role', 'group');
 	list.setAttribute('aria-label', s.suggestions);
 	const fine = h('p', 'c-fine', s.reassure);
 	scope.effect(() => {
 		const mode = actsWithoutAsking(c);
-		fine.textContent = mode ? t(s.reassureFree, { mode }) : s.reassure;
+		fine.textContent = mode ? t(s.reassureFree, { mode }) : c.voice.conversing.get() ? s.voicePermission : s.reassure;
 	});
 	el.append(h('div', 'c-empty-inner', resume, title, sub, slot, list, fine));
 
 	scope.effect(() => {
 		const offline = c.indicator.get() === 'offline';
 		const agent = c.agentName.get() || c.agent.get()?.name || s.yourAgent;
-		title.textContent = offline ? s.offlineTitle : greetingText(ctx, agent);
+		const calling = c.voice.conversing.get();
+		title.textContent = offline ? s.offlineTitle : calling ? agent : greetingText(ctx, agent);
 		el.toggleAttribute('data-offline', offline);
+		el.toggleAttribute('data-call', calling);
 		if (offline) sub.replaceChildren(withCode(s.offlineSub));
+		else if (calling) sub.textContent = t(s.voiceOn, { computer: hub.info.get()?.name ?? s.yourComputer });
 		else {
 			const computer = hub.info.get()?.name ?? s.yourComputer;
 			const folder = c.cwd.get().split(/[\\/]/).filter(Boolean).slice(-2).join('/');
@@ -59,12 +62,12 @@ export function createEmpty(ctx: Ctx, c: Conversation): EmptyView {
 	scope.effect(() => {
 		const online = c.status.get() === 'online';
 		const items = ctx.app.chat?.suggestions ?? [];
-		list.hidden = !items.length;
+		// Suggestions fill the text composer. Never send a draft to a hidden input.
+		list.hidden = !items.length || c.voice.conversing.get();
 		list.replaceChildren(
 			...items.map((item) => {
 				const b = h('button', 'c-suggestion', icon(item.icon ?? 'sparkles', { size: 18 }), h('span', '', localized(item.text, ctx.lang) ?? ''));
 				b.type = 'button';
-				b.setAttribute('role', 'listitem');
 				b.disabled = !online;
 				b.addEventListener('click', () => ctx.fill(suggestionPrompt(item, ctx.lang)));
 				return b;

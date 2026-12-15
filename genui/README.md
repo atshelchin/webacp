@@ -571,6 +571,10 @@ docs/                          本文的几篇参考（app-config、security、p
 
 ## 11. 测试
 
+聊天单测在每个文件调用一次 `tests/chat-fixture.ts` 的 `chatFixture()`。默认等会话就绪，只需设备信息时传 `'online'`。账户测试的 `accountFixture()` 逆序还原模拟 DOM。视图、语音和跟读的 Chrome 脚本共用 `tests/chat-browser-runner.ts`，各自保留输入节奏、失败诊断和启动参数。图片、音频和视频的属性只在 `src/components/media-spec.ts` 定义，`tests/lazy.test.ts` 检查播放器和注册表的一致性。
+
+切换 agent 后继续同一会话（`dc626b3`）由 `chat-hub.test.ts` 的 `another agent` 和 `chat-history.test.ts` 的 `from the device record` 检查，覆盖按序重放各段和侧栏合并。提案审批（`bc82ab2`）在 GenUI 只涉及 0.3–0.7 设备。`a legacy guide proposal waits for the person` 检查用户决定前不回复，批准或拒绝均不替用户发起一轮对话。设备上的 agent 如何执行规则不在此测试范围内。
+
 | 命令 | 内容 | 需要 |
 | --- | --- | --- |
 | `bun test` | 56 个文件、1 029 个测试（2026-12-12）：程序密钥（`program-keys`、`program-secret`、`headless`、`headless-cli`）、协议、文档、状态、动作、运行时、多文档、差量、calc/数学解析、配置与示例、存储、signal、主题、WebACP 线路层、sub3（假 sub3）、聊天引擎（假 relay + 假设备 + 脚本 agent，进程内：账号、终端、生命周期、记录、启动、上下文、历史）、语音（对齐、排序、朗读进度、控制器）、二维码编解码、扫码静态图、Lumen、沙箱库（已发布向量）、站点渲染、guide 体积与充分性、懒加载、线程的折叠规则（`chat-fold`） | Bun |

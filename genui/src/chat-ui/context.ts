@@ -11,7 +11,8 @@ import type { AppearanceMode } from '../styles/theme.ts';
 
 export type LanguagePref = 'auto' | 'en' | 'zh';
 
-export interface Ctx {
+/** Shared between the app constructor and its views. */
+export interface ChatInputs {
 	hub: Hub;
 	s: Strings;
 	lang: 'en' | 'zh';
@@ -28,6 +29,9 @@ export interface Ctx {
 	language: LanguagePref;
 	setLanguage(pref: LanguagePref): void;
 	toast(text: string, tone?: string): void;
+}
+
+export interface Ctx extends ChatInputs {
 	/** A trusted confirmation (our dialog, our words). */
 	confirm(message: string, options?: { ok?: string; danger?: boolean; title?: string }): Promise<boolean>;
 	/** Opens an image full screen (seam: the zoom/pan viewer replaces viewer.ts). `trigger`:

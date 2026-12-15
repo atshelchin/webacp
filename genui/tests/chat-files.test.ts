@@ -1,28 +1,16 @@
 // Opening a file the agent named (WebACP §3.12; src/chat/file-open.ts) against the fake device:
 // each refusal in its own words, files with secrets (0.9), a big file read in parts on 0.9+ (progress,
 // Cancel, the memory bound, a file that changes meanwhile) and left as it was on older devices.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { MAX_ASSEMBLED, PART } from '../src/chat/file-open.ts';
 import type { TransferItem } from '../src/chat/types.ts';
 import { effect } from '../src/signal.ts';
 import { holdsSecrets } from './fake-relay.ts';
-import { setup, until } from './chat-kit.ts';
+import { until } from './chat-kit.ts';
+import { chatFixture } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	for (const s of stops) s();
-	stops = [];
-});
-
-async function ready(o: Parameters<typeof setup>[0] = {}) {
-	const t = await setup(o);
-	stops.push(() => t.hub.stop());
-	await t.hub.start();
-	const c = t.hub.current.peek() as ConversationImpl;
-	await until(() => c.status.peek() === 'online' && !!t.hub.info.peek(), 'online');
-	return { ...t, c };
-}
+const { ready } = chatFixture('online');
 
 const P = '/home/u/projects';
 /** `n` bytes that differ from part to part. */

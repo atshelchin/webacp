@@ -57,7 +57,7 @@ export interface ThreadOptions {
 }
 
 export interface ThreadView extends View {
-	/** Scroll to the latest (smoothly unless asked not to). */
+	/** Scroll to the latest (smoothly when idle and motion is allowed). */
 	toBottom(smooth?: boolean): void;
 	/** Bring an item into view (loading the part of the conversation it is in). */
 	reveal(itemId: number): boolean;
@@ -151,12 +151,24 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 	/** The block a turn in progress was started from: following the bottom stops where it would leave the view's top. */
 	let anchor: HTMLElement | null = null;
 
+	// A scroll event arrives later. The reply may already have grown again
+	// by then, so compare with where we put the reader, not the new bottom.
+	let pinned: number | null = null;
+	function pin(top: number) {
+		scroller.scrollTop = top;
+		pinned = scroller.scrollTop;
+	}
+
 	function toBottom(smooth = false) {
 		anchor = null;
-		atBottom.set(true);
 		const top = scroller.scrollHeight;
-		if (smooth && !reduced) scroller.scrollTo({ top, behavior: 'smooth' });
-		else scroller.scrollTop = top;
+		// A smooth scroll targets a fixed position. During streaming its first
+		// frames would look like scrolling away, leaving new text below it.
+		if (smooth && !reduced && !c.busy.peek()) scroller.scrollTo({ top, behavior: 'smooth' });
+		else {
+			atBottom.set(true);
+			pin(top);
+		}
 	}
 	/** A pointer is down in the thread: nothing moves under it until it is up (a press lands where it began). */
 	let held = false;
@@ -174,22 +186,29 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 			const limit = scroller.scrollTop + anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8;
 			top = Math.min(bottom, Math.max(scroller.scrollTop, limit));
 		}
-		if (Math.abs(scroller.scrollTop - top) >= 1) scroller.scrollTop = top;
+		if (Math.abs(scroller.scrollTop - top) >= 1) pin(top);
 		// Held back by the block: more is below, the jump button says so.
 		if (bottom - top >= STICK_PX) atBottom.set(false);
 	};
-	scope.on(scroller, 'scroll', () => atBottom.set(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < STICK_PX), { passive: true });
+	scope.on(scroller, 'scroll', () => {
+		const top = scroller.scrollTop;
+		if (top !== pinned) atBottom.set(scroller.scrollHeight - top - scroller.clientHeight < STICK_PX);
+		pinned = null;
+	}, { passive: true });
 	scope.on(content, 'pointerdown', () => (held = true));
 	scope.on(window, 'pointerup', release);
 	scope.on(window, 'pointercancel', release);
-	const mutations = new MutationObserver(stick);
-	mutations.observe(content, { childList: true, subtree: true, characterData: true });
+	// Wait for layout. A mutation callback can run before a pending scroll
+	// event and undo the reader's movement. Most tokens change no height.
 	const sizes = new ResizeObserver(stick);
+	sizes.observe(top);
 	sizes.observe(content);
 	sizes.observe(scroller);
-	scope.add(() => (mutations.disconnect(), sizes.disconnect()));
+	scope.add(() => sizes.disconnect());
 	scope.effect(() => {
-		jump.hidden = atBottom.get();
+		const hide = atBottom.get();
+		if (hide && document.activeElement === jump) scroller.focus({ preventScroll: true });
+		jump.hidden = hide;
 	});
 
 	/** Which agent items end a reply: the last agent text before the person's next turn (or the end, once the turn is over). Only from `from` on. */

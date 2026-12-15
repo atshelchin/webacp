@@ -1,7 +1,7 @@
 // An agent outlives a page reload: the tab takes its own parked run back (§3.7) by
 // itself, mid-turn included; without one, the conversation on screen reopens its
 // agent in the background. Against the fake device with parking (tests/fake-relay.ts).
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { memoryBackend } from '../src/storage.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { memoryTranscripts } from '../src/chat/transcripts.ts';
@@ -9,12 +9,9 @@ import type { AgentItem, PrefStore } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
 import { World, chatAgent } from './fake-relay.ts';
 import { page, until } from './chat-kit.ts';
+import { chatFixture } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	for (const stop of stops) stop();
-	stops = [];
-});
+const { stops } = chatFixture();
 
 /** One browser tab that can reload: the same local storage, session storage and transcripts each time. */
 async function tab() {

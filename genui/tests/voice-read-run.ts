@@ -11,68 +11,16 @@
 // highlight; the browser route over the REAL voice list with a stand-in
 // speechSynthesis (boundaries from local voices, estimates for remote ones).
 // Ports 48865 (page) and 48866 (DevTools). Only what is started here is stopped.
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, normalize, sep } from 'node:path';
-import { buildVendor } from '../scripts/build.ts';
-import { jsqrFix } from '../src/scan/jsqr-fix.ts';
-import { type Chrome, type Page, launchChrome } from './cdp.ts';
+import { join } from 'node:path';
+import type { Page } from './cdp.ts';
+import { assert, evaluate, pressAt, pressWithTiming, runChatPage, shots } from './chat-browser-runner.ts';
 
-const TESTS = import.meta.dir;
-const args = process.argv.slice(2);
-const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1]! : '';
-const work = mkdtempSync(join(process.env.VOICE_TMP ?? tmpdir(), 'genui-read-'));
-const site = join(work, 'site');
-let chrome: Chrome | null = null;
-let server: ReturnType<typeof Bun.serve> | null = null;
-/** ms the voice chunk is held back (0: served at once). */
-let slowVoice = 0;
-async function cleanup() {
-	await chrome?.close().catch(() => {});
-	server?.stop(true);
-	rmSync(work, { recursive: true, force: true });
-}
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void cleanup().then(() => process.exit(130)));
-
-const results: { name: string; ok: boolean; detail: string }[] = [];
-let lookNow: (() => Promise<unknown>) | null = null;
-async function check(name: string, fn: () => Promise<string | void>) {
-	try {
-		const detail = (await fn()) ?? '';
-		results.push({ name, ok: true, detail });
-		console.log(`PASS  ${name}${detail ? `  (${detail})` : ''}`);
-	} catch (e) {
-		if (lookNow) e = new Error(`${e instanceof Error ? e.message : String(e)}\n      now: ${JSON.stringify(await lookNow().catch(() => null))}`);
-		results.push({ name, ok: false, detail: e instanceof Error ? e.message : String(e) });
-		console.log(`FAIL  ${name}\n      ${e instanceof Error ? e.message : String(e)}`);
-	}
-}
-function assert(condition: unknown, message: string): asserts condition {
-	if (!condition) throw new Error(message);
-}
-
-async function press(page: Page, selector: string, hold = 90) {
-	const box = await page.waitFor<{ x: number; y: number }>(`T.box(${JSON.stringify(selector)})`, `visible ${selector}`, 8000);
-	await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
-	await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', buttons: 1, clickCount: 1 });
-	await Bun.sleep(hold);
-	await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', buttons: 0, clickCount: 1 });
-	await Bun.sleep(50);
-}
-async function pressAt(page: Page, box: { x: number; y: number } | null, hold = 90) {
-	if (!box) throw new Error('nothing to press');
-	await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
-	await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', buttons: 1, clickCount: 1 });
-	await Bun.sleep(hold);
-	await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', buttons: 0, clickCount: 1 });
-	await Bun.sleep(50);
-}
+const press = pressWithTiming(90, 50);
 async function key(page: Page, key: string, code: string, keyCode: number) {
 	await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, ...(key.length === 1 ? { text: key } : {}) });
 	await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode });
 	await Bun.sleep(60);
 }
-const t = (page: Page) => <T = any>(expr: string) => page.eval<T>(`(async () => (${expr}))()`);
 const norm = (s: string | null) => (s ?? '').replace(/\s+/g, ' ').trim();
 
 interface Look {
@@ -95,7 +43,7 @@ interface Look {
 	speakingId: number;
 }
 /** Samples the highlight against the clip: how often the highlighted word is the word being said (±90 ms), and whether it ever went back within a sentence. */
-async function sample(T: ReturnType<typeof t>, n: number, every = 70) {
+async function sample(T: ReturnType<typeof evaluate>, n: number, every = 70) {
 	const looks: Look[] = [];
 	for (let i = 0; i < n; i++) {
 		looks.push(await T<Look>('T.look()'));
@@ -113,29 +61,17 @@ async function sample(T: ReturnType<typeof t>, n: number, every = 70) {
 	return { looks, scored: scored.length, hits: hits.length, rate: scored.length ? hits.length / scored.length : 0, backwards, sentences, sources: [...new Set(scored.map((l) => l.source))], misses: scored.filter((l) => !hits.includes(l)).map((l) => `${l.word}≠${l.expected}@${l.t.toFixed(2)}`) };
 }
 
-let code = 1;
-try {
-	const r = await Bun.build({ entrypoints: [join(TESTS, 'voice-read.html')], outdir: site, target: 'browser', plugins: [jsqrFix], splitting: true, naming: { entry: '[name].[ext]', chunk: '[name]-[hash].[ext]', asset: '[name]-[hash].[ext]' } });
-	if (!r.success) throw new AggregateError(r.logs, r.logs.join('\n'));
-	await buildVendor(site);
-	server = Bun.serve({
-		port: 48865,
-		hostname: 'localhost',
-		async fetch(req) {
-			let path = decodeURIComponent(new URL(req.url).pathname);
-			if (path.endsWith('/')) path += 'index.html';
-			const file = normalize(join(site, path));
-			if (!file.startsWith(site + sep) || !(await Bun.file(file).exists())) return new Response('Not found', { status: 404 });
-			// The voice chunk, late on request: its import then happens after the tap that needs it.
-			if (slowVoice && /\/voice-kit-[\w]+\.js$/.test(path)) await Bun.sleep(slowVoice);
-			return new Response(Bun.file(file), { headers: { 'cache-control': 'no-store' } });
-		},
-	});
-	chrome = await launchChrome(48866, work, ['--mute-audio', '--autoplay-policy=no-user-gesture-required']);
-	console.log(`Chrome pid ${chrome.pid}, page http://localhost:48865/voice-read.html`);
-	const page = await chrome.page();
-	const T = t(page);
-	lookNow = () => T('[T.look(), document.querySelector(".c-ra-player")?.hidden, [...document.querySelectorAll(".c-ra-player button")].map((b) => (b.getAttribute("aria-label") ?? b.textContent) + (b.disabled ? "(off)" : ""))]');
+await runChatPage({
+	entry: 'voice-read.html',
+	port: 48865,
+	tmp: process.env.VOICE_TMP,
+	prefix: 'genui-read-',
+	flags: ['--mute-audio', '--autoplay-policy=no-user-gesture-required'],
+}, async (suite) => {
+	const { page, check } = suite;
+	const T = evaluate(page);
+	const lookNow = () => T('[T.look(), document.querySelector(".c-ra-player")?.hidden, [...document.querySelectorAll(".c-ra-player button")].map((b) => (b.getAttribute("aria-label") ?? b.textContent) + (b.disabled ? "(off)" : ""))]');
+	suite.onFailure = async () => `\n      now: ${JSON.stringify(await lookNow().catch(() => null))}`;
 	const open = async (query = '', width = 1024, height = 800, dark = false) => {
 		await page.viewport(width, height, dark);
 		await page.goto(`http://localhost:48865/voice-read.html${query}`);
@@ -370,7 +306,7 @@ try {
 	// the tap: the tap itself unlocks audio (the <audio> element and an empty utterance, what iOS
 	// needs inside the gesture), and the reply is spoken once the code is there.
 	await check('read aloud, first use: the voice chunk arrives after the tap (served late); audio unlocked in the tap, speechSynthesis.speak after the import', async () => {
-		slowVoice = 400;
+		suite.delays.voice = 400;
 		try {
 			await T('T.hub.setVoiceOut("browser")');
 			await T(`(() => {
@@ -396,7 +332,7 @@ try {
 			await press(page, '.c-ra-close');
 			return `not loaded at the tap; in the tap: ${unlock.map(([w]) => w).join(' + ')}; then spoke “${said[1].slice(0, 24)}…”`;
 		} finally {
-			slowVoice = 0;
+			suite.delays.voice = 0;
 		}
 	});
 	await check('browser voice, remote best voice (no boundaries): estimated words advance in order', async () => {
@@ -498,15 +434,4 @@ try {
 			}
 		}
 	}
-
-	const problems = page.problems.filter((p) => p.kind !== 'csp' || !/favicon/.test(p.text));
-	if (problems.length) console.log(`page problems:\n${problems.map((p) => `  [${p.kind}] ${p.text}`).join('\n')}`);
-	const failed = results.filter((r) => !r.ok).length;
-	console.log(`${failed ? 'FAIL' : 'PASS'} ${results.length - failed}/${results.length}`);
-	code = failed ? 1 : 0;
-} catch (e) {
-	console.error(e instanceof Error ? (e.stack ?? e.message) : String(e));
-} finally {
-	await cleanup();
-}
-process.exit(code);
+});

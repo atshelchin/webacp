@@ -2,43 +2,15 @@
 // in one tab shows in the others without a reload. The PrefStore
 // (localStorage) is the durable copy; a BroadcastChannel carries changes
 // between live tabs, the `storage` event is the fallback. Every change goes
-// through one deterministic merge, so two tabs writing at once converge.
+// through a common merge, subject to the list and tombstone limits.
+import { historyEntries, isUserTitle, resolveHistoryEntry } from '../../../clients/ts/history.ts';
 import type { BroadcastLike, HistoryEntry, HistoryGroup, PrefStore } from './types.ts';
 import type { ChatStrings } from './strings.ts';
 import { isObject, readJson, str, writeJson } from './util.ts';
 
 export type SyncState = { entries: HistoryEntry[]; forgotten: string[] };
 
-const MAX = 100;
-/** The person's own titles are kept a little past MAX. */
-const MAX_KEPT = 120;
-const MAX_FORGOTTEN = 500;
-
-/** The title's claim as a total order: the person's title beats an agent's,
- * which beats the first-prompt one; within a rank the newer wins, then the
- * text (a deterministic tiebreak). The max keeps the person's title whichever
- * order two tabs merge in. */
-const titleRank = (e: HistoryEntry) => (e.titleBy === 'user' ? 2 : e.titleBy === 'agent' ? 1 : 0);
-export function laterTitle(a: HistoryEntry, b: HistoryEntry): HistoryEntry {
-	if (titleRank(a) !== titleRank(b)) return titleRank(a) > titleRank(b) ? a : b;
-	if ((a.titleAt ?? 0) !== (b.titleAt ?? 0)) return (a.titleAt ?? 0) > (b.titleAt ?? 0) ? a : b;
-	return a.title >= b.title ? a : b;
-}
-
-const tie = (e: HistoryEntry) => JSON.stringify(e);
-
-/** Two states of one conversation, field by field: the newer state for the rest,
- * the stronger claim for the title. Commutative, associative and idempotent. */
-export function resolveEntry(a: HistoryEntry, b: HistoryEntry): HistoryEntry {
-	const newer = b.updated > a.updated || (b.updated === a.updated && tie(b) > tie(a)) ? b : a;
-	const titled = laterTitle(a, b);
-	const out: HistoryEntry = { ...newer, title: titled.title };
-	delete out.titleBy;
-	delete out.titleAt;
-	if (titled.titleBy) out.titleBy = titled.titleBy;
-	if (titled.titleAt !== undefined) out.titleAt = titled.titleAt;
-	return out;
-}
+export { laterTitle, resolveHistoryEntry as resolveEntry } from '../../../clients/ts/history.ts';
 
 /** A stored or broadcast entry, checked (other tabs are ours, but old pages wrote other shapes). */
 export function cleanEntry(v: unknown): HistoryEntry | null {
@@ -59,28 +31,11 @@ export function cleanEntry(v: unknown): HistoryEntry | null {
 	return e;
 }
 
-/** The merge: the same changes in any order, any number of times, give the same list.
- * Forgetting is a tombstone, so a peer's older list cannot bring an entry back. */
+// GenUI has always kept the last 500 tombstones in lexical order.
 export function mergeHistory(entries: unknown[], forgotten: unknown[]): SyncState {
 	const gone = new Set(forgotten.filter((f): f is string => typeof f === 'string'));
-	const byId = new Map<string, HistoryEntry>();
-	for (const raw of entries) {
-		const e = cleanEntry(raw);
-		if (!e || gone.has(e.sessionId)) continue;
-		const prev = byId.get(e.sessionId);
-		byId.set(e.sessionId, prev ? resolveEntry(prev, e) : e);
-	}
-	// A conversation continued with another agent lists its earlier sessions as
-	// segments: those earlier entries leave the list (a function of the whole
-	// union, so the merge stays order-independent).
-	const earlier = new Set<string>();
-	for (const e of byId.values()) for (const s of e.segments ?? []) if (s !== e.sessionId) earlier.add(s);
-	// A total order (the session id breaks ties), so the cut below is the same everywhere.
-	const order = (a: HistoryEntry, b: HistoryEntry) => b.updated - a.updated || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0);
-	const sorted = [...byId.values()].filter((e) => !earlier.has(e.sessionId)).sort(order);
-	const kept = sorted.slice(0, MAX);
-	for (const e of sorted.slice(MAX)) if (kept.length < MAX_KEPT && e.titleBy === 'user') kept.push(e);
-	return { entries: kept.sort(order), forgotten: [...gone].sort().slice(-MAX_FORGOTTEN) };
+	const kept = historyEntries(entries.map(cleanEntry), gone, { resolve: resolveHistoryEntry, keep: isUserTitle });
+	return { entries: kept, forgotten: [...gone].sort().slice(-500) };
 }
 
 type Message = { kind: 'state'; key: string; from: string; entries: unknown[]; forgotten: unknown[] } | { kind: 'request'; key: string; from: string };

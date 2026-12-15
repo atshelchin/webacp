@@ -3,27 +3,14 @@
 // WAV clip; the computer's voice is the default there unless the person chose this browser's; a
 // language the computer has not installed is asked again without one; a failure says that sentence
 // with the browser's voice.
-import { afterEach, describe, expect, test } from 'bun:test';
-import type { ConversationImpl } from '../src/chat/conversation.ts';
+import { describe, expect, test } from 'bun:test';
 import { computerVoice, readsAloudWith, streamsSpeech, voiceHearing } from '../src/chat/device-voice.ts';
 import type { DeviceInfo } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
-import { setup, until } from './chat-kit.ts';
+import { until } from './chat-kit.ts';
+import { chatFixture } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	for (const s of stops) s();
-	stops = [];
-});
-
-async function ready(o: Parameters<typeof setup>[0] = {}) {
-	const t = await setup(o);
-	stops.push(() => t.hub.stop());
-	await t.hub.start();
-	const c = t.hub.current.peek() as ConversationImpl;
-	await until(() => c.phase.peek() === 'ready', 'prepared');
-	return { ...t, c };
-}
+const { ready } = chatFixture();
 
 async function readReply(t: Awaited<ReturnType<typeof ready>>, text: string) {
 	await t.c.send(`!say ${text}`);

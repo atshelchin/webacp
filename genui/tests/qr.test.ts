@@ -151,7 +151,7 @@ describe('round trips through jsQR', () => {
 				if (v < 40) expect(encodeQr(randomBytes(r, cap + 1), { ecc }).version).toBe(v + 1);
 				else expect(() => encodeQr(randomBytes(r, cap + 1), { ecc })).toThrow(RangeError);
 			}
-		});
+		}, 30_000);
 	}
 
 	test('every mask pattern decodes (forced through minVersion across many payloads)', () => {

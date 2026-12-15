@@ -42,8 +42,10 @@ export const METER_MS = 70;
 export const LEVEL_STEP = 0.02;
 const WORK: Record<string, string> = { execute: 'execute', read: 'read', edit: 'edit', delete: 'edit', move: 'edit', search: 'search', fetch: 'fetch', think: 'think' };
 
+/** Cancelling before the call request suppresses it; cancelling after it also hangs up. */
+export type CallStart = { requested: boolean; ended: boolean };
 /** A voice call on the computer: its voice's player, the microphone's samples not sent yet, whether the computer has the call. */
-type DeviceCall = { player: CallPlayer | null; pending: Int16Array[]; size: number; live: boolean; muted: boolean; unwatch?: () => void };
+type DeviceCall = CallStart & { player: CallPlayer | null; pending: Int16Array[]; size: number; live: boolean; muted: boolean; unwatch?: () => void };
 
 export class VoiceController implements Voice {
 	readonly message = signal<VoiceMessageState | null>(null);
@@ -171,10 +173,10 @@ export class VoiceController implements Voice {
 			return;
 		}
 		// Dropped meanwhile (the conversation was closed).
-		if (this.#take !== take) return;
+		if (this.#take !== take) return URL.revokeObjectURL(recording.url);
 		// The row goes and the mic is released now: sending waits for the whole turn.
 		this.#closeMessageMic();
-		if (recording.seconds < 0.5) return;
+		if (recording.seconds < 0.5) return URL.revokeObjectURL(recording.url);
 		try {
 			await this.#c.send(text, { recording });
 		} catch (error) {
@@ -207,21 +209,24 @@ export class VoiceController implements Voice {
 	async converse(on: boolean) {
 		const c = this.#c;
 		if (!on) return this.stop();
-		if (this.conversing.peek()) return;
+		if (this.conversing.peek() && this.conversation.peek()?.phase !== 'error') return;
+		if (c.status.peek() !== 'online') return this.#patch({ problem: c.s.deviceOffline });
 		// The computer takes calls: it listens, the page only sends the microphone (webacp docs/notes/voice-call.md).
 		const onDevice = c.callsOnDevice;
 		// Each turn would wait for the agent to run a transcriber (and, unattended, allow it to): said, not started (§3.8).
 		const info = c.hub.info?.peek();
 		if (!onDevice && info && c.hearing === 'files') return void c.notice(fill(c.s.voiceConversationUnavailable, { computer: info.name }), 'info');
-		c.hub.voiceActive.set(c);
-		c.onVoiceMode(true);
 		const run = ++this.#run;
 		this.#level = 0;
 		this.conversation.set({ phase: 'starting', level: 0, heard: false, problem: '' });
+		c.hub.voiceActive.set(c);
+		c.onVoiceMode(true);
 		if (onDevice) return this.#callOnDevice(run);
 		try {
-			// The voice chunk (the speaker, read-along), when not here yet, comes with the microphone.
-			const mic = await (c.hub.speechLoaded() ? this.#env.openMic() : Promise.all([this.#env.openMic(), c.hub.speech()]).then(([m]) => m));
+			// openMic uses the same voice chunk. Do not ask for permission after cancellation.
+			if (!c.hub.speechLoaded()) await c.hub.speech();
+			if (run !== this.#run) return;
+			const mic = await this.#env.openMic();
 			if (run !== this.#run) return mic.close();
 			this.#talkMic = mic;
 			this.#listen();
@@ -236,8 +241,9 @@ export class VoiceController implements Voice {
 					this.#loop();
 				}) ?? null;
 			this.#loop();
+			c.voiceReady();
 		} catch (error) {
-			if (run === this.#run) this.conversation.set({ phase: 'error', level: 0, heard: false, problem: message(error) });
+			if (run === this.#run) this.#end(message(error));
 		}
 	}
 
@@ -255,11 +261,10 @@ export class VoiceController implements Voice {
 
 	async #callOnDevice(run: number) {
 		const c = this.#c;
-		const call: DeviceCall = { player: null, pending: [], size: 0, live: false, muted: false };
+		const call: DeviceCall = { player: null, pending: [], size: 0, live: false, muted: false, requested: false, ended: false };
 		this.#call = call;
 		const fail = (error: unknown) => {
-			if (run !== this.#run) return;
-			this.conversation.set({ phase: 'error', level: 0, heard: false, problem: message(error) });
+			if (run === this.#run) this.#end(message(error));
 		};
 		try {
 			const player = await this.#env.callPlayer!();
@@ -268,18 +273,19 @@ export class VoiceController implements Voice {
 			const mic = await this.#env.openMic({ pcm: (samples) => this.#callSamples(call, samples), failed: fail });
 			if (run !== this.#run) return mic.close();
 			this.#talkMic = mic;
-			await c.startCall(this.#callSettings());
+			await c.startCall(this.#callSettings(), call);
 			if (run !== this.#run) return;
 			call.live = true;
-			this.#patch({ phase: 'listening', heard: false });
+			this.#patch({ phase: 'listening', heard: false, speaking: false });
 			// The pause chosen (or tap-to-send) during the call: the computer waits accordingly.
 			let first = true;
 			call.unwatch = effect(() => {
 				const settings = this.#callSettings(true);
 				if (first) return void (first = false);
-				c.startCall(settings).catch(fail);
+				c.startCall(settings, call).catch(fail);
 			});
 			this.#callMeter(run);
+			c.voiceReady();
 		} catch (error) {
 			fail(error);
 		}
@@ -315,11 +321,13 @@ export class VoiceController implements Voice {
 		const mic = this.#talkMic;
 		if (!mic || run !== this.#run) return;
 		const at = this.#env.now();
-		this.#level = this.#level * 0.6 + mic.level() * 0.4;
+		if (!this.#call?.muted) this.#level = this.#level * 0.6 + mic.level() * 0.4;
+		// PCM may arrive ahead of playback and keep playing after synthesis finishes.
+		const speaking = !!this.#call?.player?.playing();
 		const state = this.conversation.peek();
-		if (state && Math.abs(this.#level - state.level) >= LEVEL_STEP && at - this.#shownAt >= METER_MS) {
+		if (state && (state.speaking !== speaking || (Math.abs(this.#level - state.level) >= LEVEL_STEP && at - this.#shownAt >= METER_MS))) {
 			this.#shownAt = at;
-			this.#patch({ level: this.#level });
+			this.#patch({ level: this.#level, speaking });
 		}
 		this.#talkFrame = this.#env.frame(() => this.#callMeter(run));
 	}
@@ -338,10 +346,13 @@ export class VoiceController implements Voice {
 				if (params?.action === 'duck') player?.duck(DUCK);
 				else if (params?.action === 'release') player?.duck(1);
 				// Stopped: what plays and what waits (the computer stopped saying it).
-				else if (params?.action === 'interrupt') player?.flush();
+				else if (params?.action === 'interrupt') {
+					player?.flush();
+					this.#patch({ speaking: false });
+				}
 				return;
 			case '_webacp/voice/hearing':
-				return this.#patch({ heard: params?.on === true });
+				return this.#patch({ heard: !call.muted && params?.on === true });
 			case '_webacp/voice/heard':
 				return this.#patch({ heard: false });
 			case '_webacp/voice/error':
@@ -372,6 +383,7 @@ export class VoiceController implements Voice {
 	async #sendTalk() {
 		const current = this.#talk;
 		if (!current || !this.#talkMic) return;
+		const run = this.#run;
 		const from = this.#from;
 		const to = this.#lastSpeech + SUFFIX_SECONDS;
 		const cuts = this.#cuts;
@@ -387,23 +399,24 @@ export class VoiceController implements Voice {
 		try {
 			// Only the person's words (and a moment around them): not the agent's voice before, not the quiet after (§4.4).
 			const recording = await current.finish(from, Math.max(from + 0.5, to), cuts);
-			if (recording.seconds >= 0.5) await this.#c.send('', { attachments: [], recording });
+			if (run === this.#run && recording.seconds >= 0.5) await this.#c.send('', { attachments: [], recording });
+			else URL.revokeObjectURL(recording.url);
 		} catch (error) {
-			this.#patch({ problem: message(error) });
+			if (run === this.#run) this.#patch({ problem: message(error) });
 		}
 	}
 
 	#loop() {
 		const mic = this.#talkMic;
 		if (!mic) return;
-		const now = mic.level();
+		const now = this.#talk ? mic.level() : 0;
 		const at = this.#env.now();
 		this.#level = this.#level * 0.6 + now * 0.4;
 		// The meter shows every sound; the detectors hear only a person's voice.
-		const speech = this.#gate.feed(now, mic.voicing?.() ?? 1, at, mic.speech?.() ?? NaN);
 		const dt = this.#frameAt ? Math.min(100, at - this.#frameAt) : 0;
 		this.#frameAt = at;
 		if (this.#talk) {
+			const speech = this.#gate.feed(now, mic.voicing?.() ?? 1, at, mic.speech?.() ?? NaN);
 			if (speech > VOICE_IN) {
 				const at = this.#talk.seconds;
 				// Talking again after a long pause: most of the pause need not be sent.
@@ -457,6 +470,8 @@ export class VoiceController implements Voice {
 			return;
 		}
 		this.#unduck();
+		// Between replies the echo fades and the next playback needs its own grace period.
+		if (!playing) this.#barge.feed(0, at, false);
 		// Chosen meanwhile (in the settings): the turn under way waits as long as the next ones will.
 		const patience = this.#patience();
 		if (this.#turns.patience !== patience) {
@@ -543,6 +558,9 @@ export class VoiceController implements Voice {
 	}
 
 	tap() {
+		const state = this.conversation.peek();
+		if (!state || state.phase === 'starting') return;
+		if (state.phase === 'error') return void this.converse(true);
 		if (this.#call) return this.#c.callNotify('_webacp/voice/tap');
 		const c = this.#c;
 		// What they said goes out (it waits if the agent works with a tool) …
@@ -553,27 +571,41 @@ export class VoiceController implements Voice {
 
 	toggleMute() {
 		const state = this.conversation.peek();
-		if (!state) return;
+		if (!state || state.phase === 'starting' || state.phase === 'error') return;
+		this.#level = 0;
 		if (this.#call) {
 			const on = state.phase !== 'muted';
 			this.#call.muted = on;
+			this.#call.pending.length = this.#call.size = 0;
 			this.#c.callNotify('_webacp/voice/mute', { on });
-			return this.#patch({ phase: on ? 'muted' : 'listening', heard: false });
+			return this.#patch({ phase: on ? 'muted' : 'listening', heard: false, level: 0 });
 		}
 		if (state.phase === 'muted') return this.#listen();
 		this.#talk?.cancel();
 		this.#talk = null;
 		this.#unduck();
-		this.#patch({ phase: 'muted', heard: false });
+		this.#patch({ phase: 'muted', heard: false, level: 0 });
 	}
 
 	/** Ends the voice conversation and any recording. */
 	stop() {
+		this.#end();
+		if (this.#take) this.discard();
+	}
+
+	disconnected() {
+		const state = this.conversation.peek();
+		if (state && state.phase !== 'error') this.#end(this.#c.s.deviceOffline);
+	}
+
+	/** Failures release everything like a hangup, keeping only the error and retry control. */
+	#end(problem?: string) {
 		this.#run++;
 		const call = this.#call;
 		this.#call = null;
 		if (call) {
-			if (call.live) this.#c.callNotify('_webacp/voice/hangup');
+			call.ended = true;
+			if (call.live || call.requested) this.#c.callNotify('_webacp/voice/hangup');
 			call.unwatch?.();
 			call.player?.close();
 		}
@@ -590,12 +622,11 @@ export class VoiceController implements Voice {
 		this.#talk = null;
 		this.#talkMic?.close();
 		this.#talkMic = null;
-		this.conversation.set(null);
+		this.conversation.set(problem === undefined ? null : { phase: 'error', level: 0, heard: false, problem });
 		const c = this.#c;
 		if (c.hub.voiceActive.peek() === c) {
-			c.hub.voiceActive.set(null);
+			if (problem === undefined) c.hub.voiceActive.set(null);
 			c.onVoiceMode(false);
 		}
-		if (this.#take) this.discard();
 	}
 }

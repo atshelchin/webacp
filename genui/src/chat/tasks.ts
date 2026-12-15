@@ -171,7 +171,7 @@ export function createTasks(hub: HubImpl): TasksEngine {
 	/** Computers whose results from before this page load were summed up already. */
 	const greeted = new Set<string>();
 	/** Results this page marked seen (`device:id:ended`): an answer that left the computer before the mark
-	 * reached it (a list asked for meanwhile, or a change it told) does not show them unseen again. */
+	 * reached it (a list, a saved edit or a change it told) does not show them unseen again. */
 	const markedSeen = new Set<string>();
 	const withMarks = (device: string, t: Task): Task =>
 		t.last && !t.last.seen && markedSeen.has(`${device}:${t.id}:${t.last.ended}`) ? { ...t, last: { ...t.last, seen: true } } : t;
@@ -290,8 +290,9 @@ export function createTasks(hub: HubImpl): TasksEngine {
 		if (typeof checked === 'string') throw new TaskError('invalid', checked);
 		const device = here();
 		const r = await call('_webacp/tasks/put', checked);
-		const task = readTask(r?.task);
-		if (!task) throw new TaskError('failed', 'the computer answered something unexpected');
+		const read = readTask(r?.task);
+		if (!read) throw new TaskError('failed', 'the computer answered something unexpected');
+		const task = withMarks(device, read);
 		if (device === here()) keep(task, device);
 		return task;
 	}

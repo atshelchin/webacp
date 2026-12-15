@@ -17,48 +17,13 @@
 // the release. With --shots <dir>: screenshots (light and dark, desktop and 390 px).
 // Ports 48870 (page) and 48871 (DevTools). Only the server and the Chrome process
 // started here are stopped; the temporary directory is removed.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, normalize, sep } from 'node:path';
-import { buildVendor } from '../scripts/build.ts';
-import { jsqrFix } from '../src/scan/jsqr-fix.ts';
-import { type Chrome, type Page, launchChrome } from './cdp.ts';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Page } from './cdp.ts';
+import { assert, evaluate, runChatPage, shots } from './chat-browser-runner.ts';
 
-const TESTS = import.meta.dir;
 const args = process.argv.slice(2);
-const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1]! : '';
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1]! : '';
-const work = mkdtempSync(join(process.env.VIEWS_TMP ?? tmpdir(), 'genui-views-'));
-const site = join(work, 'site');
-let chrome: Chrome | null = null;
-let server: ReturnType<typeof Bun.serve> | null = null;
-async function cleanup() {
-	await chrome?.close().catch(() => {});
-	server?.stop(true);
-	rmSync(work, { recursive: true, force: true });
-}
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void cleanup().then(() => process.exit(130)));
-
-const results: { name: string; ok: boolean; detail: string }[] = [];
-async function check(name: string, fn: () => Promise<string | void>) {
-	if (only && !name.toLowerCase().includes(only.toLowerCase())) return;
-	try {
-		await T('T.reset()');
-		const detail = (await fn()) ?? '';
-		const replaced = await T<string[]>('T.replaced()');
-		if (replaced.length) throw new Error(`pressed and replaced before the release: ${replaced.join(', ')}`);
-		results.push({ name, ok: true, detail });
-		console.log(`PASS  ${name}${detail ? `  (${detail})` : ''}`);
-	} catch (e) {
-		results.push({ name, ok: false, detail: e instanceof Error ? e.message : String(e) });
-		console.log(`FAIL  ${name}\n      ${e instanceof Error ? e.message : String(e)}`);
-		if (shots) await page.screenshot(join(shots, `FAIL-${results.length}.png`)).catch(() => {});
-	}
-}
-function assert(condition: unknown, message: string): asserts condition {
-	if (!condition) throw new Error(message);
-}
-
 let page: Page;
 let T: <R = any>(expr: string) => Promise<R>;
 type Box = { x: number; y: number; w: number; h: number; left: number; top: number };
@@ -110,26 +75,28 @@ const shot = async (name: string) => {
 	await page.screenshot(join(shots, `${name}.png`));
 };
 
-let code = 1;
-try {
-	const r = await Bun.build({ entrypoints: [join(TESTS, 'views-browser.html')], outdir: site, target: 'browser', plugins: [jsqrFix], splitting: true, naming: { entry: '[name].[ext]', chunk: '[name]-[hash].[ext]', asset: '[name]-[hash].[ext]' } });
-	if (!r.success) throw new AggregateError(r.logs, r.logs.join('\n'));
-	await buildVendor(site);
-	server = Bun.serve({
-		port: 48870,
-		hostname: 'localhost',
-		async fetch(req) {
-			let path = decodeURIComponent(new URL(req.url).pathname);
-			if (path.endsWith('/')) path += 'index.html';
-			const file = normalize(join(site, path));
-			if (!file.startsWith(site + sep) || !(await Bun.file(file).exists())) return new Response('Not found', { status: 404 });
-			return new Response(Bun.file(file), { headers: { 'cache-control': 'no-store' } });
-		},
-	});
-	chrome = await launchChrome(48871, work, ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--mute-audio']);
-	console.log(`Chrome pid ${chrome.pid}, page http://localhost:48870/views-browser.html`);
-	page = await chrome.page();
-	T = <R = any>(expr: string) => page.eval<R>(`(async () => (${expr}))()`);
+await runChatPage({
+	entry: 'views-browser.html',
+	port: 48870,
+	tmp: process.env.VIEWS_TMP,
+	prefix: 'genui-views-',
+	flags: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--mute-audio'],
+}, async (suite) => {
+	page = suite.page;
+	T = evaluate(page);
+	const { work } = suite;
+	if (shots) suite.onFailure = async (n) => { await page.screenshot(join(shots, `FAIL-${n}.png`)).catch(() => {}); };
+	async function check(name: string, fn: () => Promise<string | void>) {
+		if (only && !name.toLowerCase().includes(only.toLowerCase())) return;
+		await suite.check(name, async () => {
+			await T('T.reset()');
+			const detail = await fn();
+			const replaced = await T<string[]>('T.replaced()');
+			if (replaced.length) throw new Error(`pressed and replaced before the release: ${replaced.join(', ')}`);
+			return detail;
+		});
+	}
+
 	// File choosers: answered by the runner with real files.
 	const chooser: { files: string[] } = { files: [] };
 	page.ws.addEventListener('message', (ev: MessageEvent) => {
@@ -1029,15 +996,4 @@ try {
 			await press('.c-voice-end');
 		}
 	}
-
-	const problems = page.problems.filter((p) => p.kind !== 'csp' || !/favicon/.test(p.text));
-	if (problems.length) console.log(`page problems:\n${problems.map((p) => `  [${p.kind}] ${p.text}`).join('\n')}`);
-	const failed = results.filter((r) => !r.ok).length;
-	console.log(`${failed ? 'FAIL' : 'PASS'} ${results.length - failed}/${results.length}`);
-	code = failed ? 1 : 0;
-} catch (e) {
-	console.error(e instanceof Error ? (e.stack ?? e.message) : String(e));
-} finally {
-	await cleanup();
-}
-process.exit(code);
+});

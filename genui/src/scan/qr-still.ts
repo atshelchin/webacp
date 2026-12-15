@@ -308,8 +308,11 @@ export async function readStill(px: Pixels | Gray, jsqr: JsQr, options: StillOpt
 		const n = pixelsOf(s);
 		const estimate = n * (readPerPx + (s.r ? closePerPx : 0));
 		if (attempts && performance.now() - t0 + estimate > budget) continue;
-		if (attempts) await options.pause?.();
-		if (options.signal?.aborted) break;
+		if (attempts && options.pause) {
+			await options.pause();
+			if (options.signal?.aborted) break;
+			if (performance.now() - t0 + estimate > budget) continue;
+		}
 		let data: Uint8ClampedArray;
 		let w: number;
 		let h: number;

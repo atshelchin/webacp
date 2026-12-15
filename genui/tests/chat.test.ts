@@ -1,28 +1,16 @@
 // The chat core (src/chat): conversation lifecycle, sending, queueing and
 // prompt building, against the fake relay + device + scripted chat agent of
 // tests/fake-relay.ts, in-process (tests/chat-kit.ts).
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { memoryBackend } from '../src/storage.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { readAttachment } from '../src/chat/attachments.ts';
 import type { Attachment, Item } from '../src/chat/types.ts';
 import { World, chatAgent } from './fake-relay.ts';
 import { fakeCodec, page, setup, until } from './chat-kit.ts';
+import { chatFixture } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	for (const s of stops) s();
-	stops = [];
-});
-
-async function ready(o: Parameters<typeof setup>[0] = {}) {
-	const t = await setup(o);
-	stops.push(() => t.hub.stop());
-	await t.hub.start();
-	const c = t.hub.current.peek() as ConversationImpl;
-	await until(() => c.phase.peek() === 'ready', 'prepared');
-	return { ...t, c };
-}
+const { ready, stops } = chatFixture();
 
 const kinds = (items: readonly Item[]) => items.map((i) => i.kind);
 const texts = (prompt: any[]) => prompt.filter((b) => b.type === 'text').map((b) => b.text);

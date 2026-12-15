@@ -3,7 +3,7 @@
 // (tests/fake-relay.ts); the account gate against a fake sub3 written here (a fetch stub,
 // session tokens signed with a real Ed25519 key) and a DOM stand-in just big enough for
 // the gate's panels.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { createAccount, firstGate } from '../src/account/account.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { memoryTranscripts } from '../src/chat/transcripts.ts';
@@ -16,12 +16,10 @@ import { memoryBackend } from '../src/storage.ts';
 import { b64url } from '../../clients/ts/base64url.ts';
 import { page, until } from './chat-kit.ts';
 import { World, chatAgent } from './fake-relay.ts';
+import { accountFixture, fakeDom } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	// Last made, first undone (see chat-accounts.test.ts).
-	for (const stop of stops.splice(0).reverse()) stop();
-});
+// Last made, first undone (see chat-accounts.test.ts).
+const stops = accountFixture();
 
 /** One browser tab that can reload (the same storage each time), and a computer that can be slow. */
 async function tab(o: { park?: boolean } = {}) {
@@ -254,44 +252,6 @@ async function token(o: { exp?: number; key?: CryptoKey } = {}) {
 	const h = json({ alg: 'EdDSA', typ: 'JWT', kid: 'k1' });
 	const p = json({ sub: USER, iss: SITE, aud: ORIGIN, iat: now, exp: o.exp ?? now + 86400 });
 	return `${h}.${p}.${b64url(await crypto.subtle.sign({ name: 'Ed25519' }, o.key ?? keys.privateKey, enc.encode(`${h}.${p}`)))}`;
-}
-
-/** Just enough DOM for the gate's panels (elements that hold children and attributes). */
-function fakeDom() {
-	class El {
-		children: unknown[] = [];
-		attributes = new Map<string, string>();
-		dataset: Record<string, string> = {};
-		className = '';
-		textContent = '';
-		hidden = false;
-		type = '';
-		disabled = false;
-		isConnected = true;
-		classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
-		append(...c: unknown[]) {
-			this.children.push(...c);
-		}
-		prepend(...c: unknown[]) {
-			this.children.unshift(...c);
-		}
-		replaceChildren(...c: unknown[]) {
-			this.children = c;
-		}
-		replaceWith() {}
-		setAttribute(k: string, v: string) {
-			this.attributes.set(k, v);
-		}
-		removeAttribute(k: string) {
-			this.attributes.delete(k);
-		}
-		toggleAttribute() {}
-		addEventListener() {}
-	}
-	const doc = { createElement: () => new El(), createTextNode: (text: string) => ({ textContent: text }) };
-	const before = (globalThis as any).document;
-	(globalThis as any).document = doc;
-	return () => ((globalThis as any).document = before);
 }
 
 /** The account with a stored session (or none) and a sub3 that answers `access` (null: unreachable). */

@@ -3,7 +3,7 @@
 // records, records shaped as the device writes them for Claude Code
 // (@agentclientprotocol/claude-agent-acp), blocks rebuilt to the revision the other
 // browser had, the agent's replay read the same way. Synthetic records only.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { memoryBackend } from '../src/storage.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { foldThread } from '../src/chat/fold.ts';
@@ -23,12 +23,9 @@ import { page, until } from './chat-kit.ts';
 const s = chatStrings('en');
 const names = new Set(ALL_TOOLS.map((t) => t.name));
 const GUIDE = firstPromptGuide('GenUI Protocol v1. You build the user\'s UI by sending JSON documents and patches.', [{ topic: 'icons', title: 'Icons' }], 'Teach kindly.');
+import { chatFixture } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	for (const stop of stops) stop();
-	stops = [];
-});
+const { stops } = chatFixture();
 
 // ---- Records shaped like the device's (one line per message) -------------------------------------
 
@@ -226,6 +223,33 @@ describe('a record → the thread and its blocks', () => {
 			{ kind: 'user', text: '', audio: { url: '', seconds: 0 }, heard: 'agent' },
 			{ kind: 'user', text: 'typed' },
 		]);
+	});
+
+	test('unfinished calls share one backwards scan even when no answer has arrived', () => {
+		let reads = 0;
+		const entries = Array.from({ length: 200 }, (_, i) => {
+			const line = up({ sessionUpdate: 'tool_call', toolCallId: String(i), title: 'read', status: 'pending' });
+			const method = line.msg.method;
+			return { ...line, msg: { ...line.msg, get method() { reads++; return method; } } };
+		});
+		const steps = recordSteps(entries, { s, names, now: clock });
+		expect(steps.filter((step) => step.op === 'push' && step.item.kind === 'tool')).toHaveLength(200);
+		expect(reads).toBeLessThan(10 * entries.length);
+	});
+
+	test('only a turn boundary after the last tool update stops an unfinished call', () => {
+		const entries: unknown[] = [
+			...writeCall('first', 'a', false),
+			...writeCall('late', 'b', false),
+			...writeCall('done', 'c', true),
+		];
+		const statuses = () => recordSteps(entries, { s, names, now: clock })
+			.flatMap((step) => step.op === 'push' && step.item.kind === 'tool' ? [step.item.status] : []);
+		expect(statuses()).toEqual(['pending', 'pending', 'completed']);
+		entries.push(end(rpc), up({ sessionUpdate: 'tool_call_update', toolCallId: 'late', status: 'in_progress' }));
+		expect(statuses()).toEqual(['cancelled', 'in_progress', 'completed']);
+		entries.push(prompt([text('Next')]), ...writeCall('live', 'd', false));
+		expect(statuses()).toEqual(['cancelled', 'cancelled', 'completed', 'pending']);
 	});
 
 	test('a record still being written: its last call keeps running; an old one is stopped; garbage is skipped', () => {

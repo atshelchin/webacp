@@ -1,8 +1,9 @@
 // The conversation list (merge, tabs in sync, tombstones, titles, search,
 // groups) and kept transcripts (save, sanitize, restore, reopen paths: kept
 // copy, device record, agent replay with blocks rebuilt).
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import '../src/chat/strings-zh.ts';
+import { effect } from '../src/signal.ts';
 import { memoryBackend } from '../src/storage.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { HistorySync, cleanEntry, groupHistory, mergeHistory, resolveEntry } from '../src/chat/history.ts';
@@ -12,16 +13,28 @@ import type { HistoryEntry } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
 import { World, chatAgent } from './fake-relay.ts';
 import { bus, page, setup, until } from './chat-kit.ts';
+import { chatFixture } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	for (const s of stops) s();
-	stops = [];
-});
+const { ready, stops } = chatFixture();
 
 const e = (sessionId: string, updated: number, extra: Partial<HistoryEntry> = {}): HistoryEntry => ({ sessionId, agent: 'claude', agentName: 'Claude Code', cwd: '/w', title: `t-${sessionId}`, updated, ...extra });
 
 describe('merge', () => {
+	test('a recorded task keeps its badge when a tab has the same revision without a task', () => {
+		const plain = e('run', 1);
+		const task = { ...plain, task: 'daily' };
+		for (const order of [[plain, task], [task, plain]]) expect(mergeHistory(order, []).entries).toEqual([task]);
+	});
+
+	test('a stronger title cannot discard other fields or split a continued session on a tie', () => {
+		const a = e('next', 1, { title: 'z' });
+		const b = e('next', 1, { title: 'a', titleBy: 'user' });
+		const c = e('next', 1, { title: 'm', record: 'file', segments: ['prev', 'next'] });
+		expect(resolveEntry(resolveEntry(a, b), c)).toEqual(resolveEntry(a, resolveEntry(b, c)));
+		const result = mergeHistory([e('prev', 1), a, b, c], []);
+		expect(result.entries).toEqual([{ ...c, title: 'a', titleBy: 'user' }]);
+	});
+
 	const states = [
 		[e('a', 1), e('b', 5, { title: 'first prompt' })],
 		[e('b', 3, { title: 'agent title', titleBy: 'agent', titleAt: 3 }), e('c', 2)],
@@ -163,6 +176,40 @@ describe('transcripts', () => {
 });
 
 describe('opening past conversations', () => {
+	test('a paged record publishes one complete list, never each prefix', async () => {
+		const { hub, c, state } = await ready();
+		const prompts = Array.from({ length: 80 }, (_, i) => ({
+			t: i + 1, from: 'page', msg: { method: 'session/prompt', params: { prompt: [{ type: 'text', text: String(i) }] } },
+		}));
+		state.records.set('many', prompts);
+		const sizes: number[] = [];
+		stops.push(effect(() => {
+			const n = c.items.get().length;
+			if (n) sizes.push(n);
+		}));
+		await hub.openHistory(e('many', 1, { record: 'many.jsonl' }));
+		expect(c.items.peek().map((i) => i.kind === 'user' && i.text)).toEqual(prompts.map((_, i) => String(i)));
+		expect(sizes).toEqual([prompts.length]);
+	});
+
+	test('eviction and re-mount during replay leave one row per document, tracking the final live set', async () => {
+		const { hub, c, state, surfaces } = await ready();
+		const surface = surfaces();
+		const apply = surface.host.applyDocument;
+		surface.host.applyDocument = (doc) => {
+			for (const id of surface.ids()) surface.remove(id); // one live block
+			return apply(doc);
+		};
+		state.records.set('blocks', ['one', 'two', 'one'].map((id, i) => {
+			const document = { version: 1, id, revision: i + 1, title: id, root: { id: 'r', type: 'text', text: id } };
+			const update = { sessionUpdate: 'tool_call', toolCallId: String(i), title: 'mcp__webacp__ui_render', rawInput: { document }, status: 'completed' };
+			return { t: i + 1, from: 'agent', msg: { method: 'session/update', params: { update } } };
+		}));
+		await hub.openHistory(e('blocks', 1, { record: 'blocks.jsonl' }));
+		expect(c.items.peek().flatMap((i) => i.kind === 'ui' ? [[i.documentId, i.title, !!i.closed]] : [])).toEqual([['one', 'one', false], ['two', 'two', true]]);
+		expect(surface.snapshotOf('one')?.revision).toBe(3);
+	});
+
 	test('from the device record (paged, segments in order, page notes hidden, UI events as actions), with blocks rebuilt', async () => {
 		const t = await setup();
 		stops.push(() => t.hub.stop());

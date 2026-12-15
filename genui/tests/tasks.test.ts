@@ -1,29 +1,21 @@
 // Scheduled tasks and push (src/chat/tasks.ts, task-tools.ts, push.ts, src/app/push-message.ts), against
 // the fake device with the unreleased `tasks-push` patch's methods (tests/fake-relay.ts `deviceTasks`).
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { validateConfig } from '../src/app/config.ts';
-import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { makeVapidKey } from '../src/chat/push.ts';
 import { TaskError, describeSchedule, readDraft, readSchedule, readTask } from '../src/chat/tasks.ts';
 import type { FormItem, PushSubscriptionInfo, TaskDraft } from '../src/chat/types.ts';
 import { notificationFor, openUrl } from '../src/app/push-message.ts';
 import { b64url, unb64url } from '../../clients/ts/base64url.ts';
 import { page, setup, until } from './chat-kit.ts';
+import { chatFixture } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	for (const s of stops) s();
-	stops = [];
-});
+const { ready: start, stops } = chatFixture();
 
 async function ready(o: Parameters<typeof setup>[0] = {}) {
-	const t = await setup({ tasks: true, push: true, ...o });
-	stops.push(() => t.hub.stop());
-	await t.hub.start();
-	const c = t.hub.current.peek() as ConversationImpl;
-	await until(() => c.phase.peek() === 'ready', 'prepared');
+	const t = await start({ tasks: true, push: true, ...o });
 	const tasks = await t.hub.tasks();
-	return { ...t, c, tasks };
+	return { ...t, tasks };
 }
 
 const daily: TaskDraft = { id: 'daily-review', title: 'Daily review', prompt: 'Prepare the cards due today in data/today.md.', schedule: { kind: 'daily', time: '08:00' } };
@@ -151,6 +143,38 @@ describe('tasks on the computer', () => {
 });
 
 describe('telling a result', () => {
+	test('late task replies cannot undo seen; a new run of the same task stays unread', async () => {
+		const { tasks, state, world, hub } = await ready();
+		await tasks.put(daily);
+		state.finishTask(daily.id, { summary: 'First result' });
+		await until(() => tasks.unseen.peek().length === 1);
+		const old = structuredClone(tasks.unseen.peek()[0]!);
+		const editing = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		world.handlers['_webacp/tasks/put'] = async () => {
+			editing.resolve();
+			await release.promise;
+			return { task: old };
+		};
+		const saved = tasks.put(daily);
+		await editing.promise;
+		const marking = tasks.seen([daily.id]);
+		release.resolve();
+		expect((await saved).last?.seen).toBe(true);
+		await marking;
+		expect(tasks.unseen.peek()).toEqual([]);
+		// Replay the snapshot taken before the mark on each asynchronous path.
+		world.handlers['_webacp/tasks'] = () => ({ tasks: [old] });
+		await tasks.refresh();
+		expect(tasks.list.peek()[0]?.last?.seen).toBe(true);
+		tasks.changed({ id: daily.id, task: old });
+		expect(tasks.unseen.peek()).toEqual([]);
+		expect(hub.unseenRuns.peek().size).toBe(0);
+		state.finishTask(daily.id, { summary: 'Next result' });
+		await until(() => tasks.unseen.peek()[0]?.last?.summary === 'Next result');
+		expect(hub.unseenRuns.peek().size).toBe(1);
+	});
+
 	test('looking at the page: a toast; the run is in the list of conversations, marked with its task; opening it marks the result seen', async () => {
 		const { tasks, state, hub } = await ready();
 		await tasks.put(daily);

@@ -254,10 +254,17 @@ function wav(seconds: number): { data: string; url: string } {
 	c,
 	state,
 	fs,
-	box(selector: string) {
+	async box(selector: string) {
 		const el = [...document.querySelectorAll(selector)].find(visible);
 		if (!el) return null;
 		el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		// A new device card can move again when the thread's resize observer
+		// follows it. Press only when the button actually owns its centre.
+		if (el.closest('.c-device')) {
+			await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+			const rect = el.getBoundingClientRect();
+			if (!el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) return null;
+		}
 		const r = el.getBoundingClientRect();
 		return r.width && r.height ? { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height, left: r.left, top: r.top } : null;
 	},

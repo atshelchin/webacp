@@ -129,7 +129,8 @@ export function recordSteps(entries: unknown, o: RecordOptions): RecordStep[] {
 	const s = o.s;
 	// Pass 1: every call's final state (agents stream a call's input and report its end later).
 	const calls = new Map<string, Call>();
-	for (const [i, l] of list.entries()) {
+	for (let i = 0; i < list.length; i++) {
+		const l = list[i]!;
 		const u = updateOf(l);
 		if (!u || typeof u.toolCallId !== 'string') continue;
 		const id = clip(u.toolCallId, 200);
@@ -153,10 +154,17 @@ export function recordSteps(entries: unknown, o: RecordOptions): RecordStep[] {
 	// the turn's answer follows), or when the record has been quiet for a while.
 	const last = list.at(-1);
 	const stale = !last || o.now - last.t > (o.staleAfter ?? 10 * 60_000);
+	// Search backwards at most once, only if an unfinished call needs it.
+	// A boundary at or before the last update cannot stop that call.
+	let boundary = list.length - 1;
 	for (const call of calls.values()) {
 		if (!unfinished(call.fields.status)) continue;
-		const over = list.slice(call.lastAt + 1).some((l) => promptOf(l) !== undefined || endOf(l) !== undefined);
-		if (over || stale) call.fields = { ...call.fields, status: STOPPED };
+		while (!stale && boundary > call.lastAt) {
+			const line = list[boundary]!;
+			if (promptOf(line) !== undefined || endOf(line) !== undefined) break;
+			boundary--;
+		}
+		if (stale || boundary > call.lastAt) call.fields = { ...call.fields, status: STOPPED };
 	}
 
 	// Pass 2: the thread, in order.
@@ -184,7 +192,8 @@ export function recordSteps(entries: unknown, o: RecordOptions): RecordStep[] {
 		known.set(document, whole);
 		steps.push({ op: 'state', document, state: whole });
 	};
-	for (const [i, l] of list.entries()) {
+	for (let i = 0; i < list.length; i++) {
+		const l = list[i]!;
 		const prompt = promptOf(l);
 		if (prompt !== undefined) {
 			closeThought(l.t);

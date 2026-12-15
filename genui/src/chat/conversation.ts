@@ -65,7 +65,7 @@ import type {
 	WaitingItem,
 } from './types.ts';
 import { atLeast, clip, isObject, message, newId, readJson, recordFile, str, writeJson, writeText } from './util.ts';
-import { VoiceController } from './voice-controller.ts';
+import { type CallStart, VoiceController } from './voice-controller.ts';
 import type { ReadAlong } from './read-along.ts';
 
 /** The WebACP connection (clients/ts/connection.ts): a chunk the build preloads beside the entry. */
@@ -307,7 +307,7 @@ export class ConversationImpl implements Conversation {
 	#remoteQueue: Queued[] = [];
 	#queueIds = new Map<string, number>();
 	/** Questions closed here because another browser took them: shown answered when `tools/called` says how. */
-	#elsewhere = new Map<string, { itemId: number; documentId: string; spec: AskSpec }>();
+	#elsewhere = new Map<string, string>();
 	#detachTries = 0;
 
 	constructor(hub: HubContext, init: { agentId?: string; cwd?: string } = {}) {
@@ -471,8 +471,9 @@ export class ConversationImpl implements Conversation {
 			el = this.hub.options.mountUi ? this.hub.options.mountUi(this, id, title) : defaultBlock();
 			this.#elements.set(id, el);
 		}
+		if (this.#rebuilding) return el;
 		const known = this.thread.list.some((i) => (i.kind === 'ui' || i.kind === 'form') && i.documentId === id);
-		if (!known && !this.#replayHidden() && !this.#rebuilding) this.thread.push({ kind: 'ui', documentId: id, ...(title ? { title } : {}) });
+		if (!known && !this.#replayHidden()) this.thread.push({ kind: 'ui', documentId: id, ...(title ? { title } : {}) });
 		else if (known) {
 			const item = this.thread.find('ui', (i) => i.documentId === id);
 			if (item?.closed) this.thread.update<UiItem>(item.id, () => ({ closed: false }));
@@ -483,7 +484,7 @@ export class ConversationImpl implements Conversation {
 	#unmount(id: string) {
 		const snap = this.surfaces.snapshotOf(id);
 		if (snap?.document) this.#savedDocs.set(id, snap.document);
-		const item = this.thread.find('ui', (i) => i.documentId === id);
+		const item = !this.#rebuilding && this.thread.find('ui', (i) => i.documentId === id);
 		if (item && !item.closed) this.thread.update<UiItem>(item.id, () => ({ closed: true }));
 		this.hub.options.unmountUi?.(this, id);
 	}
@@ -520,6 +521,7 @@ export class ConversationImpl implements Conversation {
 
 	// ---- Keeping conversations ------------------------------------------------------
 	#scheduleSave() {
+		if (this.#retired) return;
 		// Debounced, but never put off for long: a conversation that never pauses (a long reply,
 		// several browsers taking turns) is still kept, so a reload finds it.
 		const now = this.env.now();
@@ -542,7 +544,8 @@ export class ConversationImpl implements Conversation {
 	}
 
 	async #save() {
-		const device = this.hub.deviceNow()?.id;
+		// Pairing may already have selected the next computer when this channel flushes.
+		const device = this.#route?.device.id ?? this.hub.deviceNow()?.id;
 		const sessionId = this.sessionId.peek();
 		const items = this.thread.list;
 		if (!device || !sessionId || !items.length || this.#replay) return;
@@ -580,7 +583,9 @@ export class ConversationImpl implements Conversation {
 
 	/** Shows kept items and their blocks (the blocks validated again). */
 	#show(items: Item[], documents: unknown[]) {
+		this.#dropFiles();
 		this.#asks.clear();
+		this.#elsewhere.clear();
 		this.surfaces.clear();
 		this.#savedDocs.clear();
 		this.thread.set(items);
@@ -700,7 +705,7 @@ export class ConversationImpl implements Conversation {
 
 	/** Permission cards kept open across the reload, once their agent is not coming back. */
 	#closeWaiting() {
-		for (const item of this.thread.list) if (item.kind === 'permission' && !item.answer && !this.#permissions.has(item.id)) this.thread.update<PermissionItem>(item.id, () => ({ answer: this.s.noAnswerReload }));
+		this.thread.replaceWhere((i) => i.kind === 'permission' && !i.answer && !this.#permissions.has(i.id) ? { ...i, answer: this.s.noAnswerReload } : undefined);
 	}
 
 	/** Reopen a kept conversation whose agent ended (`session/load`, §3.7). */
@@ -715,7 +720,7 @@ export class ConversationImpl implements Conversation {
 			if (!init?.agentCapabilities?.loadSession) throw new Error('cannot reopen sessions');
 			const loaded = await this.#conn!.request('session/load', { sessionId: restored.sessionId, cwd: restored.cwd, mcpServers: [] });
 			// The agent's replay goes through the same reading as a device record.
-			if (replay === 'show') this.#applySteps(await this.#steps((await readRecords()).replayEntries(this.#replayed, this.env.now())));
+			if (replay === 'show') this.#rebuild(await this.#steps((await readRecords()).replayEntries(this.#replayed, this.env.now())));
 			batch(() => {
 				this.sessionId.set(restored.sessionId);
 				this.modes.set(readModes(loaded));
@@ -872,14 +877,7 @@ export class ConversationImpl implements Conversation {
 		} catch {
 			// gone already
 		}
-		this.#close();
-		this.env.clearTimeout(this.#retryTimer);
-		for (const stop of this.#stops) stop();
-		this.#stops = [];
-		this.#closeNote();
-		this.#settle([...this.#sentLater.keys()]);
-		this.surfaces.destroy();
-		this.#dropFiles();
+		this.#dispose();
 	}
 
 	get retired() {
@@ -892,6 +890,12 @@ export class ConversationImpl implements Conversation {
 		this.#retired = true;
 		this.voice.stop();
 		void this.flush().catch(() => {});
+		this.#dispose();
+	}
+
+	#dispose() {
+		this.#generation++;
+		this.#clearQueue();
 		this.#close();
 		this.env.clearTimeout(this.#retryTimer);
 		for (const stop of this.#stops) stop();
@@ -1072,7 +1076,7 @@ export class ConversationImpl implements Conversation {
 	/** A turn is over: a voice message still without words gets none from the device (it saved it
 	 * for the agent, or its transcription failed): it is shown as the agent's to transcribe. */
 	#voiceUnheard() {
-		for (const i of this.thread.list) if (i.kind === 'user' && i.audio && !i.text && !i.heard) this.thread.update<UserItem>(i.id, () => ({ heard: 'agent' }));
+		this.thread.replaceWhere((i) => i.kind === 'user' && i.audio && !i.text && !i.heard ? { ...i, heard: 'agent' } : undefined);
 	}
 
 	/** Read one reply aloud (again: stop). Call from a tap. */
@@ -1128,7 +1132,8 @@ export class ConversationImpl implements Conversation {
 
 	/** The voice conversation is on in this conversation. */
 	get voiceMode() {
-		return this.hub.voiceActive.peek() === this;
+		const phase = this.voice.conversation.peek()?.phase;
+		return this.hub.voiceActive.peek() === this && phase !== 'starting' && phase !== 'error';
 	}
 
 	/**
@@ -1162,9 +1167,14 @@ export class ConversationImpl implements Conversation {
 		this.tuneSpeaker();
 		// The voice chunk not here yet (a voice conversation normally waited for it): the reply so far is read once it is.
 		if (!this.hub.speechLoaded()) void this.hub.speech().then(() => this.voiceMode && this.#speakStream(!this.busy.peek()), () => {});
-		for (const item of this.thread.list) if (item.kind === 'permission' && !item.answer) this.#allowForVoice(item);
 		// Only a device that transcribes (0.1.4 to 0.6) has a model to warm; 0.7+ answers {warming: false} (§3.8).
 		if (this.status.peek() === 'online' && voiceHearing(this.hub.info.peek(), false) === 'device') this.#conn?.request('_webacp/speech/warm', { lang: this.env.language() }).catch(() => {});
+	}
+
+	/** A denied or cancelled microphone request must never answer a pending card. */
+	voiceReady() {
+		if (!this.voiceMode) return;
+		for (const item of this.thread.list) if (item.kind === 'permission' && !item.answer) this.#allowForVoice(item);
 	}
 
 	/** The device transcribed the latest voice message: its words show under the bubble and name the conversation. */
@@ -1342,6 +1352,7 @@ export class ConversationImpl implements Conversation {
 			void this.#loadInfo(mine); // again after a device restart: it may be a newer version
 			return;
 		}
+		this.voice.disconnected();
 		if (next !== 'closed') return;
 		this.#conn = null;
 		const code = detail?.code ?? 1006;
@@ -1760,12 +1771,15 @@ export class ConversationImpl implements Conversation {
 	 * Starts (or retunes) the call in this conversation's session, made first if need be;
 	 * the guide, when due, goes with the first turn.
 	 */
-	async startCall(settings: { pause: number; endOn: 'pause' | 'tap' }) {
+	async startCall(settings: { pause: number; endOn: 'pause' | 'tap' }, call?: CallStart) {
 		await this.#ensureSession();
+		if (call?.ended) return;
 		const conn = this.#conn;
 		const sessionId = this.sessionId.peek();
 		if (!conn || !sessionId) throw new Error(this.s.notConnected);
+		if (call) call.requested = true;
 		await conn.request('_webacp/voice/call', { sessionId, ...settings });
+		if (call?.ended) return;
 		const guide = this.#guideBlocks();
 		if (guide) await conn.request('_webacp/voice/next', { prompt: guide });
 	}
@@ -1807,7 +1821,7 @@ export class ConversationImpl implements Conversation {
 
 	/** One prompt turn for one or more messages (several when they queued up). */
 	async #turn(messages: Message[]) {
-		const before = new Set(this.thread.list.map((i) => i.id));
+		const start = this.thread.list.length;
 		batch(() => {
 			for (const m of messages) {
 				if (m.event) {
@@ -1835,7 +1849,7 @@ export class ConversationImpl implements Conversation {
 			this.hub.offerResume.set(false);
 		});
 		// What this turn put in the thread (held back while the device's queue keeps it, §3.13).
-		const pushed = this.thread.list.filter((i) => !before.has(i.id)).map((i) => i.id);
+		const pushed = this.thread.list.slice(start).map((i) => i.id);
 		this.hub.readAlong.stream(0, '', true);
 		this.#cancelledEarly = false;
 		let removed = false;
@@ -1990,9 +2004,16 @@ export class ConversationImpl implements Conversation {
 		}
 	}
 
-	#clearQueue() {
-		this.#settle(this.#localQueue().map((q) => q.id));
-		this.#setLocalQueue([]);
+	#clearQueue(id?: number) {
+		const keep: Queued[] = [];
+		for (const q of this.#localQueue()) {
+			if (id !== undefined && q.id !== id) keep.push(q);
+			else {
+				if (q.recording) URL.revokeObjectURL(q.recording.url);
+				this.#settle([q.id]);
+			}
+		}
+		this.#setLocalQueue(keep);
 	}
 
 	/** Messages waiting in this page (for the connection, or a turn on an older device). */
@@ -2053,6 +2074,7 @@ export class ConversationImpl implements Conversation {
 	}
 
 	async #afterTurn() {
+		if (this.#retired) return;
 		if (this.inAppFolder.peek()) void this.hub.loadLoop(this);
 		if (this.#pendingOptions.size && this.phase.peek() === 'ready') await this.#applyPendingOptions();
 		if (this.#localQueue().length && this.status.peek() === 'online') await this.#turn(this.#takeQueue());
@@ -2184,8 +2206,7 @@ export class ConversationImpl implements Conversation {
 			this.#conn?.request('_webacp/queue/remove', { id: remote }).catch(() => {});
 			return;
 		}
-		this.#setLocalQueue(this.#localQueue().filter((q) => q.id !== queuedId));
-		this.#settle([queuedId]);
+		this.#clearQueue(queuedId);
 	}
 
 	cancel() {
@@ -2207,6 +2228,7 @@ export class ConversationImpl implements Conversation {
 
 	/** Empty this conversation in place: its agent ends (not kept for a resume); the channel takes a new one. */
 	async reset() {
+		this.voice.stop();
 		this.#generation++;
 		this.#clearQueue();
 		this.restored.set(null);
@@ -2336,6 +2358,7 @@ export class ConversationImpl implements Conversation {
 	 * is reopened when the person writes. */
 	async openEntry(entry: HistoryEntry) {
 		if (entry.sessionId === this.conversationId.peek()) return;
+		this.voice.stop();
 		await this.#unprepare();
 		const generation = ++this.#generation;
 		if (this.busy.peek()) this.cancel();
@@ -2567,7 +2590,7 @@ export class ConversationImpl implements Conversation {
 					await this.#readRecord(conn, sessionId, lines, entries);
 					// A turn going on: its calls are not over, however quiet the record is.
 					const { recordSteps } = await readRecords();
-					this.#rebuild(recordSteps(entries, { s: this.s, names: this.#ownNames(), now: this.env.now(), live: true, ...(answer.turn ? { staleAfter: Infinity } : {}) }));
+					this.#rebuild(recordSteps(entries, { s: this.s, names: this.#ownNames(), now: this.env.now(), live: true, ...(answer.turn ? { staleAfter: Infinity } : {}) }), true);
 				} catch {
 					// Not readable now: what is shown stays, and the rest comes live.
 				}
@@ -2616,16 +2639,19 @@ export class ConversationImpl implements Conversation {
 		return 'attached';
 	}
 
-	/** A record's first `lines` lines (Infinity: all of it), page by page. */
-	async #readRecord(conn: WebAcpConnection, sessionId: string, lines: number, into: unknown[]) {
+	/** Read at most the first `lines` entries. A history click reports progress and
+	 * can be superseded by another click. Live catch-up reads a fixed snapshot. */
+	async #readRecord(conn: WebAcpConnection, sessionId: string, lines: number, into: unknown[], generation?: number) {
 		let offset = 0;
 		for (let pages = 0; offset < lines && pages < 100; pages++) {
 			const page: any = await conn.request('_webacp/conversations/read', { sessionId, offset, ...(Number.isFinite(lines) ? { limit: lines - offset } : {}) });
-			const entries: unknown[] = Array.isArray(page?.entries) ? page.entries : [];
-			const taken = entries.slice(0, Math.min(Number.isFinite(lines) ? lines - offset : entries.length, 20_000));
-			for (const e of taken) into.push(e);
-			offset += taken.length;
-			if (!taken.length || typeof page?.next !== 'number' || page.next < offset) break;
+			if (generation !== undefined && generation !== this.#generation) return;
+			const entries = Array.isArray(page?.entries) ? page.entries : [];
+			const count = Math.min(entries.length, lines - offset, 20_000);
+			for (let i = 0; i < count; i++) into.push(entries[i]);
+			if (generation !== undefined) this.loading.set({ from: 'computer', read: into.length });
+			else if (!count || page?.next < offset + count) break;
+			if (typeof page?.next !== 'number' || !(page.next > offset)) break;
 			offset = page.next;
 		}
 	}
@@ -2633,11 +2659,13 @@ export class ConversationImpl implements Conversation {
 	/** The thread drawn again from a record in one change: items equal to what is shown keep their
 	 * identity (nothing flickers), and what only this browser had (permission cards, notices…) stays
 	 * where it was; blocks are brought to the record's revision in place. */
-	#rebuild(steps: RecordStep[]) {
+	#rebuild(steps: RecordStep[], live = false) {
+		if (!live) this.#show([], []);
 		const old = this.thread.list;
 		const next: Item[] = [];
 		const docs = new Set<string>();
 		const forms = old.filter((i): i is FormItem => i.kind === 'form');
+		let form = 0;
 		const replay = this.#replay;
 		this.#replay = null;
 		this.#rebuilding = true;
@@ -2658,11 +2686,11 @@ export class ConversationImpl implements Conversation {
 					} else if (step.op === 'state') this.#restoreState(step.document, step.state);
 					else if (step.op === 'ask') {
 						// The same question keeps its block when this browser showed it already.
-						const reuse = forms[0] && (forms[0].title ?? null) === (step.spec.title ?? null) ? forms.shift() : undefined;
+						const reuse = forms[form] && (forms[form].title ?? null) === (step.spec.title ?? null) ? forms[form++] : undefined;
 						const documentId = reuse?.documentId ?? `${ASK_PREFIX}${newId()}`;
 						docs.add(documentId);
 						const note = step.open ? this.s.askWaiting : undefined;
-						if (step.open) this.#elsewhere.set(JSON.stringify(step.spec), { itemId: 0, documentId, spec: step.spec });
+						if (step.open) this.#elsewhere.set(JSON.stringify(step.spec), documentId);
 						const item: Item = { kind: 'form', id: newId(), documentId, ...(step.spec.title ? { title: step.spec.title } : {}), values: step.values };
 						next.push(item);
 						const same = reuse && !step.open && JSON.stringify(reuse.values ?? null) === JSON.stringify(step.values) && this.surfaces.snapshotOf(documentId);
@@ -2676,12 +2704,18 @@ export class ConversationImpl implements Conversation {
 			this.#rebuilding = false;
 			this.#replay = replay;
 		}
-		// Blocks the record does not have: gone (never drawn there).
-		for (const id of this.surfaces.ids()) if (!docs.has(id) && !this.#asks.has(id)) this.surfaces.remove(id);
-		const merged = mergeKept(old, next);
-		for (const [key, e] of this.#elsewhere) {
-			const item = merged.find((i) => i.kind === 'form' && i.documentId === e.documentId);
-			if (item) this.#elsewhere.set(key, { ...e, itemId: item.id });
+		const merged = old.length ? mergeKept(old, next) : next;
+		if (docs.size || live) {
+			const mounted = new Set(this.surfaces.ids());
+			for (const id of mounted) if (!docs.has(id) && !this.#asks.has(id)) this.surfaces.remove(id);
+			// Mount and eviction callbacks ran before the new list existed. An evicted
+			// block can have been rendered again later in this very record.
+			for (const [index, item] of merged.entries()) {
+				if (item.kind === 'ui') {
+					const closed = !mounted.has(item.documentId);
+					if (!!item.closed !== closed) merged[index] = { ...item, closed };
+				}
+			}
 		}
 		this.thread.set(merged);
 	}
@@ -2845,9 +2879,9 @@ export class ConversationImpl implements Conversation {
 		const closed = this.#elsewhere.get(key);
 		if (closed) {
 			this.#elsewhere.delete(key);
-			const item = this.thread.list.find((i) => i.kind === 'form' && i.documentId === closed.documentId);
+			const item = this.thread.list.find((i) => i.kind === 'form' && i.documentId === closed);
 			if (item) this.thread.update<FormItem>(item.id, () => ({ values }));
-			this.surfaces.host.applyDocument(answeredDocument(closed.documentId, (this.surfaces.snapshotOf(closed.documentId)?.revision ?? 1) + 1, spec, values, this.s, note));
+			this.surfaces.host.applyDocument(answeredDocument(closed, (this.surfaces.snapshotOf(closed)?.revision ?? 1) + 1, spec, values, this.s, note));
 			return;
 		}
 		this.thread.closeThought();
@@ -2861,7 +2895,7 @@ export class ConversationImpl implements Conversation {
 		const ask = this.#asks.get(documentId);
 		if (!ask) return;
 		this.#asks.delete(documentId);
-		this.#elsewhere.set(JSON.stringify(ask.spec), { itemId: ask.itemId, documentId, spec: ask.spec });
+		this.#elsewhere.set(JSON.stringify(ask.spec), documentId);
 		this.thread.update<FormItem>(ask.itemId, () => ({ values: null }));
 		this.surfaces.host.applyDocument(answeredDocument(documentId, (this.surfaces.snapshotOf(documentId)?.revision ?? 1) + 1, ask.spec, null, this.s, this.s.askClosed));
 		ask.resolve(null);
@@ -2985,7 +3019,7 @@ export class ConversationImpl implements Conversation {
 
 	/** Calls left running when a turn ends (an agent that never reported their end): stopped. */
 	#settleTools() {
-		for (const item of this.thread.list) if (item.kind === 'tool' && unfinished(item.status)) this.thread.update<ToolItem>(item.id, () => ({ status: STOPPED }));
+		this.thread.replaceWhere((i) => i.kind === 'tool' && unfinished(i.status) ? { ...i, status: STOPPED } : undefined);
 	}
 
 	// ---- Permission requests (answered in the page, §3.5) -----------------------------------
@@ -3002,7 +3036,7 @@ export class ConversationImpl implements Conversation {
 		if (own && once && this.hub.enabled(own)) return { outcome: { outcome: 'selected', optionId: once.optionId } };
 		if (!options.length) return { outcome: { outcome: 'cancelled' } };
 		// A card kept across a reload, for the same request still open on the agent (§3.13 catch-up): answerable again.
-		const kept = this.thread.findLast('permission', (i) => !i.answer && i.rpcId === String(rpcId) && ![...this.#permissions.keys()].includes(i.id));
+		const kept = this.thread.findLast('permission', (i) => !i.answer && i.rpcId === String(rpcId) && !this.#permissions.has(i.id));
 		if (kept) {
 			this.#permissions.set(kept.id, { id: rpcId, options });
 			return NO_REPLY;
@@ -3201,6 +3235,7 @@ export class ConversationImpl implements Conversation {
 
 	#dropFiles() {
 		for (const stop of this.#transfers.values()) stop();
+		for (const item of this.thread.list) if (item.kind === 'user' && item.audio?.url) URL.revokeObjectURL(item.audio.url);
 		for (const url of this.#urls) URL.revokeObjectURL(url);
 		this.#urls.clear();
 	}
@@ -3221,15 +3256,8 @@ export class ConversationImpl implements Conversation {
 			if (generation !== this.#generation) return 'shown';
 			const conn = this.#online();
 			for (const sessionId of sessionIds) {
-				for (let offset: number | null = 0, pages = 0; offset !== null && pages < 100; pages++) {
-					const page: any = await conn.request('_webacp/conversations/read', { sessionId, offset });
-					if (generation !== this.#generation) return 'shown';
-					if (Array.isArray(page?.entries)) for (const e of page.entries.slice(0, 20_000)) records.push(e);
-					offset = typeof page?.next === 'number' && page.next > offset ? page.next : null;
-					// A record is rebuilt as a whole (its blocks' patches apply in order): what
-					// is shown meanwhile is how far the reading got.
-					this.loading.set({ from: 'computer', read: records.length });
-				}
+				await this.#readRecord(conn, sessionId, Infinity, records, generation);
+				if (generation !== this.#generation) return 'shown';
 			}
 		} catch (error) {
 			if (generation !== this.#generation) return 'shown';
@@ -3238,10 +3266,9 @@ export class ConversationImpl implements Conversation {
 			this.loading.set({ from: 'computer', read: records.length, failed: offline ? 'offline' : 'error', error: message(error) });
 			return 'failed';
 		}
-		if (generation !== this.#generation) return 'shown';
 		const steps = await this.#steps(records);
 		if (generation !== this.#generation) return 'shown';
-		this.#applySteps(steps);
+		this.#rebuild(steps);
 		this.loading.set(null);
 		return 'shown';
 	}
@@ -3249,36 +3276,6 @@ export class ConversationImpl implements Conversation {
 	async #steps(entries: unknown[]): Promise<RecordStep[]> {
 		const { recordSteps } = await readRecords();
 		return recordSteps(entries, { s: this.s, names: this.#ownNames(), now: this.env.now() });
-	}
-
-	/** A conversation rebuilt from its record (or an agent's replay): the thread, and the
-	 * blocks through the same validation as the agent's calls. */
-	#applySteps(steps: RecordStep[]) {
-		this.#show([], []);
-		const replay = this.#replay;
-		this.#replay = null; // a block's first render makes its item, as live
-		try {
-			for (const step of steps) {
-				try {
-					if (step.op === 'push') this.thread.push(step.item);
-					else if (step.op === 'render') {
-						if (!this.#guardDocument(isObject(step.document) ? step.document.id : undefined)) this.surfaces.host.applyDocument(step.document);
-					} else if (step.op === 'patch') {
-						if (!this.#guardDocument(isObject(step.patch) ? step.patch.document : undefined)) this.surfaces.host.applyPatch(step.patch);
-					} else if (step.op === 'state') this.#restoreState(step.document, step.state);
-					else if (step.op === 'ask') {
-						const documentId = `${ASK_PREFIX}${newId()}`;
-						this.thread.push({ kind: 'form', documentId, ...(step.spec.title ? { title: step.spec.title } : {}), values: step.values });
-						this.surfaces.host.applyDocument(answeredDocument(documentId, 2, step.spec, step.values, this.s));
-					}
-				} catch {
-					// one bad step must not lose the rest of the conversation
-				}
-			}
-		} finally {
-			this.#replay = replay;
-		}
-		this.thread.closeThought();
 	}
 
 	/** What the person had entered in a block when they used it: its state then, on

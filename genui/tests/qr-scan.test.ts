@@ -3,7 +3,7 @@
 // (block glyphs with seams: the reported bug) across versions, levels, seams, module sizes,
 // dark terminals and a retina scale, the common cases it must still read without extra work,
 // and pictures without a code that must never produce a "result".
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -376,27 +376,34 @@ describe('no code: never a result', () => {
 	}
 
 	test('caps: attempts, budget, abort', async () => {
-		const { px } = negatives()[0];
+		// Keep attempt caps independent of machine speed. Real decoding of
+		// the full-size negative fixtures is covered immediately above.
+		const px = { width: 32, height: 32, data: new Uint8Array(32 * 32) };
 		let calls = 0;
-		const counting: JsQr = (d, w, h, o) => (calls++, decode(d, w, h, o));
-		expect(await readStill(px, counting, { maxAttempts: 3 })).toBeNull();
+		const counting: JsQr = () => (calls++, null);
+		expect(await readStill(px, counting, { maxAttempts: 3, budgetMs: Infinity })).toBeNull();
 		expect(calls).toBe(3);
-		calls = 0;
-		const slow: JsQr = () => {
-			const end = performance.now() + 120;
-			while (performance.now() < end);
-			calls++;
-			return null;
-		};
-		const t = performance.now();
-		expect(await readStill(px, slow, { budgetMs: 400 })).toBeNull();
-		expect(calls).toBeLessThanOrEqual(4);
-		expect(performance.now() - t).toBeLessThan(400 + 2 * 120 + 300);
 		calls = 0;
 		const ac = new AbortController();
 		const stopper: JsQr = () => (calls++, ac.abort(), null);
 		expect(await readStill(px, stopper, { signal: ac.signal })).toBeNull();
 		expect(calls).toBe(1);
 		expect(STILL_LADDER.length).toBeGreaterThan(5);
+	});
+
+	test('a decode must still fit the budget after yielding to the page', async () => {
+		const px = { width: 32, height: 32, data: new Uint8Array(32 * 32) };
+		let now = 0;
+		const clock = spyOn(performance, 'now').mockImplementation(() => now);
+		try {
+			const slow: JsQr = () => ((now += 120), null);
+			await readStill(px, slow, { budgetMs: 400 });
+			expect(now).toBe(360);
+			now = 0;
+			await readStill(px, slow, { budgetMs: 400, pause: async () => { now += 200; } });
+			expect(now).toBe(320);
+		} finally {
+			clock.mockRestore();
+		}
 	});
 });

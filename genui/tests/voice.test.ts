@@ -3,6 +3,7 @@
 // sees every frame's level; finish / discard / a conversation switch release the
 // microphone; failures end the recording with a notice.
 import { describe, expect, test } from 'bun:test';
+import { resolveObjectURL } from 'node:buffer';
 import { LEVEL_STEP, METER_MS, VoiceController } from '../src/chat/voice-controller.ts';
 import {
 	BARGE_CONFIRM_MS,
@@ -26,6 +27,7 @@ import {
 	VOICING_MIN,
 	interruptionNote,
 	keepSamples,
+	openBrowserMic,
 	patienceFor,
 	voicing,
 } from '../src/chat/voice.ts';
@@ -82,8 +84,10 @@ function setup(openMic: () => Promise<MicLike>) {
 		hub,
 		items: signal([]),
 		busy: signal(false),
-		s: { microphone: 'Microphone: {error}', recordingFailed: 'Recording failed: {error}' },
+		s: { microphone: 'Microphone: {error}', recordingFailed: 'Recording failed: {error}', deviceOffline: 'offline' },
 		notice: (text: string) => void notices.push(text),
+		status: signal('online'),
+		voiceReady() {},
 		onVoiceMode() {},
 		async send(text: string, o: { recording?: Recording }) {
 			sent.push({ text, recording: o.recording, message: voice.message.peek() });
@@ -188,6 +192,68 @@ describe('voice controller: publish rate', () => {
 });
 
 describe('voice controller: finish and discard', () => {
+	test('discard while asking for the microphone closes a late grant', async () => {
+		const mic = fakeMic(() => 0);
+		const t = setup(async () => mic);
+		const opening = t.voice.record();
+		t.voice.discard();
+		await opening;
+		expect(mic.closed).toBe(true);
+		expect(t.voice.message.peek()).toBeNull();
+		expect(t.frames.size).toBe(0);
+	});
+
+	test('a failed audio graph releases the browser stream and context', async () => {
+		const globals = ['navigator', 'AudioContext'] as const;
+		const before = globals.map((key) => Object.getOwnPropertyDescriptor(globalThis, key));
+		let tracks = 0, contexts = 0;
+		const stream = { getTracks: () => [{ stop: () => tracks++ }] };
+		class Context {
+			createMediaStreamSource() { throw new Error('track ended'); }
+			async close() { contexts++; }
+		}
+		try {
+			Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { mediaDevices: { getUserMedia: async () => stream } } });
+			Object.defineProperty(globalThis, 'AudioContext', { configurable: true, value: Context });
+			await expect(openBrowserMic()).rejects.toThrow('track ended');
+			expect([tracks, contexts]).toEqual([1, 1]);
+		} finally {
+			globals.forEach((key, i) => before[i] ? Object.defineProperty(globalThis, key, before[i]!) : Reflect.deleteProperty(globalThis, key));
+		}
+	});
+
+	test('leaving a voice conversation while the chunk loads never opens the microphone', async () => {
+		const mic = fakeMic(() => 0);
+		let opens = 0;
+		const t = setup(async () => { opens++; return mic; });
+		t.hub.speechLoaded = () => false;
+		const opening = t.voice.converse(true);
+		await t.voice.converse(false);
+		await opening;
+		expect(opens).toBe(0);
+		expect(t.voice.conversation.peek()).toBeNull();
+	});
+
+	test('a recorder startup error closes the mic immediately; tapping retries exactly once', async () => {
+		const bad = fakeMic(() => 0);
+		bad.record = () => { throw new Error('recorder unavailable'); };
+		const next = fakeMic(() => 0);
+		let tries = 0;
+		const t = setup(async () => ++tries === 1 ? bad : next);
+		await t.voice.converse(true);
+		expect(bad.closed).toBe(true);
+		expect(t.voice.conversation.peek()).toMatchObject({ phase: 'error', problem: 'recorder unavailable' });
+		t.voice.toggleMute();
+		expect(t.voice.conversation.peek()?.phase).toBe('error');
+		t.voice.tap();
+		t.voice.tap();
+		await settle();
+		expect(tries).toBe(2);
+		expect(t.voice.conversation.peek()?.phase).toBe('listening');
+		t.voice.stop();
+		expect(next.closed).toBe(true);
+	});
+
 	test('finish: the row goes and the mic is released before the (long) send; the recording and text go out', async () => {
 		const mic = fakeMic(() => 0.5);
 		const t = setup(async () => mic as unknown as MicLike);
@@ -221,6 +287,28 @@ describe('voice controller: finish and discard', () => {
 		await t.voice.record(); // a new one can start
 		expect(t.voice.message.peek()).not.toBeNull();
 		t.voice.discard();
+	});
+
+	test.each(['discarded message', 'short message', 'short turn'])('%s releases the unused recording URL', async (kind) => {
+		const url = URL.createObjectURL(new Blob(['wave']));
+		const mic = fakeMic(() => 0.5, {
+			finish: async () => ({ data: 'UklGRg==', mime: 'audio/wav', seconds: kind === 'discarded message' ? 1 : 0.4, url }),
+		});
+		const t = setup(async () => mic);
+		if (kind === 'short turn') {
+			await t.voice.converse(true);
+			t.run(25);
+			t.voice.tap();
+			await settle();
+			t.voice.stop();
+		} else {
+			await t.voice.record();
+			const sending = t.voice.finish();
+			if (kind === 'discarded message') t.voice.discard();
+			await sending;
+		}
+		expect(t.sent).toHaveLength(0);
+		expect(resolveObjectURL(url)).toBeUndefined();
 	});
 
 	test('a failed conversion ends the recording with a notice and releases the mic', async () => {
@@ -332,6 +420,8 @@ function talkSetup(levels: (i: number) => number, voicings?: (i: number) => numb
 		busy: signal(false),
 		s: { microphone: 'Microphone: {error}', recordingFailed: 'Recording failed: {error}' },
 		notice() {},
+		status: signal('online'),
+		voiceReady() {},
 		onVoiceMode() {},
 		continued: [] as boolean[],
 		voiceInterrupted(continued = false) {
@@ -418,6 +508,62 @@ describe('natural interruption: the detector', () => {
 });
 
 describe('natural interruption: the conversation', () => {
+	test('each new reply gets its own echo grace period, then a louder person can interrupt', async () => {
+		let level = 0.02;
+		const t = talkSetup(() => level);
+		t.speak(true);
+		await t.voice.converse(true);
+		t.run(40);
+		t.speak(false);
+		t.run(50);
+		t.speak(true);
+		level = 0.2; // A louder reply comes back through the microphone from the first frame.
+		t.run(35);
+		expect(t.ducks).toEqual([]);
+		expect(t.interrupts).toEqual([]);
+		level = 0.6;
+		t.run(20);
+		expect(t.interrupts).toHaveLength(1);
+		t.voice.stop();
+	});
+
+	test('muting releases a ducked reply and keeps the meter still until unmuted', async () => {
+		const t = talkSetup((i) => i >= 40 ? 0.5 : 0.02);
+		t.speak(true);
+		await t.voice.converse(true);
+		t.run(40);
+		t.voice.toggleMute();
+		t.run(60);
+		expect(t.voice.conversation.peek()).toMatchObject({ phase: 'muted', heard: false, level: 0 });
+		expect(t.ducks).toEqual([DUCK, 1]);
+		expect(t.interrupts).toEqual([]);
+		t.voice.toggleMute();
+		t.run(20);
+		expect(t.interrupts).toHaveLength(1);
+		t.voice.stop();
+	});
+
+	test('a turn still being converted when the connection drops never reaches a fresh conversation', async () => {
+		let release!: () => void;
+		const mic = fakeMic(() => 0.5, {
+			finish: () => new Promise((resolve) => release = () => resolve({ data: 'UklGRg==', mime: 'audio/wav', seconds: 1, url: 'blob:x' })),
+		});
+		const next = fakeMic(() => 0);
+		const t = setup(async () => mic.closed ? next : mic);
+		await t.voice.converse(true);
+		t.run(40);
+		t.voice.tap();
+		t.voice.disconnected();
+		expect(mic.closed).toBe(true);
+		expect(t.voice.conversation.peek()?.phase).toBe('error');
+		await t.voice.converse(true);
+		release();
+		await settle();
+		expect(t.sent).toEqual([]);
+		expect(t.voice.conversation.peek()?.phase).toBe('listening');
+		t.voice.stop();
+	});
+
 	test('talking over the agent: ducked at once, interrupted at ~200 ms, their words sent from just before they began', async () => {
 		const t = talkSetup((i) => (i >= 40 && i < 60 ? 0.5 : 0.02));
 		t.speak(true);
@@ -818,6 +964,8 @@ describe('Silero VAD decides when it runs (docs/voice-interruption.md §4.1)', (
 			busy: signal(false),
 			s: {},
 			notice() {},
+			status: signal('online'),
+			voiceReady() {},
 			onVoiceMode() {},
 			voiceInterrupted() {},
 			async send(_t: string, o: unknown) {
@@ -938,6 +1086,8 @@ function callSetup() {
 		s: {},
 		callsOnDevice: true,
 		notice() {},
+		status: signal('online'),
+		voiceReady() {},
 		onVoiceMode() {},
 		async startCall(settings: unknown) {
 			calls.push(settings);
@@ -947,10 +1097,85 @@ function callSetup() {
 	hub.current.set(c);
 	const voice = new VoiceController(c);
 	const samples = (v: number) => new Int16Array(512).fill(v);
-	return { voice, c, hub, mic, player, notes, calls, feed: (s: Int16Array) => pcm?.(s), samples, frames, tick: () => (now += 70) };
+	const tick = () => {
+		now += FRAME;
+		const due = [...frames];
+		frames.clear();
+		for (const frame of due) frame();
+	};
+	return { voice, c, hub, mic, player, notes, calls, feed: (s: Int16Array) => pcm?.(s), samples, frames, tick };
 }
 
 describe('a voice call on the computer: the page only sends the microphone and plays the voice', () => {
+	test('cancelling during microphone permission releases a late grant, without a call', async () => {
+		const u = callSetup();
+		let grant!: () => void;
+		u.c.env.openMic = () => new Promise((resolve) => grant = () => resolve(u.mic));
+		const starting = u.voice.converse(true);
+		await settle();
+		u.voice.toggleMute();
+		u.voice.tap();
+		await u.voice.converse(false);
+		expect(u.player.closed).toBe(true);
+		grant();
+		await starting;
+		expect(u.mic.closed).toBe(true);
+		expect(u.notes).toEqual([]);
+		expect(u.calls).toEqual([]);
+		expect(u.voice.conversation.peek()).toBeNull();
+	});
+
+	test('a synchronous worklet failure cannot be overwritten by a successful mic opening', async () => {
+		const u = callSetup();
+		u.c.env.openMic = async ({ failed }: any) => {
+			failed(new Error('cannot sample'));
+			return u.mic;
+		};
+		await u.voice.converse(true);
+		expect(u.voice.conversation.peek()).toMatchObject({ phase: 'error', problem: 'cannot sample' });
+		expect(u.calls).toEqual([]);
+		expect(u.mic.closed && u.player.closed).toBe(true);
+		expect(u.frames.size).toBe(0);
+	});
+
+	test('muting drops the unsent half-frame, silences the meter and ignores stale hearing', async () => {
+		const u = callSetup();
+		await u.voice.converse(true);
+		u.feed(u.samples(123));
+		u.voice.toggleMute();
+		u.voice.callNote('_webacp/voice/hearing', { on: true });
+		for (let i = 0; i < 5; i++) u.tick();
+		expect(u.voice.conversation.peek()).toMatchObject({ phase: 'muted', heard: false, level: 0 });
+		u.voice.toggleMute();
+		u.feed(u.samples(456));
+		expect(u.notes).toHaveLength(2);
+		u.feed(u.samples(456));
+		expect(Buffer.from(u.notes[2]![1].data, 'base64').readInt16LE(0)).toBe(456);
+	});
+
+	test('speaking tracks audible PCM, not arrival or synthesis end; interruption clears it immediately', async () => {
+		const u = callSetup();
+		await u.voice.converse(true);
+		const part = { stream: 'call-1', seq: 0 };
+		u.voice.callNote('_webacp/speech/audio', { ...part, rate: 24000, data: 'AAA=' });
+		u.player.busy = true;
+		u.tick();
+		expect(!!u.voice.conversation.peek()?.speaking).toBe(false);
+		u.player.now = part;
+		u.tick();
+		expect(u.voice.conversation.peek()?.speaking).toBe(true);
+		u.voice.callNote('_webacp/speech/done', { stream: part.stream });
+		u.tick();
+		expect(u.voice.conversation.peek()?.speaking).toBe(true);
+		u.player.now = null;
+		u.tick();
+		expect(u.voice.conversation.peek()).toMatchObject({ phase: 'listening', speaking: false });
+		u.player.now = part;
+		u.tick();
+		u.voice.callNote('_webacp/voice/barge', { action: 'interrupt' });
+		expect(u.voice.conversation.peek()?.speaking).toBe(false);
+	});
+
 	test('the call starts with the pause they chose; every 64 ms of the microphone goes out, with the piece playing', async () => {
 		const u = callSetup();
 		await u.voice.converse(true);
@@ -1058,6 +1283,8 @@ describe('a voice call on the computer: the page only sends the microphone and p
 		};
 		await u.voice.converse(true);
 		expect(u.voice.conversation.peek()).toMatchObject({ phase: 'error', problem: 'No speech is installed on this computer' });
+		expect(u.mic.closed && u.player.closed).toBe(true);
+		expect(u.voice.onDevice).toBe(false);
 		u.voice.stop();
 		expect(u.notes).toEqual([]);
 		expect(u.mic.closed && u.player.closed).toBe(true);

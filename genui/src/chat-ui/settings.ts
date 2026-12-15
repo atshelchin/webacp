@@ -237,8 +237,13 @@ export function openSettings(ctx: Ctx): void {
 			Promise.all([import('./programs.ts'), hub.programKeys().catch(() => null)]).then(
 				([p]) => {
 					if (scope.disposed) return;
+					// After the deadline the reader may already be aiming at Advanced.
+					// Keep it in place once the summary's resolved promise fills the section.
+					const visible = m.dialog.open && advanced.getBoundingClientRect().top < m.body.getBoundingClientRect().bottom;
+					const top = visible ? advanced.offsetTop - m.body.scrollTop : null;
 					section_.append(p.programsSummary(ctx, scope));
 					section_.hidden = false;
+					if (top !== null) queueMicrotask(() => { m.body.scrollTop = advanced.offsetTop - top; });
 				},
 				() => section_.remove(),
 			),

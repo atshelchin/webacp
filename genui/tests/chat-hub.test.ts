@@ -1,7 +1,8 @@
 // The hub: pairing and devices, pickers (agents, options, modes, folders),
 // files, goals, notifications, voice, the account hook, config and the
 // agent instructions.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
+import { resolveObjectURL } from 'node:buffer';
 import '../src/chat/strings-zh.ts';
 import { validateConfig } from '../src/app/config.ts';
 import { memoryBackend } from '../src/storage.ts';
@@ -13,23 +14,11 @@ import { TOOL_NAMES } from '../src/chat/tool-names.ts';
 import { ALL_TOOLS } from '../src/chat/tools.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
 import { Sentences, Speaker, Turns, encodeWav, languageOf, speakable } from '../src/chat/voice.ts';
-import { World, chatAgent, identity } from './fake-relay.ts';
+import { DEFER, World, chatAgent, identity } from './fake-relay.ts';
 import { fakeMic, page, setup, until } from './chat-kit.ts';
+import { chatFixture } from './chat-fixture.ts';
 
-let stops: (() => void)[] = [];
-afterEach(() => {
-	for (const s of stops) s();
-	stops = [];
-});
-
-async function ready(o: Parameters<typeof setup>[0] = {}) {
-	const t = await setup(o);
-	stops.push(() => t.hub.stop());
-	await t.hub.start();
-	const c = t.hub.current.peek() as ConversationImpl;
-	await until(() => c.phase.peek() === 'ready', 'prepared');
-	return { ...t, c };
-}
+const { ready, stops } = chatFixture();
 
 describe('pairing and devices', () => {
 	async function unpaired(o: Parameters<typeof page>[2] = {}) {
@@ -66,6 +55,37 @@ describe('pairing and devices', () => {
 		expect(hub.pairing.peek().state).toBe('ended');
 		expect(hub.pairing.peek().note).toContain('503');
 	});
+
+	for (const action of ['cancel', 'expire'] as const) {
+		test(`an approval already in flight is ignored after ${action}`, async () => {
+			const { hub, world } = await unpaired();
+			const original = hub.env.fetch;
+			const received = Promise.withResolvers<AbortSignal>();
+			const release = Promise.withResolvers<void>();
+			hub.env.fetch = async (url, init) => {
+				const response = await original(url, init);
+				if (url.includes('/pair/status') && hub.pairing.peek().checkCode) {
+					received.resolve(init!.signal!);
+					// A transport may have buffered the reply before the abort.
+					await release.promise;
+				}
+				return response;
+			};
+			const attempt = hub.beginPairing();
+			await until(() => hub.pairing.peek().state === 'waiting');
+			world.approve(hub.pairing.peek().code);
+			const signal = await received.promise;
+			if (action === 'cancel') hub.cancelPairing();
+			else hub.env.now = () => Date.now() + 601_000;
+			release.resolve();
+			await attempt;
+			expect(signal.aborted).toBe(action === 'cancel');
+			expect(hub.pairing.peek().state).toBe(action === 'cancel' ? 'idle' : 'ended');
+			expect(hub.pairing.peek().commands).toBeNull();
+			expect(hub.checkNotice.peek()).toBeNull();
+			expect(hub.devices.peek()).toEqual([]);
+		});
+	}
 
 	test('unpaired → code and commands → approved (key checked) → check code → connected', async () => {
 		const { world, hub } = await unpaired();
@@ -164,6 +184,57 @@ describe('pairing and devices', () => {
 		await hub.forgetDevice();
 		expect(hub.devices.peek()).toEqual([]);
 		expect(hub.current.peek().indicator.peek()).toBe('unpaired');
+	});
+
+	test('voice playback URLs live until the queued message or its conversation is removed', async () => {
+		const { c } = await ready({ released: true });
+		const clip = () => ({ url: URL.createObjectURL(new Blob(['test'])), data: 'UklGRg==', mime: 'audio/wav' as const, seconds: 1 });
+		const playing = clip();
+		const queued = clip();
+		await c.send('', { recording: playing });
+		c.status.set('offline');
+		const pending = c.send('', { recording: queued });
+		c.unqueue(c.queued.peek()[0]!.id);
+		await pending;
+		expect(resolveObjectURL(queued.url)).toBeUndefined();
+		expect(resolveObjectURL(playing.url)).toBeDefined();
+		await c.reset();
+		expect(resolveObjectURL(playing.url)).toBeUndefined();
+	});
+
+	test('offline voice messages never cross computers, even when the new computer comes online', async () => {
+		const { hub, world, c, state } = await ready({ second: true });
+		c.status.set('offline');
+		const pending = c.send('for the first computer', { recording: { data: 'UklGRg==', mime: 'audio/wav', seconds: 1, url: 'blob:x' } });
+		expect(c.queued.peek()).toHaveLength(1);
+		await hub.selectDevice(world.devices[1]!.id);
+		await pending;
+		await until(() => hub.info.peek()?.name === 'second-pc');
+		const next = hub.current.peek();
+		expect(next.queued.peek()).toHaveLength(0);
+		await next.send('fresh');
+		expect(state.voiceFiles).toHaveLength(0);
+		expect(state.prompts).toHaveLength(1);
+	});
+
+	test('switching computers never sends queued title reads to the next computer', async () => {
+		const { hub, world, c } = await ready({ second: true });
+		const second = world.devices[1]!.id;
+		const reads: string[][] = [];
+		world.handlers['_webacp/conversations'] = (_, conn) => ({
+			conversations: (conn.deviceId === second ? ['new'] : ['old1', 'old2', 'old3']).map((sessionId) => ({ sessionId, title: '<genui-guide>', updated: 1 })),
+		});
+		world.handlers['_webacp/conversations/read'] = ({ sessionId }, conn) => {
+			reads.push([conn.deviceId, sessionId]);
+			if (conn.deviceId !== second) return DEFER; // switching closes this socket with two more titles queued
+			return { entries: [{ from: 'page', msg: { method: 'session/prompt', params: { prompt: [{ type: 'text', text: 'New question' }] } } }], next: null };
+		};
+		await hub.loadRecorded(c);
+		await until(() => reads.length, 'first title read pending');
+		await hub.selectDevice(second);
+		await until(() => hub.history.peek().some((e) => e.title === 'New question'), 'new title derived');
+		expect(reads).toEqual([[world.device.id, 'old1'], [second, 'new']]);
+		expect(hub.history.peek().map((e) => e.sessionId)).toEqual(['new']);
 	});
 
 	test('presence per device', async () => {
@@ -471,6 +542,24 @@ describe('the app folder, notifications, account', () => {
 		expect(hub.toasts.peek().at(-1)!.text).toContain('Approved');
 	});
 
+	test('a legacy guide proposal waits for the person; neither decision starts a turn', async () => {
+		const { c, state, hub } = await ready({ version: '0.7.0' });
+		const change = { file: 'guide.md', title: 'Guide', status: 'open', changes: 'Edit business/GUIDE.md', why: 'Costs one extra check', text: 'Details' };
+		state.proposals = [change, { ...change, file: 'rule.md' }];
+		await c.send('Review the guide');
+		await until(() => hub.proposals.peek().length === 2);
+		expect(hub.proposals.peek()[0]).toEqual(change);
+		expect(state.answers).toEqual([]);
+		const turns = state.prompts.length;
+		await hub.answerProposal('guide.md', 'approved');
+		await hub.answerProposal('rule.md', 'declined', 'Keep this rule');
+		expect(state.answers).toEqual([
+			{ file: 'guide.md', answer: 'approved' },
+			{ file: 'rule.md', answer: 'declined', note: 'Keep this rule' },
+		]);
+		expect(state.prompts).toHaveLength(turns);
+	});
+
 	test('"a conversation needs you": after the grace, only while away, with a tag; closed when answered', async () => {
 		const { c, env, hub } = await ready();
 		await hub.enableNotifications();
@@ -614,6 +703,7 @@ describe('voice', () => {
 		expect(t.take('Hello there, my friend. This is fine. ```js\ncode();\n``` After code. Unfinished')).toEqual(['Hello there,', 'my friend. This is fine.', 'After code.']);
 		expect(t.take('Hello there, my friend. This is fine. ```js\ncode();\n``` After code. Unfinished', true)).toEqual(['Unfinished']);
 		expect(speakable('## Title\n**bold** [link](https://x.y) `code` $x^2$ https://a.b')).toBe('Title bold link code');
+		expect(speakable('literal {{fig-12}}')).toBe('literal {{fig-12}}');
 		expect(languageOf('你好，世界')).toBe('zh-CN');
 		expect(languageOf('hello')).toBeUndefined();
 	});

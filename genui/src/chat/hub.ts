@@ -6,6 +6,7 @@
 import type { Json } from '../core/protocol.ts';
 import { runtimeGuide } from '../core/runtime.ts';
 import { batch, computed, effect, signal, type ReadonlySignal, type Signal } from '../signal.ts';
+import type { WebAcpConnection } from '../../../clients/ts/connection.ts';
 import { deviceIdOf } from '../../../clients/ts/keys.ts';
 import { PUBLIC_RELAY, newPairing, pairingFetch, pairingStatus, presence, requestPairing, type Device, type Pairing } from '../../../clients/ts/pairing.ts';
 import { installCommands } from '../../../clients/ts/install.ts';
@@ -444,7 +445,7 @@ export class HubImpl implements Hub, HubContext {
 		if (relay === this.relay.peek()) return;
 		this.#chooseRelay(relay);
 		this.cancelPairing();
-		await this.#dropOthers();
+		await this.#leaveDevice();
 		this.info.set(null);
 		await this.#loadPairing();
 		await this.current.peek().connect();
@@ -502,7 +503,7 @@ export class HubImpl implements Hub, HubContext {
 				this.#choose(added.id);
 				this.pairing.set(IDLE_PAIRING);
 				this.checkNotice.set({ device: added.id, ...(added.name ? { name: added.name } : {}), code: answer.checkCode ?? '' });
-				await this.#dropOthers();
+				await this.#leaveDevice();
 				this.info.set(null);
 				await this.current.peek().connect();
 				void this.refreshPresence();
@@ -540,7 +541,7 @@ export class HubImpl implements Hub, HubContext {
 	async forgetDevice() {
 		this.#pairAbort?.abort();
 		this.#pairRun++;
-		await this.#dropOthers();
+		await this.#leaveDevice();
 		await this.#dropDevice(this.device.peek()?.id);
 	}
 
@@ -548,7 +549,7 @@ export class HubImpl implements Hub, HubContext {
 	async revoked(device: string, reason: string) {
 		const name = this.#pairing.peek()?.devices.find((d) => d.id === device)?.name ?? device;
 		this.pairing.set({ ...IDLE_PAIRING, state: 'ended', note: fill(this.s.revoked, { device: name, reason: reason || 'revoked' }) });
-		await this.#dropOthers();
+		await this.#leaveDevice();
 		await this.#dropDevice(device);
 	}
 
@@ -576,7 +577,7 @@ export class HubImpl implements Hub, HubContext {
 	async selectDevice(id: string) {
 		const known = this.devices.peek().find((d) => d.id === id);
 		if (!known || known.current) return;
-		await this.#dropOthers();
+		await this.#leaveDevice();
 		this.info.set(null);
 		this.#choose(id);
 		const pairing = this.#pairing.peek();
@@ -933,7 +934,7 @@ export class HubImpl implements Hub, HubContext {
 		next.opening = true;
 		next.loading.set({ from: 'browser', read: 0 });
 		this.conversations.set([...this.conversations.peek(), next]);
-		if (this.voiceActive.peek()) this.voiceActive.peek()!.voice.stop();
+		this.voiceActive.peek()?.voice.stop();
 		this.current.set(next);
 		try {
 			// This browser's copy shows at once; only a record waits for the connection.
@@ -961,10 +962,18 @@ export class HubImpl implements Hub, HubContext {
 		}
 	}
 
-	async #dropOthers() {
+	/** Only reconnects to the same computer may reuse the local prompt queue,
+	 * pending history reads and draft attachments. Leave the current agent parked. */
+	async #leaveDevice() {
 		const cur = this.current.peek();
 		const others = this.conversations.peek().filter((c) => c !== cur);
-		this.conversations.set([cur]);
+		this.stopSpeaking();
+		cur.dispose();
+		const next = new ConversationImpl(this);
+		batch(() => {
+			this.conversations.set([next]);
+			this.current.set(next);
+		});
 		await Promise.all(others.map((c) => c.retire()));
 	}
 
@@ -995,40 +1004,49 @@ export class HubImpl implements Hub, HubContext {
 		const text = title.replace(/\s+/g, ' ').trim().slice(0, 80);
 		const entry = this.history.peek().find((h) => h.sessionId === sessionId);
 		if (!entry || !text || (entry.titleBy === 'user' && entry.title === text)) return;
-		this.commitHistory([{ ...entry, title: text, titleBy: 'user', titleAt: this.env.now() }]);
+		this.commitHistory([{ ...entry, title: text, titleBy: 'user', titleAt: Math.max(this.env.now(), (entry.titleAt ?? 0) + 1) }]);
 		void this.#renameOnDevice(sessionId, text, 'person');
 	}
 
 	/** Per computer: whether it keeps titles (`_webacp/conversations/rename`, the unreleased `terminals` patch); unknown until asked. */
-	#renames = new Map<string, boolean>();
+	#renames = new Map<string, boolean | Promise<void>>();
 	/** Titles written to the computer and not answered yet: a list read meanwhile does not undo them. */
-	#writing = new Map<string, string>();
+	#writing = new Map<string, Promise<void>>();
 
 	#keepsTitles(device: string): boolean {
 		const known = this.#renames.get(device);
-		return known ?? !!this.info.peek()?.features.includes('terminals');
+		return typeof known === 'boolean' ? known : !!this.info.peek()?.features.includes('terminals');
 	}
 
 	/** Write a title to the computer (every browser of it sees it); an older device: noted, never asked again. */
-	async #renameOnDevice(sessionId: string, title: string, by: 'person' | 'agent'): Promise<void> {
+	#renameOnDevice(sessionId: string, title: string, by: 'person' | 'agent') {
 		const device = this.deviceNow()?.id;
 		const c = this.conversations.peek().find((x) => x.status.peek() === 'online' && x.connection) ?? null;
 		const conn = this.current.peek().status.peek() === 'online' ? this.current.peek().connection : c?.connection;
 		if (!device || !conn || this.#renames.get(device) === false || !this.info.peek()?.workspace) return;
-		this.#writing.set(sessionId, title);
-		try {
+		// One capability probe per device. Once supported, only writes to
+		// the same session wait for one another, in the order of the edits.
+		const key = `${device}:${sessionId}`;
+		const support = this.#renames.get(device);
+		const previous = this.#writing.get(key) ?? (typeof support === 'object' ? support : undefined);
+		const write: Promise<void> = Promise.resolve(previous).then(async () => {
+			if (device !== this.deviceNow()?.id || this.#renames.get(device) === false) return;
 			const r: any = await conn.request('_webacp/conversations/rename', { sessionId, title, by });
 			this.#renames.set(device, true);
-			// The device keeps the person's title over an agent's: it answers with what it kept.
+			if (device !== this.deviceNow()?.id || this.#writing.get(key) !== write) return;
+			// The device keeps the person's title over an agent's.
 			if (isObject(r) && typeof r.title === 'string' && r.titleBy === 'person' && (by === 'agent' || r.title !== title)) {
 				const entry = this.history.peek().find((h) => h.sessionId === sessionId);
-				if (entry && (entry.titleBy !== 'user' || entry.title !== r.title)) this.commitHistory([{ ...entry, title: str(r.title, 200), titleBy: 'user', titleAt: this.env.now() }]);
+				if (entry && (entry.titleBy !== 'user' || entry.title !== r.title)) this.commitHistory([{ ...entry, title: str(r.title, 200), titleBy: 'user', titleAt: Math.max(this.env.now(), (entry.titleAt ?? 0) + 1) }]);
 			}
-		} catch (error) {
+		}).catch((error) => {
 			if (error instanceof RpcError && error.code === -32601) this.#renames.set(device, false);
-		} finally {
-			if (this.#writing.get(sessionId) === title) this.#writing.delete(sessionId);
-		}
+		}).finally(() => {
+			if (this.#renames.get(device) === write) this.#renames.delete(device);
+			if (this.#writing.get(key) === write) this.#writing.delete(key);
+		});
+		this.#writing.set(key, write);
+		if (support === undefined) this.#renames.set(device, write);
 	}
 
 	forget(sessionId: string) {
@@ -1071,7 +1089,9 @@ export class HubImpl implements Hub, HubContext {
 		const info = this.info.peek();
 		const folder = info?.workspace;
 		const conn = c.connection;
-		if (!folder || !conn || c.status.peek() !== 'online') return;
+		const device = this.deviceNow()?.id;
+		if (!device || !folder || !conn || c.status.peek() !== 'online') return;
+		const current = () => !this.#stopped && !c.retired && c.connection === conn && c.status.peek() === 'online' && this.deviceNow()?.id === device && this.info.peek()?.workspace === folder;
 		void this.loadLoop(c);
 		let recorded: Recorded[];
 		this.syncing.set(true);
@@ -1086,12 +1106,11 @@ export class HubImpl implements Hub, HubContext {
 			});
 			return;
 		}
-		const device = this.deviceNow()?.id;
 		batch(() => {
 			this.syncing.set(false);
 			this.listed.set(true);
 		});
-		if (!device) return;
+		if (!current()) return;
 		const cache = this.#titles(device);
 		if (recorded.some((r) => r.titleBy)) this.#renames.set(device, true);
 		const changed = recorded.flatMap((r) => this.#recordedEntry(device, r, cache) ?? []);
@@ -1102,7 +1121,7 @@ export class HubImpl implements Hub, HubContext {
 		const stale = recorded.filter(
 			(r) => !r.titleBy && cache[r.sessionId]?.u !== r.updated && this.history.peek().find((h) => h.sessionId === r.sessionId)?.titleBy !== 'user' && (!keeps || isInjectedTitle(r.title)),
 		);
-		if (stale.length) void this.#deriveTitles(c, device, stale);
+		if (stale.length) void this.#deriveTitles(conn, device, stale, current);
 	}
 
 	#changedTimer: unknown;
@@ -1146,7 +1165,7 @@ export class HubImpl implements Hub, HubContext {
 		const first = cached ? (cached.t ?? '') : isInjectedTitle(r.title) ? '' : titleFrom(r.title);
 		const agent = cached?.a ? { title: cached.a, at: cached.aat ?? 0 } : null;
 		const file = r.file;
-		const writing = this.#writing.has(r.sessionId);
+		const writing = this.#writing.has(`${device}:${r.sessionId}`);
 		if (known) {
 			const next: HistoryEntry = { ...known, record: file, segments: r.segments, updated: Math.max(known.updated, r.updated) };
 			// A title kept on the computer is the same in every browser: the person's (our "user") and the agent's.
@@ -1197,25 +1216,27 @@ export class HubImpl implements Hub, HubContext {
 		return !title || title === this.s.recordedTitle || title === this.s.voiceMessage || isInjectedTitle(title);
 	}
 
-	#deriving = false;
-	#derive = new Map<string, Recorded>();
+	#derive?: { queue: Map<string, Recorded>; current: () => boolean };
 
 	/** Reads records in the background, newest first, one at a time, for their titles. */
-	async #deriveTitles(c: ConversationImpl, device: string, list: Recorded[]) {
-		for (const r of list) this.#derive.set(r.sessionId, r);
-		if (this.#deriving) return;
-		this.#deriving = true;
+	async #deriveTitles(conn: WebAcpConnection, device: string, list: Recorded[], current: () => boolean) {
+		// A conversation can reconnect to another computer while a read is pending.
+		// Only a still-current reader may accept more work.
+		const active = this.#derive?.current() ? this.#derive.queue : undefined;
+		const queue = active ?? new Map<string, Recorded>();
+		for (const r of list) queue.set(r.sessionId, r);
+		if (active) return;
+		this.#derive = { queue, current };
 		try {
-			while (this.#derive.size && !this.#stopped) {
-				const [id, r] = this.#derive.entries().next().value as [string, Recorded];
-				this.#derive.delete(id);
-				const conn = c.connection;
-				if (!conn || c.status.peek() !== 'online' || this.deviceNow()?.id !== device) break;
+			for (const [id, r] of queue) {
+				if (!current()) return;
+				queue.delete(id);
 				const entries: unknown[] = [];
 				try {
 					for (const sessionId of r.segments) {
 						for (let offset: number | null = 0, pages = 0; offset !== null && pages < 50; pages++) {
 							const page: any = await conn.request('_webacp/conversations/read', { sessionId, offset });
+							if (!current()) return;
 							if (Array.isArray(page?.entries)) for (const e of page.entries.slice(0, 20_000)) entries.push(e);
 							offset = typeof page?.next === 'number' && page.next > offset ? page.next : null;
 						}
@@ -1224,6 +1245,7 @@ export class HubImpl implements Hub, HubContext {
 					continue; // unreadable now: the device's title stays
 				}
 				const { recordTitle } = await import('./record-read.ts');
+				if (!current()) return;
 				const read = recordTitle(entries, { s: this.s, names: OWN_NAMES });
 				const cache = this.#titles(device);
 				cache[id] = { u: r.updated, ...(read.title !== null ? { t: read.title, at: read.at } : { e: 1 }), ...(read.agent ? { a: read.agent.title, aat: read.agent.at } : {}) };
@@ -1236,7 +1258,7 @@ export class HubImpl implements Hub, HubContext {
 				if (fixed && isInjectedTitle(r.title) && this.#keepsTitles(device)) void this.#renameOnDevice(r.sessionId, cleanTitle(fixed), 'agent');
 			}
 		} finally {
-			this.#deriving = false;
+			if (this.#derive?.queue === queue) this.#derive = undefined;
 		}
 	}
 
