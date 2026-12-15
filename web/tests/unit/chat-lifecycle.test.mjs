@@ -12,7 +12,7 @@ const { Hub } = await import('../../src/lib/demo/chat/hub.svelte.ts');
 const { said } = await import('../../src/lib/demo/chat/util.ts');
 
 // Compile the actual Hub, Shared and Chat runes. Keep the browser and transport local.
-function fixture(t, indexedDB = pairingStore(new Map())) {
+function fixture(t, indexedDB = pairingStore(new Map()), replaceUrl) {
 	const storage = () => {
 		const rows = new Map();
 		return { getItem: (k) => rows.get(k) ?? null, setItem: (k, v) => rows.set(k, v), removeItem: (k) => rows.delete(k) };
@@ -22,7 +22,6 @@ function fixture(t, indexedDB = pairingStore(new Map())) {
 		window: new EventTarget(),
 		document: Object.assign(new EventTarget(), { hasFocus: () => true }),
 		location: url,
-		history: { replaceState(_state, _title, target) { url.href = new URL(target, url).href; } },
 		localStorage: storage(), sessionStorage: storage(), indexedDB
 	};
 	const originals = new Map();
@@ -31,7 +30,7 @@ function fixture(t, indexedDB = pairingStore(new Map())) {
 		Object.defineProperty(globalThis, name, { value, configurable: true });
 	}
 	localStorage.setItem('webacp.relay', 'wss://relay.example');
-	const hub = new Hub();
+	const hub = new Hub(replaceUrl ?? ((target) => { url.href = new URL(target, url).href; }));
 	t.after(() => {
 		hub.dispose();
 		for (const [name, old] of originals) {
@@ -41,6 +40,16 @@ function fixture(t, indexedDB = pairingStore(new Map())) {
 	});
 	return hub;
 }
+
+test('conversation links preserve the query and the last change before the router updates location', (t) => {
+	const urls = [];
+	const hub = fixture(t, undefined, (url) => urls.push(url));
+	location.search = '?lang=zh';
+	hub.link('a & b');
+	hub.link('a & b');
+	hub.link('');
+	assert.deepEqual(urls, ['/demo?lang=zh#c=a%20%26%20b', '/demo?lang=zh']);
+});
 
 const entry = { sessionId: 'previous', cwd: '/project', agent: 'test', agentName: 'Test', title: 'Earlier', updated: 1 };
 

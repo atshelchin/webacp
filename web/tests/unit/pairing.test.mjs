@@ -21,7 +21,6 @@ globalThis.localStorage = {
 	removeItem: (k) => void storage.delete(k)
 };
 globalThis.location = { hash: '', pathname: '/demo', search: '' };
-globalThis.history = { replaceState: (_s, _t, url) => void (location.hash = url.includes('#') ? url.slice(url.indexOf('#')) : '') };
 const pairings = new Map();
 globalThis.indexedDB = pairingStore(pairings);
 /** The relay's answers: `approved` names the computer (its id, key and name). The first status says the computer
@@ -60,6 +59,7 @@ function chatOn(relay = DEFAULT) {
 	const chat = {
 		relay,
 		s: { pairRun: 0 },
+		hub: { link: (id) => void (location.hash = id ? '#c=' + encodeURIComponent(id) : '') },
 		connection: { disconnect() {} },
 		conversations: { loadHistory() {} },
 		pairing: null,
@@ -95,6 +95,7 @@ test('a join link naming another relay: the page asks first, sends nothing there
 	const chat = chatOn();
 	await chat.computers.init();
 	await new Promise((r) => setTimeout(r, 20));
+	assert.equal(location.hash, '', 'remove the single-use join code');
 	assert.equal(chat.relay, DEFAULT, 'the page relay is unchanged');
 	assert.equal(localStorage.getItem('webacp.relay'), DEFAULT, 'and so is the stored one (the console reads it)');
 	assert.deepEqual(chat.relayAsk, { invite: 'INVITE-1', relay: EVIL }, 'the person is asked, with the relay');

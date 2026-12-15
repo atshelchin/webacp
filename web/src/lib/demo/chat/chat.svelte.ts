@@ -131,10 +131,7 @@ export class Chat implements Host {
 			// The address bar names the conversation on screen, so a copied link
 			// opens it. Replaced, not pushed: the back button stays the person's.
 			$effect(() => {
-				if (this.hub.current !== this) return;
-				const id = this.conversation;
-				const hash = id ? `#c=${encodeURIComponent(id)}` : '';
-				if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
+				if (this.hub.current === this) this.hub.link(this.conversation);
 			});
 			this.reminders.watch();
 		});

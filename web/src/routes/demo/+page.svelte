@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { Hub } from '#lib/demo/chat/hub.svelte.ts';
 	import Icon from '#lib/demo/ui/Icon.svelte';
 	import Composer from '#lib/demo/ui/Composer.svelte';
@@ -9,7 +11,7 @@
 	import { installGuide } from '#lib/demo/devices/agent-install.ts';
 
 	// Several conversations run at once; the page shows one of them.
-	const hub = new Hub();
+	const hub = new Hub((url) => void goto(url, { shallow: true, replace: true, state: untrack(() => page.state) }));
 	hub.init();
 	onDestroy(() => {
 		hub.dispose();

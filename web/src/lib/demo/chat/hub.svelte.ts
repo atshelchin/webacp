@@ -15,7 +15,12 @@ export class Hub {
 
 	readonly #presence: ReturnType<typeof setInterval>;
 
-	constructor() {
+	#hash = location.hash;
+
+	readonly #replaceUrl: (url: string) => void;
+
+	constructor(replaceUrl: (url: string) => void) {
+		this.#replaceUrl = replaceUrl;
 		const first = new Chat(this);
 		this.chats = [first];
 		this.current = first;
@@ -58,11 +63,20 @@ export class Hub {
 		return this.current;
 	}
 
+	/** Keep the requested hash synchronously. A router can still be replacing
+	 * the previous link when the person switches again. */
+	link(id: string) {
+		const hash = id ? `#c=${encodeURIComponent(id)}` : '';
+		if (hash === this.#hash) return;
+		this.#hash = hash;
+		this.#replaceUrl(location.pathname + location.search + hash);
+	}
+
 	useRelay(relay: string) {
 		if (relay === this.s.relay) return;
 		// A conversation link belongs to the previous relay.
-		if (location.hash) history.replaceState(null, '', location.pathname + location.search);
-		return this.replaceDevice(relay).init();
+		this.link('');
+		return this.replaceDevice(relay).init('');
 	}
 
 	/** How a conversation in the list is doing on this page, if it is live

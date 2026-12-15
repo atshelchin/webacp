@@ -25,18 +25,17 @@ export class Computers extends ChatPart {
 	 * from `webacp link` (#join=…&relay=…) pairs with that device first. Its
 	 * relay is for that device only: anyone can make such a link, and the
 	 * page's relay carries the sign-in and every other computer's traffic. */
-	async init() {
+	async init(hash = location.hash) {
 		const chat = this.chat;
 		this.cancelPairing();
 		const run = chat.s.pairRun;
-		const join = new URLSearchParams(location.hash.slice(1));
+		const join = new URLSearchParams(hash.slice(1));
 		const invite = join.get('join');
 		const open = join.get('c') ?? '';
 		let relay: string | undefined;
 		if (invite || open) {
 			// Keep #c (the conversation to open); a join code is used and dropped.
-			const keep = open ? `#c=${encodeURIComponent(open)}` : '';
-			history.replaceState(null, '', location.pathname + location.search + keep);
+			chat.hub.link(open);
 			relay = join.get('relay') ?? undefined;
 		}
 		chat.connection.openTarget = open;

@@ -37,6 +37,10 @@ await context.addInitScript(() => {
 	addEventListener('securitypolicyviolation', (e) => window.__refused.push(`${e.violatedDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`));
 });
 const page = await context.newPage();
+const routerWarnings = [];
+page.on('console', (m) => {
+	if (/history_api_conflict|navigation_before_start|replace_state_deprecated/.test(m.text())) routerWarnings.push(m.text());
+});
 const shot = (name) => page.screenshot({ path: path.join(home, `${name}.png`) }).catch(() => {});
 let up;
 try {
@@ -46,6 +50,7 @@ try {
 	await page.getByRole('button', { name: 'Connect your computer' }).click();
 	const code = (await page.locator('.waiting strong').textContent({ timeout: 15000 }))?.trim() ?? '';
 	check(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code), 'the page shows a pairing code', code);
+	const historyLength = await page.evaluate(() => history.length);
 	const paired = spawnSync(bin, ['pair', code, '--relay', RELAY, '--yes'], { env, encoding: 'utf8', input: '' });
 	check(paired.status === 0, 'the computer pairs with it', paired.stderr.slice(-300));
 
@@ -63,6 +68,11 @@ try {
 	await page.getByText('done', { exact: true }).first().waitFor({ timeout: 30000 }).catch(() => {});
 	check(prompts().some((p) => p.text.includes(words)), 'the agent got the message', str(prompts().map((p) => p.text.slice(-80))));
 	check(await page.getByText('done', { exact: true }).first().isVisible().catch(() => false), 'its answer shows in the page');
+
+	const link = new URL(page.url());
+	check(new URLSearchParams(link.hash.slice(1)).has('c') && await page.evaluate(() => history.length) === historyLength,
+		'the conversation link replaces the current entry without adding a Back step');
+	check(!routerWarnings.length, 'conversation links use the router', routerWarnings.join(', '));
 
 	// What the page draws itself, under its policy (no eval: formula.ts): a graph and a diagram.
 	const graph = { functions: [{ fn: 'a*x^2+b' }, { implicit: 'y^2-x^3-7' }], params: [{ name: 'a', min: -2, max: 2, value: 1 }, { name: 'b', min: -2, max: 2, value: 0 }] };
