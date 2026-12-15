@@ -330,7 +330,10 @@ mod tests {
     /// Parakeet's filters against librosa's own (`librosa-mel-128.in`, made
     /// with librosa.filters.mel): where each starts, its sum, its peak, and
     /// five of them weight by weight.
+    // The tables are librosa's numbers as it printed them: more digits than
+    // an f32 holds, kept so they can be compared with librosa's output.
     #[test]
+    #[allow(clippy::excessive_precision)]
     fn parakeets_filters_are_librosas() {
         const LIBROSA: [(i32, f32, f32); 128] = include!("librosa-mel-128.in");
         const ROWS: [(usize, &[f32]); 5] = include!("librosa-mel-128-rows.in");

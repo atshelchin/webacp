@@ -19,7 +19,8 @@ import { World, chatAgent } from './fake-relay.ts';
 
 let stops: (() => void)[] = [];
 afterEach(() => {
-	for (const stop of stops.splice(0)) stop();
+	// Last made, first undone (see chat-accounts.test.ts).
+	for (const stop of stops.splice(0).reverse()) stop();
 });
 
 /** One browser tab that can reload (the same storage each time), and a computer that can be slow. */

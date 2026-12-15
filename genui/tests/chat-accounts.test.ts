@@ -20,7 +20,9 @@ import { World, chatAgent, fakeToken, signGrant } from './fake-relay.ts';
 
 let stops: (() => void)[] = [];
 afterEach(() => {
-	for (const stop of stops) stop();
+	// Last made, first undone: a test that fakes the DOM twice (two accounts) must end with the real
+	// `document` back, or every test file after this one runs with a fake one.
+	for (const stop of stops.reverse()) stop();
 	stops = [];
 });
 
