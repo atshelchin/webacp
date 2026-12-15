@@ -79,6 +79,35 @@ afterEach(() => {
 });
 
 describe('browser speech', () => {
+	test('a late boundary cannot move the highlight back to a finished sentence', async () => {
+		const said = mockSynth((u) => u.onstart?.());
+		const speaker = new Speaker(browserAudioOut(() => 'en-US'), clock());
+		const events: SpeechProgress[] = [];
+		speaker.onprogress = (p) => void events.push(p);
+		speaker.load([{ text: 'First sentence.' }, { text: 'Second sentence.' }]);
+		speaker.play();
+		await until(() => said.length === 1);
+		said[0]!.onend?.();
+		await until(() => said.length === 2);
+		said[0]!.onboundary?.({ name: 'word', charIndex: 6 });
+		expect(events.at(-1)?.segment.text).toBe('Second sentence.');
+		speaker.stop();
+	});
+
+	test('after a real word boundary, the browser voice no longer polls each frame', async () => {
+		const said = mockSynth((u) => u.onstart?.());
+		const c = clock();
+		const frames = spyOn(c, 'frame');
+		const speaker = new Speaker(browserAudioOut(() => 'en-US'), c);
+		speaker.voiceFor = () => 'Samantha';
+		speaker.say('The long sentence.');
+		await until(() => said.length === 1);
+		said[0]!.onboundary?.({ name: 'word', charIndex: 0 });
+		c.step(1600);
+		speaker.stop();
+		expect(frames.mock.calls.length).toBeLessThanOrEqual(1);
+	});
+
 	test('resuming from a word reports only what is spoken again', async () => {
 		const said = mockSynth((u) => u.onstart?.());
 		const speaker = new Speaker(browserAudioOut(() => 'en-US'), clock());
@@ -220,6 +249,26 @@ function fakeOut(o: { align?: AudioOut['align'] } = {}) {
 const b64 = (s: string) => btoa(s);
 
 describe('the computer’s clips', () => {
+	test('only a played clip without word timings needs decoding for alignment, once even on replay', async () => {
+		const f = fakeOut({ align: async () => null });
+		const speaker = new Speaker(f.out, clock());
+		speaker.synth = async (text) => ({ mimeType: 'audio/wav', data: b64(text), words: text === 'Two' ? [{ text, start: 0, end: 1 }] : undefined });
+		const decode = spyOn(globalThis, 'atob');
+		try {
+			speaker.load([{ text: 'One' }, { text: 'Two' }, { text: 'Three' }]);
+			speaker.play();
+			await until(() => f.playing);
+			speaker.replay();
+			await until(() => f.playing);
+			speaker.next();
+			await until(() => f.playing);
+			expect(decode.mock.calls.map(([data]) => data)).toEqual([b64('One')]);
+		} finally {
+			decode.mockRestore();
+			speaker.stop();
+		}
+	});
+
 	test('jumping into a long list only segments the sentence being read', () => {
 		const f = fakeOut();
 		const speaker = new Speaker(f.out, clock());
@@ -430,6 +479,24 @@ function readAlong() {
 }
 
 describe('read-along', () => {
+	test('chunks arriving before the next paint do not rescan the previous view', () => {
+		const { ra, speaker } = readAlong();
+		let painted = 'First. Next';
+		const source = { painted: () => painted, segments: () => [{ text: 'First.' }, { text: painted.slice(7) }] };
+		const reads = spyOn(source, 'segments');
+		ra.register(5, source);
+		ra.stream(5, painted, false);
+		let text = painted;
+		for (let i = 0; i < 100; i++) ra.stream(5, text += ' word', false);
+		ra.stream(5, text, true);
+		expect(speaker.segments.map((s) => s.text)).toEqual(['First.']);
+		painted = text;
+		ra.changed(5);
+		expect(speaker.segments.map((s) => s.text)).toEqual(['First.', text.slice(7)]);
+		expect(reads).toHaveBeenCalledTimes(2);
+		ra.stop();
+	});
+
 	test('a reply with only skipped blocks does not leave an empty player', () => {
 		const { ra, speakingId } = readAlong();
 		const code = '    print(42)';
@@ -452,6 +519,56 @@ describe('read-along', () => {
 		ra.stream(6, 'After.', true);
 		expect(speaker.segments.map((s) => s.text)).toEqual(['Before.', 'After.']);
 		ra.stop();
+	});
+
+	test('a tool cannot overtake the previous view’s final paint or read hidden blocks', async () => {
+		const { f, ra, speaker, speakingId } = readAlong();
+		let painted = 'One. Sec';
+		let visible = ['One.', 'Sec'];
+		ra.register(5, { painted: () => painted, segments: () => visible.map((text, index) => ({ text, index, item: 5 })) });
+		ra.stream(5, painted, false);
+		const final = 'One. Second.\n\n    hidden';
+		ra.stream(5, final, false);
+		ra.stream(6, 'After.', true);
+		expect(speaker.segments.map((s) => s.text)).toEqual(['One.']);
+		painted = final;
+		visible = ['One.', 'Second.'];
+		ra.changed(5);
+		ra.changed(5);
+		expect(speaker.segments.map((s) => s.text)).toEqual(['One.', 'Second.', 'After.']);
+		for (const id of [5, 5, 6]) {
+			await until(() => f.playing);
+			expect(speakingId.peek()).toBe(id);
+			f.end();
+		}
+		await until(() => speaker.state.status === 'idle');
+		expect(speakingId.peek()).toBe(0);
+	});
+
+	test('unmounting a streaming view finishes only unread text, keeping an open code fence hidden', async () => {
+		const { f, ra, speaker, speakingId } = readAlong();
+		const painted = 'One.\n\n    secret\n\nTwo.\n```js\n';
+		const off = ra.register(5, { painted: () => painted, segments: () => ['One.', 'Two.'].map((text, index) => ({ text, index, item: 5 })) });
+		ra.stream(5, painted, false);
+		off();
+		ra.stream(5, painted + 'hidden\n```\nThree.', true);
+		expect(speaker.segments.map((s) => s.text).join(' ')).toBe('One. Two. Three.');
+		for (const _ of speaker.segments) {
+			await until(() => f.playing);
+			f.end();
+		}
+		await until(() => speaker.state.status === 'idle');
+		expect(speakingId.peek()).toBe(0);
+	});
+
+	test('removing a skipped view after the turn ends closes the waiting player', () => {
+		const { ra, speaker, speakingId } = readAlong();
+		const off = ra.register(5, { painted: () => '    hidden', segments: () => [] });
+		ra.stream(5, '    hidden', false);
+		ra.stream(5, '    hidden\n    still hidden', true);
+		off();
+		expect(speaker.state).toMatchObject({ status: 'idle', count: 0 });
+		expect(speakingId.peek()).toBe(0);
 	});
 
 	test('once the gist is full, streaming the rest does not read the view again', () => {

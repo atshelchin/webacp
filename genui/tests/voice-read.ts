@@ -128,13 +128,24 @@ world.handlers['_webacp/speak'] = (p: any) => {
 };
 const prompt = world.handlers['session/prompt']!;
 let pace = { chars: 12, ms: 3 };
+let advance: () => void;
 world.handlers['session/prompt'] = async (p: any, conn: any, message: any) => {
 	const text = (p.prompt ?? []).map((b: any) => (b.type === 'text' ? String(b.text) : '')).join('\n');
 	const m = /!read (\w+)/.exec(text);
 	if (!m) return prompt(p, conn, message);
+	const update = (update: object) => conn.emit({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: p.sessionId, update } });
+	const chunk = (text: string) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+	if (m[1] === 'tool') {
+		await chunk('We are reading the first sentence. Another sentence.');
+		await new Promise<void>((r) => (advance = r));
+		await update({ sessionUpdate: 'tool_call', toolCallId: 'checked', title: 'Check', kind: 'read', status: 'completed' });
+		await chunk('The **next**');
+		await new Promise<void>((r) => (advance = r));
+		await chunk(' sentence.');
+	}
 	const reply = REPLIES[m[1]!] ?? '';
 	for (let i = 0; i < reply.length; i += pace.chars) {
-		await conn.emit({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: p.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply.slice(i, i + pace.chars) } } } });
+		await chunk(reply.slice(i, i + pace.chars));
 		await new Promise((r) => setTimeout(r, pace.ms));
 	}
 	return { stopReason: 'end_turn' };
@@ -254,6 +265,7 @@ const rangeOf = (name: string) => {
 	realVoices: () => realVoices.length,
 	realPicks: () => Object.fromEntries(['en-US', 'en-GB', 'zh-CN', 'zh-TW', 'zh-HK', 'ja-JP', 'de-DE'].map((l) => [l, pickVoice(realVoices, l)?.voice.name ?? null])),
 	voiceMode: (on: boolean) => c().voice.converse(on),
+	advance: () => advance(),
 	firstBlock: (id: number) => bodyOf(id)?.firstElementChild ?? null,
 	active: () => (document.activeElement as HTMLElement | null)?.getAttribute('aria-label') ?? document.activeElement?.className ?? '',
 	settings() {

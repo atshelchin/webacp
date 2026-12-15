@@ -372,13 +372,11 @@ export interface SpeakerState {
 
 interface Clip {
 	src: string;
-	bytes: Uint8Array;
 	mime: string;
 	timings: Timing[] | null;
 	source: SpeechProgress['source'];
-	/** The audio is being fitted (null: not started, or over). */
-	aligning: Promise<void> | null;
-	tried: boolean;
+	/** The audio is being fitted (undefined: not started, null: over). */
+	aligning?: Promise<void> | null;
 }
 
 /** A long reply can have thousands of sentences. Only split the ones played or aligned. */
@@ -401,21 +399,13 @@ class Entry {
 
 /** The sentence being said now: how its time is known, and which unit is current. */
 interface Run {
-	gen: number;
 	entry: Entry;
 	unit: number;
-	/** speech: offset of the spoken text in the sentence (resumed mid-sentence). */
-	offset: number;
-	clock: (() => number) | null;
-	duration: number;
 	clip: Clip | null;
-	/** speech: when it started (ms), estimated unit timings (1×), whether boundary events came. */
-	t0: number;
-	estimate: Timing[] | null;
 	boundary: boolean;
-	/** The voice is known to fire word boundaries: the estimate only steps in when they do not come. */
-	expect: boolean;
-	stopTick: (() => void) | null;
+	/** Only a clip can resume from the same clock. */
+	clipTick?: () => void;
+	stopTick?: () => void;
 }
 
 export interface SpeakerOptions {
@@ -545,10 +535,10 @@ export class Speaker {
 	pause() {
 		const run = this.#run;
 		if (!this.busy) return;
-		if (run?.clip && run.clock && this.out.pause) {
+		if (run?.clipTick && this.out.pause) {
 			this.out.pause();
 			run.stopTick?.();
-			run.stopTick = null;
+			run.stopTick = undefined;
 			this.#set('paused');
 			return;
 		}
@@ -563,10 +553,10 @@ export class Speaker {
 	resume() {
 		if (this.#status !== 'paused') return;
 		const run = this.#run;
-		if (run?.clip && run.clock && this.out.resume) {
+		if (run?.clipTick && this.out.resume) {
 			this.out.resume();
 			this.#set('playing');
-			this.#tick(run);
+			this.#tick(run, run.clipTick);
 			return;
 		}
 		this.#begin(this.#at, this.#resumeUnit);
@@ -692,15 +682,9 @@ export class Speaker {
 		try {
 			const r = await synth(text, lang);
 			if (!r || typeof r.mimeType !== 'string' || !/^audio\/[\w.+-]+$/.test(r.mimeType) || typeof r.data !== 'string') return null;
-			let bytes: Uint8Array;
-			try {
-				bytes = unbase64(r.data);
-			} catch {
-				bytes = new Uint8Array(0);
-			}
 			const words = e ? readWords(r.words) : null;
 			const timings = e && words ? timingsFromWords(e.seg.text, e.units, words) : null;
-			return { src: `data:${r.mimeType};base64,${r.data}`, bytes, mime: r.mimeType, timings, source: timings ? 'words' : 'estimate', aligning: null, tried: false };
+			return { src: `data:${r.mimeType};base64,${r.data}`, mime: r.mimeType, timings, source: timings ? 'words' : 'estimate' };
 		} catch (error: any) {
 			if (gen === this.#gen) this.onerror(String(error?.message ?? error));
 			return null;
@@ -714,7 +698,7 @@ export class Speaker {
 			else this.#finish();
 			return;
 		}
-		const run: Run = { gen, entry: e, unit: -1, offset: 0, clock: null, duration: NaN, clip: null, t0: 0, estimate: null, boundary: false, expect: false, stopTick: null };
+		const run: Run = { entry: e, unit: -1, clip: null, boundary: false };
 		this.#run = run;
 		this.#emitState(); // a new current sentence
 		this.#prefetch(this.#at);
@@ -739,10 +723,10 @@ export class Speaker {
 	async #playClip(run: Run, clip: Clip) {
 		run.clip = clip;
 		const e = run.entry;
-		if (!clip.timings && !clip.tried && this.out.align && clip.bytes.length) {
-			clip.tried = true;
-			clip.aligning = this.out
-				.align(clip.bytes, clip.mime, e.shapes)
+		// Decode for alignment only on first play. The playlist keeps no second, binary copy.
+		if (!clip.timings && clip.aligning === undefined && this.out.align) {
+			clip.aligning = Promise.resolve()
+				.then(() => this.out.align!(unbase64(clip.src.slice(clip.src.indexOf(',') + 1)), clip.mime, e.shapes))
 				.then((r) => {
 					if (r && r.timings.length === e.units.length) {
 						clip.timings = r.timings;
@@ -755,70 +739,70 @@ export class Speaker {
 		await this.out.play(clip.src, {
 			rate: this.rate,
 			onstart: (clock, duration) => {
-				if (run.gen !== this.#gen) return;
-				run.clock = clock;
-				run.duration = duration;
-				this.#tick(run);
+				if (this.#run !== run) return;
+				run.clipTick = () => {
+					// Without an aligner (or when it gave up) the clip's length is still known.
+					if (!clip.timings && !clip.aligning && Number.isFinite(duration) && duration > 0) {
+						clip.timings = proportionalTimings(e.shapes, 0, duration);
+						clip.source = 'estimate';
+					}
+					if (clip.timings) this.#setUnit(run, unitAt(clip.timings, clock()), clip.source);
+				};
+				this.#tick(run, run.clipTick);
 			},
 		});
 	}
 
 	async #speak(run: Run, fromUnit: number) {
 		const e = run.entry;
-		const from = e.units[fromUnit] ? fromUnit : 0;
-		run.offset = from > 0 ? e.units[from]!.start : 0;
-		const text = e.seg.text.slice(run.offset);
-		const shifted = e.units.slice(from).map((u) => ({ start: u.start - run.offset, end: u.end - run.offset }));
+		const first = e.units[fromUnit] ? fromUnit : 0;
+		const offset = first ? e.units[first]!.start : 0;
+		const text = e.seg.text.slice(offset);
 		const pace = this.#pace.get(e.lang) ?? 1;
-		run.estimate = speechTimings(text, shifted, e.lang).map((t) => ({ start: t.start * pace, end: t.end * pace }));
-		const first = from;
+		let started = 0;
+		let estimate: Timing[] = [];
 		await this.out.speak(text, e.lang, {
 			rate: this.rate,
 			voice: this.voiceFor(e.lang),
 			onstart: (voice) => {
-				if (run.gen !== this.#gen) return;
-				run.t0 = this.#now();
-				run.expect = voice?.boundaries === true;
-				this.#tick(run, first);
+				if (this.#run !== run) return;
+				started = this.#now();
+				this.#tick(run, () => {
+					const elapsed = (this.#now() - started) / 1000;
+					// Give a voice with word events time to send one before estimating.
+					if (voice?.boundaries && elapsed <= BOUNDARY_GRACE_S) return;
+					if (!estimate.length) {
+						const units = first ? e.units.slice(first).map((u) => ({ start: u.start - offset, end: u.end - offset })) : e.units;
+						estimate = speechTimings(text, units, e.lang);
+					}
+					const u = unitAt(estimate, elapsed * this.rate / pace);
+					if (u >= 0) this.#setUnit(run, u + first, 'estimate', first);
+				});
 			},
 			onboundary: (charIndex) => {
-				if (run.gen !== this.#gen) return;
+				if (this.#run !== run) return;
+				if (!run.boundary) run.stopTick?.();
 				run.boundary = true;
-				const at = run.offset + charIndex;
+				const at = offset + charIndex;
 				let unit = e.units.findIndex((u) => u.end > at);
 				if (unit < 0) unit = e.units.length - 1;
 				this.#setUnit(run, Math.max(unit, first), 'boundary', first);
 			},
 		});
 		// Learn this voice's pace from a sentence said whole without word events.
-		if (run.gen === this.#gen && run.t0 && !run.boundary && from === 0 && run.estimate.length > 2) {
-			const said = ((this.#now() - run.t0) / 1000) * this.rate;
-			const guessed = run.estimate.at(-1)!.end / pace;
+		if (this.#run === run && !run.boundary && first === 0 && estimate.length > 2) {
+			const said = ((this.#now() - started) / 1000) * this.rate;
+			const guessed = estimate.at(-1)!.end;
 			if (said > 0.3 && guessed > 0.3) this.#pace.set(e.lang, Math.min(2, Math.max(0.5, pace * 0.5 + (said / guessed) * 0.5)));
 		}
 	}
 
 	/** Follows the clock every frame: the clip's position, or the time since speech started. */
-	#tick(run: Run, first = 0) {
+	#tick(run: Run, advance: () => void) {
 		run.stopTick?.();
 		const step = () => {
-			if (run.gen !== this.#gen || this.#status !== 'playing') return;
-			const e = run.entry;
-			if (run.clip && run.clock) {
-				const t = run.clock();
-				let timings = run.clip.timings;
-				let source = run.clip.source;
-				// Without an aligner (or when it gave up) the clip's length is still known.
-				if (!timings && !run.clip.aligning && Number.isFinite(run.duration) && run.duration > 0) {
-					timings = run.clip.timings = proportionalTimings(e.shapes, 0, run.duration);
-					run.clip.source = source = 'estimate';
-				}
-				if (timings) this.#setUnit(run, unitAt(timings, t), source);
-			} else if (!run.boundary && run.estimate && run.t0) {
-				const elapsed = (this.#now() - run.t0) / 1000;
-				const u = unitAt(run.estimate, elapsed * this.rate);
-				if (u >= 0 && (!run.expect || elapsed > BOUNDARY_GRACE_S)) this.#setUnit(run, u + first, 'estimate', first);
-			}
+			if (this.#run !== run || this.#status !== 'playing' || run.boundary) return;
+			advance();
 			run.stopTick = this.#frame(step);
 		};
 		step();

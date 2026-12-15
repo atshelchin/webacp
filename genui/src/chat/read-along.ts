@@ -33,6 +33,8 @@ interface Feed {
 	mode: 'pending' | 'dom' | 'markdown';
 	/** Segments of this item already in the playlist. */
 	fed: number;
+	/** A removed view's unread, visible text and how far it had rendered. */
+	detached?: { unread: string; through: number };
 	sentences: Sentences | null;
 	timer: unknown;
 }
@@ -58,7 +60,9 @@ export class ReadAlong {
 	readonly language: () => string;
 	#o: ReadAlongOptions;
 	#sources = new Map<number, ReadSource>();
-	#feed: Feed | null = null;
+	// A tool can start another item before the previous item's final paint.
+	// Only the head may add to the playlist, even if later views paint first.
+	#feeds: Feed[] = [];
 	/** What `say` reads now: called once when it ends or is stopped. */
 	#said: (() => void) | null = null;
 	/** Characters a voice turn may still read (its gist). */
@@ -86,8 +90,8 @@ export class ReadAlong {
 			// Reading ended (or was stopped): not on a list being refilled while idle.
 			if (s.status === 'idle' && was !== 'idle') {
 				// The hub can stop the speaker directly while the reply still awaits its view.
-				if (this.#feed) this.#clearTimer(this.#feed);
-				this.#feed = null;
+				for (const f of this.#feeds) this.#clearTimer(f);
+				this.#feeds.length = 0;
 				this.progress.set(null);
 				o.speakingId.set(0);
 				const said = this.#said;
@@ -104,20 +108,32 @@ export class ReadAlong {
 	/** A reply's view: called when it is made; the returned function when it goes. */
 	register(item: number, source: ReadSource): () => void {
 		this.#sources.set(item, source);
-		const f = this.#feed;
-		if (f?.item === item && f.mode === 'pending') {
+		const f = this.#feeds.find((feed) => feed.item === item);
+		if (f?.mode === 'pending') {
 			this.#clearTimer(f);
 			f.mode = 'dom';
-			this.#pull();
+			this.changed(item);
 		}
 		return () => {
-			if (this.#sources.get(item) === source) this.#sources.delete(item);
+			if (this.#sources.get(item) !== source) return;
+			this.#sources.delete(item);
+			const feed = this.#feeds.find((pending) => pending.item === item);
+			if (feed?.mode !== 'dom') return;
+			// No further paint will arrive. Preserve what the view considered
+			// readable, never the raw Markdown behind a skipped block.
+			if (this.#budget > 0) {
+				const painted = source.painted();
+				const unread = source.segments().slice(feed.fed).map((s) => s.text).join('\n');
+				feed.detached = { unread: unread + (/\s$/.test(painted) ? ' ' : ''), through: painted.length };
+			}
+			feed.mode = 'markdown';
+			this.changed(item);
 		};
 	}
 
 	/** A reply's view painted again (more text, or a block re-rendered). */
 	changed(item: number) {
-		if (this.#feed?.item === item) this.#pull();
+		if (this.#feeds[0]?.item === item) this.#pull();
 	}
 
 	/** Wait before feeding: even an empty list (only code or figures) can then end. */
@@ -130,7 +146,7 @@ export class ReadAlong {
 	/** Reads one reply from its start (a tap: unlock the speaker first). `final`: its text is complete. */
 	start(item: number, text: string, final = true) {
 		this.#open();
-		this.#feed = { item, text, final, end: final, stream: false, mode: this.#sources.has(item) ? 'dom' : 'markdown', fed: 0, sentences: null, timer: null };
+		this.#feeds.push({ item, text, final, end: final, stream: false, mode: this.#sources.has(item) ? 'dom' : 'markdown', fed: 0, sentences: null, timer: null });
 		this.#o.speakingId.set(item);
 		this.#pull();
 	}
@@ -162,7 +178,7 @@ export class ReadAlong {
 
 	/** The voice conversation: the reply `item` as it streams (`end`: the turn is over), at most `budget` characters per turn. */
 	stream(item: number, text: string, end: boolean, budget = Infinity) {
-		let f = this.#feed;
+		let f = this.#feeds.at(-1);
 		if (!f?.stream || f.item !== item) {
 			if (!end && (!item || !text.trim())) return;
 			if (f?.stream) {
@@ -173,8 +189,11 @@ export class ReadAlong {
 			}
 			if (!item) return;
 			if (!f?.stream) this.#open(budget);
-			f = this.#feed = { item, text, final: false, end: false, stream: true, mode: this.#sources.has(item) ? 'dom' : 'pending', fed: 0, sentences: null, timer: null };
-			this.#o.speakingId.set(item);
+			f = { item, text, final: false, end: false, stream: true, mode: this.#sources.has(item) ? 'dom' : 'pending', fed: 0, sentences: null, timer: null };
+			this.#feeds.push(f);
+			// A tool may split an answer while the first item is still playing or paused.
+			// Move the player with the next sentence's progress, not with incoming text.
+			if (!this.progress.peek()) this.#o.speakingId.set(item);
 		}
 		f.text = text;
 		f.final = end;
@@ -183,12 +202,13 @@ export class ReadAlong {
 			const feed = f;
 			f.timer = (this.#o.setTimeout ?? setTimeout)(() => {
 				feed.timer = null;
-				if (this.#feed !== feed || feed.mode !== 'pending') return;
+				if (feed.mode !== 'pending') return;
 				feed.mode = 'markdown';
-				this.#pull();
+				this.changed(feed.item);
 			}, VIEW_WAIT_MS);
 		}
-		this.#pull();
+		// Several chunks may arrive before the next paint. changed() will feed that view.
+		if (f.mode !== 'dom' || this.#budget <= 0 || this.#sources.get(item)?.painted() === text) this.changed(item);
 	}
 
 	#clearTimer(f: Feed) {
@@ -197,10 +217,17 @@ export class ReadAlong {
 	}
 
 	#pull() {
-		const f = this.#feed;
-		if (!f) return;
+		while (this.#feeds.length) {
+			const f = this.#feeds[0]!;
+			if (!this.#append(f) || this.#feeds[0] !== f) return;
+			this.#feeds.shift();
+			if (f.end) return this.speaker.close();
+		}
+	}
+
+	#append(f: Feed) {
 		if (f.mode === 'pending') {
-			if (!f.final) return;
+			if (!f.final) return false;
 			this.#clearTimer(f);
 			f.mode = 'markdown';
 		}
@@ -208,7 +235,7 @@ export class ReadAlong {
 		let complete = f.final;
 		if (this.#budget > 0 && f.mode === 'dom') {
 			const source = this.#sources.get(f.item);
-			if (!source) return;
+			if (!source) return false;
 			const all = source.segments();
 			// The view may paint later than the text arrives: only what it shows of the final text is final.
 			complete = f.final && source.painted() === f.text;
@@ -217,20 +244,23 @@ export class ReadAlong {
 			f.fed = Math.max(f.fed, ready);
 		} else if (this.#budget > 0) {
 			f.sentences ??= new Sentences();
-			fresh = f.sentences.take(f.text, f.final).map((text, i) => ({ text, item: f.item, index: f.fed + i }));
+			let input = f.text;
+			if (f.detached) {
+				// Mask before slicing: a fence may straddle the view's last paint.
+				const safe = input.replace(/(```|~~~)[\s\S]*?(?:\1|$)/g, (s) => ' '.repeat(s.length))
+					.replace(/^(?: {4}|\t).*$/gm, (s) => ' '.repeat(s.length));
+				input = f.detached.unread + safe.slice(f.detached.through);
+			}
+			fresh = f.sentences.take(input, f.final).map((text, i) => ({ text, item: f.item, index: f.fed + i }));
 			f.fed += fresh.length;
 		}
-		const take: SpeechSegment[] = [];
-		for (const s of fresh) {
-			if (this.#budget <= 0) break;
-			this.#budget -= s.text.length;
-			take.push(s);
+		if (this.#budget < Infinity) {
+			let n = 0;
+			while (n < fresh.length && this.#budget > 0) this.#budget -= fresh[n++]!.text.length;
+			fresh.length = n;
 		}
-		if (take.length) this.speaker.append(take, true);
-		if (complete && f.end) {
-			this.#feed = null;
-			this.speaker.close();
-		}
+		if (fresh.length) this.speaker.append(fresh, true);
+		return complete;
 	}
 
 	// ---- controls ------------------------------------------------------------------------

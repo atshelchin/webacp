@@ -289,6 +289,28 @@ await runChatPage({
 	});
 
 	// ---- a voice reply read while it streams ------------------------------------------------------------
+	await open();
+	await check('a tool splits a streaming reply: paused on the first item, the second waits its turn', async () => {
+		await T('T.voiceMode(true)');
+		await T('T.read("tool")');
+		await page.waitFor('T.look().word', 'reading before the tool', 8000);
+		await press(page, '.c-ra-play');
+		const held = await T<Look>('T.look()');
+		assert(held.status === 'paused' && held.word, 'the first sentence did not pause');
+		await T('T.advance()');
+		await page.waitFor(`T.lastAgent() !== ${held.speakingId} && T.firstBlock(T.lastAgent())?.textContent === "The next"`, 'second item painted');
+		await T('T.advance()');
+		await page.waitFor('T.idle()', 'reply complete');
+		const now = await T<Look>('T.look()');
+		assert(now.speakingId === held.speakingId && now.word === held.word, `moved from ${held.speakingId} “${held.word}” to ${now.speakingId} “${now.word}”`);
+		await page.waitFor('T.look().count === 3', 'all three sentences queued');
+		await press(page, '.c-ra-player [aria-label="Next sentence"]');
+		await page.waitFor('T.look().sentence === "Another sentence."', 'last sentence before tool');
+		await press(page, '.c-ra-player [aria-label="Next sentence"]');
+		await page.waitFor('T.look().speakingId === T.lastAgent() && T.look().sentence === "The next sentence."', 'player followed audio to the next item');
+		await page.waitFor('!T.look().speakingId && !T.look().word', 'finished the last sentence', 8000);
+		await T('T.voiceMode(false)');
+	});
 	await open('?lang=zh');
 	await check('a reply streaming while it is read (voice conversation): finished blocks keep their nodes, the highlight stays right', async () => {
 		await T('T.pace(6, 90)');

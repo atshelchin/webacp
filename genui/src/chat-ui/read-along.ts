@@ -172,7 +172,6 @@ interface Handle {
 	el: HTMLElement;
 	body: HTMLElement;
 	text: string;
-	streaming: boolean;
 	version: number;
 	cache: { version: number; list: DomSegment[] } | null;
 }
@@ -193,7 +192,6 @@ class Controller {
 	/** The read message's text and the scroller: a reflow (a picture or figure growing, a new width) moves the sentence. */
 	#resize: ResizeObserver | null = null;
 	#detach: (() => void)[] = [];
-	#word: { index: number; start: number; end: number } | null = null;
 	#highlights: { sentence: Highlight; word: Highlight } | null = null;
 
 	constructor(ctx: Ctx) {
@@ -210,10 +208,7 @@ class Controller {
 			this.#activate(this.#views.get(id) ?? null);
 		});
 		effect(() => {
-			const p = ra.progress.get();
-			if (!p) this.#word = null;
-			else if (p.unit >= 0) this.#word = { index: p.segment.index ?? -1, start: p.start, end: p.end };
-			else if (p.edge === 'start') this.#word = null;
+			ra.progress.get();
 			// At once, not at the next frame: the bar, the word and the follow target are never a frame
 			// behind the reading (a new sentence would show the last one's place for that frame).
 			this.#paintNow();
@@ -227,7 +222,7 @@ class Controller {
 	add(handle: Handle) {
 		this.#views.set(handle.id, handle);
 		if (this.#ctx.hub.speakingId.peek() === handle.id) this.#activate(handle);
-		return ctx_source(handle, (h) => this.segments(h));
+		return { painted: () => handle.text, segments: () => this.segments(handle).map((s) => s.seg) };
 	}
 
 	remove(handle: Handle) {
@@ -237,9 +232,10 @@ class Controller {
 
 	painted(handle: Handle) {
 		handle.version++;
+		// A later item can be feeding the queue while the player is on an earlier one.
+		this.#ctx.hub.readAlong.changed(handle.id);
 		if (this.#active === handle) {
 			this.#observer?.takeRecords(); // this paint already accounts for these DOM changes
-			this.#ctx.hub.readAlong.changed(handle.id);
 			this.#schedule();
 		}
 	}
@@ -260,9 +256,6 @@ class Controller {
 			this.#resize?.disconnect();
 		}
 		this.#active = next;
-		this.#word = null;
-		this.#following = true;
-		this.#wasOut = false;
 		if (!next) {
 			this.#clear();
 			if (this.#player) this.#player.el.hidden = true;
@@ -270,7 +263,10 @@ class Controller {
 		}
 		next.el.classList.add(READING_CLASS);
 		next.body.setAttribute('data-read-along', '');
-		this.#player ??= buildPlayer(this.#ctx, () => this.#follow(true));
+		this.#player ??= buildPlayer(this.#ctx, () => {
+			this.#resumeFollowing();
+			this.#paintNow();
+		});
 		this.#player.el.hidden = false;
 		this.#player.update(this.#ctx.hub.readAlong.state.peek());
 		next.el.append(this.#player.el);
@@ -312,7 +308,7 @@ class Controller {
 				sc.removeEventListener('pointerdown', bar);
 			});
 		}
-		this.#player.following(true);
+		this.#resumeFollowing();
 		this.#schedule();
 	}
 
@@ -357,9 +353,8 @@ class Controller {
 			sentence = seg ? runRange(seg.run, seg.start, seg.end) : null;
 		}
 		if (!seg || !sentence) return this.#clear();
-		const w = this.#word && this.#word.index === p.segment.index ? this.#word : null;
 		const len = seg.end - seg.start;
-		const word = w ? runRange(seg.run, seg.start + Math.min(w.start, len), seg.start + Math.min(w.end, len)) : null;
+		const word = p.unit >= 0 ? runRange(seg.run, seg.start + Math.min(p.start, len), seg.start + Math.min(p.end, len)) : null;
 		if (this.#highlights) {
 			const { sentence: hs, word: hw } = this.#highlights;
 			hs.clear();
@@ -370,7 +365,7 @@ class Controller {
 			if (CSS.highlights.get(WORD) !== hw) CSS.highlights.set(WORD, hw);
 		} else this.#gutter(a, sentence);
 		this.#player?.count(p.at + 1, this.#ctx.hub.readAlong.state.peek().count);
-		this.#follow(false, word ?? sentence);
+		this.#follow(word ?? sentence);
 	}
 
 	/** Without the Highlight API: a bar beside the sentence (the rich text is never changed). */
@@ -388,21 +383,16 @@ class Controller {
 		this.#mark.hidden = false;
 	}
 
-	#follow(force: boolean, range?: Range | null) {
+	#resumeFollowing() {
+		this.#following = true;
+		this.#wasOut = false;
+		this.#player?.following(true);
+	}
+
+	#follow(range: Range) {
 		const a = this.#active;
 		const sc = this.#scroller;
 		if (!a || !sc) return;
-		if (force) {
-			this.#following = true;
-			this.#wasOut = false;
-			this.#player?.following(true);
-		}
-		if (!range) {
-			const p = this.#ctx.hub.readAlong.progress.peek();
-			const seg = p?.segment.index !== undefined ? this.segments(a)[p.segment.index] : undefined;
-			range = seg ? runRange(seg.run, seg.start, seg.end) : null;
-		}
-		if (!range) return;
 		const r = range.getBoundingClientRect();
 		if (!r.width && !r.height) return;
 		const view = sc.getBoundingClientRect();
@@ -410,11 +400,7 @@ class Controller {
 		const inView = r.top >= view.top + 48 && r.bottom <= view.bottom - below;
 		if (!this.#following) {
 			if (!inView) this.#wasOut = true;
-			else if (this.#wasOut) {
-				// Reading came back into what they look at: follow again.
-				this.#following = true;
-				this.#player?.following(true);
-			}
+			else if (this.#wasOut) this.#resumeFollowing(); // reading came back into view
 			return;
 		}
 		if (inView) return;
@@ -438,7 +424,7 @@ class Controller {
 		if (!hit) return;
 		const ra = this.#ctx.hub.readAlong;
 		const status = ra.state.peek().status;
-		this.#follow(true, null);
+		this.#resumeFollowing();
 		if ((status === 'paused' || status === 'idle') && hit.unit >= 0) ra.word(a.id, hit.index, hit.unit);
 		else ra.playFrom(a.id, hit.index);
 	}
@@ -448,10 +434,6 @@ function firstIn(segments: readonly DomSegment[], el: Element | null): { index: 
 	if (!el) return null;
 	const s = segments.find((x, i) => x.run !== segments[i - 1]?.run && x.run.pieces.some((p) => el.contains(p.node)));
 	return s ? { index: s.seg.index!, unit: -1 } : null;
-}
-
-function ctx_source(handle: Handle, segments: (h: Handle) => DomSegment[]) {
-	return { painted: () => handle.text, segments: () => segments(handle).map((s) => s.seg) };
 }
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -568,12 +550,11 @@ export function attachReadAlong(ctx: Ctx, id: number, el: HTMLElement, body: HTM
 	let controller = controllers.get(ctx.hub);
 	if (!controller) controllers.set(ctx.hub, (controller = new Controller(ctx)));
 	const c = controller;
-	const handle: Handle = { id, el, body, text: '', streaming: false, version: 0, cache: null };
+	const handle: Handle = { id, el, body, text: '', version: 0, cache: null };
 	const unregister = ctx.hub.readAlong.register(id, c.add(handle));
 	return {
-		painted(text, streaming) {
+		painted(text) {
 			handle.text = text;
-			handle.streaming = streaming;
 			c.painted(handle);
 		},
 		dispose() {
