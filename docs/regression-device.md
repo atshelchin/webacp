@@ -14,6 +14,7 @@
 | `952cbc5` | 一次工具调用共用附件额度。过大的回复仍能关联原请求，后续加密序号有效 | 通道 `attachments_share_one_budget_and_an_oversized_call_never_reaches_the_page`、`oversized_reply_preserves_id_and_encrypted_sequence` |
 | `014e9dd`、`d375c8f` | 默认拒绝明文，密文损坏时关闭通道。页面不能借初始化参数修改代理配置 | 通道 `a_page_in_the_clear_is_refused_by_default`、`a_broken_encrypted_frame_ends_the_channel_on_the_device`、`initialize_meta_from_the_page_does_not_reach_the_agent` |
 | `3428365`、`d375c8f` | 严格路径检查拒绝两种分隔符中的 `..`。链接按实际去向校验，文件读取和工具附件都要过滤敏感路径 | 状态 `inside_by_where_it_leads`、`links_are_followed`，通道 `secrets_reach_a_page_by_no_way` |
+| `f4ae1eb` 的目录边界 | 会话目录列表停在共享根。选择新共享目录时才显示上级和共享状态，`lock_roots` 禁止此操作。两种列表的隐藏项规则不同 | Unix 状态 `only_the_share_picker_can_browse_above_the_shared_root` |
 | `3a19d83`、`196573e` | 登录只接受本次回调页的结果。邀请不能仅按回车通过，落盘信息必须与确认时一致 | 状态 `only_the_sign_in_page_hands_back_the_result`、`pressing_enter_alone_does_not_pair`、`the_pairing_kept_is_the_one_shown` |
 | `c7f77b7` | 挂起期间释放运行额度，恢复后重新计入并补发缓存 | Unix 状态 `a_parked_run_waits_its_grace_then_ends`、`a_resumed_run_brings_what_it_said_while_parked` |
 | `bd9e6c6` | 撤销最后一页时结束代理，不能挂起。还有其他页面时，仅撤回被撤销页的请求 | 通道 `a_revoked_page_alone_on_its_agent_ends_it`、`a_revoked_page_takes_back_what_it_asked_and_the_others_go_on` |
@@ -22,6 +23,31 @@
 | `c7f77b7` | MCP 工具结果的 structuredContent 必须是对象。移除无效字段时仍保留文本 | 样本 `structured_content_that_is_not_an_object_is_dropped`、`structured_content_reaches_the_text` |
 | `acadad1`、`8b1037a` | 代理从选定目录启动。项目会话的首次提示也要说明应用数据位置，避免写进共享目录 | 状态 `a_session_elsewhere_is_told_where_the_app_data_goes`。`tests/e2e/app-data.mjs` 检查落点，未直接检查 CodeBuddy 的进程工作目录 |
 | `fda1917` | 语音会话标题取用户的话，跳过朗读说明和转写前缀 | 样本 `titles_are_what_was_said` |
+
+### 记录分页（基线 `f4ae1eb`）
+
+`_webacp/conversations/read` 每页重开当前文件，用 64 KiB 缓冲区按换行跳过前缀，返回时移动整页数据，省去深拷贝。扫描在阻塞线程池中执行，不保存跨页游标、内容或磁盘索引。固定小页读完整段时，重复扫描的总字节数仍可能随行数平方增长。页间文件变化可见，单次读取不提供文件快照。
+
+- `a_distant_page_skips_the_prefix_in_large_blocks` 跳过 1 MiB 长行，基线调用 `Read::read` 129 次，现有上限为 17 次。
+- `page_offsets_count_physical_lines_of_the_current_file` 覆盖页间追加、等长改写、截断、移走和替换。空行和无效 JSON 占行号，跳过的坏 UTF-8 不影响后页，页内读到坏 UTF-8 仍停止。
+- `page_budget_excludes_crlf_and_always_lets_the_first_record_through` 核对 8,000,000 字节边界，不计 CRLF。首条记录仍可单独超出预算，读入当前行的内存随行长增长。
+- 通道 `a_page_revoked_during_a_record_read_receives_only_the_close` 在请求已通过授权、磁盘读取仍排队时撤销配对。返回前必须重新核对权限，只能发出关闭通知。测试用单个阻塞线程控制次序，不依赖磁盘速度。
+
+在仓库根目录运行以下命令，`conversation_read_scaling` 在同一程序内交替执行基线读取循环与当前实现。每次按页读完相同的 24,000 行，逐页核对全部字段、顺序和 `next`，校验时间另计。内存输入衡量扫描和解析开销，临时文件每页重新打开，操作系统缓存已预热。两者均不含网络、加密和界面渲染。
+
+```sh
+WEBACP_BENCH=1 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+  cargo test --locked --release -p webacp-cli conversation_read_scaling -- --nocapture
+```
+
+Apple M2 Pro、Rust 1.100.0。每轮预热一次后取五次中位数，表中为三轮中位数。耗时仅作参考。
+
+| 输入 | 每页行数 | 基线 ms | 当前 ms | 加速比 |
+| --- | ---: | ---: | ---: | ---: |
+| 内存 | 100 | 254.059 | 85.982 | 2.95× |
+| 临时文件 | 100 | 304.211 | 98.529 | 3.09× |
+| 内存 | 1,000 | 65.401 | 28.133 | 2.32× |
+| 临时文件 | 1,000 | 73.756 | 30.443 | 2.42× |
 
 ### 撤销时序的反例
 

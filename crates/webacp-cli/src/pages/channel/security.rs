@@ -423,6 +423,41 @@ async fn a_local_revoke_is_effective_without_a_relay_or_test_broadcast() {
     assert!(other.answer(id).await.0["result"].is_object());
 }
 
+#[test]
+fn a_page_revoked_during_a_record_read_receives_only_the_close() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let d = Device::new("record-revoke");
+            let mut page = d.connect(1, "k1").await;
+            let folder = d.cfg.apps_dir.join("a.example/.webacp/conversations");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("s.jsonl"), b"{\"t\":1}\n").unwrap();
+
+            // Occupy the only blocking worker until the request has passed
+            // admission (the channel lists the page on its first request).
+            let (release, wait) = oneshot::channel::<()>();
+            tokio::task::spawn_blocking(move || wait.blocking_recv());
+            page.request("_webacp/conversations/read", json!({"sessionId":"s"}));
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while d.cfg.pages.browsers("a.example").is_empty() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            d.cfg.home.save_pairings(&[]).unwrap();
+            release.send(()).unwrap();
+            assert!(matches!(
+                control(&mut page).await,
+                Some(proto::Control::Close { .. })
+            ));
+        });
+}
+
 #[tokio::test]
 async fn oversized_reply_preserves_id_and_encrypted_sequence() {
     let d = Device::new("large-reply");

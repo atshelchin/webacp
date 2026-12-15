@@ -384,17 +384,26 @@ pub fn read(dir: &Path, params: &Value) -> Result<Value, String> {
         .join(session_file(session));
     let file = std::fs::File::open(&path)
         .map_err(|_| format!("No conversation {session:?} in this app's folder"))?;
+    Ok(read_page(file, offset, limit))
+}
+
+fn read_page(file: impl std::io::Read, offset: usize, limit: usize) -> Value {
+    // Offsets count physical lines, even malformed ones. Re-scan the current
+    // file: a path can have been replaced, or rewritten at the same length.
+    // Skip bytes in blocks without allocating or decoding the earlier rows.
+    let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
+    for _ in 0..offset {
+        if reader.skip_until(b'\n').unwrap_or(0) == 0 {
+            return json!({ "entries": [], "next": null });
+        }
+    }
     let mut entries = Vec::new();
     let mut bytes = 0;
     let mut next = None;
-    for (index, line) in std::io::BufReader::new(file)
-        .lines()
-        .enumerate()
-        .skip(offset)
-    {
+    for (index, line) in reader.lines().enumerate() {
         let Ok(line) = line else { break };
         if entries.len() == limit || (bytes + line.len() > READ_BYTES && !entries.is_empty()) {
-            next = Some(index);
+            next = Some(offset + index);
             break;
         }
         bytes += line.len();
@@ -402,7 +411,9 @@ pub fn read(dir: &Path, params: &Value) -> Result<Value, String> {
             entries.push(entry);
         }
     }
-    Ok(json!({ "entries": entries, "next": next }))
+    let mut page = json!({ "next": next });
+    page["entries"] = Value::Array(entries);
+    page
 }
 
 /// Records the conversations of one agent run held in an app folder:

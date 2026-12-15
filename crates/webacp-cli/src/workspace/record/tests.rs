@@ -44,6 +44,83 @@ fn temp(name: &str) -> PathBuf {
     dir
 }
 
+#[test]
+fn a_distant_page_skips_the_prefix_in_large_blocks() {
+    struct Source<'a> {
+        data: &'a [u8],
+        reads: usize,
+    }
+    impl std::io::Read for Source<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.reads += 1;
+            self.data.read(buf)
+        }
+    }
+    let mut bytes = vec![b'x'; 1024 * 1024];
+    bytes.extend(b"\n1\n2\n");
+    let mut source = Source {
+        data: &bytes,
+        reads: 0,
+    };
+    assert_eq!(
+        read_page(&mut source, 1, 1),
+        json!({"entries":[1],"next":2})
+    );
+    assert!(source.reads <= 17, "{} reads for 1 MiB", source.reads);
+}
+
+#[test]
+fn page_budget_excludes_crlf_and_always_lets_the_first_record_through() {
+    let mut data = vec![b' '; READ_BYTES - 2];
+    data.extend_from_slice(b"1\r\n2\n3\n");
+    assert_eq!(
+        read_page(&data[..], 0, 10),
+        json!({"entries":[1,2],"next":2})
+    );
+    data.truncate(READ_BYTES - 2);
+    data.extend_from_slice(b"100\n2\n");
+    assert_eq!(
+        read_page(&data[..], 0, 10),
+        json!({"entries":[100],"next":1})
+    );
+}
+
+#[test]
+fn page_offsets_count_physical_lines_of_the_current_file() {
+    let dir = temp("page-offsets");
+    let folder = dir.join(".webacp/conversations");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("s.jsonl");
+    let page = |offset| {
+        read(
+            &dir,
+            &json!({"sessionId": "s", "offset": offset, "limit": 1}),
+        )
+    };
+    std::fs::write(&path, b"bad\r\n\n1\r\n2").unwrap();
+    assert_eq!(page(0).unwrap(), json!({"entries":[1],"next":3}));
+    assert_eq!(page(3).unwrap(), json!({"entries":[2],"next":null}));
+    let mut append = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    append.write_all(b"0\n3\n").unwrap();
+    drop(append);
+    assert_eq!(page(3).unwrap(), json!({"entries":[20],"next":4}));
+    // Same length, different start of line 3.
+    std::fs::write(&path, b"0\n1\n2\n3000000\n").unwrap();
+    assert_eq!(page(3).unwrap(), json!({"entries":[3000000],"next":null}));
+    std::fs::write(&path, b"0\n").unwrap();
+    assert_eq!(page(4).unwrap(), json!({"entries":[],"next":null}));
+    std::fs::rename(&path, folder.join("old.jsonl")).unwrap();
+    assert!(page(1).is_err());
+    std::fs::write(&path, b"\xff\n4\n\xff\n5\n").unwrap();
+    assert_eq!(page(0).unwrap(), json!({"entries":[],"next":null}));
+    assert_eq!(page(1).unwrap(), json!({"entries":[4],"next":null}));
+    assert_eq!(page(3).unwrap(), json!({"entries":[5],"next":null}));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn chunk(session: &str, kind: &str, text: &str) -> Value {
     json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": session,
         "update": { "sessionUpdate": kind, "content": { "type": "text", "text": text } } } })
@@ -481,6 +558,91 @@ fn a_conversation_is_named_once_for_every_browser() {
     );
     assert!(rename(&dir, &json!({ "title": "x" })).is_err());
     std::fs::remove_dir_all(&apps).unwrap();
+}
+
+#[test]
+fn conversation_read_scaling() {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
+    // f4ae1eb, after opening the file through building the result. Run both
+    // implementations against the same data in the same test executable.
+    fn previous(input: &mut dyn Read, offset: usize, limit: usize) -> Value {
+        let mut entries = Vec::new();
+        let mut bytes = 0;
+        let mut next = None;
+        for (index, line) in std::io::BufReader::new(input)
+            .lines()
+            .enumerate()
+            .skip(offset)
+        {
+            let Ok(line) = line else { break };
+            if entries.len() == limit || (bytes + line.len() > READ_BYTES && !entries.is_empty()) {
+                next = Some(index);
+                break;
+            }
+            bytes += line.len();
+            if let Ok(entry) = serde_json::from_str::<Value>(&line) {
+                entries.push(entry);
+            }
+        }
+        json!({ "entries": entries, "next": next })
+    }
+
+    let bench = std::env::var_os("WEBACP_BENCH").is_some();
+    let n = if bench { 24_000 } else { 17 };
+    let mut data = Vec::new();
+    let mut rows = Vec::with_capacity(n);
+    for i in 0..n {
+        let msg = chunk("s", "agent_message_chunk", &format!("message {i}"));
+        let row = json!({"t": i, "from":"agent", "agent":"test", "msg":msg});
+        writeln!(data, "{row}").unwrap();
+        rows.push(row);
+    }
+    let dir = temp("read-scaling");
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("s.jsonl");
+    std::fs::write(&path, &data).unwrap();
+    for limit in if bench { [100, 1000] } else { [3, 10] } {
+        for disk in [false, true] {
+            let mut samples = [Vec::new(), Vec::new()];
+            for round in 0..if bench { 6 } else { 1 } {
+                for variant in [round % 2, 1 - round % 2] {
+                    let mut elapsed = Duration::ZERO;
+                    for offset in (0..n).step_by(limit) {
+                        let read = |input: &mut dyn Read| match variant {
+                            0 => previous(input, offset, limit),
+                            _ => read_page(input, offset, limit),
+                        };
+                        let start = Instant::now();
+                        let result = if disk {
+                            read(&mut std::fs::File::open(&path).unwrap())
+                        } else {
+                            read(&mut data.as_slice())
+                        };
+                        elapsed += start.elapsed();
+                        let end = (offset + limit).min(n);
+                        assert_eq!(result.as_object().unwrap().len(), 2);
+                        assert_eq!(result["entries"].as_array().unwrap(), &rows[offset..end]);
+                        assert_eq!(result.get("next"), Some(&json!((end < n).then_some(end))));
+                    }
+                    if round > 0 {
+                        samples[variant].push(elapsed);
+                    }
+                }
+            }
+            if bench {
+                for (variant, mut times) in ["f4ae1eb", "current"].into_iter().zip(samples) {
+                    times.sort();
+                    println!(
+                        "read n={n} limit={limit} file={disk} {variant} median={:?} samples={times:?}",
+                        times[2]
+                    );
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

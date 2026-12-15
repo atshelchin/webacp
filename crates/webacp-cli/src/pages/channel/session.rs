@@ -16,13 +16,11 @@ fn mode_allowed(spec: &crate::agents::AgentSpec, mode: Option<&str>) -> Result<(
 }
 
 impl Channel {
-    /// Voice messages for an agent that does not take audio: each `audio`
-    /// block is saved as a file and becomes a note asking the agent to
-    /// transcribe it on this computer (`crate::speech::voice`).
     /// Voice messages for an agent that does not take audio: heard on this
     /// computer when it has speech recognition (§18.5) and the recording
     /// is WAV, the page told the words (`_webacp/voice/transcript`);
-    /// otherwise saved as a file for the agent to deal with (0.7).
+    /// otherwise `crate::speech::voice` saves a file and the block becomes
+    /// a note asking the agent to transcribe it (0.7).
     pub(super) async fn voice_messages(&mut self, params: &mut Map<String, Value>) {
         let takes_audio = self
             .with_run(|run| {
@@ -43,22 +41,14 @@ impl Channel {
             if block.get("type").and_then(Value::as_str) != Some("audio") {
                 continue;
             }
-            let data = block
-                .get("data")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let mime = block
-                .get("mimeType")
-                .and_then(Value::as_str)
-                .unwrap_or("audio/wav")
-                .to_string();
+            let data = block["data"].as_str().unwrap_or("");
+            let mime = block["mimeType"].as_str().unwrap_or("audio/wav");
             let wav = matches!(
                 mime.split(';').next().unwrap_or("").trim(),
                 "audio/wav" | "audio/x-wav" | "audio/wave"
             );
             if wav && !self.cfg.speech.languages().is_empty() {
-                match self.cfg.speech.transcribe(&data, None).await {
+                match self.cfg.speech.transcribe(data, None).await {
                     Ok((text, lang)) => {
                         self.notify_page(
                             "_webacp/voice/transcript",
@@ -76,7 +66,7 @@ impl Channel {
                     Err(error) => tracing::warn!("voice message not transcribed: {error}"),
                 }
             }
-            let text = match crate::speech::voice::save_voice(&data, &mime) {
+            let text = match crate::speech::voice::save_voice(data, mime) {
                 Ok((_, note)) => note,
                 Err(error) => {
                     format!("[The person sent a voice message, but it could not be saved: {error}]")
@@ -129,7 +119,7 @@ impl Channel {
             .and_then(Value::as_str)
             .ok_or((INVALID_PARAMS, "`sessionId` is required".to_string()))?;
         // Only an agent of this page's own app (by its exact origin).
-        let scope = self.scope().ok_or((
+        let (_, scope) = self.run_scope().ok_or((
             POLICY_DENIED,
             "This connection has no app to attach for".to_string(),
         ))?;
@@ -165,33 +155,22 @@ impl Channel {
 
     /// The agent an `initialize` asks for (`_meta.webacp.agent`), else the
     /// first one this device has.
-    pub(super) fn agent_for(&self, message: &Value) -> Result<crate::agents::AgentSpec, Refusal> {
-        let wanted = message
-            .get("params")
-            .and_then(|params| params.get("_meta"))
-            .and_then(|meta| meta.get("webacp"))
-            .and_then(|webacp| webacp.get("agent"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        match &wanted {
-            Some(id) => self
-                .cfg
-                .agents
-                .iter()
-                .find(|spec| &spec.id == id)
-                .cloned()
-                .ok_or_else(|| (AGENT_UNAVAILABLE, format!("No agent {id:?} on this device"))),
-            None => self
-                .cfg
-                .agents
-                .iter()
-                .find(|spec| spec.available(&self.cfg.env.path))
-                .cloned()
-                .ok_or((
-                    AGENT_UNAVAILABLE,
-                    "No agent is installed on this device".to_string(),
-                )),
-        }
+    pub(super) fn agent_for(&self, message: &Value) -> Result<&crate::agents::AgentSpec, Refusal> {
+        let wanted = message["params"]["_meta"]["webacp"]["agent"].as_str();
+        self.cfg
+            .agents
+            .iter()
+            .find(|spec| match wanted {
+                Some(id) => spec.id == id,
+                None => spec.available(&self.cfg.env.path),
+            })
+            .ok_or_else(|| {
+                let reason = match wanted {
+                    Some(id) => format!("No agent {id:?} on this device"),
+                    None => "No agent is installed on this device".into(),
+                };
+                (AGENT_UNAVAILABLE, reason)
+            })
     }
 
     pub(super) fn initialize(&mut self, message: &mut Value) -> Result<(), Refusal> {
@@ -201,7 +180,7 @@ impl Channel {
                 "This channel already runs an agent: open a new connection for another one".into(),
             ));
         }
-        let spec = self.agent_for(message)?;
+        let spec = self.agent_for(message)?.clone();
         let params = message
             .get_mut("params")
             .and_then(Value::as_object_mut)
@@ -219,17 +198,16 @@ impl Channel {
             caps.insert("terminal".into(), json!(false));
         }
 
+        // Only the device reads the page's metadata. As for session setup,
+        // the agent gets none of it, including the webacp part.
+        let webacp = self.page_meta("initialize", params).unwrap_or_default();
         // `_meta.webacp.endParked`: this page is done with the agents it left
         // parked. Not by default: a page may run several conversations, each
         // on its own connection, and one starting must not end another's
         // agent waiting to be resumed (they end by themselves, `park_minutes`).
-        let end_parked = params
-            .get("_meta")
-            .and_then(|meta| meta.get("webacp"))
-            .and_then(|webacp| webacp.get("endParked"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if end_parked && let Some(key) = &self.info.key {
+        if webacp["endParked"] == true
+            && let Some(key) = &self.info.key
+        {
             let ended = self.cfg.lot.end_owned(key);
             if ended > 0 {
                 tracing::info!(
@@ -241,27 +219,13 @@ impl Channel {
         }
         // `_meta.webacp.cwd`: the folder the page will work in, for the
         // process to start in (inside a shared folder or the app's own).
-        let dir = params
-            .get("_meta")
-            .and_then(|meta| meta.get("webacp"))
-            .and_then(|webacp| webacp.get("cwd"))
-            .and_then(Value::as_str)
-            .and_then(|cwd| {
-                let mut allowed = self.cfg.roots();
-                allowed.extend(self.workspace());
-                inside_roots(Path::new(cwd), &allowed)
-            });
+        let dir = webacp["cwd"].as_str().and_then(|cwd| {
+            let mut allowed = self.cfg.roots();
+            allowed.extend(self.workspace());
+            inside_roots(Path::new(cwd), &allowed)
+        });
         // `_meta.webacp.label`: how the page names itself to other pages.
-        let label = params
-            .get("_meta")
-            .and_then(|meta| meta.get("webacp"))
-            .and_then(|webacp| webacp.get("label"))
-            .cloned();
-        self.take_label(label.as_ref());
-        // The rest of `_meta` does not reach the agent either, as for a
-        // session's setup (`page_meta`): what an agent reads there is the
-        // device's to decide, not the page's.
-        self.page_meta("initialize", params);
+        self.take_label(webacp.get("label"));
         // ACP version 1, the protocol the device checks: an agent may serve
         // a later one with other methods (Claude Code's adapter signs in
         // with `auth/login` there), which the device would not know.
@@ -294,7 +258,7 @@ impl Channel {
             .set_agent(self.channel(), Some(run.spec.id.clone()));
         // The run belongs to the app: its other pages may attach. (The
         // agent's id for `initialize` is noted as the message goes.)
-        let app = self.app().map(|(name, ..)| name).zip(self.scope());
+        let app = self.run_scope();
         let joining = self.joining();
         let (_, attached) = self
             .cfg

@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::{INVALID_PARAMS, POLICY_DENIED, inside_roots};
+use super::{INVALID_PARAMS, POLICY_DENIED, Refusal, inside_roots};
 use crate::config::Config;
 
-type Outcome = Result<Value, (i64, String)>;
+type Outcome = Result<Value, Refusal>;
 
 /// Folders listed at most.
 const MAX_LIST: usize = 1000;
@@ -24,61 +24,24 @@ const MAX_LIST: usize = 1000;
 /// shared folders), or the shared folders themselves without `path`.
 pub fn list(cfg: &Config, params: &Value) -> Outcome {
     let roots = cfg.roots();
-    let Some(path) = params
-        .get("path")
-        .and_then(Value::as_str)
-        .filter(|p| !p.is_empty())
-    else {
+    let Some(path) = typed_path(params) else {
         let folders: Vec<Value> = roots.iter().map(|r| entry(r)).collect();
         return Ok(
             json!({ "path": null, "parent": null, "folders": folders, "home": crate::device::home::home_dir() }),
         );
     };
-    let hidden = params
-        .get("hidden")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let dir = inside(cfg, path)?;
-    let mut folders: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
-        .map_err(|e| (POLICY_DENIED, format!("cannot read {}: {e}", dir.display())))?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false) || e.path().is_dir())
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
-        .filter(|(name, _)| hidden || !name.starts_with('.'))
-        .collect();
-    folders.sort_by_key(|(name, _)| name.to_lowercase());
-    let truncated = folders.len() > MAX_LIST;
-    folders.truncate(MAX_LIST);
-    // The parent, while it is still inside a shared folder.
-    let parent = dir
-        .parent()
-        .filter(|p| roots.iter().any(|r| p.starts_with(r)))
-        .map(Path::to_path_buf);
-    Ok(json!({
-        "path": dir,
-        "parent": parent,
-        "folders": folders.iter().map(|(name, path)| json!({ "name": name, "path": path })).collect::<Vec<_>>(),
-        "truncated": truncated,
-    }))
+    children(&dir, params, &roots, false)
 }
 
 /// `_webacp/browse {path?, hidden?}`: folders anywhere on this computer, to
 /// choose one to share. Without `path`: the places to start from (home,
 /// other disks). Each folder says whether it is already shared.
 pub fn browse(cfg: &Config, params: &Value) -> Outcome {
-    if cfg.lock_roots {
-        return Err((
-            POLICY_DENIED,
-            "This computer's owner does not let pages add folders (`lock_roots`)".into(),
-        ));
-    }
+    may_share(cfg)?;
     let roots = cfg.roots();
     let shared = |p: &Path| roots.iter().any(|r| p.starts_with(r));
-    let Some(typed) = params
-        .get("path")
-        .and_then(Value::as_str)
-        .filter(|p| !p.is_empty())
-    else {
+    let Some(typed) = typed_path(params) else {
         let mut places: Vec<Value> = Vec::new();
         if let Some(home) = crate::device::home::home_dir() {
             places.push(
@@ -90,31 +53,59 @@ pub fn browse(cfg: &Config, params: &Value) -> Outcome {
         }
         return Ok(json!({ "path": null, "parent": null, "folders": places }));
     };
-    let hidden = params
-        .get("hidden")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let path = expand(typed).ok_or((INVALID_PARAMS, format!("{typed:?} is not a full path")))?;
     let dir = path
         .canonicalize()
         .map_err(|_| (INVALID_PARAMS, format!("{} does not exist", path.display())))?;
-    let mut folders: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
+    children(&dir, params, &roots, true)
+}
+
+fn typed_path(params: &Value) -> Option<&str> {
+    params["path"].as_str().filter(|p| !p.is_empty())
+}
+
+/// Both listings sort and truncate the same way. Only the share picker
+/// marks shared paths and may show a parent outside the shared roots.
+fn children(dir: &Path, params: &Value, roots: &[PathBuf], browse: bool) -> Outcome {
+    let shared = |p: &Path| roots.iter().any(|r| p.starts_with(r));
+    let hidden = params["hidden"] == true;
+    let mut folders: Vec<_> = std::fs::read_dir(dir)
         .map_err(|e| (POLICY_DENIED, format!("cannot read {}: {e}", dir.display())))?
         .filter_map(Result::ok)
-        .filter(|e| e.path().is_dir())
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
-        .filter(|(name, _)| hidden || !(name.starts_with('.') || SKIP.contains(&name.as_str())))
+        .filter_map(|e| {
+            let path = e.path();
+            let name = path.file_name()?.to_string_lossy();
+            if !hidden && (name.starts_with('.') || browse && SKIP.contains(&name.as_ref())) {
+                return None;
+            }
+            let direct = !browse && e.file_type().is_ok_and(|t| t.is_dir());
+            if !direct && !path.is_dir() {
+                return None;
+            }
+            Some((name.into_owned(), path))
+        })
         .collect();
-    folders.sort_by_key(|(name, _)| name.to_lowercase());
+    folders.sort_by_cached_key(|(name, _)| name.to_lowercase());
     let truncated = folders.len() > MAX_LIST;
     folders.truncate(MAX_LIST);
-    Ok(json!({
-        "path": dir,
-        "parent": dir.parent(),
-        "shared": shared(&dir),
-        "folders": folders.iter().map(|(name, p)| json!({ "name": name, "path": p, "shared": shared(p) })).collect::<Vec<_>>(),
-        "truncated": truncated,
-    }))
+    let parent = dir.parent().filter(|p| browse || shared(p));
+    let mut result = json!({ "path": dir, "parent": parent, "truncated": truncated });
+    if browse {
+        result["shared"] = json!(shared(dir));
+    }
+    result["folders"] = Value::Array(
+        folders
+            .into_iter()
+            .map(|(name, path)| {
+                let mut child = json!({ "name": name, "path": path });
+                if browse {
+                    child["shared"] = json!(shared(&path));
+                }
+                child
+            })
+            .collect(),
+    );
+    Ok(result)
 }
 
 /// System folders nobody shares with an agent.
@@ -194,14 +185,19 @@ pub fn create(cfg: &Config, params: &Value) -> Outcome {
     Ok(entry(&dir))
 }
 
-/// `_webacp/roots/add {path}`: share another folder (`~` is the home folder).
-pub fn add_root(cfg: &Config, params: &Value) -> Outcome {
+fn may_share(cfg: &Config) -> Result<(), Refusal> {
     if cfg.lock_roots {
         return Err((
             POLICY_DENIED,
             "This computer's owner does not let pages add folders (`lock_roots`)".into(),
         ));
     }
+    Ok(())
+}
+
+/// `_webacp/roots/add {path}`: share another folder (`~` is the home folder).
+pub fn add_root(cfg: &Config, params: &Value) -> Outcome {
+    may_share(cfg)?;
     let typed = params
         .get("path")
         .and_then(Value::as_str)
@@ -299,6 +295,38 @@ fn save(cfg: &Config) -> Result<(), (i64, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_share_picker_can_browse_above_the_shared_root() {
+        let mut device = super::super::harness::Device::new("folder-views");
+        let cfg = std::sync::Arc::get_mut(&mut device.cfg).unwrap();
+        let root = cfg.roots().remove(0);
+        for dir in ["Beta", "alpha", ".cache", "node_modules"] {
+            std::fs::create_dir(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("file"), "").unwrap();
+        let params = json!({ "path": root });
+        let inside = list(cfg, &params).unwrap();
+        assert_eq!(inside["parent"], Value::Null);
+        assert_eq!(
+            inside["folders"],
+            json!([
+                entry(&root.join("alpha")),
+                entry(&root.join("Beta")),
+                entry(&root.join("node_modules"))
+            ])
+        );
+        let picker = browse(cfg, &params).unwrap();
+        assert_eq!(picker["parent"], json!(root.parent()));
+        assert_eq!(picker["folders"].as_array().unwrap().len(), 2);
+        assert_eq!(picker["folders"][0]["shared"], true);
+        let all = browse(cfg, &json!({"path":root,"hidden":true})).unwrap();
+        assert_eq!(all["folders"].as_array().unwrap().len(), 4);
+        cfg.lock_roots = true;
+        assert!(browse(cfg, &params).is_err());
+        assert_eq!(list(cfg, &params).unwrap(), inside);
+    }
 
     #[test]
     fn paths_typed_by_people() {

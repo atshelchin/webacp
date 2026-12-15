@@ -287,61 +287,34 @@ impl Channel {
 
         if method.starts_with("_webacp/") {
             self.list_page();
-        }
-        if method == "_webacp/push/test" {
             let params = message
                 .get_mut("params")
                 .map(Value::take)
-                .unwrap_or(Value::Null);
-            self.push_test(id, params);
-            return;
-        }
-        if method == "_webacp/speak" {
-            // Reading aloud is the page's (0.7): a page that still asks uses its own voice.
-            if let Some(id) = id {
-                self.reply_error(
-                    &id,
+                .unwrap_or_default();
+            let outcome = match method.as_str() {
+                "_webacp/push/test" => return self.push_test(id, params),
+                "_webacp/update" => return self.update(id),
+                "_webacp/speech/transcribe" | "_webacp/speech/install" => {
+                    return self.speech_job(&method, id, params);
+                }
+                // Reading aloud is the page's (0.7): a page that still asks uses its own voice.
+                "_webacp/speak" => Err((
                     AGENT_UNAVAILABLE,
-                    "This computer no longer reads aloud: the page does",
-                );
-            }
-            return;
-        }
-        if method == "_webacp/update" {
-            self.update(id);
-            return;
-        }
-        if method == "_webacp/speech/transcribe" || method == "_webacp/speech/install" {
-            let params = message
-                .get_mut("params")
-                .map(Value::take)
-                .unwrap_or(Value::Null);
-            self.speech_job(&method, id, params);
-            return;
-        }
-        if method.starts_with("_webacp/") {
-            let params = message
-                .get_mut("params")
-                .map(Value::take)
-                .unwrap_or(Value::Null);
-            let outcome = if method.starts_with("_webacp/voice/") {
-                self.voice(&method, &params).await
-            } else {
-                self.local(&method, params).await
+                    "This computer no longer reads aloud: the page does".into(),
+                )),
+                name if name.starts_with("_webacp/voice/") => self.voice(name, &params).await,
+                name => self.local(name, params).await,
             };
             // Disk I/O may have taken long enough for the grant to change.
             if matches!(
                 method.as_str(),
-                "_webacp/file/read" | "_webacp/workspace/files"
+                "_webacp/file/read" | "_webacp/workspace/files" | "_webacp/conversations/read"
             ) && !self.revalidate()
             {
                 return;
             }
             if let Some(id) = &id {
-                match outcome {
-                    Ok(result) => self.reply(id, result),
-                    Err((code, text)) => self.reply_error(id, code, &text),
-                }
+                self.reply(id, outcome);
             }
             for line in std::mem::take(&mut self.after_reply) {
                 self.run_said(line);
@@ -375,7 +348,7 @@ impl Channel {
             if self.run.is_none()
                 && let Ok(spec) = self.agent_for(&message)
             {
-                crate::agents::managed::ready(&self.cfg, &spec).await;
+                crate::agents::managed::ready(&self.cfg, spec).await;
             }
             self.initialize(&mut message).map(|()| None)
         } else if self.run.is_none() {
@@ -395,29 +368,25 @@ impl Channel {
                         _ => None,
                     };
                     // `_meta.webacp.continues`: the recorded session this one goes on from (§11.4).
-                    let continues = self.page_meta(&method, params).and_then(|webacp| {
-                        webacp
-                            .get("continues")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                    });
+                    let continues = self
+                        .page_meta(&method, params)
+                        .and_then(|webacp| webacp["continues"].as_str().map(str::to_owned));
                     let checked = self
                         .with_run(|run| self.session_setup(run, params))
                         .unwrap_or_else(|| Err(crate::agents::run::no_agent()));
-                    if checked.is_ok() {
-                        self.cwd = params.get("cwd").and_then(Value::as_str).map(PathBuf::from);
-                    }
                     // Noted with the id the request goes to the agent with:
                     // every session of an app is recorded in its folder,
                     // wherever it works.
                     checked.map(|(workspace, rules)| {
+                        let cwd = params.get("cwd").and_then(Value::as_str);
+                        self.cwd = cwd.map(PathBuf::from);
                         Some(SetupNote {
                             workspace,
                             rules,
                             known,
                             load: method == "session/load",
                             continues,
-                            cwd: params.get("cwd").and_then(Value::as_str).map(str::to_owned),
+                            cwd: cwd.map(str::to_owned),
                         })
                     })
                 }

@@ -7,12 +7,18 @@ use serde_json::{Value, json};
 
 /// A request: `id` is answered with `result` or `error`.
 pub fn request(id: impl Serialize, method: &str, params: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+    // Parameters can carry entire attachments or audio frames. Move the
+    // payload into the envelope, as for file results below.
+    let mut message = json!({ "jsonrpc": "2.0", "id": id, "method": method });
+    message["params"] = params;
+    message
 }
 
 /// A notification: no `id`, no answer.
 pub fn notification(method: &str, params: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "method": method, "params": params })
+    let mut message = bare_notification(method);
+    message["params"] = params;
+    message
 }
 
 /// A notification without parameters.

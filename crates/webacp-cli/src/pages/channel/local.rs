@@ -21,7 +21,11 @@ fn features(tasks: bool) -> Vec<&'static str> {
 }
 
 impl Channel {
-    pub(super) async fn local(&mut self, method: &str, request: Value) -> Result<Value, Refusal> {
+    pub(super) async fn local(
+        &mut self,
+        method: &str,
+        mut request: Value,
+    ) -> Result<Value, Refusal> {
         let params = &request;
         if method == "_webacp/account" || method.starts_with("_webacp/account/") {
             return self.account_method(method, params).await;
@@ -55,26 +59,25 @@ impl Channel {
             }
             // This browser's push subscription for the app (`crate::pages::push`).
             "_webacp/push/subscribe" | "_webacp/push/unsubscribe" => {
-                self.has_browser()?;
-                let app = self.own_app()?.name;
-                let browser = self.info.key.as_deref().ok_or((
-                    POLICY_DENIED,
-                    "This connection has no browser key".to_string(),
-                ))?;
+                let (app, browser) = self.push_target()?;
                 let (push, home) = (&self.cfg.push, &self.cfg.home);
                 if method == "_webacp/push/subscribe" {
-                    push.subscribe(home, &app, browser, params)
+                    push.subscribe(home, &app.name, browser, params)
                 } else {
-                    push.unsubscribe(home, &app, browser, params)
+                    push.unsubscribe(home, &app.name, browser, params)
                 }
             }
             "_webacp/workspace" => self.open_workspace(),
-            // Keep directory scans, writes and time spent waiting on a
+            // Keep directory and record scans, writes and time waiting on a
             // concurrent writer off the async worker threads. Move the
             // payload rather than cloning the setup or document contents.
-            "_webacp/workspace/write" | "_webacp/workspace/setup" | "_webacp/workspace/files" => {
+            "_webacp/workspace/write"
+            | "_webacp/workspace/setup"
+            | "_webacp/workspace/files"
+            | "_webacp/conversations/read" => {
                 let setup = method == "_webacp/workspace/setup";
                 let write = method == "_webacp/workspace/write";
+                let read = method == "_webacp/conversations/read";
                 let folder = setup.then(|| self.open_workspace()).transpose()?;
                 let dir = self.workspace().ok_or((
                     INVALID_PARAMS,
@@ -87,6 +90,8 @@ impl Channel {
                         Ok(folder)
                     } else if write {
                         app::write(&dir, &request)
+                    } else if read {
+                        crate::workspace::read(&dir, &request)
                     } else {
                         app::files(&dir, &request)
                     }
@@ -104,13 +109,6 @@ impl Channel {
                     Some(dir) => Ok(crate::workspace::list(&dir)),
                     None => Ok(json!({ "conversations": [] })),
                 }
-            }
-            "_webacp/conversations/read" => {
-                let dir = self.workspace().ok_or((
-                    INVALID_PARAMS,
-                    "This app has no folder yet (`_webacp/workspace`)".to_string(),
-                ))?;
-                crate::workspace::read(&dir, params).map_err(|e| (INVALID_PARAMS, e))
             }
             // A name for a conversation, the same in every browser.
             "_webacp/conversations/rename" => {
@@ -131,10 +129,10 @@ impl Channel {
                 Ok(named)
             }
             "_webacp/tools/register" => {
-                let tools = params
-                    .get("tools")
-                    .and_then(Value::as_array)
-                    .cloned()
+                let tools = request
+                    .get_mut("tools")
+                    .and_then(Value::as_array_mut)
+                    .map(std::mem::take)
                     .unwrap_or_default();
                 for tool in &tools {
                     let name = tool.get("name").and_then(Value::as_str).unwrap_or_default();
@@ -154,7 +152,7 @@ impl Channel {
                     }
                 }
                 let count = tools.len();
-                let instructions = params
+                let instructions = request
                     .get("instructions")
                     .and_then(Value::as_str)
                     .map(|text| text.chars().take(8000).collect::<String>());
@@ -233,7 +231,7 @@ impl Channel {
             }
             // Open a file the agent named, inside the shared folders: the
             // page shows pictures and text, downloads the rest.
-            "_webacp/file/read" => self.read_file(params).await,
+            "_webacp/file/read" => self.read_file(request).await,
             _ => Err((METHOD_NOT_FOUND, format!("Unknown webacp method {method}"))),
         }
     }

@@ -419,10 +419,7 @@ impl Channel {
                     }
                     self.notify_page(&method, params);
                 }
-                Some((id, outcome)) = late.recv() => match outcome {
-                    Ok(result) => self.reply(&id, result),
-                    Err((code, text)) => self.reply_error(&id, code, &text),
-                },
+                Some((id, outcome)) = late.recv() => self.reply(&id, outcome),
                 change = changes.recv() => match change {
                     Ok(change) => self.conversation_changed(change),
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
@@ -480,21 +477,19 @@ impl Channel {
         let _ = self.out.send(proto::encode(self.channel(), text));
     }
 
-    fn reply(&mut self, id: &Value, result: Value) {
-        self.send_to_page(&crate::rpc::result(id, result).to_string());
+    fn reply(&mut self, id: &Value, outcome: Result<Value, Refusal>) {
+        match outcome {
+            Ok(result) => self.send_to_page(&crate::rpc::result(id, result).to_string()),
+            Err((code, text)) => self.reply_error(id, code, &text),
+        }
     }
 
     fn reply_error(&mut self, id: &Value, code: i64, message: &str) {
-        self.send_to_page(
-            &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
-                .to_string(),
-        );
+        self.send_to_page(&crate::rpc::error(id, code, message).to_string());
     }
 
     fn notify_page(&mut self, method: &str, params: Value) {
-        self.send_to_page(
-            &json!({ "jsonrpc": "2.0", "method": method, "params": params }).to_string(),
-        );
+        self.send_to_page(&crate::rpc::notification(method, params).to_string());
     }
 
     /// Pass a message from the page to its run; `note`: what a setup
@@ -560,12 +555,13 @@ impl Channel {
         }
     }
 
-    /// Who may attach to the runs this page starts, and which it may attach
-    /// to: its exact origin (a program: its paired name), not its folder's
-    /// name, which two origins can share (`crate::agents::run::Live::scope`).
-    fn scope(&self) -> Option<String> {
+    /// The app folder and who may attach to its runs, from one pairing
+    /// lookup. Two origins can share a folder name. Attaching requires the
+    /// exact origin or a program's paired name (`crate::agents::run::Live::scope`).
+    fn run_scope(&self) -> Option<(String, String)> {
         let (name, origin, _) = self.app()?;
-        Some(origin.unwrap_or_else(|| format!("program:{name}")))
+        let scope = origin.unwrap_or_else(|| format!("program:{name}"));
+        Some((name, scope))
     }
 
     /// This page's app: (folder name, origin, name). Pages by their
@@ -639,29 +635,29 @@ impl Channel {
 
     /// Pushes go to browsers: a program's connection (a program key, or a
     /// program paired by code; neither has an `Origin`) has none to subscribe.
-    fn has_browser(&self) -> Result<(), Refusal> {
+    fn push_target(&self) -> Result<(crate::workspace::tasks::App, &str), Refusal> {
         if self.program.is_some() || self.info.origin.is_none() {
             return Err((
                 POLICY_DENIED,
                 "A program has no browser to push to: subscribe from the app's page".into(),
             ));
         }
-        Ok(())
+        let app = self.own_app()?;
+        let key = self
+            .info
+            .key
+            .as_deref()
+            .ok_or_else(|| (POLICY_DENIED, "This connection has no browser key".into()))?;
+        Ok((app, key))
     }
 
     /// `_webacp/push/test {endpoint?}` → `{sent, failed}`, answered when the
     /// push services have (`crate::pages::push`).
     fn push_test(&mut self, id: Option<Value>, params: Value) {
         let Some(id) = id else { return };
-        if let Err((code, text)) = self.has_browser() {
-            return self.reply_error(&id, code, &text);
-        }
-        let (app, browser) = match (self.own_app(), self.info.key.clone()) {
-            (Ok(app), Some(browser)) => (app, browser),
-            (Err((code, text)), _) => return self.reply_error(&id, code, &text),
-            (_, None) => {
-                return self.reply_error(&id, POLICY_DENIED, "This connection has no browser key");
-            }
+        let (app, browser) = match self.push_target() {
+            Ok((app, key)) => (app, key.to_owned()),
+            Err((code, text)) => return self.reply_error(&id, code, &text),
         };
         let cfg = self.cfg.clone();
         let late = self.late_tx.clone();
@@ -723,9 +719,9 @@ impl Channel {
         }
         self.next_id += 1;
         let id = format!("webacp:{}", self.next_id);
-        let message = json!({ "jsonrpc": "2.0", "id": id, "method": "_webacp/tools/call",
-            "params": { "name": call.name, "arguments": call.arguments } })
-        .to_string();
+        let mut params = json!({ "name": call.name });
+        params["arguments"] = call.arguments;
+        let message = crate::rpc::request(&id, "_webacp/tools/call", params).to_string();
         if !self.fits(message.len()) {
             let _ = call
                 .reply

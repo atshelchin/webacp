@@ -192,9 +192,8 @@ impl Channel {
     /// [`MAX_RANGE`] bytes from `offset` (none past the end). Pages play and
     /// seek audio and video, and page through large files, this way
     /// (PROTOCOL.md §3.12).
-    pub(super) async fn read_file(&mut self, params: &Value) -> Result<Value, Refusal> {
-        let (file, meta) = self.shared_file(params)?;
-        let params = params.clone();
+    pub(super) async fn read_file(&mut self, params: Value) -> Result<Value, Refusal> {
+        let (file, meta) = self.shared_file(&params)?;
         tokio::task::spawn_blocking(move || Self::read_contents(file, meta, &params))
             .await
             .map_err(|_| (INVALID_PARAMS, "file reader stopped".into()))?
