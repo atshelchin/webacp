@@ -26,7 +26,7 @@ import { text as textResult, type ToolResult } from './results.ts';
 import { type ChatStrings, fill } from './strings.ts';
 import { Thread } from './thread.ts';
 import { ALL_TOOLS, AUTO_ALLOWED, MIRRORED_TOOLS, type PageTool, type ToolHost, ToolRunner, parsed } from './tools.ts';
-import { sanitizeItems, savedDocuments, transcriptKey } from './transcripts.ts';
+import { sanitizeItems, savedDocuments, snapshotItems, transcriptKey } from './transcripts.ts';
 import type {
 	AgentInfo,
 	Attachment,
@@ -500,8 +500,8 @@ export class ConversationImpl implements Conversation {
 		const state = documents.length ? JSON.stringify(documents) : '';
 		let put = previous?.put;
 		if (!same || previous.state !== state) {
-			const saved: SavedTranscript = { v: 1, items: JSON.parse(JSON.stringify(items)), documents, saved: this.env.now() };
-			put = this.env.transcripts.put(key, saved).catch(() => {
+			const saved: SavedTranscript = { v: 1, items: snapshotItems(items), documents, saved: this.env.now() };
+			put = this.env.transcripts.put(key, saved, 'items').catch(() => {
 				if (this.#lastWrite?.put === put) this.#lastWrite = undefined;
 			});
 			this.#lastWrite = { key, items, blocks, state, put };

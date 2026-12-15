@@ -34,31 +34,13 @@ function store(get: () => Storage | undefined): PrefStore {
 	return memoryPrefs();
 }
 
-/** IndexedDB until its first failure, then memory for the page's life. */
-function resilientTranscripts(name: string): TranscriptStore {
-	const memory = memoryTranscripts();
-	let primary: TranscriptStore | null = null;
+function browserTranscripts(name: string): TranscriptStore {
 	try {
-		if (globalThis.indexedDB) primary = indexedDbTranscripts(name, globalThis.indexedDB);
+		if (globalThis.indexedDB) return indexedDbTranscripts(name, globalThis.indexedDB);
 	} catch {
-		primary = null;
+		// The getter can throw in a sandbox.
 	}
-	const call = async <T>(op: (s: TranscriptStore) => Promise<T>): Promise<T> => {
-		if (primary) {
-			try {
-				return await op(primary);
-			} catch {
-				primary = null;
-			}
-		}
-		return op(memory);
-	};
-	return {
-		get: (k) => call((s) => s.get(k)),
-		put: (k, v) => call((s) => s.put(k, v)),
-		delete: (k) => call((s) => s.delete(k)),
-		list: (p) => call((s) => s.list(p)),
-	};
+	return memoryTranscripts();
 }
 
 const live = new Set<Notification>();
@@ -109,7 +91,7 @@ export function browserEnv(appId: string): ChatEnv {
 		prefs: store(() => globalThis.localStorage),
 		session: store(() => globalThis.sessionStorage),
 		kv: createStorage(appId),
-		transcripts: resilientTranscripts(`genui-chat:${appId}`),
+		transcripts: browserTranscripts(`genui-chat:${appId}`),
 		fetch: (input, init) => globalThis.fetch(input, init),
 		broadcast: (name) => (typeof BroadcastChannel === 'function' ? (new BroadcastChannel(name) as unknown as ReturnType<ChatEnv['broadcast']>) : null),
 		onStorage(listener) {

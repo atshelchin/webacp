@@ -6,18 +6,15 @@ cd "$(dirname "$0")/.."
 base=$(mktemp -d)
 trap 'rm -rf "$base"' EXIT
 git archive --format=tar 4b4d4d1 | tar -xf - -C "$base"
-if [ "$#" -gt 0 ]; then
-  [ "$1" = --open ] || [ "$1" = --save ] || { echo "Usage: $0 [--open|--save]" >&2; exit 2; }
+case ${1:-} in
+--open|--save|--save-browser)
   [ -d genui/node_modules ] || { echo "Install the GenUI dependencies first" >&2; exit 1; }
   ln -s "$PWD/genui/node_modules" "$base/genui/node_modules"
-  if [ "$1" = --save ]; then
-    cp genui/tests/perf-save.ts "$base/genui/tests/"
-    expected=3
-  else
-    cp genui/tests/perf-open*.ts genui/tests/browser-app.ts genui/tests/chat-browser-runner.ts genui/tests/views-browser.ts "$base/genui/tests/"
-    expected=6
-  fi
-else
+  cp genui/tests/perf-open*.ts genui/tests/perf-save.ts genui/tests/browser-app.ts genui/tests/chat-browser-runner.ts genui/tests/views-browser.ts "$base/genui/tests/"
+  expected=4
+  if [ "$1" = --open ]; then expected=6; fi
+  ;;
+'')
   expected=5
   test_file=crates/webacp-cli/src/workspace/record/tests.rs
   {
@@ -29,11 +26,15 @@ else
   # Cargo can otherwise reuse the baseline test executable when both
   # checkouts have the same package version and different source mtimes.
   target="${CARGO_TARGET_DIR:-$PWD/target/bench-history}"
-fi
+  ;;
+*) echo "Usage: $0 [--open|--save|--save-browser]" >&2; exit 2 ;;
+esac
 for tree in "$base" "$PWD"; do
   printf '\nTesting %s\n' "$tree"
   if [ "$tree" = "$base" ]; then variant=baseline; else variant=worktree; fi
-  if [ "${1:-}" = --save ]; then
+  if [ "${1:-}" = --save-browser ]; then
+    bun "$tree/genui/tests/perf-save.ts" --browser > "$base/$variant.log" || { cat "$base/$variant.log"; exit 1; }
+  elif [ "${1:-}" = --save ]; then
     bun "$tree/genui/tests/perf-save.ts" > "$base/$variant.log"
   elif [ "${1:-}" = --open ]; then
     bun "$tree/genui/tests/perf-open.ts" > "$base/$variant.log"

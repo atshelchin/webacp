@@ -1158,7 +1158,8 @@ export type PrefStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 /** Transcripts kept in this browser (IndexedDB by default). */
 export interface TranscriptStore {
 	get(key: string): Promise<SavedTranscript | undefined>;
-	put(key: string, value: SavedTranscript): Promise<void>;
+	/** Only the engine can transfer its detached items. Documents are always borrowed. */
+	put(key: string, value: SavedTranscript, transfer?: 'items'): Promise<void>;
 	delete(key: string): Promise<void>;
 	/** Every kept transcript whose key starts with `prefix`. */
 	list(prefix: string): Promise<[string, SavedTranscript][]>;

@@ -5,6 +5,7 @@
 // running against the fake device (tests/fake-relay.ts, in-process: no relay
 // server is needed).
 import { browserCodec, readAttachment } from '../src/chat/attachments.ts';
+import { browserEnv } from '../src/chat/env.ts';
 import { HistorySync } from '../src/chat/history.ts';
 import { createHub } from '../src/chat/hub.ts';
 import { indexedDbTranscripts } from '../src/chat/transcripts.ts';
@@ -62,6 +63,34 @@ if (params.has('peer')) {
 		}
 		await db.delete('devA:s1');
 		equal(await db.get('devA:s1'), undefined, 'deleted');
+		await db.put('devC:\ufffftail', value);
+		for (const prefix of ['devC:', 'devC:\uffff', '']) {
+			assert((await db.list(prefix)).some(([key]) => key === 'devC:\ufffftail'), 'no upper sentinel excludes a suffix');
+		}
+	});
+
+	test('a quota error saving one chat keeps older history accessible and permits a later durable write', async () => {
+		const name = 'quota-' + Date.now();
+		const store = browserEnv(name).transcripts;
+		const disk = indexedDbTranscripts('genui-chat:' + name, indexedDB);
+		const saved = { v: 1 as const, items: [], documents: [], saved: 1 };
+		await store.put('d:old', saved);
+		await store.put('d:new', saved);
+		const put = IDBObjectStore.prototype.put;
+		try {
+			IDBObjectStore.prototype.put = () => { throw new DOMException('full', 'QuotaExceededError'); };
+			await store.put('d:new', { ...saved, saved: 2 });
+		} finally {
+			IDBObjectStore.prototype.put = put;
+		}
+		equal((await store.get('d:old'))?.saved, 1, 'unrelated history remains on disk');
+		equal((await store.get('d:new'))?.saved, 2, 'latest copy available');
+		equal((await store.list('d:')).map(([key, value]) => [key, value.saved]).sort(), [['d:new', 2], ['d:old', 1]], 'no duplicate or missing keys');
+		await store.delete('d:old');
+		equal(await disk.get('d:old'), undefined, 'delete still reaches disk');
+		await store.put('d:new', { ...saved, saved: 3 });
+		equal((await disk.get('d:new'))?.saved, 3, 'write reaches disk after recovery');
+		equal((await store.get('d:new'))?.saved, 3, 'old fallback retired');
 	});
 
 	test('BroadcastChannel: a list change in one document shows in another, the person\'s title wins', async () => {

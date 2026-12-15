@@ -172,6 +172,36 @@ describe('transcripts', () => {
 		}
 	});
 
+	test('saving keeps v1 JSON semantics and the store never shares live rows or mutable caller data', async () => {
+		const transcripts = memoryTranscripts();
+		const { c, world } = await ready({ page: { transcripts } });
+		await c.send('start');
+		const key = world.device.id + ':' + c.sessionId.peek();
+		const rows = [
+			{ kind: 'agent' as const, id: 1, text: 'unchanged' },
+			{ kind: 'user' as const, id: 2, text: 'voice', from: undefined, audio: { url: '', data: 'UklGRg==', seconds: 0.75 } },
+			{ kind: 'tool' as const, id: 3, callId: 't', title: 'tool', status: 'completed', content: [], rawInput: { a: undefined, b: [NaN, false] } },
+		];
+		c.thread.set(rows);
+		const clone = spyOn(globalThis, 'structuredClone');
+		try {
+			await c.flush();
+			expect(clone.mock.calls.some(([value]) => value?.items?.length === 3)).toBe(false);
+		} finally {
+			clone.mockRestore();
+		}
+		const expected = JSON.parse(JSON.stringify(rows));
+		const saved = transcripts.data.get(key)!;
+		expect(saved.items).toStrictEqual(expected);
+		expect((saved.items[1] as typeof rows[1]).audio).not.toBe(rows[1]!.audio);
+		for (const [i, row] of rows.entries()) expect(saved.items[i]).not.toBe(row);
+		const copy = (await transcripts.get(key))!;
+		await transcripts.put('other', copy);
+		copy.items.length = 0;
+		expect(transcripts.data.get('other')!.items).toStrictEqual(expected);
+		expect(saved.items).toStrictEqual(expected);
+	});
+
 	test('an unchanged background tab cannot write over a newer transcript or resurrect a forgotten one', async () => {
 		const { c, env, world, hub } = await ready();
 		await c.send('first tab');

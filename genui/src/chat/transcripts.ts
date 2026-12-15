@@ -11,13 +11,27 @@ import { isObject, newId, num, str } from './util.ts';
 
 export const transcriptKey = (device: string, session: string) => `${device}:${session}`;
 
+/** Keep v1 JSON semantics (including omitted fields and non-finite numbers).
+ * Flat text rows need only a shallow copy. Never share a live row with a store. */
+export function snapshotItems(items: readonly Item[]): unknown[] {
+	return items.map((item) => {
+		for (const key in item) {
+			const value = item[key as keyof Item];
+			if (typeof value === 'string' || typeof value === 'boolean' || value === null || (Number.isFinite(value) && !Object.is(value, -0))) continue;
+			return JSON.parse(JSON.stringify(item));
+		}
+		return { ...item };
+	});
+}
+
 export function memoryTranscripts(): TranscriptStore & { data: Map<string, SavedTranscript> } {
 	const data = new Map<string, SavedTranscript>();
 	const copy = <T>(v: T): T => structuredClone(v);
 	return {
 		data,
 		get: async (key) => (data.has(key) ? copy(data.get(key)) : undefined),
-		put: async (key, value) => void data.set(key, copy(value)),
+		put: async (key, value, transfer) =>
+			void data.set(key, transfer === 'items' ? { ...value, documents: copy(value.documents) } : copy(value)),
 		delete: async (key) => void data.delete(key),
 		list: async (prefix) => [...data].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, copy(v)] as [string, SavedTranscript]),
 	};
@@ -26,20 +40,46 @@ export function memoryTranscripts(): TranscriptStore & { data: Map<string, Saved
 export function indexedDbTranscripts(name: string, factory: IDBFactory): TranscriptStore {
 	const STORE = 'transcripts';
 	const run = database(name, factory, [STORE]);
+	// A quota error on one large recording must not hide all older chats.
+	// Keep only failed changes in this tab. A later commit retires its override.
+	const pending = new Map<string, Promise<unknown>>();
+	const local = new Map<string, SavedTranscript | undefined>();
+	const write = async (key: string, value: SavedTranscript | undefined, op: Promise<unknown>) => {
+		pending.set(key, op);
+		try {
+			await op;
+			if (pending.get(key) === op) local.delete(key);
+		} catch {
+			if (pending.get(key) === op) local.set(key, structuredClone(value));
+		} finally {
+			if (pending.get(key) === op) pending.delete(key);
+		}
+	};
 	return {
-		get: (key) => run(STORE, 'readonly', (s) => s.get(key) as IDBRequest<SavedTranscript | undefined>).catch(() => undefined),
-		put: (key, value) => run(STORE, 'readwrite', (s) => s.put(value, key)).then(() => {}),
-		delete: (key) => run(STORE, 'readwrite', (s) => s.delete(key)).then(() => {}).catch(() => {}),
+		get: async (key) => local.has(key) ? structuredClone(local.get(key)) : run(STORE, 'readonly', (s) => s.get(key)).catch(() => undefined),
+		put: (key, value) => write(key, value, run(STORE, 'readwrite', (s) => s.put(value, key))),
+		delete: (key) => write(key, undefined, run(STORE, 'readwrite', (s) => s.delete(key))),
 		async list(prefix) {
 			// Read keys and values in one transaction. A concurrent insert could
 			// otherwise shift every body onto a different conversation.
-			const range = IDBKeyRange.bound(prefix, `${prefix}￿`);
+			// Exclude the next prefix. U+FFFF is a valid first unit of a suffix.
+			let i = prefix.length - 1;
+			while (i >= 0 && prefix.charCodeAt(i) === 0xffff) i--;
+			const range = i < 0 ? IDBKeyRange.lowerBound(prefix) :
+				IDBKeyRange.bound(prefix, prefix.slice(0, i) + String.fromCharCode(prefix.charCodeAt(i) + 1), false, true);
 			let keys: IDBRequest<IDBValidKey[]>;
 			const values = await run(STORE, 'readonly', (s) => {
 				keys = s.getAllKeys(range);
 				return s.getAll(range);
 			}).catch(() => null);
-			return values ? keys!.result.map((k, i) => [String(k), values[i] as SavedTranscript]) : [];
+			const rows = new Map<string, SavedTranscript>();
+			if (values) keys!.result.forEach((k, i) => rows.set(String(k), values[i]));
+			for (const [key, value] of local) {
+				if (!key.startsWith(prefix)) continue;
+				if (value) rows.set(key, structuredClone(value));
+				else rows.delete(key);
+			}
+			return [...rows];
 		},
 	};
 }
