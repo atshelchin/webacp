@@ -1283,11 +1283,13 @@ export class ConversationImpl implements Conversation {
 		if (attempt !== this.#connects || this.#retired || this.hub.deviceNow()?.id !== target.id) return;
 		this.#close();
 		this.#route = route;
-		// An owner's page always encrypts: its permission travels in the encryption offer.
-		const e2e =
-			(this.hub.options.e2e !== false || route.account) && target.pub
-				? { signingKey: route.keys.keys.privateKey, device: target.id, devicePub: target.pub, ...(route.account ? { account: route.account } : {}) }
-				: undefined;
+		// Every connection encrypts (webacp §2.5); an owner's page shows its permission in the encryption offer.
+		if (!target.pub) {
+			this.status.set('closed');
+			this.notice(fill(this.hub.s.needsKey, { device: target.name ?? target.id }), 'error');
+			return;
+		}
+		const e2e = { signingKey: route.keys.keys.privateKey, device: target.id, devicePub: target.pub, ...(route.account ? { account: route.account } : {}) };
 		const mine: WebAcpConnection = new Connection({
 			url,
 			e2e,

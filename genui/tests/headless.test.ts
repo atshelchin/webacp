@@ -8,8 +8,6 @@ import { PAGE_CONVERSATION_NOTE, ProgramClient, ProgramError } from '../headless
 import { SECRET_PREFIX, encodeSecret, readSecret } from '../src/program-secret.ts';
 import { unb64url } from '../../clients/ts/base64url.ts';
 import { connectUrl } from '../../clients/ts/pairing.ts';
-import { RpcError } from '../../clients/ts/rpc.ts';
-import { WebAcpConnection } from '../../clients/ts/connection.ts';
 import { keyOfSeed } from '../src/program-secret.ts';
 import { ownerPage, ready, until, world } from './program-kit.ts';
 
@@ -68,14 +66,15 @@ describe('connecting', () => {
 		const { w, secret } = await made();
 		const s = await readSecret(secret);
 		const { privateKey } = await keyOfSeed(s.seed);
-		let online!: () => void;
-		const up = new Promise<void>((r) => (online = r));
-		const conn = new WebAcpConnection({ url: await connectUrl({ relay: s.relay, keys: { privateKey } as CryptoKeyPair, key: s.key }, s.device), onStatus: (st) => st === 'online' && online(), onRequest: async () => null, onNotification: () => {} });
-		stops.push(() => conn.close());
-		await up;
-		const error = await conn.request('_webacp/info').catch((e) => e);
-		expect(error).toBeInstanceOf(RpcError);
-		expect(error.code).toBe(-32004);
+		// The shared client cannot even open a connection in the clear: a raw socket does, as a program of its own might.
+		const ws = new WebSocket(await connectUrl({ relay: s.relay, keys: { privateKey } as CryptoKeyPair, key: s.key }, s.device));
+		stops.push(() => ws.close());
+		const heard: any[] = [];
+		ws.onmessage = (event) => void heard.push(JSON.parse(String(event.data)));
+		await until(() => heard.some((m) => m.method === '_webacp/status' && m.params?.device === 'online'), 'online');
+		ws.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: '_webacp/info', params: {} }));
+		await until(() => heard.some((m) => m.id === 1), 'an answer');
+		expect(heard.find((m) => m.id === 1).error.code).toBe(-32004);
 		expect(w.conns.some((c) => c.program)).toBe(false);
 	});
 

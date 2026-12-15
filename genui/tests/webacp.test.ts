@@ -24,12 +24,12 @@ afterEach(() => {
 });
 
 /** A connection to the paired fake device, recording what it reports. */
-async function connect(pairing: Pairing, e2e: boolean) {
+async function connect(pairing: Pairing) {
 	const log = { statuses: [] as [string, { code: number; reason: string } | undefined][], requests: [] as string[], notes: [] as [string, any][] };
 	const device = pairing.devices[0]!;
 	const conn = new WebAcpConnection({
 		url: await connectUrl(pairing, device.id),
-		e2e: e2e ? { signingKey: pairing.keys.privateKey, device: device.id, devicePub: device.pub } : undefined,
+		e2e: { signingKey: pairing.keys.privateKey, device: device.id, devicePub: device.pub! },
 		handshakeTimeout: 2000,
 		onStatus: (status, detail) => void log.statuses.push([status, detail]),
 		onRequest: async (method) => (log.requests.push(method), {}),
@@ -86,15 +86,21 @@ describe('pairing (wire)', () => {
 		world = await new World().start();
 		const pairing = await newPairing(world.relay);
 		expect(pairing.keys.privateKey.extractable).toBe(false);
-		const { code } = await requestPairing(fetch, pairing, 'Lesson app', 'INVITE-1');
+		const request = await requestPairing(fetch, pairing, 'Lesson app', 'INVITE-1');
+		const { code } = request;
 		const asked = world.codes.get(code)!;
 		expect([asked.name, asked.invite, asked.key]).toEqual(['Lesson app', 'INVITE-1', pairing.key]);
-		expect((await pairingStatus(fetch, pairing, code)).status).toBe('pending');
+		expect(asked.commit).toMatch(/^[A-Za-z0-9_-]{43}$/);
+		expect((await pairingStatus(fetch, pairing, request)).status).toBe('pending');
+		// The device answers the check; the page reveals and shows the code the device shows (§2.2).
 		world.approve(code);
-		const done = await pairingStatus(fetch, pairing, code);
-		expect(done).toMatchObject({ status: 'approved', device: world.device.id, devicePub: world.device.pub });
+		const checking = await pairingStatus(fetch, pairing, request);
+		expect(checking).toMatchObject({ status: 'check', device: world.device.id, devicePub: world.device.pub });
+		expect(checking.status === 'check' && checking.checkCode).toBe(world.codes.get(code)!.deviceCode!);
+		const done = await pairingStatus(fetch, pairing, request);
+		expect(done).toMatchObject({ status: 'approved', device: world.device.id, devicePub: world.device.pub, checkCode: world.codes.get(code)!.deviceCode! });
 		world.codes.get(code)!.status = 'gone';
-		expect((await pairingStatus(fetch, pairing, code)).status).toBe('expired');
+		expect((await pairingStatus(fetch, pairing, request)).status).toBe('expired');
 	});
 });
 
@@ -103,7 +109,7 @@ describe('connection', () => {
 		world = await new World().start();
 		world.skewed = true;
 		const { pairing } = await world.paired();
-		const { log, status } = await connect(pairing, false);
+		const { log, status } = await connect(pairing);
 		await until(() => status() === 'closed');
 		expect(log.statuses.at(-1)![1]?.code).toBe(4002);
 		expect(world.verified).toBe(0);
@@ -112,7 +118,7 @@ describe('connection', () => {
 	test('a paired page connects, end to end encrypted, and requests round-trip', async () => {
 		world = await new World().start();
 		const { pairing } = await world.paired();
-		const { conn, status } = await connect(pairing, true);
+		const { conn, status } = await connect(pairing);
 		await until(() => status() === 'online');
 		expect(conn.encrypted).toBe(true);
 		expect(world.verified).toBe(1);
@@ -127,7 +133,7 @@ describe('end-to-end encryption', () => {
 	test('a frame out of order ends the connection', async () => {
 		world = await new World().start();
 		const { pairing } = await world.paired();
-		const { log, status } = await connect(pairing, true);
+		const { log, status } = await connect(pairing);
 		await until(() => status() === 'online');
 		const c = world.last;
 		c.ws.send(await c.e2e!.seal(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {} }), 50));
@@ -139,7 +145,7 @@ describe('end-to-end encryption', () => {
 	test('plaintext from the relay is ignored once encrypting', async () => {
 		world = await new World().start();
 		const { pairing } = await world.paired();
-		const { conn, log, status } = await connect(pairing, true);
+		const { conn, log, status } = await connect(pairing);
 		await until(() => status() === 'online');
 		const c = world.last;
 		c.plain({ jsonrpc: '2.0', id: 'webacp:evil', method: '_webacp/tools/call', params: { name: 'ui_render', arguments: { document: { id: 'evil' } } } });
@@ -156,7 +162,7 @@ describe('end-to-end encryption', () => {
 		const impostor = await identity();
 		const real = world.device;
 		world.device = { ...impostor, id: real.id }; // the relay answers the offer with its own key
-		const { log, status } = await connect(pairing, true);
+		const { log, status } = await connect(pairing);
 		await until(() => status() === 'closed');
 		expect(log.statuses.at(-1)![1]?.reason).toContain('not signed by the device');
 	});

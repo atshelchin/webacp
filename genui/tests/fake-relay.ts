@@ -7,7 +7,7 @@
 import { verifyMessage } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { b64url, unb64url } from '../../clients/ts/base64url.ts';
-import { deviceIdOf } from '../../clients/ts/keys.ts';
+import { checkCode, commitment, deviceIdOf } from '../../clients/ts/keys.ts';
 import { memoryBackend, type KvBackend } from '../src/storage.ts';
 import { newPairing, type Pairing } from '../../clients/ts/pairing.ts';
 
@@ -237,8 +237,13 @@ export class Conn {
 			return;
 		}
 		if (!this.e2e && !this.account && this.world.programKeyOf(this.deviceId || this.world.device.id, this.key)) {
-			// A program channel is always end to end encrypted (as `require_e2e`).
+			// A program channel is always end to end encrypted.
 			if (message.id !== undefined) this.plain({ jsonrpc: '2.0', id: message.id, error: { code: -32004, message: 'A program key works only over an end-to-end encrypted channel' } });
+			return;
+		}
+		if (!this.e2e && !this.world.options.plaintext) {
+			// Every device takes only encrypted pages (webacp §2.5), unless its owner allows others for development.
+			if (message.id !== undefined) this.plain({ jsonrpc: '2.0', id: message.id, error: { code: -32004, message: 'This computer takes only end-to-end encrypted pages: send `_webacp/e2e/offer` first' } });
 			return;
 		}
 		if (this.e2e) {
@@ -320,6 +325,9 @@ export interface WorldOptions {
 	deviceName?: string;
 	/** Approve every pairing request by itself after this many ms. */
 	autoApprove?: number;
+	/** The device takes pages in the clear (its owner set `allow_unencrypted_pages`, for development); by default,
+	 * as every device, it answers them -32004. */
+	plaintext?: boolean;
 	/** An agent with a session is parked when its page goes away (§3.7). */
 	park?: boolean;
 	/** The unreleased `terminals` patch (`features: ["terminals"]`, §3.13, in no WebACP release): runs with several pages,
@@ -343,7 +351,9 @@ export class World {
 	device!: Identity;
 	/** `key|device` → the Origin the pairing was requested from (null: no Origin, a program). */
 	pairs = new Map<string, string | null>();
-	codes = new Map<string, { key: string; name: string; invite?: string; origin: string | null; status: any }>();
+	/** Pairing codes: what the page asked with (its commitment to a nonce, §2.2), its status, and once the
+	 * check is done, the six digits the device shows (`deviceCode`). */
+	codes = new Map<string, { key: string; name: string; invite?: string; origin: string | null; status: any; commit?: string; deviceNonce?: string; deviceCode?: string }>();
 	conns: Conn[] = [];
 	verified = 0;
 	skewed = false;
@@ -598,9 +608,19 @@ export class World {
 		},
 	};
 
+	/** The person approves `code` on the device. With the pairing check (§2.2): the device answers with its key and
+	 * a nonce, the page reveals its own, and the device approves (`/v1/pair/reveal` below). Without it (a page of
+	 * 0.10.4): approved at once. */
 	approve(code: string) {
 		const entry = this.codes.get(code);
-		if (entry) entry.status = { status: 'approved', device: this.device.id, devicePub: this.device.pub, deviceName: this.options.deviceName ?? 'test-mac' };
+		if (!entry) return;
+		const device = { device: this.device.id, devicePub: this.device.pub, deviceName: this.options.deviceName ?? 'test-mac' };
+		if (!entry.commit) {
+			entry.status = { status: 'approved', ...device };
+			return;
+		}
+		entry.deviceNonce = b64url(crypto.getRandomValues(new Uint8Array(32)));
+		entry.status = { status: 'check', ...device, nonce: entry.deviceNonce, revealed: false };
 	}
 
 	/** The relay's HTTP routes (pairing). `upgrade` is Bun's WebSocket upgrade, absent in-process. */
@@ -611,9 +631,21 @@ export class World {
 			const body: any = await req.json();
 			const code = Array.from({ length: 8 }, () => CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)]).join('').replace(/^(.{4})/, '$1-');
 			const expires = Date.now() + 600_000;
-			this.codes.set(code, { key: body.key, name: body.name, invite: body.invite, origin: req.headers.get('origin'), status: { status: 'pending', expires } });
+			this.codes.set(code, { key: body.key, name: body.name, invite: body.invite, origin: req.headers.get('origin'), status: { status: 'pending', expires }, ...(typeof body.commit === 'string' ? { commit: body.commit } : {}) });
 			if (this.options.autoApprove !== undefined) setTimeout(() => this.approve(code), this.options.autoApprove);
 			return Response.json({ code, expires }, { headers: CORS });
+		}
+		if (url.pathname === '/v1/pair/reveal' && req.method === 'POST') {
+			// The page's nonce: it must open the commitment; the device then shows the code and the person approves.
+			const body: any = await req.json().catch(() => ({}));
+			const entry = this.codes.get(String(body.code));
+			if (!entry || entry.key !== body.key || entry.status === 'gone') return Response.json({ error: 'Unknown or expired pairing code' }, { status: 404, headers: CORS });
+			if (entry.status.status !== 'check') return Response.json({ error: 'The computer has not answered yet' }, { status: 409, headers: CORS });
+			if ((await commitment(entry.key, String(body.nonce))) !== entry.commit) return Response.json({ error: 'This nonce does not match the commitment' }, { status: 400, headers: CORS });
+			const { device, devicePub, deviceName } = entry.status;
+			entry.deviceCode = await checkCode(entry.origin ?? '', entry.key, devicePub, String(body.nonce), entry.deviceNonce!);
+			entry.status = { status: 'approved', device, devicePub, deviceName };
+			return Response.json({ ok: true }, { headers: CORS });
 		}
 		if (url.pathname === '/v1/pair/status') {
 			const entry = this.codes.get(url.searchParams.get('code') ?? '');
@@ -2089,6 +2121,9 @@ export class FakeRun {
 	started = Date.now();
 	/** An end-to-end encrypted page has been on it: an unencrypted one cannot attach (-32004). */
 	encrypted = false;
+	/** The device refuses every attach to it with -32004, as one whose owner allows pages in the clear does for a
+	 * page that came in the clear (a page of this repository always encrypts: tests set it to see the page cope). */
+	refusesAttach = false;
 	/** Sessions being loaded into the agent (`session/load`): attaching waits (-32001 "being loaded"). */
 	loading = new Set<string>();
 	constructor(
@@ -2787,7 +2822,7 @@ function device04(world: World, state: ChatAgentState) {
 			const r = world.runs04.find((x) => !x.ended && x.deviceId === conn.deviceId && x.app === conn.app && x.sessions.includes(p.sessionId));
 			if (!r) throw fail(-32002, 'No running agent holds that conversation');
 			// Encryption does not step down: an end-to-end encrypted page has been on this agent (§2.5).
-			if (r.encrypted && !conn.e2e) throw fail(-32004, 'An end-to-end encrypted page is on this agent: attach over an encrypted connection');
+			if ((r.encrypted && !conn.e2e) || r.refusesAttach) throw fail(-32004, 'An end-to-end encrypted page is on this agent: attach over an encrypted connection');
 			if (r.loading.has(p.sessionId)) throw fail(-32001, 'That conversation is being loaded into the agent; attach again in a moment');
 			if (typeof p.label === 'string') conn.label = p.label.slice(0, 80);
 			state.attaches.push(p);

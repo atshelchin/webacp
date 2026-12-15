@@ -5,10 +5,10 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import '../src/chat/strings-zh.ts';
 import { validateConfig } from '../src/app/config.ts';
 import { memoryBackend } from '../src/storage.ts';
-import { checkCode } from '../../clients/ts/keys.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { chatInstructions, coreInstructions, firstPromptGuide } from '../src/chat/instructions.ts';
 import { fill } from '../src/chat/strings.ts';
+import { effect } from '../src/signal.ts';
 import { TOOL_NAMES } from '../src/chat/tool-names.ts';
 import { ALL_TOOLS } from '../src/chat/tools.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
@@ -51,11 +51,16 @@ describe('pairing and devices', () => {
 		expect(commands?.installed).toBe(`webacp pair ${code} --relay ${world.relay}`);
 		const asked = world.codes.get(code)!;
 		expect(asked.name).toBe('Test app');
+		// While the person compares, the page shows the computer's six digits (§2.2).
+		const shown: string[] = [];
+		const stop = effect(() => void (hub.pairing.get().checkCode && shown.push(hub.pairing.get().checkCode)));
 		world.approve(code);
 		await until(() => hub.device.peek(), 'paired');
 		// The pairing is saved before the check code is worked out.
 		await until(() => hub.checkNotice.peek(), 'check code');
-		expect(hub.checkNotice.peek()).toEqual({ device: world.device.id, name: 'test-mac', code: await checkCode(asked.key, world.device.pub) });
+		stop();
+		expect(shown).toEqual([world.codes.get(code)!.deviceCode!]);
+		expect(hub.checkNotice.peek()).toEqual({ device: world.device.id, name: 'test-mac', code: world.codes.get(code)!.deviceCode! });
 		await until(() => hub.current.peek().phase.peek() === 'ready');
 		expect(hub.devices.peek()).toEqual([{ id: world.device.id, name: 'test-mac', label: 'test-mac', online: true, current: true, via: 'pairing' }]);
 		// The check code stays while the person compares it, and goes with their first message.
@@ -65,7 +70,7 @@ describe('pairing and devices', () => {
 		expect(hub.checkNotice.peek()).toBeNull();
 	});
 
-	test('declined, expired, a device key that does not match its id; cancel', async () => {
+	test('declined, expired, a device key that does not match its id, a computer older than the check; cancel', async () => {
 		const { world, hub } = await unpaired();
 		void hub.beginPairing();
 		await until(() => hub.pairing.peek().state === 'waiting');
@@ -80,10 +85,20 @@ describe('pairing and devices', () => {
 		void hub.beginPairing();
 		await until(() => hub.pairing.peek().state === 'waiting');
 		const other = await identity();
-		world.codes.get(hub.pairing.peek().code)!.status = { status: 'approved', device: world.device.id, devicePub: other.pub };
+		const nonce = 'A'.repeat(43);
+		world.codes.get(hub.pairing.peek().code)!.status = { status: 'check', device: world.device.id, devicePub: other.pub, nonce };
 		await until(() => hub.pairing.peek().state === 'ended');
-		expect(hub.pairing.peek().note).toContain('does not match');
+		expect(hub.pairing.peek().note).toContain("changed the computer's key");
 		expect(hub.device.peek()).toBeNull();
+		// Approved with no check before it (a computer of 0.10.4), or rejected by the relay for that reason.
+		for (const status of [{ status: 'approved', device: world.device.id, devicePub: world.device.pub }, { status: 'rejected', reason: 'device_outdated' }]) {
+			void hub.beginPairing();
+			await until(() => hub.pairing.peek().state === 'waiting');
+			world.codes.get(hub.pairing.peek().code)!.status = status;
+			await until(() => hub.pairing.peek().state === 'ended');
+			expect(hub.pairing.peek().note).toContain('webacp update');
+			expect(hub.device.peek()).toBeNull();
+		}
 		void hub.beginPairing();
 		await until(() => hub.pairing.peek().state === 'waiting');
 		hub.cancelPairing();

@@ -76,7 +76,6 @@ const hub: Hub = createHub({
 	appId: 'voice-browser',
 	appName: 'Voice test',
 	relay: world.relay,
-	e2e: false,
 	lang,
 	mountUi: blocks.mountUi,
 	env: { prefs: memoryPrefs(), session: memoryPrefs(), kv, fetch: world.fetch, socket: world.socket, location: { hash: () => '', replaceHash() {} } } as Partial<ChatEnv>,

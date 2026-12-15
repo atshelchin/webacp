@@ -746,6 +746,9 @@ export interface PairingState {
 	adding: boolean;
 	/** Pairing through an invitation (QR code / #join link). */
 	joining: boolean;
+	/** The pairing check's six digits, once the computer answered (webacp §2.2): shown while the person
+	 * compares them on the computer and approves there; empty before. */
+	checkCode: string;
 }
 
 /** The last approval: both sides show this six-digit code. */
@@ -1128,8 +1131,6 @@ export interface HubOptions {
 	relays?: string[];
 	/** Preferred agent id. */
 	agent?: string;
-	/** End-to-end encryption when the device key is known (default true). */
-	e2e?: boolean;
 	/** The business's domain instructions (`agent.instructions`). */
 	instructions?: string;
 	/** The app's package (`agent.package`): reference files installed in the app's folder on the computer. */

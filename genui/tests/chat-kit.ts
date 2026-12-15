@@ -293,7 +293,6 @@ export function page(world: World, kv: KvBackend, o: Partial<HubOptions> & { pre
 		appName: 'Test app',
 		appVersion: '1.0.0',
 		relay: world.relay,
-		e2e: false,
 		instructions: 'DOMAIN RULES',
 		...o,
 		env: env as unknown as ChatEnv,

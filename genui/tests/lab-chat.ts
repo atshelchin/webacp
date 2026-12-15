@@ -45,7 +45,7 @@ const until = async <T>(fn: () => T, what: string, ms = 8000): Promise<T> => {
 function page(env: Partial<ChatEnv>, relay: string, mount = true) {
 	const blocks = blockMounter();
 	const started = signal(false);
-	const hub = createHub({ appId: 'lab', appName: 'Lab', relay, e2e: false, lang: 'en', mountUi: blocks.mountUi, env, timing: { save: 10, onlineStep: 10 } }) as HubImpl;
+	const hub = createHub({ appId: 'lab', appName: 'Lab', relay, lang: 'en', mountUi: blocks.mountUi, env, timing: { save: 10, onlineStep: 10 } }) as HubImpl;
 	const prefs = new Map<string, string>();
 	const ui = createApp({
 		hub,

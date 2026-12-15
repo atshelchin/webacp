@@ -161,7 +161,7 @@ describe('why a key cannot be made', () => {
 		// No account at all (the app has no sign-in): pairing.
 		const kv = memoryBackend();
 		await w.paired(kv);
-		const plain = page(w, kv, { e2e: true });
+		const plain = page(w, kv);
 		stops.push(() => plain.hub.stop());
 		await plain.hub.start();
 		await until(() => plain.hub.current.peek().status.peek() === 'online', 'paired online');
@@ -242,19 +242,12 @@ describe('the computer refuses keys/add (contract §3)', () => {
 		expect(await add('one too many', await grant(w, { key: await pub() }))).toContain('20 program keys');
 	});
 
-	test('a paired page without end-to-end encryption, and a computer without an owner', async () => {
+	test('a computer without an owner (every page encrypts: there is no plaintext page to refuse any more)', async () => {
 		const { world: w } = await world();
 		const kv = memoryBackend();
 		await w.paired(kv);
-		const plain = page(w, kv, { e2e: false });
-		stops.push(() => plain.hub.stop());
-		await plain.hub.start();
-		await until(() => plain.hub.current.peek().status.peek() === 'online', 'paired online');
-		const conn = plain.hub.onlineConnection()!;
 		const g = await signKeyGrant({ privateKey: WALLET, origin: w.pageOrigin, key: b64url(crypto.getRandomValues(new Uint8Array(32))), sub3: w.sub3Issuer, chainId: w.sub3Chain, use: `program-${w.device.id}` });
-		const add = () => conn.request('_webacp/account/keys/add', { name: 'x', grant: { message: g.message, signature: g.signature } }).then(() => 'ok', (e: Error) => e.message);
-		expect(await add()).toContain('end-to-end');
-		const encrypted = page(w, kv, { e2e: true });
+		const encrypted = page(w, kv);
 		stops.push(() => encrypted.hub.stop());
 		await encrypted.hub.start();
 		await until(() => encrypted.hub.current.peek().status.peek() === 'online' && encrypted.hub.current.peek().encrypted.peek(), 'encrypted');
@@ -287,7 +280,7 @@ async function signedInPaired(w: World, wallet: `0x${string}`) {
 			throw Object.assign(new Error('cancelled'), { code: 'cancelled' });
 		},
 	};
-	const p = page(w, kv, { e2e: true, account: link, prefs: memoryPrefs(), transcripts: memoryTranscripts() });
+	const p = page(w, kv, { account: link, prefs: memoryPrefs(), transcripts: memoryTranscripts() });
 	stops.push(() => p.hub.stop());
 	await p.hub.start();
 	await until(() => p.hub.current.peek().status.peek() === 'online', 'online by pairing');

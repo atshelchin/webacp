@@ -836,6 +836,8 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 .c-pair-panel { display: flex; flex-direction: column; gap: 10px; width: 100%; text-align: start; }
 .c-pair-step { margin: 4px 0 0; font-size: 14.5px; }
 .c-cmd-big .c-cmd-text { padding: 12px 14px; font-size: 13px; }
+.c-pair-check { display: grid; justify-items: center; gap: 8px; margin-top: 6px; }
+.c-pair-digits { font-size: 34px; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
 .c-pair-wait { display: inline-flex; align-items: center; gap: 10px; margin-top: 6px; padding: 9px 16px; border-radius: 999px; background: var(--c-soft); color: var(--color-muted); font-size: 13.5px; }
 .c-tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--c-soft-2); }
 .c-tab { height: 32px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; color: var(--color-muted); font: inherit; font-size: 13.5px; font-weight: 520; cursor: pointer; }

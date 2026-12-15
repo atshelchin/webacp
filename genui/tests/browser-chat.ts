@@ -124,7 +124,6 @@ if (params.has('peer')) {
 				appId: 'browser-chat',
 				appName: 'Browser chat test',
 				relay: world.relay,
-				e2e: false,
 				mountUi(_c, id) {
 					const el = document.createElement('section');
 					el.dataset.block = id;

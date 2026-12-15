@@ -405,8 +405,8 @@ describe('0.4 on 0.9.0: encryption, loading, resume labels, failed turns, voice'
 		await until(() => a.c().phase.peek() === 'ready', 'A ready');
 		await a.c().send('Hello there');
 		const id = a.c().sessionId.peek();
-		// As if A's channel were end-to-end encrypted (in-process channels are not).
-		world.runs04.find((r) => r.sessions.includes(id))!.encrypted = true;
+		// A device that answers -32004 to the attach (an older one, or one taking pages in the clear).
+		world.runs04.find((r) => r.sessions.includes(id))!.refusesAttach = true;
 		const b = await browser(world, 'iPhone');
 		await until(() => b.hub.history.peek().some((h) => h.sessionId === id), 'B lists it');
 		await b.hub.openHistory(id);

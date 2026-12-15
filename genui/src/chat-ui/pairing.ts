@@ -135,7 +135,13 @@ export function createPairing(ctx: Ctx): View {
 			back.addEventListener('click', () => another.set(false));
 			parts.push(back);
 		}
-		if (p.joining && (p.state === 'waiting' || p.state === 'starting')) {
+		if (p.checkCode && p.state === 'waiting') {
+			// The pairing check (webacp §2.2): the person compares the six digits on the computer and approves there.
+			const digits = h('strong', 'c-pair-digits', p.checkCode.replace(/^(\d{3}) ?(\d{3})$/, '$1 $2'));
+			const box = h('div', 'c-pair-check', h('p', 'c-pair-step', s.pairCheck), digits, h('p', 'c-pair-hint', withCode(s.pairCheckHint)));
+			box.setAttribute('role', 'status');
+			parts.push(box);
+		} else if (p.joining && (p.state === 'waiting' || p.state === 'starting')) {
 			parts.push(h('div', 'c-pair-wait', h('span', 'c-pulse'), h('span', '', s.pairJoining)), h('p', 'c-pair-hint', s.pairJoiningHint));
 		} else if (p.state === 'waiting' && p.commands) {
 			const commands = p.commands;

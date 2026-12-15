@@ -43,7 +43,7 @@ interface Page {
 function page(env: Partial<ChatEnv>, relay: string, account?: AccountLink): Page {
 	const blocks = blockMounter();
 	const started = signal(false);
-	const hub = createHub({ appId: 'browser-chat-ui', appName: 'Chat UI test', relay, e2e: false, lang: 'en', mountUi: blocks.mountUi, onUiError: (_c, m) => void uiErrors.push(m), env, account, timing: { save: 10, onlineStep: 10 } });
+	const hub = createHub({ appId: 'browser-chat-ui', appName: 'Chat UI test', relay, lang: 'en', mountUi: blocks.mountUi, onUiError: (_c, m) => void uiErrors.push(m), env, account, timing: { save: 10, onlineStep: 10 } });
 	const ui = createApp({
 		hub,
 		s,

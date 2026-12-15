@@ -90,7 +90,7 @@ const en = {
 	reassure: 'Runs on your computer. The agent asks before commands and file changes; you answer here.',
 	parked: '{agent} is still running on {computer}: you left it {seconds} s ago.',
 	pickUp: 'Pick it up',
-	checkNotice: 'Paired with {name}. Check code {code}: your terminal shows the same six digits.',
+	checkNotice: 'Paired with {name}, check code {code}. Everything between this page and it is encrypted end to end.',
 	// ---- thread
 	threadLabel: 'Messages',
 	thinking: 'Thinking…',

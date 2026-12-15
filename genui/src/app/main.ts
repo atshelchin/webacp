@@ -236,7 +236,6 @@ async function start() {
 			relay: app.agent.relay,
 			relays: app.agent.relays,
 			agent: app.agent.agent,
-			e2e: app.agent.e2e,
 			instructions: app.agent.instructions,
 			package: app.agent.package ? packageSource(new URL(`./${app.agent.package}/`, location.href)) : undefined,
 			taskTemplates: app.tasks.map((t) => ({ id: t.id, title: localized(t.title, lang) ?? t.id, prompt: t.prompt, schedule: t.schedule, ...(t.description !== undefined ? { description: localized(t.description, lang) } : {}) })),

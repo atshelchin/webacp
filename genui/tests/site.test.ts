@@ -636,13 +636,15 @@ describe('without site.json', () => {
 		expect(map.has('robots.txt')).toBe(true);
 	});
 
-	test('no encryption claim when the app turns end-to-end encryption off; locale "zh" puts Chinese at "/"', async () => {
+	test('locale "zh" puts Chinese at "/"; the encryption claim holds for every app (no app can turn it off)', async () => {
 		const dir = app();
 		const cfg = JSON.parse(await Bun.file(join(dir, 'app.json')).text());
-		writeFileSync(join(dir, 'app.json'), JSON.stringify({ ...cfg, locale: 'zh', agent: { e2e: false } }));
+		writeFileSync(join(dir, 'app.json'), JSON.stringify({ ...cfg, locale: 'zh', agent: {} }));
 		const files = byPath(await renderSite(dir));
 		expect(text(files.get('index.html')!)).toContain('<html lang="zh-Hans"');
-		expect(text(files.get('en/index.html')!)).not.toContain('encrypted');
+		expect(text(files.get('en/index.html')!)).toContain('encrypted');
+		writeFileSync(join(dir, 'app.json'), JSON.stringify({ ...cfg, agent: { e2e: false } }));
+		expect(renderSite(dir)).rejects.toThrow('agent.e2e');
 	});
 });
 

@@ -204,10 +204,12 @@ describe('opening a conversation this browser has no copy of', () => {
 		// Retry while it is still away: the same honest state, no error thrown, nothing in the thread.
 		await until(() => !d.reviving.peek() && d.phase.peek() === 'ready', 'its agent back');
 		await d.reset();
+		// Its new session is made before the computer goes away: a request sent while it is away waits for
+		// it to come back (end-to-end encrypted, it goes out with the new keys), it is not answered meanwhile.
+		await until(() => d.phase.peek() === 'ready', 'a new session');
 		world.setOnline(false);
 		await until(() => d.status.peek() === 'offline', 'offline again');
 		await b.hub.openHistory(id);
-		// (the session made ready after the reset first gives up waiting for the computer)
 		await until(() => d.loading.peek()?.failed === 'offline', 'failed: offline', 6000).catch((e) => {
 			throw new Error(`${e.message} ${JSON.stringify({ loading: d.loading.peek(), status: d.status.peek(), phase: d.phase.peek(), items: d.items.peek().length, current: b.hub.current.peek() === d, convs: b.hub.conversations.peek().length })}`);
 		});

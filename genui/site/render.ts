@@ -79,8 +79,8 @@ function readJson(file: string, what: string): unknown {
 function fallbackSite(app: AppConfig): SiteConfig {
 	const both = <K extends keyof (typeof UI)['en']>(k: K) => ({ en: UI.en[k], zh: UI.zh[k] }) as Record<Lang, string>;
 	const items = UI.en.fallback
-		.map((f, i) => ({ icon: f.icon, title: { en: f.title, zh: UI.zh.fallback[i].title }, text: { en: f.text, zh: UI.zh.fallback[i].text } }))
-		.filter((f) => f.icon !== 'lock' || app.agent.e2e);
+		// Every connection is end-to-end encrypted (webacp §2.5): the claim always holds.
+		.map((f, i) => ({ icon: f.icon, title: { en: f.title, zh: UI.zh.fallback[i].title }, text: { en: f.text, zh: UI.zh.fallback[i].text } }));
 	const open = { label: both('openApp'), href: '/app/' };
 	return {
 		languages: app.locale === 'zh' ? ['zh', 'en'] : ['en', 'zh'],

@@ -157,7 +157,6 @@ const hub: Hub = createHub({
 	appId: 'voice-read',
 	appName: 'Read-along test',
 	relay: world.relay,
-	e2e: false,
 	lang,
 	mountUi: blocks.mountUi,
 	// The computer's voice chosen (this browser's is the default now); the runner switches to the browser's where it tests that.

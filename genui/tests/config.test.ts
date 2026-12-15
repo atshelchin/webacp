@@ -29,7 +29,7 @@ describe('validateConfig', () => {
 			brand: { name: 'Demo', logo: undefined, favicon: undefined, primaryColor: undefined, accentColor: undefined },
 			appearance: { mode: 'system' },
 			locale: 'auto',
-			agent: { relay: undefined, relays: [], agent: undefined, e2e: true, instructions: undefined, sub3: 'https://sub3.dev' },
+			agent: { relay: undefined, relays: [], agent: undefined, instructions: undefined, sub3: 'https://sub3.dev' },
 			allowedOrigins: [],
 			capabilities: {},
 			account: undefined,

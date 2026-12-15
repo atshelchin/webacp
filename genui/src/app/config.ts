@@ -38,7 +38,7 @@ export interface AppConfig {
 	 * invitations may name them); the page connects to no other, and the build's CSP lists exactly these. */
 	/** `package`: the folder of the app directory with the agent's reference files (its name, no `./`):
 	 * installed in `package/` of the app's folder on the person's computer (src/app/package.ts). */
-	agent: { relay?: string; relays: string[]; agent?: string; e2e: boolean; instructions?: string; package?: string; sub3: string | null };
+	agent: { relay?: string; relays: string[]; agent?: string; instructions?: string; package?: string; sub3: string | null };
 	allowedOrigins: string[];
 	capabilities: Record<string, CapabilityConfig>;
 	account?: AccountConfig;
@@ -202,6 +202,8 @@ export function validateConfig(raw: unknown): Result<AppConfig> {
 
 	const ap = obj(top.appearance, 'appearance', ['mode']);
 	const a = obj(top.agent, 'agent', ['relay', 'relays', 'agent', 'e2e', 'instructions', 'package', 'sub3']);
+	// Every webacp computer requires end-to-end encryption: `true` is the only value left (kept for older app.json files).
+	if (!bool(a.e2e, 'agent.e2e', true)) err('agent.e2e', 'cannot be false: every computer requires end-to-end encryption (remove the field)');
 	let relay: string | undefined;
 	if (a.relay !== undefined) {
 		const r = relayOrigin(a.relay);
@@ -300,7 +302,7 @@ export function validateConfig(raw: unknown): Result<AppConfig> {
 		brand,
 		appearance: { mode: oneOf(ap.mode, 'appearance.mode', ['system', 'light', 'dark'] as const, 'system') },
 		locale: oneOf(top.locale, 'locale', ['auto', 'zh', 'en'] as const, 'auto'),
-		agent: { relay, relays, agent: str(a.agent, 'agent.agent', 32, AGENT), e2e: bool(a.e2e, 'agent.e2e', true), instructions: instructions as string | undefined, ...(pkg ? { package: pkg } : {}), sub3 },
+		agent: { relay, relays, agent: str(a.agent, 'agent.agent', 32, AGENT), instructions: instructions as string | undefined, ...(pkg ? { package: pkg } : {}), sub3 },
 		allowedOrigins,
 		capabilities,
 		account,

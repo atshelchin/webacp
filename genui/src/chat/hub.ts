@@ -6,7 +6,7 @@
 import type { Json } from '../core/protocol.ts';
 import { runtimeGuide } from '../core/runtime.ts';
 import { batch, computed, effect, signal, type ReadonlySignal, type Signal } from '../signal.ts';
-import { checkCode, deviceIdOf } from '../../../clients/ts/keys.ts';
+import { deviceIdOf } from '../../../clients/ts/keys.ts';
 import { PUBLIC_RELAY, newPairing, pairingStatus, presence, requestPairing, type Device, type Pairing } from '../../../clients/ts/pairing.ts';
 import { installCommands } from '../../../clients/ts/install.ts';
 import { type AccountGrant, type OwnedDevice, ownedDevices, revokeAtRelay } from '../../../clients/ts/accounts.ts';
@@ -97,7 +97,7 @@ const DEFAULT_TIMING: Timing = {
 	updateTries: 240,
 };
 
-const IDLE_PAIRING: PairingState = { state: 'idle', code: '', commands: null, note: '', adding: false, joining: false };
+const IDLE_PAIRING: PairingState = { state: 'idle', code: '', commands: null, note: '', adding: false, joining: false, checkCode: '' };
 
 export function createHub(options: HubOptions): Hub {
 	return new HubImpl(options);
@@ -454,7 +454,7 @@ export class HubImpl implements Hub, HubContext {
 		const env = this.env;
 		this.pairing.set({ ...IDLE_PAIRING, state: 'starting', adding: !!options.adding, joining: !!options.invite });
 		const end = (note: string) => {
-			if (run === this.#pairRun) this.pairing.set({ ...this.pairing.peek(), state: 'ended', code: '', commands: null, note, joining: false });
+			if (run === this.#pairRun) this.pairing.set({ ...this.pairing.peek(), state: 'ended', code: '', commands: null, note, joining: false, checkCode: '' });
 		};
 		try {
 			// The same key pairs every device of this page (§2.2).
@@ -471,9 +471,16 @@ export class HubImpl implements Hub, HubContext {
 			while (run === this.#pairRun) {
 				await new Promise<void>((r) => env.setTimeout(() => r(), this.timing.pairPoll));
 				if (run !== this.#pairRun) return;
-				const answer = await pairingStatus(env.fetch, pairing, started.code).catch(() => ({ status: 'pending' as const }));
+				const answer = await pairingStatus(env.fetch, pairing, started).catch(() => ({ status: 'pending' as const }));
 				if (answer.status === 'pending') continue;
-				if (answer.status === 'rejected') return end(this.s.pairDeclined);
+				if (answer.status === 'check') {
+					// The computer answered: show the six digits while the person compares them there (§2.2).
+					if (this.pairing.peek().checkCode !== answer.checkCode) this.pairing.set({ ...this.pairing.peek(), checkCode: answer.checkCode });
+					continue;
+				}
+				if (answer.status === 'rejected') {
+					return end(answer.reason === 'device_outdated' ? this.s.pairDeviceOutdated : answer.reason === 'changed' ? this.s.pairChanged : this.s.pairDeclined);
+				}
 				if (answer.status === 'expired') return end(this.s.pairExpired);
 				if (!answer.devicePub) return end(this.s.pairNoKey);
 				if ((await deviceIdOf(answer.devicePub).catch(() => '')) !== answer.device) return end(this.s.pairKeyMismatch);
@@ -483,7 +490,7 @@ export class HubImpl implements Hub, HubContext {
 				await this.#savePairing({ ...latest, devices: [...latest.devices.filter((d) => d.id !== added.id), added], current: added.id });
 				this.#choose(added.id);
 				this.pairing.set(IDLE_PAIRING);
-				this.checkNotice.set({ device: added.id, ...(added.name ? { name: added.name } : {}), code: await checkCode(latest.key, answer.devicePub) });
+				this.checkNotice.set({ device: added.id, ...(added.name ? { name: added.name } : {}), code: answer.checkCode ?? '' });
 				await this.#dropOthers();
 				this.info.set(null);
 				await this.current.peek().connect();
