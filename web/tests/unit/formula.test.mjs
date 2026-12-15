@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { formula, parse } from '../../src/lib/demo/formula.ts';
+import { formula, parse } from '../../src/lib/demo/render/formula.ts';
 
 const require = createRequire(import.meta.url);
 const builtIn = require('built-in-math-eval');

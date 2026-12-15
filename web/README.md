@@ -34,7 +34,7 @@ A ChatGPT-style web app that uses the agents on your computers through webacp, w
 - picking up the agent left running after a reload (`_webacp/resume`), and past sessions reopened through `session/load`;
 - device online status (`/v1/presence`).
 
-**Page tools.** The page registers tools, with `instructions` telling the agent when to use them (`src/lib/demo/tools.ts`). Each can be switched off in the "This page" panel, which also shows every call:
+**Page tools.** The page registers tools, with `instructions` telling the agent when to use them (`src/lib/demo/tools/tools.ts`). Each can be switched off in the "This page" panel, which also shows every call:
 
 | Group | Tools |
 |---|---|
@@ -44,7 +44,7 @@ A ChatGPT-style web app that uses the agents on your computers through webacp, w
 
 Anything that needs the person (camera, files, opening a link, a form) shows a card in the conversation; the person acts or declines there.
 
-**Answers that read like an article.** The page, not the model, owns the look (`INSTRUCTIONS` in `src/lib/demo/tools.ts`):
+**Answers that read like an article.** The page, not the model, owns the look (`INSTRUCTIONS` in `src/lib/demo/tools/tools.ts`):
 
 - Explanations are Markdown with KaTeX math in the message itself; figures are few, small and about one idea each.
 - Semantic components, drawn by the page in its own style; the agent gives only the content:
@@ -60,8 +60,14 @@ Anything that needs the person (camera, files, opening a link, a form) shows a c
 
 The protocol code is the shared browser client in [`../clients/ts/`](../clients/ts/index.ts) (keys, pairing, signing, encryption with WebCrypto only, the connection and JSON-RPC), which GenUI uses too. That is all an app needs. In `src/lib/`, `pairing.ts` keeps this site's pairings in IndexedDB, `account.ts` its wallet sign-in, `webacp.ts` adds the `connecting` status; the rest is the demo's interface:
 
-- `src/lib/demo/chat.svelte.ts`: the state (connection, session, transcript, history, page tools) and every protocol call the demo makes;
-- `src/lib/demo/*.svelte`: the chat UI; icons from Lucide;
+- `src/lib/demo/chat/`: the state and every protocol call the demo makes. `chat.svelte.ts` is one conversation
+  (`Chat`): its state and the methods components call, done by its parts in the same folder (`connection.ts`,
+  `lifecycle.ts`, `turns.ts`, `permissions.ts`, `page-tools.svelte.ts`, `speech.ts`, `files.ts`,
+  `conversations.svelte.ts`, …); `hub.svelte.ts` holds the page's conversations and `shared.svelte.ts` what they share;
+- the chat UI, by area: `ui/` (the sidebar, the composer, icons from Lucide), `cards/` (thoughts, tool rows,
+  permission, plan, form and device cards), `render/` (Markdown, rich blocks, graphs, charts, diagrams, widgets),
+  `files/` (attachments, files and folders), `voice/`, `devices/` (pairing, the QR scanner, agent install hints),
+  `settings/`, `tools/` (the page tools and their panel), `coach/` (the goal loop the demo brings);
 - `src/routes/demo/+page.svelte`: the layout; `src/routes/+page.svelte`: the home page.
 
 ```sh

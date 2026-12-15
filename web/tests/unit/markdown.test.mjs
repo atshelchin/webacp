@@ -5,7 +5,7 @@ import {
   filePathIn,
   renderMarkdown,
   withoutLine,
-} from "../../src/lib/demo/markdown.ts";
+} from "../../src/lib/demo/render/markdown.ts";
 
 test("inline code that may name a file", () => {
   for (const [code, path] of [

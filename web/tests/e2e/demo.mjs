@@ -97,7 +97,7 @@ try {
 	const refused = await page.evaluate(() => window.__refused);
 	check(refused.length === 0, 'nothing the page does is refused by its policy', str(refused));
 
-	// The coaching the demo brings (src/lib/demo/coach.ts), sent with _webacp/workspace/setup.
+	// The coaching the demo brings (src/lib/demo/coach/coach.ts), sent with _webacp/workspace/setup.
 	const told = prompts().find((p) => p.text.includes(words))?.text ?? '';
 	check(told.includes("The app's own rules for this folder:") && told.includes('Before planning a goal, profile it with the person'), 'the agent is told the demo\'s goal loop', told.slice(0, 200));
 	const apps = path.join(home, 'apps');

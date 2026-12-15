@@ -1,0 +1,112 @@
+import type { Account } from '../../account.ts';
+import type { WebAcpAccount as AccountState } from '../../../../../clients/ts/accounts.ts';
+import type { Pairing } from '../../pairing.ts';
+import { Notes } from '../tools/notes.svelte.ts';
+import { Speaker } from '../voice/voice.ts';
+import { HistorySync } from './history-sync.ts';
+import { isUserTitle, resolveHistoryEntry } from './conversations.svelte.ts';
+import type { DeviceInfo, Goal, HistoryEntry, Proposal, SpeechInstall } from './types.ts';
+import { loadJson, nextId } from './util.ts';
+
+const PUBLIC_RELAY = 'wss://relay.webacp.dev';
+
+/** What the page's conversations share: the pairing and the device, the
+ * history, the app's goals, the page tools' data, voice settings. */
+export class Shared {
+	relay = $state(localStorage.getItem('webacp.relay') ?? (import.meta.env.DEV ? 'ws://127.0.0.1:8787' : PUBLIC_RELAY));
+	pairing = $state<Pairing | null>(null);
+	online = $state<Record<string, boolean | undefined>>({});
+	pairState = $state<'idle' | 'starting' | 'waiting' | 'ended'>('idle');
+	pairCode = $state('');
+	pairNote = $state('');
+	/** The wallet sign-in for this relay (account.ts), and what the relay says of it. */
+	account = $state<Account | null>(null);
+	accountState = $state<AccountState | null>(null);
+	accountNote = $state('');
+	upgrade = $state('');
+	signingIn = $state(false);
+	adding = $state(false);
+	checkNotice = $state('');
+	/** Pairing through a device's QR code (`webacp link`). */
+	joining = $state(false);
+	pairRun = 0;
+	info = $state<DeviceInfo | null>(null);
+	/** The computer getting speech (`installSpeech`): bytes so far and in all. */
+	speechInstalls = $state<Record<string, SpeechInstall>>({});
+	/** The person's model / effort choices, per agent. */
+	choices: Record<string, Record<string, string>> = loadJson('webacp.choices', {});
+	/** Offer a run this page left behind (only right after the page loads). */
+	offerResume = $state(true);
+	history = $state<HistoryEntry[]>([]);
+	/** The app's goals and the proposals waiting for the person (its own folder). */
+	goals = $state<Goal[]>([]);
+	proposals = $state<Proposal[]>([]);
+	notes = new Notes();
+	enabled = $state<Record<string, boolean>>(loadEnabled());
+	toolLog = $state<{ name: string; detail: string; at: string }[]>([]);
+	toasts = $state<{ id: number; text: string }[]>([]);
+	/** What the person sent before, newest last (↑ / ↓ in the composer). */
+	prompts = $state<string[]>(loadJson('webacp.prompts', []));
+	/** Folders sessions ran in lately, newest first. */
+	recentFolders = $state<string[]>(loadJson('webacp.folders', []));
+	// Speech is the page's (webacp DESIGN.md §13): this browser reads replies aloud and hears voice messages; while
+	// its model downloads, or where it cannot run, the agent gets the recording as a file on the computer.
+	/** A voice conversation: replies are spoken, then it listens again. */
+	voiceMode = $state(false);
+	/** The agent message being read aloud (its item id). */
+	speakingId = $state(0);
+	speaking = $state(false);
+	speaker = new Speaker(null);
+	updating = $state(false);
+	updateTried = new Set<string>();
+	restoreTried = false;
+	/** Whether the page is visible and focused: a conversation waiting in
+	 * another tab, or with the window in the background, counts as "away". */
+	visible = $state(typeof document !== 'undefined' ? document.visibilityState === 'visible' : true);
+	focused = $state(typeof document !== 'undefined' ? document.hasFocus() : true);
+	/** The person turned on "tell me when a conversation needs me". */
+	notifyOn = $state(localStorage.getItem('webacp.notify') === 'on');
+	/** The list is shared by every tab of this app; the pointer to "this
+	 * tab's conversation" is not (it lives in sessionStorage, see Chat). */
+	readonly sync = new HistorySync<HistoryEntry>({ resolve: resolveHistoryEntry, keep: isUserTitle });
+
+	constructor() {
+		this.speaker.onchange = (speaking) => {
+			this.speaking = speaking;
+			if (!speaking) this.speakingId = 0;
+		};
+		this.speaker.onerror = (error) => {
+			console.warn('speech on the computer failed:', error);
+			const id = nextId();
+			this.toasts.push({ id, text: `Speech on the computer failed: ${error}` });
+			setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), 8000);
+		};
+		if (typeof document !== 'undefined') {
+			document.addEventListener('visibilitychange', () => (this.visible = document.visibilityState === 'visible'));
+			window.addEventListener('focus', () => (this.focused = true));
+			window.addEventListener('blur', () => (this.focused = false));
+			window.addEventListener('storage', (event) => {
+				if (event.key === 'webacp.notify') this.notifyOn = event.newValue === 'on';
+			});
+		}
+		$effect.root(() => {
+			let unwatch: (() => void) | null = null;
+			let watched = '';
+			$effect(() => {
+				const key = this.pairing?.current ?? '';
+				if (key === watched) return;
+				unwatch?.();
+				watched = key;
+				unwatch = key ? this.sync.watch(key, (state) => { this.history = state.entries; }) : null;
+			});
+		});
+	}
+}
+
+function loadEnabled(): Record<string, boolean> {
+	try {
+		return JSON.parse(localStorage.getItem('webacp.tools') ?? '{}');
+	} catch {
+		return {};
+	}
+}

@@ -90,7 +90,7 @@ SHA-256("webacp/pair-check/v1\n" + 你的公钥 + "\n" + devicePub)
    webacp:join?invite=<邀请 ID>                          // 公共 relay
    webacp:join?invite=<邀请 ID>&relay=<URL 编码的 relay>  // 自己部署的 relay
    ```
-   应用用摄像头扫码（`BarcodeDetector`，不支持时用 jsQR 之类的库；演示页见 `web/src/lib/demo/QrScanner.svelte`），解析出 `invite` 和 `relay`。
+   应用用摄像头扫码（`BarcodeDetector`，不支持时用 jsQR 之类的库；演示页见 `web/src/lib/demo/devices/QrScanner.svelte`），解析出 `invite` 和 `relay`。
    `webacp link --app <你的页面>` 则把二维码做成链接，供手机相机直接打开：`<你的页面>#join=<邀请 ID>[&relay=…]`。用 `#` 片段，是为了让邀请 ID 不出现在服务器日志里；页面读到后应当立刻把它从地址栏里去掉。终端里也总会显示这个链接。
 3. 页面照常 `POST /v1/pair`，只是多带一个 `invite` 字段：
    ```
@@ -423,7 +423,7 @@ wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
 
 - **文件参数**（0.1.7 起）：在某个参数的 schema 里加 `"x-webacp-file": true`，agent 就只需要传文件路径（相对会话目录，或共享目录内的绝对路径）。设备转发给页面之前读出这个文件，把参数换成 `{"path": "...", "bytes": 1234, "base64": "..."}`。文件必须在共享目录内，最大 16 MB；找不到、超出共享目录或太大时，设备直接给 agent 回错误，不转发。agent 搬运不了大段二进制，这样它生成的模型、图片、文档才能交给页面。
 - **等人回答的工具**（未发布）：在 `inputSchema` 顶层加 `"x-webacp-person": true`。几个页面接在同一个 agent 上时，这样的调用发给每个页面，人在哪一端就在哪一端回答（3.13）。
-- `instructions`（可选，最多 8000 个字符）：告诉 agent 这些工具是干什么的、什么时候该用。它会作为 `webacp` MCP 服务的 `instructions` 交给 agent（Claude Code 会放进系统提示）。演示页用它告诉 agent：可以用 `show_widget` 在对话里画出可交互的界面、用 `ask_user` 弹出表单，等等（`web/src/lib/demo/tools.ts`）。
+- `instructions`（可选，最多 8000 个字符）：告诉 agent 这些工具是干什么的、什么时候该用。它会作为 `webacp` MCP 服务的 `instructions` 交给 agent（Claude Code 会放进系统提示）。演示页用它告诉 agent：可以用 `show_widget` 在对话里画出可交互的界面、用 `ask_user` 弹出表单，等等（`web/src/lib/demo/tools/tools.ts`）。
 
 - 每个工具的格式就是 MCP 的 `Tool`：`name`、`description`、`inputSchema`（必须是对象）。
 - `name` 只能用字母、数字和 `_`，不能出现 `__`，不能以 `_` 结尾，最长 48 个字符。不符合时整个请求失败（`-32602`），一个工具都不注册。
@@ -591,7 +591,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 - `voices`（可选）：页面为每种语言选的音色（`{"zh": "moss-nano:Lingyu"}`），这段文字和其中别的语言的句子都按它选；`voice` 优先于它。
 - `lang`（BCP-47，可选）：没给时用 `config.toml` 的 `[speech] lang`，再没有就用电脑的系统语言（装了的话），否则用装了的第一种。粤语用 `yue` 或 `zh-HK`。`voice`（可选）：`_webacp/speech/info` 列出的 `id`；不认识的音色用默认的。没装的语言回答错误 `-32002`。
 - 一句话里是别的文字时：这个音色会说那种语言就换着念（日语回复里的一句英文）；不会说而电脑装了那种语言时，用那种语言的音色念（英语音色遇到一句中文，用普通话的音色）。Markdown 记号不念，代码块和网址跳过。
-- `_webacp/speech/audio`：16 位小端单声道 PCM，`rate` 赫兹（现在都是 24000），每段最多 1 秒；`seq` 从 0 起连续；一句话的第一段带 `text`（这句话）。页面按 `seq` 顺序无缝排着放（演示页用 Web Audio，见 `web/src/lib/demo/voice.ts` 的 `DeviceVoice`）。
+- `_webacp/speech/audio`：16 位小端单声道 PCM，`rate` 赫兹（现在都是 24000），每段最多 1 秒；`seq` 从 0 起连续；一句话的第一段带 `text`（这句话）。页面按 `seq` 顺序无缝排着放（演示页用 Web Audio，见 `web/src/lib/demo/voice/voice.ts` 的 `DeviceVoice`）。
 - `_webacp/speech/stop {"stream"?}`：立刻停（不给 `stream` 就停这个页面的全部）：排队的扔掉，正在合成的在下一段之前停，随后发 `_webacp/speech/done {stopped: true}`。用户插话时用。
 - 出错时发 `_webacp/speech/error {"stream", "message"}`。页面离开时，设备停掉它所有的朗读。
 
@@ -764,7 +764,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
   设备把两段串成同一段对话，并在新会话的第一条 `session/prompt` 前面放上到目前为止的整段对话：双方说的话、每次工具调用的输入和输出（页面标作上下文的块单独标作 `<context from="app">`，未发布）。新 agent 不需要读文件就知道之前发生了什么，页面也不需要做别的。这段交接不进记录。`continues` 不是这个应用记录过的会话时，忽略。
 - **记忆**：`memory/` 放从对话里沉淀下来的东西（`INDEX.md`、关于这个人的 `person.md`、按主题分的文件），注入的规矩要求每个 agent 先读它、学到东西就写进去。每段对话结束（或 10 分钟没有新的一轮）后，设备还会在后台让一个 agent 把新内容整理进去：它只能改 `memory/` 里的文件，由设备代答它的权限请求。页面标作上下文的块不在整理的内容里（未发布）。等待续接的 agent（3.7）还没结束，它的对话照样在 10 分钟没有新的一轮后整理。`_webacp/info` 的 `memory.updating` 为 `true` 时表示正在整理这个应用；`memory` 为 `null` 表示设备主人关掉了这个功能（`config.toml` 的 `[memory] enabled = false`）。
-- **目标和提议**（0.3 到 0.7 是设备内置的，0.8 起是演示页自己的，见 `docs/DESIGN.md` 第 12、13 节）：设备不再给应用目录建 `goals/`、`business/`、`proposals/`，不再告诉 agent 那套规矩，`_webacp/goals`、`_webacp/proposals`、`_webacp/proposals/answer` 也已删除。演示页用下面的 `workspace/setup` 带上自己的规矩和文件，用 `workspace/files`、`file/read` 读出目标和提议，用 `workspace/write` 写下这个人对提议的回答（`web/src/lib/demo/loop.ts`）。
+- **目标和提议**（0.3 到 0.7 是设备内置的，0.8 起是演示页自己的，见 `docs/DESIGN.md` 第 12、13 节）：设备不再给应用目录建 `goals/`、`business/`、`proposals/`，不再告诉 agent 那套规矩，`_webacp/goals`、`_webacp/proposals`、`_webacp/proposals/answer` 也已删除。演示页用下面的 `workspace/setup` 带上自己的规矩和文件，用 `workspace/files`、`file/read` 读出目标和提议，用 `workspace/write` 写下这个人对提议的回答（`web/src/lib/demo/coach/loop.ts`）。
 - **应用自带规矩**（0.3.13 起）：应用带上自己的做法，对任何 agent 都生效：
 
 ```json

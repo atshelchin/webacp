@@ -1,0 +1,280 @@
+// Prompts and what streams back: sending a message (or queueing it while the
+// agent works), the prompt's content blocks, stopping a turn, and the
+// agent's `session/update`s turned into the transcript's items.
+
+import { dataOf, type Attachment } from '../files/files.ts';
+import type { Recording } from '../voice/voice.ts';
+import type { Chat } from './chat.svelte.ts';
+import type { Item, Queued } from './types.ts';
+import { message, nextId, sleep } from './util.ts';
+
+export class Turns {
+	readonly chat: Chat;
+
+	constructor(chat: Chat) {
+		this.chat = chat;
+	}
+
+	/** Send a message (with attachments or a voice recording), starting a
+	 * session first if there is none. While the agent is busy it waits in
+	 * `queued` and goes out when the turn ends. */
+	async send(text: string, attachments: Attachment[] = [], recording?: Recording) {
+		const chat = this.chat;
+		text = text.trim();
+		if (!text && !attachments.length && !recording) return;
+		if (text) this.#rememberPrompt(text);
+		chat.usedAt = Date.now();
+		if (chat.busy) {
+			chat.queued.push({ id: nextId(), text, attachments, recording });
+			return;
+		}
+		// Made ready in the background and maybe not done yet: \`#turn\` waits
+		// for that start (one agent change at a time) and sends at once.
+		chat.warming = false;
+		await this.#turn([{ id: 0, text, attachments, recording }]);
+	}
+
+	/** One prompt turn for one or more messages (several when they queued up). */
+	async #turn(messages: Queued[]) {
+		const chat = this.chat;
+		chat.speech.beginTurn(messages);
+		for (const m of messages) {
+			chat.items.push({
+				kind: 'user',
+				id: nextId(),
+				text: m.text,
+				attachments: m.attachments.map((a) => ({ name: a.name, kind: a.kind, src: a.dataUrl, pasted: a.pasted ? a.text : undefined })),
+				// The recording itself is kept with the conversation (short ones), so it plays after a reload.
+				audio: m.recording ? { url: m.recording.url, seconds: m.recording.seconds, ...(m.recording.data.length < 2_000_000 ? { data: m.recording.data, mime: m.recording.mime } : {}) } : undefined
+			});
+		}
+		chat.busy = true;
+		chat.offerResume = false;
+		chat.speech.resetSentences();
+		try {
+			// Voice messages heard in this browser go as words; the rest as audio, for the computer to hear.
+			for (const m of messages) {
+				if (!m.recording || m.heard !== undefined) continue;
+				const words = await chat.speech.hear(m.recording);
+				if (words === null) continue;
+				m.heard = words;
+				const item = chat.items.findLast((i) => i.kind === 'user' && i.audio?.url === m.recording!.url);
+				if (item?.kind === 'user' && words) item.text = words;
+			}
+			// A voice message for a device too old to pass it on: update it first.
+			if (messages.some((m) => m.recording && m.heard === undefined) && !chat.takesVoice && !(await chat.ensureDevice('0.1.1', 'Voice messages'))) return;
+			// A conversation brought back after a reload: reopen its session.
+			// webacp being updated on the computer (it restarts): wait for it.
+			for (let i = 0; i < 300 && chat.updating; i++) await sleep(200);
+			// No session yet, or its agent exited (the channel takes a new one).
+			await chat.lifecycle.exclusive(async () => {
+				if (chat.phase === 'idle' && chat.restored) {
+					const restored = chat.restored;
+					chat.restored = null;
+					// A recorded conversation with another agent chosen, or that its
+					// agent cannot reopen (another computer…): a new session goes on
+					// from it, and the device hands it the conversation so far.
+					const reopened = restored.record && restored.agent !== chat.agentId ? false : await chat.lifecycle.reopen(restored);
+					if (!reopened && restored.record) chat.continues = restored.sessionId;
+				}
+				if (chat.phase === 'idle') await chat.lifecycle.startSession();
+			});
+			const first = messages[0];
+			chat.conversations.remember(first.text || first.heard || (first.recording ? 'Voice message' : first.attachments.map((a) => a.name).join(', ')));
+			const prompt = messages.flatMap((m) => this.#prompt(m.text, m.attachments, m.recording, m.heard));
+			let result;
+			try {
+				result = await chat.conn!.request('session/prompt', { sessionId: chat.sessionId, prompt });
+			} catch (error) {
+				// The agent went away under us (webacp restarted or updated on the
+				// computer): reopen the same session and send it again, once.
+				if (!/No agent is running/.test(message(error))) throw error;
+				const restored = { sessionId: chat.sessionId, agent: chat.agentId, cwd: chat.cwd };
+				chat.phase = 'idle';
+				chat.sessionId = '';
+				await chat.lifecycle.exclusive(async () => {
+					await chat.lifecycle.reopen(restored);
+					if (chat.phase === 'idle') await chat.lifecycle.startSession();
+				});
+				result = await chat.conn!.request('session/prompt', { sessionId: chat.sessionId, prompt });
+			}
+			if (result.stopReason === 'cancelled') chat.notice('Stopped.', 'info');
+			else if (result.stopReason !== 'end_turn') chat.notice(`Stopped: ${result.stopReason}`, 'info');
+		} catch (error) {
+			// A dropped connection is not the person's problem: it reconnects
+			// and takes the agent back, with what it wrote meanwhile.
+			if (!(chat.reconnecting && /Connection closed/.test(message(error)))) chat.notice(message(error), 'error');
+		} finally {
+			this.closeThought();
+			chat.speech.speakStream(true);
+			chat.busy = false;
+		}
+		if (chat.inAppFolder) chat.loadLoop();
+		if (chat.config.hasPending && chat.phase === 'ready') await chat.config.applyPendingOptions();
+		if (chat.queued.length && chat.status === 'online') {
+			const next = chat.queued;
+			chat.queued = [];
+			await this.#turn(next);
+		}
+	}
+
+	/** Send a waiting message now: stop the agent's turn; the queue follows at once. */
+	sendNow(id: number) {
+		const chat = this.chat;
+		const at = chat.queued.findIndex((q) => q.id === id);
+		if (at > 0) chat.queued.unshift(...chat.queued.splice(at, 1));
+		this.cancel();
+	}
+
+	unqueue(id: number) {
+		this.chat.queued = this.chat.queued.filter((q) => q.id !== id);
+	}
+
+	/** A widget's `webacp.reply(text)`: the person's next message. */
+	sendFromWidget(title: string, text: string) {
+		this.send(`${text}\n\n(sent from the "${title}" widget)`);
+	}
+
+	#rememberPrompt(text: string) {
+		const prompts = this.chat.prompts.filter((p) => p !== text);
+		prompts.push(text);
+		this.chat.prompts = prompts.slice(-100);
+		localStorage.setItem('webacp.prompts', JSON.stringify(this.chat.prompts));
+	}
+
+	/** The prompt's content blocks, as far as the agent takes them. */
+	#prompt(text: string, attachments: Attachment[], recording?: Recording, heard?: string) {
+		const chat = this.chat;
+		const blocks: any[] = [];
+		if (recording && heard !== undefined) {
+			if (chat.voiceMode) {
+				blocks.push({
+					type: 'text',
+					text: '(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask, and offer to put details in the chat instead.)'
+				});
+			}
+			blocks.push({
+				type: 'text',
+				text: heard
+					? `(A voice message, as speech recognition ${chat.speech.deviceVoice() ? 'on this computer' : 'in the browser'} heard it; a word may be misheard:)\n${heard}`
+					: '(The person sent a voice message, but no words could be made out of it.)'
+			});
+		} else if (recording) {
+			if (chat.voiceMode) {
+				blocks.push({
+					type: 'text',
+					text: '(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask, and offer to put details in the chat instead.)'
+				});
+			}
+			// The device saves it as a file for an agent that does not take audio.
+			blocks.push({ type: 'audio', mimeType: recording.mime, data: recording.data });
+		}
+		if (text) blocks.push({ type: 'text', text });
+		for (const a of attachments) {
+			if (a.pasted) {
+				blocks.push({ type: 'text', text: a.text ?? '' }); // part of the message itself
+			} else if (a.kind === 'image' && a.dataUrl && chat.promptCaps.image) {
+				blocks.push({ type: 'image', mimeType: a.mime, data: dataOf(a.dataUrl) });
+			} else if (a.kind === 'image') {
+				blocks.push({ type: 'text', text: `(The person attached the image ${a.name}, but ${chat.agentName || 'this agent'} does not take images.)` });
+			} else if (a.kind === 'text' && chat.promptCaps.embeddedContext) {
+				blocks.push({ type: 'resource', resource: { uri: `attachment:///${encodeURIComponent(a.name)}`, mimeType: a.mime || 'text/plain', text: a.text ?? '' } });
+			} else if (a.kind === 'text') {
+				blocks.push({ type: 'text', text: `Attached file ${a.name}:\n\n${a.text ?? ''}` });
+			} else {
+				blocks.push({ type: 'text', text: `(Attached ${a.name}: ${a.mime || 'unknown type'}, ${a.size} bytes, not readable as text or image.)` });
+			}
+		}
+		return blocks;
+	}
+
+	cancel() {
+		if (this.chat.sessionId) this.chat.conn?.notify('session/cancel', { sessionId: this.chat.sessionId });
+		this.chat.permissions.drop();
+	}
+
+	// ---- Transcript --------------------------------------------------------------
+	onUpdate(u: any) {
+		const chat = this.chat;
+		if (chat.replay === 'hide') return;
+		if (chat.replay === 'show' && u.sessionUpdate === 'tool_call') this.#rebuildFigure(u);
+		const text = u.content?.type === 'text' ? u.content.text : '';
+		if (u.content?.type === 'image' && (u.sessionUpdate === 'agent_message_chunk' || u.sessionUpdate === 'user_message_chunk')) {
+			this.closeThought();
+			chat.items.push({ kind: 'image', id: nextId(), src: `data:${u.content.mimeType};base64,${u.content.data}`, from: u.sessionUpdate === 'user_message_chunk' ? 'user' : 'agent' });
+			return;
+		}
+		switch (u.sessionUpdate) {
+			case 'user_message_chunk': // a replay (session/load)
+				return this.#append('user', text);
+			case 'agent_message_chunk':
+				this.#append('agent', text);
+				chat.speech.speakStream();
+				return;
+			case 'agent_thought_chunk':
+				return this.#append('thought', text);
+			case 'tool_call': {
+				this.closeThought();
+				const existing = this.tool(u.toolCallId);
+				const fields = { title: u.title ?? 'Tool', status: u.status ?? 'pending', toolKind: u.kind, content: u.content ?? [], rawInput: u.rawInput };
+				if (existing) Object.assign(existing, fields);
+				else chat.items.push({ kind: 'tool', id: nextId(), callId: u.toolCallId, ...fields });
+				return;
+			}
+			case 'tool_call_update': {
+				const item = this.tool(u.toolCallId);
+				if (!item) return;
+				if (u.title) item.title = u.title;
+				if (u.status) item.status = u.status;
+				if (u.kind) item.toolKind = u.kind;
+				if (u.content) item.content = u.content;
+				if (u.rawInput) item.rawInput = u.rawInput;
+				return;
+			}
+			case 'plan': {
+				this.closeThought();
+				const plan = chat.items.findLast((i) => i.kind === 'plan');
+				if (plan?.kind === 'plan' && chat.items.at(-1) === plan) plan.entries = u.entries;
+				else chat.items.push({ kind: 'plan', id: nextId(), entries: u.entries });
+				return;
+			}
+			case 'current_mode_update':
+				if (chat.modes) chat.modes.current = u.currentModeId;
+				return;
+			case 'config_option_update':
+				chat.config.takeOptions(u.configOptions);
+				return;
+		}
+	}
+
+	/** In a replay without a kept transcript: the page's figures come back
+	 * from the tool calls that made them. */
+	#rebuildFigure(u: any) {
+		const chat = this.chat;
+		const input = u.rawInput ?? {};
+		const title = String(u.title ?? '');
+		if (/show_widget/.test(title) && typeof input.html === 'string' && !this.tool(u.toolCallId)) queueMicrotask(() => chat.widget(String(input.title ?? 'Widget'), input.html));
+		else if (/show_graph/.test(title) && Array.isArray(input.functions) && !this.tool(u.toolCallId)) queueMicrotask(() => chat.graph(input));
+		else if (/show_chart/.test(title) && Array.isArray(input.series) && !this.tool(u.toolCallId)) queueMicrotask(() => chat.chart(input));
+	}
+
+	tool(callId: string) {
+		return this.chat.items.findLast((i): i is Extract<Item, { kind: 'tool' }> => i.kind === 'tool' && i.callId === callId);
+	}
+
+	#append(kind: 'user' | 'agent' | 'thought', text: string) {
+		if (!text) return;
+		const last = this.chat.items.at(-1);
+		if (last?.kind === kind) {
+			last.text += text;
+			return;
+		}
+		this.closeThought();
+		this.chat.items.push(kind === 'thought' ? { kind, id: nextId(), text, started: Date.now() } : { kind, id: nextId(), text });
+	}
+
+	closeThought() {
+		const last = this.chat.items.findLast((i) => i.kind === 'thought');
+		if (last?.kind === 'thought' && !last.ended) last.ended = Date.now();
+	}
+}

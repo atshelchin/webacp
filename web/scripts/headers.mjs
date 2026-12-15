@@ -14,7 +14,7 @@ const out = path.resolve('.svelte-kit/cloudflare/client');
 const common = ["object-src 'none'", "base-uri 'self'", "frame-ancestors 'self'"];
 const ANALYTICS = 'https://static.cloudflareinsights.com';
 const PREVIEW = process.env.VITE_PREVIEW_ORIGIN || 'https://preview.webacp.dev';
-const FORMA = `https://cdn.jsdelivr.net/npm/forma-3d@${/FORMA_VERSION = '([^']+)'/.exec(fs.readFileSync('src/lib/demo/forma.ts', 'utf8'))[1]}/`;
+const FORMA = `https://cdn.jsdelivr.net/npm/forma-3d@${/FORMA_VERSION = '([^']+)'/.exec(fs.readFileSync('src/lib/demo/render/forma.ts', 'utf8'))[1]}/`;
 const strict = (hashes, { analytics, scripts = [] }) =>
 	[
 		"default-src 'self'",

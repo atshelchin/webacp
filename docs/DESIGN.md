@@ -293,7 +293,7 @@ webacp import notes.example.com-2026-12-07.tar.gz
 11.6.1 是"一个页面里多个对话"；这一节是"同一个应用开多个浏览器标签页"，每个标签页是一个自己的对话、后台并行。协议、relay 和设备端都不变：relay 给每条 WebSocket 连接分配独立 `channel`，设备给每个 `channel` 起一个 `AgentRun`，所以并行本来就有；要补的是页面之间别串味。
 
 - **每个标签页自己的东西**：侧栏的"当前对话"指针存在 `sessionStorage`（`webacp.current.<device>`），刷新只恢复本标签页的对话；`webacp.last.<device>` 留作全新标签页的兜底。新建对话、清空、打开历史都只动本标签页的指针。
-- **所有标签页共享的东西**：对话列表存在 `webacp.history.<device>`，经 `BroadcastChannel` 广播、`storage` 事件兜底，写进 `web/src/lib/demo/history-sync.ts`。合并规则确定：同一 session 取 `updated` 新的，同一毫秒按内容定序；删除用墓碑（连同 `webacp.forgotten.<device>`），所以别的标签页的旧列表不会把它带回来。写回前比对 JSON，幂等、不回环。配对、设备记录、IndexedDB 的 transcript 本来就是同源共享，不改。
+- **所有标签页共享的东西**：对话列表存在 `webacp.history.<device>`，经 `BroadcastChannel` 广播、`storage` 事件兜底，写进 `web/src/lib/demo/chat/history-sync.ts`。合并规则确定：同一 session 取 `updated` 新的，同一毫秒按内容定序；删除用墓碑（连同 `webacp.forgotten.<device>`），所以别的标签页的旧列表不会把它带回来。写回前比对 JSON，幂等、不回环。配对、设备记录、IndexedDB 的 transcript 本来就是同源共享，不改。
 - **恢复不续接进程**：刷新后设 `#restored`，下一条消息走 `session/load` 或设备记录，agent 重新起。设备的 parked 池按整把配对密钥共享（`run.rs` 的 `Lot`），按 sessionId 认领会抢走别的标签页留下的 agent，所以多个标签页不做自动 resume（手动点 "Pick it up" 仍是用户自己的选择）。旧的 parked agent 到时（`park_minutes`，默认 2 小时）自己结束；**不要**为了清理发 `endParked`，那会结束这把密钥下所有标签页留下的 agent（`channel.rs` 的 `initialize` 按 key 处理它）。
 - **上限是整台电脑的**：默认 4 个 agent 同时跑（设备配置 `max_agents`），几个标签页加起来超过就返回 `-32002`。页面 `prepare` 失败时明确提示，不再静默；要同时跑更多，改 `max_agents`。
 - **已知边界**：同一个 session 在两个标签页同时打开，会各自 `session/load`、各自往同一份设备记录追加，先避免这样用。`webacp.agent` / `webacp.cwd.<device>` 仍是共享偏好（最后写入生效），只影响新对话的默认值，不影响各自正在跑的会话。
@@ -480,7 +480,7 @@ webacp 只建骨架和 `GUIDE.md`，内容由 agent 和这个人一起写。目�
 - **分步**（自动更新在，每一步旧页面都要能用）：
   1. （0.3.13）启动时不再装语音环境，说话人分离默认关；加 `_webacp/workspace/setup` 和 `workspace/files`；应用的每段对话都记进应用目录。只加不删。
   2. 演示页换浏览器语音，改用上面两个接口，仍部署在 webacp.dev/demo（配对、浏览器密钥、历史和数据目录名都绑在 origin 上）。先迁到独立工程 `webacp-demo` 做（0.4.0），所有者 2026-12-10 又决定并回本仓库的 `web/`（"webacp-demo 也和 web 合并到一起吧"）：演示页、控制台、首页是同一个网站。语音和教练机制仍只在网页里，不进核心。
-  3. 核心删掉语音（`speech.rs`、`models.rs`、三个方法）和内置目标循环；agent 收不了的音频只存成文件告诉它路径。语音这一半在 0.7.0 完成（所有者 2026-12-10："合并完接着把 CLI 语音删掉吧"）；演示页同时去掉了"用电脑朗读、由电脑识别"，没能在浏览器识别的录音交给设备存成文件。内置目标循环在 0.8.0 删除（所有者 2026-12-10 说"继续"，接着做完第 3 步）：设备不再建 `goals/`、`business/`、`proposals/` 模板，不再注入那套规矩，后台整理只做记忆；三个读写目标和提议的方法删除，演示页自己读写（`web/src/lib/demo/loop.ts`），为此核心加了通用的 `_webacp/workspace/write`（应用写自己目录里的文件，属于"应用的家"）。已有目录里的文件不动。
+  3. 核心删掉语音（`speech.rs`、`models.rs`、三个方法）和内置目标循环；agent 收不了的音频只存成文件告诉它路径。语音这一半在 0.7.0 完成（所有者 2026-12-10："合并完接着把 CLI 语音删掉吧"）；演示页同时去掉了"用电脑朗读、由电脑识别"，没能在浏览器识别的录音交给设备存成文件。内置目标循环在 0.8.0 删除（所有者 2026-12-10 说"继续"，接着做完第 3 步）：设备不再建 `goals/`、`business/`、`proposals/` 模板，不再注入那套规矩，后台整理只做记忆；三个读写目标和提议的方法删除，演示页自己读写（`web/src/lib/demo/coach/loop.ts`），为此核心加了通用的 `_webacp/workspace/write`（应用写自己目录里的文件，属于"应用的家"）。已有目录里的文件不动。
 
 ## 14. 账号登录（所有者，2026-12-10）
 
@@ -658,7 +658,7 @@ agent 和文件做出来的、要跑或要渲染的东西，都不在 webacp.dev
 
 - **网页和 SVG**（`/p/`）：查看页把 `preview.webacp.dev/p/` 放进框里（不加 `sandbox` 属性：Safari 下带 sandbox 属性的框不经过 service worker）。外壳页准备好后，查看页交给它一个 MessagePort。外壳页的 service worker 回答 `/p/raw/<token>/<路径>`，每个字节都经这个端口向查看页要；查看页只读那个网页所在目录及其子目录里的文件（`inFolder`），电脑再按共享目录和敏感文件名单把关。每个回答都带 CSP `sandbox allow-same-origin; default-src 'none'; script-src 'none'; form-action 'none'…`，只许 `webacp.dev` 嵌入：不跑脚本，不提交表单，不从别的网站加载任何东西。策略管不住的，外壳页在交出网页之前去掉：`<meta http-equiv>`（跳转）、预连接和预取、`srcdoc`（框里自带的文档不经过 service worker），指向别的网站的链接改成新窗口打开（沙箱不许开新窗口，等于点不动）。网页最大 8 MiB。查看页可以切换到源码。
 - **演示页的小部件**（`/w/`）：框指向 `preview.webacp.dev/w/`，`sandbox="allow-scripts allow-forms"`，没有 `allow-same-origin`，所以小部件没有自己的源：碰不到任何页面、存储和 cookie，也碰不到 `/p/` 的外壳页。宿主页收到演示页发来的小部件文档后写在自己上面，用的是 `/w/` 自己的策略（脚本随便跑，只许 `webacp.dev` 嵌入），不再继承演示页的。
-- **函数图**：function-plot 自己会把公式编译成 JavaScript（`new Function`），公式又来自 agent。改由 `web/src/lib/demo/formula.ts` 自己读公式、逐节点求值（和 function-plot 同样的数学：普通数，隐函数用区间运算），只认数字、名字、四则、乘方、括号和函数调用。单元测试拿它和 function-plot 的结果逐个对比。
+- **函数图**：function-plot 自己会把公式编译成 JavaScript（`new Function`），公式又来自 agent。改由 `web/src/lib/demo/render/formula.ts` 自己读公式、逐节点求值（和 function-plot 同样的数学：普通数，隐函数用区间运算），只认数字、名字、四则、乘方、括号和函数调用。单元测试拿它和 function-plot 的结果逐个对比。
 - 于是演示页也只跑本站的脚本（17.3）。
 
 本地开发：`cd preview && node build.mjs --dev && npx wrangler dev --port 5282`；网站开发服务器默认把预览源指向 `http://localhost:5282`，构建时用 `VITE_PREVIEW_ORIGIN` 指定（默认 `https://preview.webacp.dev`）。上线：`cd web && npm run deploy` 同时发布网站和预览源。

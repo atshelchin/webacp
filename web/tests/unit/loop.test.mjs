@@ -1,8 +1,8 @@
-// The demo's reading of the goal loop (src/lib/demo/loop.ts): the same cases webacp's goals.rs was tested with
+// The demo's reading of the goal loop (src/lib/demo/coach/loop.ts): the same cases webacp's goals.rs was tested with
 // before the goal loop left the core.   node --experimental-strip-types --test tests/unit/loop.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { answered, goalOf, isOpen, proposalOf, sortProposals } from '../../src/lib/demo/loop.ts';
+import { answered, goalOf, isOpen, proposalOf, sortProposals } from '../../src/lib/demo/coach/loop.ts';
 
 test('goals show progress, waiting steps and rechecks', () => {
 	const run = goalOf(

@@ -5,7 +5,7 @@
 	// and a path; this browser reaches the computer with its own pairing or wallet sign-in, or, inside the demo,
 	// through the demo's connection. Nothing in a file runs on this site (link.ts, service-worker.ts).
 	import { onMount } from 'svelte';
-	import { formatSize } from '#lib/demo/files.ts';
+	import { formatSize } from '#lib/demo/files/files.ts';
 	import { fileLink, kindOf, parseLink, PART, PUBLIC_RELAY, Served, useWorker, type FileLink, type Kind, type Reader } from '#lib/files/link.ts';
 	import { open, reach, signInHere } from '#lib/files/connect.ts';
 	import PreviewFrame from '#lib/files/PreviewFrame.svelte';
