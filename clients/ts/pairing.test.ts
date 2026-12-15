@@ -5,7 +5,7 @@ import { b64url, unb64url } from './base64url.ts';
 import { installCommands, updateCommands } from './install.ts';
 import { FakeDevice } from './fake-device.ts';
 import { checkCode, commitment } from './keys.ts';
-import { type Fetch, type PairingRequest, approvedDevice, connectUrl, httpBase, newPairing, pairingStatus, presence, rejectionText, requestPairing, signedQuery } from './pairing.ts';
+import { type Fetch, type PairingRequest, approvedDevice, connectUrl, httpBase, newPairing, pairingFetch, pairingStatus, presence, rejectionText, requestPairing, signedQuery } from './pairing.ts';
 
 type Asked = { url: string; init?: RequestInit };
 
@@ -45,6 +45,30 @@ describe('pairing (§2.2)', () => {
 		const pairing = await newPairing('wss://relay.example.com');
 		await expect(requestPairing(fakeFetch(() => reply(429, { error: 'Too many pairing requests' })).fetch, pairing, 'App')).rejects.toThrow('Too many pairing requests');
 		await expect(requestPairing(fakeFetch(() => new Response('<html>', { status: 502 })).fetch, pairing, 'App')).rejects.toThrow('The relay answered 502');
+	});
+
+	test('the local deadline caps a distant or missing expiry but respects an earlier one', async () => {
+		const pairing = await newPairing('wss://relay.example');
+		for (const expires of [undefined, Date.now() + 86_400_000, Date.now() + 5000]) {
+			const before = Date.now();
+			const { fetch } = fakeFetch(() => reply(200, { code: 'K7QM-2XPD', expires }));
+			const request = await requestPairing(fetch, pairing, 'test');
+			expect(request.expires).toBeGreaterThanOrEqual(Math.min(before + 600_000, expires ?? Infinity));
+			expect(request.expires).toBeLessThanOrEqual(Math.min(Date.now() + 600_000, expires ?? Infinity));
+		}
+	});
+
+	test('only failed polls get two retries; success resets the count and POST fails immediately', async () => {
+		const statuses = [503, 429, 200, 503, 503, 503];
+		const { fetch, asked } = fakeFetch(() => reply(statuses.shift()!, { status: 'check' }));
+		const ask = pairingFetch(fetch, new AbortController().signal);
+		for (const status of ['pending', 'pending', 'check', 'pending', 'pending']) {
+			expect(await (await ask('/v1/pair/status')).json()).toEqual({ status });
+		}
+		await expect(ask('/v1/pair/status')).rejects.toThrow('503');
+		expect(asked).toHaveLength(6);
+		const post = pairingFetch(async () => reply(503), new AbortController().signal);
+		await expect(post('/v1/pair/reveal', { method: 'POST' })).rejects.toThrow('503');
 	});
 
 	/** A relay and a device, as the protocol has them (§2.2): the device answers with its key and

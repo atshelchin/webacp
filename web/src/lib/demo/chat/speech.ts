@@ -4,17 +4,10 @@
 // streams.
 
 import { DeviceVoice, Sentences, type Recording } from '../voice/voice.ts';
-import type { Chat } from './chat.svelte.ts';
 import type { DeviceInfo, Item, Queued, SpeechInfo, SpeechInstall } from './types.ts';
-import { message } from './util.ts';
+import { ChatPart, message } from './util.ts';
 
-export class Speech {
-	readonly chat: Chat;
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
-
+export class Speech extends ChatPart {
 	#sentences = new Sentences();
 	/** Characters already spoken in this reply (a voice conversation reads the
 	 * gist, about half a minute; the rest is in the chat). */

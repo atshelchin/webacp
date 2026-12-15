@@ -5,18 +5,15 @@ import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import { createServer } from 'node:http';
-import os from 'node:os';
+import { testDevice } from './test-device.mjs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright-core';
 
 const relay = process.env.RELAY ?? 'ws://127.0.0.1:8787';
 const bin = path.resolve(process.argv[2]);
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'webacp-minimal-'));
+const { home, env } = testDevice('minimal');
 const root = path.join(home, 'project');
-const env = { ...process.env, WEBACP_HOME: home };
-const fake = fileURLToPath(new URL('../../../tests/e2e/fake-agent.mjs', import.meta.url));
 const run = (...args) => {
 	const pending = promisify(execFile)(bin, args, { env, timeout: 45_000 });
 	pending.child.stdin.end();
@@ -30,13 +27,6 @@ const server = createServer((req, res) => {
 let browser, up;
 try {
 	fs.mkdirSync(root);
-	fs.writeFileSync(path.join(home, 'config.toml'), [
-		'auto_update = false',
-		'apps_dir = ' + JSON.stringify(path.join(home, 'apps')),
-		'[[agents]]', 'id = "fake"', 'name = "Fake"', 'command = "node"',
-		'args = ' + JSON.stringify([fake]),
-		'env = { FAKE_AGENT_LOG = ' + JSON.stringify(path.join(home, 'agent.jsonl')) + ' }'
-	].join('\n'));
 	server.listen(0, '127.0.0.1');
 	await once(server, 'listening');
 	const origin = 'http://127.0.0.1:' + server.address().port;

@@ -12,22 +12,37 @@
 	const MAX_TEXT = 100_000;
 	let video: HTMLVideoElement | undefined = $state();
 	let stream: MediaStream | null = $state(null);
+	let pending = $state<symbol>();
 	let picked: FileList | null = $state(null);
 	let error = $state('');
 
 	const refuse = (why: string) => onfinish(why, { content: [{ type: 'text', text: `The person declined: ${why}.` }], isError: true });
 
-	$effect(() => () => stream?.getTracks().forEach((t) => t.stop()));
+	const stop = (camera: MediaStream) => camera.getTracks().forEach((track) => track.stop());
+	function releaseCamera() {
+		pending = undefined;
+		if (stream) stop(stream);
+		stream = null;
+	}
+
+	$effect(() => {
+		// A declined or remotely cancelled card stays in the transcript.
+		if (!outcome && request.action === 'camera') return releaseCamera;
+	});
 
 	async function startCamera() {
-		if (request.action !== 'camera') return;
+		if (request.action !== 'camera' || outcome || pending || stream) return;
+		const attempt = Symbol();
+		pending = attempt;
+		error = '';
 		try {
-			stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: request.facing ?? 'user' }, audio: false });
-			queueMicrotask(() => {
-				if (video && stream) video.srcObject = stream;
-			});
+			const camera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: request.facing ?? 'user' }, audio: false });
+			if (pending !== attempt) return stop(camera);
+			stream = camera;
 		} catch (e: any) {
-			error = `Camera unavailable: ${e?.message ?? e}`;
+			if (pending === attempt) error = `Camera unavailable: ${e?.message ?? e}`;
+		} finally {
+			if (pending === attempt) pending = undefined;
 		}
 	}
 
@@ -45,8 +60,7 @@
 	function capture() {
 		if (!video) return;
 		const dataUrl = shrink(video, video.videoWidth, video.videoHeight);
-		stream?.getTracks().forEach((t) => t.stop());
-		stream = null;
+		releaseCamera();
 		onfinish('Photo sent', { content: [imageContent(dataUrl), { type: 'text', text: 'A photo the person just took.' }] });
 	}
 
@@ -85,7 +99,7 @@
 	{:else if request.action === 'camera'}
 		{#if stream}
 			<!-- svelte-ignore a11y_media_has_caption -->
-			<video bind:this={video} autoplay playsinline muted></video>
+			<video bind:this={video} srcobject={stream} autoplay playsinline muted></video>
 			<div class="actions">
 				<button class="secondary" onclick={() => refuse('cancelled the photo')}>Cancel</button>
 				<button onclick={capture}>Take photo</button>
@@ -95,7 +109,7 @@
 			{#if error}<p class="error">{error}</p>{/if}
 			<div class="actions">
 				<button class="secondary" onclick={() => refuse('did not turn the camera on')}>Not now</button>
-				<button onclick={startCamera}>Turn on the camera</button>
+				<button onclick={startCamera} disabled={!!pending}>Turn on the camera</button>
 			</div>
 		{/if}
 	{:else if request.action === 'files'}

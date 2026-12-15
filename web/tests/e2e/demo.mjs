@@ -9,7 +9,7 @@
 // 5281` after `npm run build`), RELAY (default ws://127.0.0.1:8797).
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
+import { testDevice, useTestAgent } from './test-device.mjs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 
@@ -23,37 +23,14 @@ const check = (ok, what, extra = '') => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'webacp-demo-'));
-const logFile = path.join(home, 'agent.jsonl');
+const { home, logFile, env } = testDevice('demo', fake);
 const str = JSON.stringify;
-fs.writeFileSync(
-	path.join(home, 'config.toml'),
-	`apps_dir = ${str(path.join(home, 'apps'))}
-park_minutes = 1
-auto_update = false
-[memory]
-agent = "fake"
-[[agents]]
-id = "fake"
-name = "Fake"
-command = "node"
-args = [${str(fake)}]
-env = { FAKE_AGENT_LOG = ${str(logFile)} }
-`
-);
-const env = { ...process.env, WEBACP_HOME: home, RUST_LOG: 'webacp=info' };
 const logged = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
-const prompts = () =>
-	fs.existsSync(logFile)
-		? fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => 'text' in e && !e.upkeep)
-		: [];
+const prompts = () => logged().filter((e) => 'text' in e && !e.upkeep);
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const context = await browser.newContext();
-await context.addInitScript(({ relay }) => {
-	localStorage.setItem('webacp.relay', relay);
-	localStorage.setItem('webacp.agent', 'fake');
-}, { relay: RELAY });
+await useTestAgent(context, RELAY);
 // Anything the page's policy refuses (scripts/headers.mjs, on a built site): there should be nothing.
 await context.addInitScript(() => {
 	window.__refused = [];
@@ -135,6 +112,13 @@ try {
 	const made = ['goals/README.md', 'goals/PROBLEMS.md', 'proposals/README.md', 'business/GUIDE.md', 'business/rules.md', '.webacp/setup.json'];
 	check(!!folder && made.every((f) => fs.existsSync(path.join(folder, f))), 'its guides are in the app folder', made.filter((f) => !folder || !fs.existsSync(path.join(folder, f))).join(', '));
 
+	// bc82ab2. Check what made it to the agent and the saved guide.
+	const guide = fs.readFileSync(path.join(folder, 'proposals', 'README.md'), 'utf8');
+	check(told.includes('write down at once') && told.includes('what it costs their goals') &&
+		told.includes('Apply it only once they approve') && told.includes('GUIDE.md grows the same way') &&
+		guide.includes('Never apply it in the turn it was proposed'),
+		'the agent records stated rules immediately but proposes changes for later approval');
+
 	const proposal = path.join(folder, 'proposals', 'review.md');
 	const original = '# Weekly plan\r\nStatus: open\r\nChanges: Three sessions\r\n## History\r\nStatus: unchanged\r\n';
 	fs.writeFileSync(proposal, original);
@@ -145,13 +129,18 @@ try {
 	// Change only the body after the person has opened the proposal. The
 	// rejected decision must not apply to the refreshed contents.
 	const review = page.locator('summary').filter({ hasText: 'Weekly plan' });
+	const panel = page.locator('details.proposal').filter({ has: review });
+	await review.waitFor();
+	check(await panel.locator('button').count() === 0 && !(await panel.textContent()).includes('Status: unchanged'),
+		'a collapsed review mounts neither the proposal body nor the decision buttons');
 	await review.press('Enter');
 	await page.getByText(/Changes: Three sessions/).first().waitFor();
 	const edited = original.replace('Three', 'Seven');
 	fs.writeFileSync(proposal, edited);
 	await page.getByRole('button', { name: 'Approve', exact: true }).click();
 	await page.getByText(/This proposal changed/).first().waitFor();
-	await page.locator('details.proposal:not([open])').waitFor();
+	await panel.locator('button').first().waitFor({ state: 'detached' });
+	check(!(await panel.evaluate((el) => el.open)), 'an edit requires reopening the proposal before answering');
 	check(fs.readFileSync(proposal, 'utf8') === edited, 'a stale decision leaves the new text intact and closes the old review');
 	await review.press('Enter');
 	await page.getByText(/Changes: Seven sessions/).first().waitFor();

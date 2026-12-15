@@ -8,6 +8,8 @@ import { chromium } from 'playwright-core';
 
 const assets = fileURLToPath(new URL('../../.svelte-kit/cloudflare/client/', import.meta.url));
 const site = 'http://127.0.0.1:5280';
+const demoPolicy = /^\/demo\n\s+Content-Security-Policy: (.+)$/m.exec(readFileSync(assets + '_headers', 'utf8'))?.[1];
+assert.ok(demoPolicy, 'the built demo has a content security policy');
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
 	const context = await browser.newContext({ viewport: { width: 320, height: 680 }, serviceWorkers: 'block' });
@@ -21,7 +23,7 @@ try {
 		const file = pathname === '/' ? 'index.html' : pathname === '/demo' ? 'demo.html' : pathname.slice(1);
 		if (file !== 'index.html' && file !== 'demo.html' && !/^_app\/[\w./-]+$/.test(file)) return route.fulfill({ status: 404 });
 		if (file.endsWith('.js')) scripts.add(file);
-		return route.fulfill({ path: assets + file });
+		return route.fulfill({ path: assets + file, headers: file === 'demo.html' ? { 'Content-Security-Policy': demoPolicy } : {} });
 	});
 	await context.addInitScript(() => {
 		localStorage.setItem('webacp.relay', 'ws://' + location.host);
@@ -30,6 +32,17 @@ try {
 		navigator.mediaDevices.getUserMedia = () => new Promise((resolve) => {
 			window.grantCamera = () => resolve({ getTracks: () => [{ stop: () => window.cameraStops++ }] });
 		});
+		// Delay a valid photo result until after the scanner has been closed.
+		window.closedPhotos = 0;
+		window.createImageBitmap = async () => ({ close: () => window.closedPhotos++ });
+		window.BarcodeDetector = class {
+			static async getSupportedFormats() { return ['qr_code']; }
+			detect() {
+				return new Promise((resolve) => {
+					window.finishScan = () => resolve([{ rawValue: 'webacp:join?invite=abcdefgh12345678&relay=wss://late.example' }]);
+				});
+			}
+		};
 		// Track the actual browser handles across client-side navigations.
 		window.historyChannels = new Set();
 		window.BroadcastChannel = class extends BroadcastChannel {
@@ -49,6 +62,15 @@ try {
 	const button = (name) => page.getByRole('button', { name, exact: true });
 	const connect = button('Connect your computer');
 	await page.goto(site + '/demo');
+	// Use the same silent WAV as Speaker.unlock under the shipped policy.
+	const wav = /const SILENCE =\s*'([^']+)'/.exec(readFileSync(new URL('../../src/lib/demo/voice/voice.ts', import.meta.url), 'utf8'))?.[1];
+	assert.ok(wav, 'the speaker has an unlock clip');
+	await page.evaluate(async (url) => {
+		const clip = new Audio(url);
+		await clip.play();
+		clip.pause();
+	}, wav);
+	console.log('PASS  the demo policy permits the voice unlock clip');
 	await connect.waitFor();
 	const gzip = [...scripts].reduce((total, file) => total + gzipSync(readFileSync(assets + file)).length, 0);
 	console.log('Initial demo JavaScript', scripts.size, 'files,', gzip, 'bytes gzipped');
@@ -65,11 +87,15 @@ try {
 	const scanner = page.getByRole('dialog', { name: 'Scan the QR code' });
 	await scanner.waitFor();
 	await page.waitForFunction(() => typeof window.grantCamera === 'function');
+	await scanner.locator('input[type=file]').setInputFiles({ name: 'qr.png', mimeType: 'image/png', buffer: Buffer.from('mock') });
+	await page.waitForFunction(() => typeof window.finishScan === 'function');
 	await scanner.getByRole('button', { name: 'Close' }).click();
 	await scanner.waitFor({ state: 'hidden' });
-	await page.evaluate(() => window.grantCamera());
-	await page.waitForFunction(() => window.cameraStops > 0);
+	await page.evaluate(() => { window.grantCamera(); window.finishScan(); });
+	await page.waitForFunction(() => window.cameraStops > 0 && window.closedPhotos > 0);
 	assert.equal(await page.evaluate(() => window.cameraStops), 1);
+	assert.equal(await page.evaluate(() => window.closedPhotos), 1);
+	assert.ok(await connect.isVisible(), 'a late QR result cannot restart pairing or prompt for another relay');
 	await button('Toggle the sidebar').click();
 	const settingsButton = button('Settings');
 	const settings = page.getByRole('dialog', { name: 'Settings' });

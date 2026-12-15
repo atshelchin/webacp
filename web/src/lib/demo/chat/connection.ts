@@ -10,9 +10,8 @@ import { RpcError } from '../../../../../clients/ts/rpc.ts';
 import { usable } from '../../account.ts';
 import { relayFor } from '../../pairing.ts';
 import { connectionReader } from '../../files/link.ts';
-import type { Chat } from './chat.svelte.ts';
 import type { DeviceInfo } from './types.ts';
-import { atLeast, message, nextId, sleep } from './util.ts';
+import { ChatPart, atLeast, message, nextId, sleep } from './util.ts';
 
 /** The device version this page knows (a device updates itself from 0.1.2 on). */
 const LATEST = '0.3.6';
@@ -21,15 +20,10 @@ const SELF_UPDATE = '0.1.2';
 /** Computers this page has sent its coaching to (`_webacp/workspace/setup`). */
 const coached = new Set<string>();
 
-export class Connection {
-	readonly chat: Chat;
+export class Connection extends ChatPart {
 	/** A conversation named in the address (`#c=…`), opened once the device's
 	 * list is here. */
 	openTarget = '';
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
 
 	// ---- Staying connected ---------------------------------------------------
 	readonly #events = new AbortController();

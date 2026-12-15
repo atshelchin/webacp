@@ -4,17 +4,10 @@
 
 import { dataOf, type Attachment } from '../files/files.ts';
 import type { Recording } from '../voice/voice.ts';
-import type { Chat } from './chat.svelte.ts';
 import type { Item, Queued } from './types.ts';
-import { message, nextId, sleep } from './util.ts';
+import { ChatPart, message, nextId, sleep, saveJson } from './util.ts';
 
-export class Turns {
-	readonly chat: Chat;
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
-
+export class Turns extends ChatPart {
 	/** Send a message (with attachments or a voice recording), starting a
 	 * session first if there is none. While the agent is busy it waits in
 	 * `queued` and goes out when the turn ends. */
@@ -139,7 +132,7 @@ export class Turns {
 		const prompts = this.chat.prompts.filter((p) => p !== text);
 		prompts.push(text);
 		this.chat.prompts = prompts.slice(-100);
-		localStorage.setItem('webacp.prompts', JSON.stringify(this.chat.prompts));
+		saveJson('webacp.prompts', this.chat.prompts);
 	}
 
 	/** The prompt's content blocks, as far as the agent takes them. */
@@ -217,8 +210,10 @@ export class Turns {
 				this.closeThought();
 				const existing = this.tool(u.toolCallId);
 				const fields = { title: u.title ?? 'Tool', status: u.status ?? 'pending', toolKind: u.kind, content: u.content ?? [], rawInput: u.rawInput };
-				if (existing) Object.assign(existing, fields);
-				else chat.items.push({ kind: 'tool', id: nextId(), callId: u.toolCallId, ...fields });
+				if (existing) {
+					Object.assign(existing, fields);
+					this.#saveTool();
+				} else chat.items.push({ kind: 'tool', id: nextId(), callId: u.toolCallId, ...fields });
 				return;
 			}
 			case 'tool_call_update': {
@@ -229,12 +224,13 @@ export class Turns {
 				if (u.kind) item.toolKind = u.kind;
 				if (u.content) item.content = u.content;
 				if (u.rawInput) item.rawInput = u.rawInput;
+				this.#saveTool();
 				return;
 			}
 			case 'plan': {
 				this.closeThought();
-				const plan = chat.items.findLast((i) => i.kind === 'plan');
-				if (plan?.kind === 'plan' && chat.items.at(-1) === plan) plan.entries = u.entries;
+				const plan = chat.items.at(-1);
+				if (plan?.kind === 'plan') plan.entries = u.entries;
 				else chat.items.push({ kind: 'plan', id: nextId(), entries: u.entries });
 				return;
 			}
@@ -258,8 +254,37 @@ export class Turns {
 		else if (/show_chart/.test(title) && Array.isArray(input.series) && !this.tool(u.toolCallId)) queueMicrotask(() => chat.chart(input));
 	}
 
+	// Keeping watches only the last row. A tool can finish out of order.
+	#saveTool() {
+		if (this.chat.sessionId && !this.chat.replay) this.chat.keeping.scheduleSave();
+	}
+
+	// Transcripts append rows or replace the array on restore. Index the
+	// rows as read from the array, so we update Svelte's proxies. Parked
+	// transcripts can be restored and discarded ones can be collected.
+	#indexes = new WeakMap<Item[], {
+		size: number;
+		tools: Map<string, Extract<Item, { kind: 'tool' }>>;
+		thought?: Extract<Item, { kind: 'thought' }>;
+	}>();
+
+	#index() {
+		const items = this.chat.items;
+		let index = this.#indexes.get(items);
+		if (!index || index.size > items.length) {
+			index = { size: 0, tools: new Map() };
+			this.#indexes.set(items, index);
+		}
+		while (index.size < items.length) {
+			const row = items[index.size++];
+			if (row.kind === 'tool') index.tools.set(row.callId, row);
+			if (row.kind === 'thought') index.thought = row;
+		}
+		return index;
+	}
+
 	tool(callId: string) {
-		return this.chat.items.findLast((i): i is Extract<Item, { kind: 'tool' }> => i.kind === 'tool' && i.callId === callId);
+		return this.#index().tools.get(callId);
 	}
 
 	#append(kind: 'user' | 'agent' | 'thought', text: string) {
@@ -274,7 +299,7 @@ export class Turns {
 	}
 
 	closeThought() {
-		const last = this.chat.items.findLast((i) => i.kind === 'thought');
-		if (last?.kind === 'thought' && !last.ended) last.ended = Date.now();
+		const last = this.#index().thought;
+		if (last && !last.ended) last.ended = Date.now();
 	}
 }

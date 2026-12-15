@@ -155,6 +155,17 @@ try {
 	await sleep(10000);
 	await page.getByRole('button', { name: 'Send now' }).click();
 	await page.getByRole('button', { name: 'Mute' }).click();
+	// A loud room must not interrupt playback while muted. Override only
+	// the meter, after recording the actual voice fixture.
+	await page.evaluate(() => {
+		AnalyserNode.prototype.getByteTimeDomainData = (samples) => samples.fill(200);
+		window.__interruptions = 0;
+		const stop = AudioBufferSourceNode.prototype.stop;
+		AudioBufferSourceNode.prototype.stop = function (...args) {
+			if (!(this.context instanceof OfflineAudioContext)) window.__interruptions++;
+			return stop.apply(this, args);
+		};
+	});
 	for (let i = 0; i < 120 && prompts().length === before; i++) await sleep(500);
 	check(prompts().length > before, 'in a voice conversation, what was said reaches the agent');
 	const log = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -166,6 +177,7 @@ try {
 	const starts = await page.evaluate(() => window.__starts);
 	const firstSound = starts.find((t) => t >= replyStarted);
 	check(firstSound !== undefined && firstSound < replyEnded, `the reply is heard while it is being written (first sound ${firstSound - replyStarted} ms after the agent began, ${replyEnded - firstSound} ms before it finished)`, str({ replyStarted, replyEnded, starts }));
+	check(firstSound !== undefined && await page.evaluate(() => window.__interruptions === 0), 'noise while muted never interrupts the spoken reply');
 	await page.getByRole('button', { name: 'End the voice conversation' }).click().catch(() => {});
 } catch (error) {
 	check(false, 'the run went through', String(error).split('\n')[0]);

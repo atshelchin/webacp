@@ -1,4 +1,5 @@
 <script lang="ts">
+	import LoadingDots from '../ui/LoadingDots.svelte';
 	import type { Snippet } from 'svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	import Icon from '../ui/Icon.svelte';
@@ -160,9 +161,9 @@
 				<FileViewer link={item.link} mime={item.mime} />
 			{/if}
 		{/each}
-		{#if chat.updating}<div class="working"><span class="dots"><i></i><i></i><i></i></span> Updating webacp on {chat.info?.name ?? 'your computer'}…</div>{/if}
-		{#if starting}<div class="working"><span class="dots"><i></i><i></i><i></i></span> Starting {chat.agent?.name ?? 'the agent'}…</div>
-		{:else if chat.busy && !chat.waitingPermissions.length}<div class="working"><span class="dots"><i></i><i></i><i></i></span></div>{/if}
+		{#if chat.updating}<div class="working"><LoadingDots /> Updating webacp on {chat.info?.name ?? 'your computer'}…</div>{/if}
+		{#if starting}<div class="working"><LoadingDots /> Starting {chat.agent?.name ?? 'the agent'}…</div>
+		{:else if chat.busy && !chat.waitingPermissions.length}<div class="working"><LoadingDots /></div>{/if}
 	</div>
 </div>
 {#if !atBottom}<button class="to-bottom" onclick={toBottom} aria-label="Jump to the latest"><Icon name="arrow-down" size={16} /></button>{/if}
@@ -340,33 +341,6 @@
 		color: var(--muted);
 		font-size: 13.5px;
 		min-height: 24px;
-	}
-	.dots {
-		display: inline-flex;
-		gap: 4px;
-	}
-	.dots i {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--muted);
-		animation: blink 1.2s infinite ease-in-out;
-	}
-	.dots i:nth-child(2) {
-		animation-delay: 0.15s;
-	}
-	.dots i:nth-child(3) {
-		animation-delay: 0.3s;
-	}
-	@keyframes blink {
-		0%,
-		80%,
-		100% {
-			opacity: 0.25;
-		}
-		40% {
-			opacity: 1;
-		}
 	}
 	.to-bottom {
 		position: absolute;

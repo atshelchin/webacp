@@ -4,18 +4,11 @@
 // and stopped. One change at a time.
 
 import { RpcError } from '../../../../../clients/ts/rpc.ts';
-import type { Chat } from './chat.svelte.ts';
 import { readModes } from './config.svelte.ts';
 import type { HistoryEntry, Parked, Restored } from './types.ts';
-import { message, recordFile } from './util.ts';
+import { ChatPart, message, recordFile, saveJson } from './util.ts';
 
-export class Lifecycle {
-	readonly chat: Chat;
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
-
+export class Lifecycle extends ChatPart {
 	// ---- One agent change at a time ----------------------------------------------
 	// Starting, reopening, resuming and stopping the channel's agent run one
 	// after another (a channel holds one agent; two starts at once is
@@ -258,16 +251,18 @@ export class Lifecycle {
 		chat.phase = 'idle';
 		const restored: Restored = { sessionId: entry.sessionId, agent: entry.agent, cwd: entry.cwd, record: entry.record };
 		chat.restored = restored;
+		// $state wraps the object. Compare the proxy we installed with the one still on screen.
+		const pending = chat.restored;
 		if (chat.device) {
-			sessionStorage.setItem(`webacp.current.${chat.device.id}`, JSON.stringify(restored));
-			localStorage.setItem(`webacp.last.${chat.device.id}`, JSON.stringify(restored));
+			saveJson(`webacp.current.${chat.device.id}`, restored, 'sessionStorage');
+			saveJson(`webacp.last.${chat.device.id}`, restored);
 		}
 		if (running) this.exclusive(() => this.stopAgent());
 		if (kept) return;
 		// Recorded on the computer: shown from the record, no agent needed.
 		if (entry.record && (await chat.conversations.showRecord(entry.segments ?? [entry.sessionId], generation))) return;
 		await this.exclusive(async () => {
-			if (generation !== chat.generation || chat.restored !== restored) return;
+			if (generation !== chat.generation || chat.restored !== pending) return;
 			chat.restored = null;
 			await this.reopen(restored, 'show');
 		});

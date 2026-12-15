@@ -2,6 +2,7 @@
 	// Diagrams written in Mermaid (flowcharts, sequence, timelines, mind maps,
 	// state, …), drawn in the page's colors and type. Loaded only when a
 	// message has one. If the source does not parse, it shows as code.
+	import LoadingDots from '../ui/LoadingDots.svelte';
 	import { mix, onSchemeChange, palette, token } from './palette.ts';
 	let { source }: { source: string } = $props();
 
@@ -91,7 +92,7 @@
 		<figcaption>This diagram could not be drawn: {problem}</figcaption>
 	</figure>
 {:else}
-	<figure class="diagram loading" aria-busy="true"><span class="dots"><i></i><i></i><i></i></span></figure>
+	<figure class="diagram loading" aria-busy="true"><LoadingDots /></figure>
 {/if}
 
 <style>
@@ -126,32 +127,5 @@
 	.loading {
 		min-height: 90px;
 		align-items: center;
-	}
-	.dots {
-		display: inline-flex;
-		gap: 4px;
-	}
-	.dots i {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--muted);
-		animation: blink 1.2s infinite ease-in-out;
-	}
-	.dots i:nth-child(2) {
-		animation-delay: 0.15s;
-	}
-	.dots i:nth-child(3) {
-		animation-delay: 0.3s;
-	}
-	@keyframes blink {
-		0%,
-		80%,
-		100% {
-			opacity: 0.25;
-		}
-		40% {
-			opacity: 1;
-		}
 	}
 </style>

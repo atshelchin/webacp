@@ -6,17 +6,10 @@
 import { newPairing } from '../../../../../clients/ts/pairing.ts';
 import { accountDevices, forgetAccount, revokeAtRelay, saveAccount, signIn, SignInExpired, usable } from '../../account.ts';
 import { type Device, savePairing } from '../../pairing.ts';
-import type { Chat } from './chat.svelte.ts';
 import type { Grant } from './types.ts';
-import { message, short } from './util.ts';
+import { ChatPart, message, short } from './util.ts';
 
-export class Wallet {
-	readonly chat: Chat;
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
-
+export class Wallet extends ChatPart {
 	/** Sign in with the wallet; the computers that signed in with it join the list. */
 	async signInWithWallet() {
 		const chat = this.chat;

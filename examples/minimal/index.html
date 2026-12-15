@@ -100,17 +100,24 @@ function log(direction, message) {
 // ── §2.1 The page's key: Ed25519, NOT extractable, kept in IndexedDB.
 // The CryptoKeyPair is stored as is (structured clone); scripts on this page
 // can sign with it, nobody can copy the private key out.
-function idb(mode, run) {
-  return new Promise((resolve, reject) => {
+async function idb(mode, run) {
+  const db = await new Promise((resolve, reject) => {
     const open = indexedDB.open("webacp-minimal", 1);
     open.onupgradeneeded = () => open.result.createObjectStore("pairings");
     open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const request = run(open.result.transaction("pairings", mode).objectStore("pairings"));
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    };
+    open.onsuccess = () => resolve(open.result);
   });
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("pairings", mode);
+      const request = run(tx.objectStore("pairings"));
+      // The request can succeed and the transaction still abort (e.g. storage is full).
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error ?? request.error ?? new Error("Pairing storage unavailable."));
+    });
+  } finally {
+    db.close();
+  }
 }
 const loadPairing = (relay) => idb("readonly", (s) => s.get(relay));
 const savePairing = (p) => idb("readwrite", (s) => s.put(p, p.relay));
@@ -243,8 +250,12 @@ webacp pair ${code}${other}                       # already installed`;
 
 $("forget").onclick = async () => {
   const signal = reset();
-  await forgetPairing(address());
-  if (!signal.aborted) $("pairing").textContent = "Forgotten here. To revoke access on the computer, run webacp revoke <origin>.";
+  try {
+    await forgetPairing(address());
+    if (!signal.aborted) $("pairing").textContent = "Forgotten here. To revoke access on the computer, run webacp revoke <origin>.";
+  } catch (error) {
+    if (!signal.aborted) $("pairing").textContent = `Could not forget the pairing: ${error.message}`;
+  }
 };
 
 // ── §2.3 Connecting: a WebSocket whose URL is signed with the page's key,
@@ -552,10 +563,14 @@ $("cancel").onclick = () => {
 // On load: a page already paired with this relay can connect at once.
 $("relay").onchange = async () => {
   const signal = reset();
-  const p = await loadPairing(address());
-  if (signal.aborted) return;
-  $("connect").disabled = !p?.device;
-  $("pairing").textContent = p?.device ? `Paired with ${p.deviceName ?? p.device}.` : "";
+  try {
+    const p = await loadPairing(address());
+    if (signal.aborted) return;
+    $("connect").disabled = !p?.device;
+    $("pairing").textContent = p?.device ? `Paired with ${p.deviceName ?? p.device}.` : "";
+  } catch (error) {
+    if (!signal.aborted) $("pairing").textContent = `Could not read the pairing: ${error.message}`;
+  }
 };
 $("relay").onchange();
 </script>

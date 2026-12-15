@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { pairingStore } from './pairing-store.mjs';
 import { pathToFileURL } from 'node:url';
 
 const html = fs.readFileSync(new URL('../../../examples/minimal/index.html', import.meta.url), 'utf8');
@@ -24,23 +25,7 @@ globalThis.document = {
 	createElement: () => element('')
 };
 const pairings = new Map();
-const later = (value) => {
-	const request = {};
-	setTimeout(() => ((request.result = value), request.onsuccess?.()));
-	return request;
-};
-globalThis.indexedDB = {
-	open: () =>
-		later({
-			transaction: () => ({
-				objectStore: () => ({
-					get: (key) => later(pairings.get(key)),
-					put: (value, key) => later(void pairings.set(key, value)),
-					delete: (key) => later(void pairings.delete(key))
-				})
-			})
-		})
-};
+globalThis.indexedDB = pairingStore(pairings);
 globalThis.location = { origin: 'http://localhost:5291' };
 // The relay: the first status says the computer answered the check (§2.2), the next ones that it approved; or
 // what `statuses` lists, in order.
@@ -102,7 +87,9 @@ async function load() {
 	elements = {};
 	document.getElementById('relay').value = RELAY;
 	const file = path.join(dir, `page-${++loads}.mjs`);
-	fs.writeFileSync(file, script + '\nexport { b64url, askPermission, closePermission };');
+	// Poll on the next turn. Keep the real handshake deadline and expiration checks.
+	const timers = 'const setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms === 2000 ? 0 : ms);\n';
+	fs.writeFileSync(file, timers + script + '\nexport { b64url, askPermission, closePermission };');
 	api = await import(pathToFileURL(file).href);
 	await new Promise((r) => setTimeout(r, 10));
 	return document.getElementById;
@@ -233,4 +220,64 @@ test('an invalid code is rejected without rendering any commands', async () => {
 	} finally {
 		globalThis.fetch = original;
 	}
+});
+
+test('an aborted pairing commit never enables Connect', async (t) => {
+	fresh();
+	const $ = await load();
+	const device = await deviceKey();
+	approved = { device: device.id, devicePub: device.pub };
+	const original = indexedDB;
+	t.after(() => { globalThis.indexedDB = original; });
+	globalThis.indexedDB = pairingStore(pairings, new Error('quota exceeded'));
+	await $('pair').onclick();
+	assert.match($('pairing').textContent, /quota exceeded/);
+	assert.ok($('connect').disabled);
+	assert.equal(pairings.size, 0);
+	assert.equal(indexedDB.closed, 2, 'close both the initial read and the aborted write');
+});
+
+test('an aborted Forget leaves the saved device intact and says so', async (t) => {
+	fresh();
+	pairings.set(RELAY, { device: 'saved' });
+	const $ = await load();
+	assert.ok(!$('connect').disabled);
+	const original = indexedDB;
+	t.after(() => { globalThis.indexedDB = original; });
+	globalThis.indexedDB = pairingStore(pairings, new Error('write failed'));
+	await $('forget').onclick();
+	assert.match($('pairing').textContent, /Could not forget.*write failed/);
+	assert.equal(pairings.get(RELAY).device, 'saved');
+	assert.equal(indexedDB.closed, 1);
+	globalThis.indexedDB = { open() { throw new Error('storage blocked'); } };
+	await $('relay').onchange();
+	assert.match($('pairing').textContent, /Could not read.*storage blocked/);
+	assert.ok($('connect').disabled);
+});
+
+test('switching relay during approval discards the late response and aborts the poll', async (t) => {
+	fresh();
+	const $ = await load();
+	const device = await deviceKey();
+	approved = { device: device.id, devicePub: device.pub };
+	const polled = Promise.withResolvers();
+	const reply = Promise.withResolvers();
+	const original = fetch;
+	t.after(() => { globalThis.fetch = original; });
+	globalThis.fetch = (url, init) => {
+		if (!url.includes('/pair/status') || !revealed) return original(url, init);
+		polled.resolve(init.signal);
+		return reply.promise;
+	};
+	const pairing = $('pair').onclick();
+	const signal = await polled.promise;
+	$('relay').value = 'wss://second.example';
+	await $('relay').onchange();
+	assert.ok(signal.aborted);
+	reply.resolve(Response.json({ status: 'approved', ...approved }));
+	await pairing;
+	assert.equal(pairings.size, 0);
+	assert.equal($('pairing').textContent, '');
+	assert.ok($('connect').disabled);
+	assert.ok(!$('pair').disabled);
 });

@@ -74,25 +74,8 @@ export type Item =
 /** A card in a conversation that waits for the person. */
 export type WaitingItem = Extract<Item, { kind: 'permission' }> | Extract<Item, { kind: 'form' }> | Extract<Item, { kind: 'device' }>;
 
-/** `record`: the file the device keeps this conversation in, in the app's
- * folder (its sessions only). */
 export type { Goal, Proposal } from '../coach/loop.ts';
-export type HistoryEntry = {
-	sessionId: string;
-	agent: string;
-	agentName: string;
-	cwd: string;
-	title: string;
-	updated: number;
-	record?: string;
-	segments?: string[];
-	/** Who set the title: absent = the first prompt / device record; `agent` =
-	 * the set_conversation_title tool; `user` = the person renamed it, and no
-	 * automatic source may overwrite it. */
-	titleBy?: 'agent' | 'user';
-	/** When the title was set (ms); only orders titles of the same `titleBy`. */
-	titleAt?: number;
-};
+export type { HistoryEntry } from '../../../../../clients/ts/history.ts';
 export type Restored = { sessionId: string; agent: string; cwd: string; record?: string };
 
 /** A browser a computer let in through the wallet sign-in (`_webacp/account`). */

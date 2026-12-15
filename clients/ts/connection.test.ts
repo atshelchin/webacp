@@ -124,6 +124,37 @@ describe('messages', () => {
 		expect(conn.closed).toBe(false);
 	});
 
+	test('an unencodable request leaves the next encrypted frame intact; an unencodable notification closes the channel', async () => {
+		const { conn, socket, device, log, online, echo } = await open();
+		await online();
+		echo();
+		const cyclic: unknown[] = [];
+		cyclic.push(cyclic);
+		await expect(conn.request('bad', cyclic)).rejects.toThrow();
+		expect(await conn.request('good')).toEqual({ echo: 'good' });
+		expect(device.recvN).toBe(1);
+		const pending = conn.request('waiting').catch((e) => e);
+		conn.notify('bad', cyclic);
+		expect(await pending).toMatchObject({ code: -32000 });
+		expect(log.statuses.at(-1)).toEqual(['closed', { code: 1009, reason: 'Cannot encode an outgoing message' }]);
+		expect(conn.encrypted).toBe(false);
+		expect(socket.received.map((m) => m.method)).toEqual(['good']);
+	});
+
+	test('workspace writes carry exact text and optional digest; a conflict reaches the caller once', async () => {
+		const { conn, socket, online } = await open();
+		await online();
+		const method = '_webacp/workspace/write';
+		const legacy = { path: 'notes.md', content: '  一\r\n' };
+		const guarded = { ...legacy, ifSha256: 'ab'.repeat(32) };
+		const changed = { path: legacy.path, written: false, reason: 'changed' };
+		const saved = { path: legacy.path, bytes: 7 };
+		socket.onMessage = (m) => socket.sealed({ jsonrpc: '2.0', id: m.id, result: m.params.ifSha256 ? changed : saved });
+		expect(await conn.request(method, guarded)).toEqual(changed);
+		expect(await conn.request(method, legacy)).toEqual(saved);
+		expect(socket.received.map((m) => [m.method, m.params])).toEqual([[method, guarded], [method, legacy]]);
+	});
+
 	test('a write failure closes the channel and rejects every outstanding request', async () => {
 		const { conn, socket, online } = await open();
 		await online();

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '../ui/Icon.svelte';
+	import Spinner from '../ui/Spinner.svelte';
 	type Tool = { title: string; status: string; toolKind?: string; content: any[]; rawInput?: unknown };
 	let { tool }: { tool: Tool } = $props();
 	let open = $state(false);
@@ -35,7 +36,7 @@
 		<span class="state {tool.status}">
 			{#if tool.status === 'completed'}<Icon name="check" size={14} />
 			{:else if tool.status === 'failed'}<Icon name="x" size={14} />
-			{:else}<span class="spinner"></span>{/if}
+			{:else}<Spinner duration={0.8} />{/if}
 		</span>
 		{#if details.length}<span class="chev"><Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} /></span>{/if}
 	</button>
@@ -99,19 +100,6 @@
 	.chev {
 		color: var(--muted);
 		display: flex;
-	}
-	.spinner {
-		width: 12px;
-		height: 12px;
-		border: 2px solid var(--line);
-		border-top-color: var(--accent);
-		border-radius: 50%;
-		animation: spin 0.8s linear infinite;
-	}
-	@keyframes spin {
-		to {
-			transform: rotate(360deg);
-		}
 	}
 	.details {
 		border-top: 1px solid var(--line);

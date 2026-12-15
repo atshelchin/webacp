@@ -26,16 +26,12 @@
 
 import { installCommands } from '../../../../../clients/ts/install.ts';
 import type { WebAcp, DeviceStatus } from '../../webacp.ts';
-import type { Account } from '../../account.ts';
-import type { WebAcpAccount as AccountState } from '../../../../../clients/ts/accounts.ts';
-import { type Device, type Pairing } from '../../pairing.ts';
-import type { DeviceAction, FormSpec, Host, ToolResult } from '../tools/tools.ts';
-import type { Attachment } from '../files/files.ts';
-import type { Recording } from '../voice/voice.ts';
+import type { Device } from '../../pairing.ts';
+import type { Host } from '../tools/tools.ts';
 import { placedInMessage } from '../render/blocks.ts';
 import type { Hub } from './hub.svelte.ts';
 import type { Shared } from './shared.svelte.ts';
-import type { AgentInfo, ConfigChoice, DeviceInfo, Goal, HistoryEntry, Item, Mode, Parked, Proposal, Queued, Restored, SpeechInstall, WaitingItem } from './types.ts';
+import type { AgentInfo, ConfigChoice, Item, Mode, Queued, Restored, WaitingItem } from './types.ts';
 import { atLeast, nextId } from './util.ts';
 import { Connection } from './connection.ts';
 import { Lifecycle } from './lifecycle.ts';
@@ -56,73 +52,6 @@ export type * from './types.ts';
 export { atLeast, message, said } from './util.ts';
 
 export class Chat implements Host {
-	// ---- Shared by the page's conversations (`Shared`) ----------------------
-	get relay(): string { return this.s.relay; }
-	set relay(value: string) { this.s.relay = value; }
-	get pairing(): Pairing | null { return this.s.pairing; }
-	set pairing(value: Pairing | null) { this.s.pairing = value; }
-	get online(): Record<string, boolean | undefined> { return this.s.online; }
-	set online(value: Record<string, boolean | undefined>) { this.s.online = value; }
-	get pairState(): 'idle' | 'starting' | 'waiting' | 'ended' { return this.s.pairState; }
-	set pairState(value: 'idle' | 'starting' | 'waiting' | 'ended') { this.s.pairState = value; }
-	get pairCode(): string { return this.s.pairCode; }
-	set pairCode(value: string) { this.s.pairCode = value; }
-	get pairSeconds(): number { return this.s.pairSeconds; }
-	set pairSeconds(value: number) { this.s.pairSeconds = value; }
-	get pairCheck(): string { return this.s.pairCheck; }
-	set pairCheck(value: string) { this.s.pairCheck = value; }
-	get pairNote(): string { return this.s.pairNote; }
-	get account(): Account | null { return this.s.account; }
-	set account(value: Account | null) { this.s.account = value; }
-	get accountState(): AccountState | null { return this.s.accountState; }
-	set accountState(value: AccountState | null) { this.s.accountState = value; }
-	get accountNote(): string { return this.s.accountNote; }
-	set accountNote(value: string) { this.s.accountNote = value; }
-	/** Where to become a member, when the free week is over (else empty). */
-	get upgrade(): string { return this.s.upgrade; }
-	set upgrade(value: string) { this.s.upgrade = value; }
-	get signingIn(): boolean { return this.s.signingIn; }
-	set signingIn(value: boolean) { this.s.signingIn = value; }
-	set pairNote(value: string) { this.s.pairNote = value; }
-	get adding(): boolean { return this.s.adding; }
-	set adding(value: boolean) { this.s.adding = value; }
-	get checkNotice(): string { return this.s.checkNotice; }
-	set checkNotice(value: string) { this.s.checkNotice = value; }
-	get joining(): boolean { return this.s.joining; }
-	set joining(value: boolean) { this.s.joining = value; }
-	get relayAsk(): { invite: string; relay: string } | null { return this.s.relayAsk; }
-	set relayAsk(value: { invite: string; relay: string } | null) { this.s.relayAsk = value; }
-	get info(): DeviceInfo | null { return this.s.info; }
-	set info(value: DeviceInfo | null) { this.s.info = value; }
-	/** The computer getting speech, by language. */
-	get speechInstalls() { return this.s.speechInstalls; }
-	set speechInstalls(value: Record<string, SpeechInstall>) { this.s.speechInstalls = value; }
-	get offerResume(): boolean { return this.s.offerResume; }
-	set offerResume(value: boolean) { this.s.offerResume = value; }
-	get history(): HistoryEntry[] { return this.s.history; }
-	set history(value: HistoryEntry[]) { this.s.history = value; }
-	get goals(): Goal[] { return this.s.goals; }
-	set goals(value: Goal[]) { this.s.goals = value; }
-	get proposals(): Proposal[] { return this.s.proposals; }
-	set proposals(value: Proposal[]) { this.s.proposals = value; }
-	get toolLog(): { name: string; detail: string; at: string }[] { return this.s.toolLog; }
-	set toolLog(value: { name: string; detail: string; at: string }[]) { this.s.toolLog = value; }
-	get toasts(): { id: number; text: string }[] { return this.s.toasts; }
-	set toasts(value: { id: number; text: string }[]) { this.s.toasts = value; }
-	get prompts(): string[] { return this.s.prompts; }
-	set prompts(value: string[]) { this.s.prompts = value; }
-	get recentFolders(): string[] { return this.s.recentFolders; }
-	set recentFolders(value: string[]) { this.s.recentFolders = value; }
-	get voiceMode(): boolean { return this.s.voiceMode; }
-	set voiceMode(value: boolean) { this.s.voiceMode = value; }
-	get speakingId(): number { return this.s.speakingId; }
-	set speakingId(value: number) { this.s.speakingId = value; }
-	get speaking(): boolean { return this.s.speaking; }
-	set speaking(value: boolean) { this.s.speaking = value; }
-	get updating(): boolean { return this.s.updating; }
-	set updating(value: boolean) { this.s.updating = value; }
-	get enabled(): Record<string, boolean> { return this.s.enabled; }
-	set enabled(value: Record<string, boolean>) { this.s.enabled = value; }
 	get notes() { return this.s.notes; }
 	get speaker() { return this.s.speaker; }
 
@@ -284,107 +213,11 @@ export class Chat implements Host {
 		this.items.push({ kind: 'notice', id: nextId(), text, tone });
 	}
 
-	// ---- What components call, done by the parts --------------------------------
-	// The connection (connection.ts)
-	connect(keep = false) { return this.connection.connect(keep); }
-	reconnect() { return this.connection.reconnect(); }
-	/** Wait until this conversation's connection is up (or say why not). */
-	waitOnline() {
-		return this.connection.waitOnline();
-	}
-	ensureDevice(min: string, why: string) { return this.connection.ensureDevice(min, why); }
-	refreshAgents() { return this.connection.refreshAgents(); }
-
-	// The agent and its session (lifecycle.ts, config.svelte.ts)
-	prepare() { return this.lifecycle.prepare(); }
-	reset() { return this.lifecycle.reset(); }
-	setAgent(id: string) { return this.lifecycle.setAgent(id); }
-	openEntry(entry: HistoryEntry) { return this.lifecycle.openEntry(entry); }
-	resume(parked: Parked, quiet = false) { return this.lifecycle.resume(parked, quiet); }
-	setOption(configId: string, value: string) { return this.config.setOption(configId, value); }
-	setMode(id: string) { return this.config.setMode(id); }
-
-	// Prompts (turns.ts)
-	send(text: string, attachments: Attachment[] = [], recording?: Recording) { return this.turns.send(text, attachments, recording); }
-	sendNow(id: number) { return this.turns.sendNow(id); }
-	unqueue(id: number) { return this.turns.unqueue(id); }
-	sendFromWidget(title: string, text: string) { return this.turns.sendFromWidget(title, text); }
-	cancel() { return this.turns.cancel(); }
-
-	// Permission requests and page tools (permissions.ts, page-tools.svelte.ts)
-	answer(item: Extract<Item, { kind: 'permission' }>, optionId: string | null) { return this.permissions.answer(item, optionId); }
-	setEnabled(name: string, on: boolean) { return this.pageTools.setEnabled(name, on); }
-	ask(spec: FormSpec): Promise<Record<string, unknown> | null> { return this.pageTools.ask(spec); }
-	answerForm(item: Extract<Item, { kind: 'form' }>, values: Record<string, unknown> | null) { return this.pageTools.answerForm(item, values); }
-	widget(title: string, html: string) { return this.pageTools.widget(title, html); }
-	graph(spec: import('../render/GraphCard.svelte').GraphSpec) { return this.pageTools.graph(spec); }
-	chart(spec: import('../render/ChartCard.svelte').ChartSpec) { return this.pageTools.chart(spec); }
-	figure(id: string) { return this.pageTools.figure(id); }
-	deviceAction(request: DeviceAction): Promise<ToolResult> { return this.pageTools.deviceAction(request); }
-	finishDevice(item: Extract<Item, { kind: 'device' }>, outcome: string, result: ToolResult) { return this.pageTools.finishDevice(item, outcome, result); }
-	toast(text: string) { return this.pageTools.toast(text); }
-
-	// Speech (speech.ts)
-	speechInfo() { return this.speech.speechInfo(); }
-	warmSpeech() { return this.speech.warmSpeech(); }
-	previewVoice(lang: string, voice: string, text: string) { return this.speech.previewVoice(lang, voice, text); }
-	installSpeech(langs: string[] = []) { return this.speech.installSpeech(langs); }
-	readAloud(item: Extract<Item, { kind: 'agent' }>) { return this.speech.readAloud(item); }
-	setVoiceMode(on: boolean) { return this.speech.setVoiceMode(on); }
-
-	// Folders and files (files.ts, app-folder.ts)
-	listFolders(path?: string | null) { return this.files.listFolders(path); }
-	browse(path?: string | null) { return this.files.browse(path); }
-	createFolder(parent: string, name: string) { return this.files.createFolder(parent, name); }
-	addRoot(path: string) { return this.files.addRoot(path); }
-	useFolder(path: string) { return this.files.useFolder(path); }
-	openFile(path: string) { return this.files.openFile(path); }
-	fileExists(path: string) { return this.files.fileExists(path); }
-	useAppFolder() { return this.appFolder.useAppFolder(); }
-	loadLoop() { return this.appFolder.loadLoop(); }
-	answerProposal(proposal: Proposal, answer: 'approved' | 'declined', note = '') { return this.appFolder.answerProposal(proposal, answer, note); }
-
-	// The conversation list (conversations.svelte.ts, hub.svelte.ts)
-	/** A new conversation: the current one goes on in the background (its
-	 * agent keeps working), and a fresh one, made ready at once, is shown. */
-	newChat() {
-		return this.hub.newChat();
-	}
-	/** Reopen a past conversation: the agent replays it (`session/load`). */
-	/** Show a past conversation at once (as this browser kept it); its agent
-	 * is reopened when the person writes. Without a kept copy, the agent's
-	 * replay fills the screen (figures rebuilt from its tool calls). */
-	openHistory(entry: HistoryEntry) {
-		return this.hub.openHistory(entry);
-	}
-	forgetHistory(entry: HistoryEntry) { return this.conversations.forgetHistory(entry); }
-	setConversationTitle(title: string) { return this.conversations.setConversationTitle(title); }
-	renameConversation(sessionId: string, title: string) { return this.conversations.renameConversation(sessionId, title); }
-
-	// Computers and the wallet sign-in (computers.svelte.ts, wallet.ts)
-	init() { return this.computers.init(); }
-	join(invite: string, relay?: string) { return this.computers.join(invite, relay); }
+	// These calls intentionally hide additional options on their owners.
 	refreshPresence() { return this.computers.refreshPresence(); }
+	newChat() { return this.hub.newChat(); }
 	beginPairing(adding = false, invite?: string) { return this.computers.beginPairing(adding, invite); }
-	/** Pair through the other relay a join link named (the person agreed to it). */
-	pairThroughRelay() { return this.computers.pairThroughRelay(); }
-	cancelPairing() { return this.computers.cancelPairing(); }
-	deviceLabel(d: Device) { return this.computers.deviceLabel(d); }
-	/** Drop the current device from this page (pair it again to come back). */
-	forgetDevice() { return this.hub.forgetDevice(); }
 	dropCurrentDevice() { return this.computers.dropDevice(this.pairing?.current); }
-	selectDevice(id: string) { return this.hub.selectDevice(id); }
-	useDevice(id: string) { return this.computers.useDevice(id); }
-	signInWithWallet() { return this.wallet.signInWithWallet(); }
-	refreshAccount(initial = false) { return this.wallet.refreshAccount(initial); }
-	signOutWallet() { return this.wallet.signOutWallet(); }
-	accountList() { return this.wallet.accountList(); }
-	revokeBrowser(key: string) { return this.wallet.revokeBrowser(key); }
-	revokeEveryBrowser() { return this.wallet.revokeEveryBrowser(); }
-	retryAfterUpgrade() { return this.wallet.retryAfterUpgrade(); }
-
-	// Notifications (reminders.svelte.ts)
-	enableNotifications() { return this.reminders.enableNotifications(); }
 
 	/** End this conversation's agent and its connection (it leaves the
 	 * page's live conversations; its transcript stays kept). */
@@ -414,3 +247,58 @@ export class Chat implements Host {
 		this.reminders.close();
 	}
 }
+
+// The public Chat API is shared by components and page tools. Keep an
+// explicit allowlist, with types and defaults taken from the owners.
+const shared = [
+	'relay', 'pairing', 'online', 'pairState', 'pairCode', 'pairSeconds',
+	'pairCheck', 'account', 'accountState', 'accountNote', 'upgrade', 'signingIn',
+	'pairNote', 'adding', 'checkNotice', 'joining', 'relayAsk', 'info',
+	'speechInstalls', 'offerResume', 'history', 'goals', 'proposals', 'toolLog',
+	'toasts', 'prompts', 'recentFolders', 'voiceMode', 'speakingId', 'speaking',
+	'updating', 'enabled',
+] as const satisfies readonly (keyof Shared)[];
+for (const key of shared) {
+	Object.defineProperty(Chat.prototype, key, {
+		configurable: true,
+		get(this: Chat) { return this.s[key]; },
+		set(this: Chat, value) { Reflect.set(this.s, key, value); }
+	});
+}
+
+function forward<K extends string, T extends Record<K, (...args: never[]) => unknown>>(
+	part: (chat: Chat) => T, ...names: K[]
+): Pick<T, K> {
+	const methods = {} as Pick<T, K>;
+	for (const name of names) {
+		Object.defineProperty(methods, name, {
+			enumerable: true,
+			value(this: Chat, ...args: unknown[]) {
+				const owner = part(this);
+				return Reflect.apply(owner[name], owner, args);
+			}
+		});
+	}
+	return methods;
+}
+const methods = {
+	...forward((c): Connection => c.connection, 'connect', 'waitOnline', 'reconnect', 'ensureDevice', 'refreshAgents'),
+	...forward((c): Lifecycle => c.lifecycle, 'prepare', 'reset', 'setAgent', 'openEntry', 'resume'),
+	...forward((c): Config => c.config, 'setOption', 'setMode'),
+	...forward((c): Turns => c.turns, 'send', 'sendNow', 'unqueue', 'sendFromWidget', 'cancel'),
+	...forward((c): Permissions => c.permissions, 'answer'),
+	...forward((c): PageTools => c.pageTools, 'setEnabled', 'ask', 'answerForm', 'widget', 'graph', 'chart', 'figure', 'deviceAction', 'finishDevice', 'toast'),
+	...forward((c): Speech => c.speech, 'speechInfo', 'warmSpeech', 'previewVoice', 'installSpeech', 'readAloud', 'setVoiceMode'),
+	...forward((c): Files => c.files, 'listFolders', 'browse', 'createFolder', 'addRoot', 'useFolder', 'openFile', 'fileExists'),
+	...forward((c): AppFolder => c.appFolder, 'useAppFolder', 'loadLoop', 'answerProposal'),
+	...forward((c): Conversations => c.conversations, 'forgetHistory', 'setConversationTitle', 'renameConversation'),
+	...forward((c): Computers => c.computers, 'init', 'join', 'pairThroughRelay', 'cancelPairing', 'deviceLabel', 'useDevice'),
+	...forward((c): Hub => c.hub, 'openHistory', 'forgetDevice', 'selectDevice'),
+	...forward((c): Wallet => c.wallet, 'signInWithWallet', 'refreshAccount', 'signOutWallet', 'accountList', 'revokeBrowser', 'revokeEveryBrowser', 'retryAfterUpgrade'),
+	...forward((c): Reminders => c.reminders, 'enableNotifications'),
+};
+for (const [key, value] of Object.entries(methods)) {
+	Object.defineProperty(Chat.prototype, key, { value, writable: true, configurable: true });
+}
+type Methods = typeof methods;
+export interface Chat extends Pick<Shared, (typeof shared)[number]>, Methods {}

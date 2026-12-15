@@ -2,17 +2,10 @@
 // answer, including during voice conversations (PROTOCOL §3.5).
 
 import { NO_REPLY, type RpcId } from '../../../../../clients/ts/rpc.ts';
-import type { Chat } from './chat.svelte.ts';
 import type { Item } from './types.ts';
-import { nextId } from './util.ts';
+import { ChatPart, nextId } from './util.ts';
 
-export class Permissions {
-	readonly chat: Chat;
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
-
+export class Permissions extends ChatPart {
 	#answers = new Map<RpcId, { itemId: number; resolve: (result: unknown) => void }>();
 
 	request(params: any, rpcId: RpcId) {

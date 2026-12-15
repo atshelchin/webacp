@@ -6,6 +6,7 @@
 	// cannot list folders: then the path is typed.)
 	import { untrack } from 'svelte';
 	import Icon from '../ui/Icon.svelte';
+	import FolderNav from './FolderNav.svelte';
 	import ShareTree from './ShareTree.svelte';
 	import type { Chat, FolderList } from '../chat/chat.svelte.ts';
 	let { chat, onclose }: { chat: Chat; onclose: () => void } = $props();
@@ -45,8 +46,11 @@
 		const q = query.trim().toLowerCase();
 		return q && !isPath ? folders.filter((f) => f.name.toLowerCase().includes(q)) : folders;
 	});
-	const recent = $derived(chat.recentFolders.filter((f) => f !== chat.cwd && roots.some((r) => f.startsWith(r))).slice(0, 5));
 	const short = (path: string) => path.split('/').filter(Boolean).slice(-2).join('/');
+	const recent = $derived(chat.recentFolders
+		.filter((f) => f !== chat.cwd && roots.some((r) => f.startsWith(r)))
+		.slice(0, 5)
+		.map((path) => ({ path, name: short(path) })));
 
 	async function open(path: string | null) {
 		problem = '';
@@ -148,10 +152,7 @@
 
 <div class="picker" role="dialog" aria-label="Choose a folder">
 	{#if !sharingMode}
-		<div class="head">
-			<strong>Work in</strong>
-			<button class="icon-btn" onclick={onclose} aria-label="Close"><Icon name="x" size={16} /></button>
-		</div>
+		<FolderNav {legacy} {loading} onleave={onclose} bind:input bind:query onkeydown={onKey} places={recent} onchoose={(place) => pick(place.path)} />
 	{/if}
 
 	{#if sharingMode}
@@ -169,29 +170,6 @@
 		<input class="plain" bind:value={query} spellcheck="false" autocapitalize="off" placeholder={chat.cwd} />
 		<button class="primary" onclick={() => pick(query.trim() || chat.cwd)}>Use this folder</button>
 	{:else}
-		<div class="search-box">
-			<Icon name="search" size={15} />
-			<input
-				class="search"
-				bind:this={input}
-				bind:value={query}
-				onkeydown={onKey}
-				spellcheck="false"
-				autocapitalize="off"
-				autocomplete="off"
-				placeholder="Filter, or type a path like ~/projects"
-			/>
-			{#if loading}<span class="spin" aria-label="Loading"></span>{/if}
-		</div>
-
-		{#if recent.length && !query}
-			<div class="recent">
-				{#each recent as folder (folder)}
-					<button class="pill" onclick={() => pick(folder)} title={folder}><Icon name="clock" size={13} />{short(folder)}</button>
-				{/each}
-			</div>
-		{/if}
-
 		{#if chat.hasAppFolder && !query}
 			<button class="app-row" class:current={chat.inAppFolder} onclick={useApp} title={chat.info?.workspace ?? ''}>
 				<Icon name="data" size={16} />
@@ -271,89 +249,6 @@
 		padding: 12px;
 		z-index: 6;
 		box-sizing: border-box;
-	}
-	.head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		font-size: 14px;
-		padding-left: 4px;
-	}
-	.icon-btn {
-		all: unset;
-		cursor: pointer;
-		display: grid;
-		place-items: center;
-		width: 30px;
-		height: 30px;
-		border-radius: 8px;
-		color: var(--muted);
-	}
-	.icon-btn:hover {
-		background: var(--hover);
-	}
-	.search-box {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		padding: 0 12px;
-		height: 40px;
-		border: 1px solid var(--line);
-		border-radius: 10px;
-		background: var(--panel);
-		color: var(--muted);
-		flex: none;
-	}
-	.search-box:focus-within {
-		border-color: var(--accent-line);
-		background: var(--bg);
-	}
-	.search {
-		all: unset;
-		flex: 1;
-		min-width: 0;
-		font-size: 14px;
-		color: var(--text);
-	}
-	.spin {
-		width: 14px;
-		height: 14px;
-		border-radius: 50%;
-		border: 2px solid var(--line);
-		border-top-color: var(--accent);
-		animation: spin 0.7s linear infinite;
-	}
-	@keyframes spin {
-		to {
-			transform: rotate(360deg);
-		}
-	}
-	.recent {
-		display: flex;
-		gap: 6px;
-		overflow-x: auto;
-		scrollbar-width: none;
-		flex: none;
-	}
-	.pill {
-		all: unset;
-		cursor: pointer;
-		flex: none;
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		padding: 5px 10px;
-		border-radius: 999px;
-		border: 1px solid var(--line);
-		font-size: 12.5px;
-		color: var(--text);
-		max-width: 200px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.pill:hover {
-		background: var(--hover);
 	}
 	.crumbs {
 		display: flex;
@@ -572,9 +467,6 @@
 		.row {
 			padding: 12px 10px;
 			font-size: 15px;
-		}
-		.search {
-			font-size: 16px;
 		}
 	}
 </style>

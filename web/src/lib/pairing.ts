@@ -15,6 +15,7 @@ import {
 	presence as askPresence,
 	requestPairing
 } from '../../../clients/ts/pairing.ts';
+import { indexedStore } from './indexed-store.ts';
 
 export interface Device extends PairedDevice {
 	/** Found through the wallet sign-in (account.ts), not paired. */
@@ -28,31 +29,7 @@ export interface Pairing extends SharedPairing {
 	devices: Device[];
 }
 
-const DB = 'webacp';
-const STORE = 'pairings';
-
-function db(): Promise<IDBDatabase> {
-	return new Promise((resolve, reject) => {
-		const open = indexedDB.open(DB, 1);
-		open.onupgradeneeded = () => open.result.createObjectStore(STORE);
-		open.onsuccess = () => resolve(open.result);
-		open.onerror = () => reject(open.error);
-	});
-}
-
-async function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest): Promise<T> {
-	const conn = await db();
-	try {
-		return await new Promise<T>((resolve, reject) => {
-			const transaction = conn.transaction(STORE, mode);
-			const request = run(transaction.objectStore(STORE));
-			transaction.oncomplete = () => resolve(request.result as T);
-			transaction.onabort = () => reject(transaction.error ?? request.error);
-		});
-	} finally {
-		conn.close();
-	}
-}
+const tx = indexedStore('webacp', 'pairings');
 
 export async function loadPairing(relay: string): Promise<Pairing | undefined> {
 	const stored = await tx<(Pairing & { device?: string }) | undefined>('readonly', (s) => s.get(relay));

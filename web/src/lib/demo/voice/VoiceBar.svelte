@@ -5,6 +5,7 @@
 	// send early or to interrupt the voice. The words live in the chat; this
 	// bar only says where things stand. The person answers permission
 	// requests, forms and device requests in the chat.
+	import LoadingDots from '../ui/LoadingDots.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	import { Mic, Recorder, Turns } from './voice.ts';
@@ -160,7 +161,7 @@
 		{#if phase === 'listening' && !chat.speaking}
 			<span class="meter" aria-hidden="true">{#each bars as h, i (i)}<i style:transform="scaleY({h})"></i>{/each}</span>
 		{:else}
-			<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+			<LoadingDots fixed />
 		{/if}
 		<span class="status" aria-live="polite">{status}</span>
 		{#if problem}<span class="problem">{problem}</span>{/if}
@@ -251,32 +252,6 @@
 		background: var(--accent);
 		transform-origin: center;
 		transition: transform 0.08s linear;
-	}
-	.dots {
-		flex: none;
-		display: inline-flex;
-		gap: 4px;
-	}
-	.dots i {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--muted);
-		animation: blink 1.2s infinite ease-in-out;
-	}
-	.dots i:nth-child(2) {
-		animation-delay: 0.15s;
-	}
-	.dots i:nth-child(3) {
-		animation-delay: 0.3s;
-	}
-	@keyframes blink {
-		0%, 80%, 100% {
-			opacity: 0.25;
-		}
-		40% {
-			opacity: 1;
-		}
 	}
 	.actions {
 		flex: none;

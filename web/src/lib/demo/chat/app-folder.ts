@@ -4,7 +4,7 @@
 
 import { answered, goalOf, isOpen, proposalOf, sortProposals, type Goal, type Proposal } from '../coach/loop.ts';
 import type { Chat } from './chat.svelte.ts';
-import { atLeast, message } from './util.ts';
+import { ChatPart, atLeast, message } from './util.ts';
 
 type Entry = { name: string; path: string; folder: boolean; size?: number; modified?: number };
 type Cached<T> = { path: string; size: number; modified: number; expires: number; units: number; item: T };
@@ -53,13 +53,7 @@ function context(chat: Chat) {
 	return { conn, loop, current };
 }
 
-export class AppFolder {
-	readonly chat: Chat;
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
-
+export class AppFolder extends ChatPart {
 	/** This page's own folder on the computer: where agents keep the app's
 	 * data (docs/PROTOCOL.md §3.11). Made on first use. */
 	async useAppFolder() {

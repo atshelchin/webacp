@@ -5,18 +5,12 @@
 
 import { RpcError } from '../../../../../clients/ts/rpc.ts';
 import type { DeviceAction, FormSpec, PageTool, ToolResult } from '../tools/tools.ts';
-import type { Chat } from './chat.svelte.ts';
 import type { Item } from './types.ts';
-import { message, nextId } from './util.ts';
+import { ChatPart, message, nextId } from './util.ts';
 
-export class PageTools {
-	readonly chat: Chat;
+export class PageTools extends ChatPart {
 	/** The request a page tool is running for (cards keep it, to be cancelled). */
 	#call: number | string | undefined;
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
 
 	#tools: PageTool[] = [];
 

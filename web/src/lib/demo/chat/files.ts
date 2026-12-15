@@ -5,17 +5,10 @@
 import { RpcError } from '../../../../../clients/ts/rpc.ts';
 import { fileLink, kindOf } from '../../files/link.ts';
 import { withoutLine } from '../files/path.ts';
-import type { Chat } from './chat.svelte.ts';
 import type { FolderList } from './types.ts';
-import { atLeast, message, nextId } from './util.ts';
+import { ChatPart, atLeast, message, nextId, saveJson } from './util.ts';
 
-export class Files {
-	readonly chat: Chat;
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
-
+export class Files extends ChatPart {
 	// ---- Folders ------------------------------------------------------------
 	/** The subfolders of `path` (inside the shared folders), or the shared folders. */
 	listFolders(path?: string | null): Promise<FolderList> {
@@ -57,7 +50,7 @@ export class Files {
 
 	rememberFolder(path: string) {
 		this.chat.recentFolders = [path, ...this.chat.recentFolders.filter((f) => f !== path)].slice(0, 8);
-		localStorage.setItem('webacp.folders', JSON.stringify(this.chat.recentFolders));
+		saveJson('webacp.folders', this.chat.recentFolders);
 	}
 
 	// ---- Files the agent names ------------------------------------------------

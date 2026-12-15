@@ -3,18 +3,12 @@
 // saved as it changes, read back when it is opened again, and this tab's
 // conversation brought back after a reload.
 
-import type { Chat } from './chat.svelte.ts';
 import { loadTranscript, saveTranscript } from './transcripts.ts';
 import type { DeviceInfo, Item, Restored } from './types.ts';
-import { loadJson, loadSessionJson, nextId } from './util.ts';
+import { ChatPart, loadJson, nextId, saveJson } from './util.ts';
 
-export class Keeping {
-	readonly chat: Chat;
+export class Keeping extends ChatPart {
 	#saveTimer: ReturnType<typeof setTimeout> | undefined;
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
 
 	/** In the conversation's effect root (its constructor). */
 	watch() {
@@ -56,14 +50,8 @@ export class Keeping {
 		const current = { sessionId: chat.sessionId, agent: chat.agentId, cwd: chat.cwd, record: chat.history.find((h) => h.sessionId === chat.sessionId)?.record };
 		// This tab's pointer, restored on refresh; the global key is only a
 		// fallback for a brand-new tab that has no pointer of its own.
-		try {
-			const json = JSON.stringify(current);
-			sessionStorage.setItem(`webacp.current.${device}`, json);
-			localStorage.setItem(`webacp.last.${device}`, json);
-		} catch (error) {
-			// A full storage quota must not prevent closing the socket on navigation.
-			console.warn('Could not remember the current conversation', error);
-		}
+		saveJson(`webacp.current.${device}`, current, 'sessionStorage');
+		saveJson(`webacp.last.${device}`, current);
 	}
 
 	/** A kept transcript, with what can no longer be answered closed. */
@@ -97,10 +85,10 @@ export class Keeping {
 		chat.s.restoreTried = true;
 		const device = chat.device?.id ?? '';
 		const pointer = `webacp.current.${device}`;
-		const current = loadSessionJson<Restored | null>(pointer, null);
+		const current = loadJson<Restored | null>(pointer, null, 'sessionStorage');
 		const last = current?.sessionId ? current : loadJson<Restored | null>(`webacp.last.${device}`, null);
 		if (!last?.sessionId) return;
-		if (!current?.sessionId) sessionStorage.setItem(pointer, JSON.stringify(last));
+		if (!current?.sessionId) saveJson(pointer, last, 'sessionStorage');
 		const conn = chat.conn;
 		const kept = await this.transcript(last.sessionId);
 		if (!kept || chat.items.length || chat.conn !== conn || chat.device?.id !== device) return;

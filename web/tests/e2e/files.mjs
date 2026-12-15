@@ -3,7 +3,7 @@
 // web pages and SVG show on the preview origin with their pictures and styles but no script, no redirect and
 // nothing from outside their folder, files with secrets are refused, a browser that knows no computer is asked
 // to sign in, and inside the demo the viewer reads through the demo's connection and widgets run on the preview
-// origin, cut off from the page. Real relay, real `webacp`, no agent. System Chrome, headless.
+// origin, cut off from the page. Local relay, real `webacp`, fake agent. System Chrome, headless.
 //
 //   node tests/e2e/files.mjs <webacp> <root>
 //
@@ -11,7 +11,7 @@
 // `wrangler dev --port 5282` in preview/), RELAY (default ws://127.0.0.1:8787).
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
+import { testDevice, useTestAgent } from './test-device.mjs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 
@@ -28,9 +28,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const str = JSON.stringify;
 
 const root = fs.realpathSync(rootArg);
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'webacp-viewer-'));
+const { home, env } = testDevice('viewer');
 const dir = fs.mkdtempSync(path.join(root, 'viewer-'));
-const env = { ...process.env, WEBACP_HOME: home, RUST_LOG: 'webacp=info' };
 
 // The files.
 const wav = (seconds) => {
@@ -73,7 +72,7 @@ const video = !spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc
 // which then refuse their frames from localhost: off, for this test's own servers.
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-features=LocalNetworkAccessChecks'] });
 const context = await browser.newContext();
-await context.addInitScript(({ relay }) => localStorage.setItem('webacp.relay', relay), { relay: RELAY });
+await useTestAgent(context, RELAY);
 const page = await context.newPage();
 const shot = (p, name) => p.screenshot({ path: path.join(home, `${name}.png`) }).catch(() => {});
 let up;
@@ -362,6 +361,7 @@ try {
 } finally {
 	up?.kill();
 	await browser.close();
+	if (!failures) fs.rmSync(home, { recursive: true, force: true });
 	fs.rmSync(dir, { recursive: true, force: true });
 }
 console.log(failures ? `${failures} failed (screenshots in ${home})` : 'all passed');

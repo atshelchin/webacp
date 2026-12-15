@@ -3,20 +3,13 @@
 // person's choices kept per agent for the next sessions, and changes made
 // during a reply held until the turn ends.
 
-import type { Chat } from './chat.svelte.ts';
 import type { ConfigChoice } from './types.ts';
-import { loadJson, message } from './util.ts';
+import { ChatPart, loadJson, message, saveJson } from './util.ts';
 
 /** The config option categories shown as composer chips (the mode has its own). */
 const CHIP_CATEGORIES = ['model', 'thought_level'];
 
-export class Config {
-	readonly chat: Chat;
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
-
+export class Config extends ChatPart {
 	/** The agent's config option selects, kept for the next session too. */
 	takeOptions(options: any[] | undefined) {
 		if (!Array.isArray(options)) return;
@@ -30,7 +23,7 @@ export class Config {
 				// Options may come in groups: flatten them.
 				options: (o.options ?? []).flatMap((x: any) => (Array.isArray(x.options) ? x.options : [x])).map((x: any) => ({ value: x.value, name: x.name, description: x.description }))
 			}));
-		localStorage.setItem(`webacp.options.${this.chat.agentId}`, JSON.stringify($state.snapshot(this.chat.configOptions)));
+		saveJson(`webacp.options.${this.chat.agentId}`, $state.snapshot(this.chat.configOptions));
 	}
 
 	/** Before a session: the selects seen last time for this agent. */
@@ -45,7 +38,7 @@ export class Config {
 		const chat = this.chat;
 		const choices = chat.s.choices;
 		choices[chat.agentId] = { ...(choices[chat.agentId] ?? {}), [configId]: value };
-		localStorage.setItem('webacp.choices', JSON.stringify(choices));
+		saveJson('webacp.choices', choices);
 		const option = chat.configOptions.find((o) => o.id === configId);
 		const previous = option?.currentValue;
 		if (option) option.currentValue = value;

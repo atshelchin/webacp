@@ -5,6 +5,8 @@
 	// it; a typed path works too. Desktop: arrows move and open, Enter shares.
 	import { tick, untrack } from 'svelte';
 	import Icon from '../ui/Icon.svelte';
+	import Spinner from '../ui/Spinner.svelte';
+	import FolderNav from './FolderNav.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	let { chat, onshared, onback }: { chat: Chat; onshared: (path: string) => void; onback: () => void } = $props();
 
@@ -22,20 +24,18 @@
 	/** The visible rows, depth first; the filter keeps matches and the way to them. */
 	const rows = $derived.by(() => {
 		const out: Node[] = [];
-		const q = filter.trim().toLowerCase();
+		const q = isPath ? '' : filter.trim().toLowerCase();
 		const visit = (nodes: Node[]) => {
 			for (const n of nodes) {
-				if (q && !isPath && !matches(n, q)) continue;
-				out.push(n);
+				const after = out.push(n);
 				if (n.open && n.children) visit(n.children);
+				// A descendant kept below this row already makes the row part of its path.
+				if (q && out.length === after && !n.name.toLowerCase().includes(q)) out.pop();
 			}
 		};
 		visit(roots);
 		return out;
 	});
-	function matches(n: Node, q: string): boolean {
-		return n.name.toLowerCase().includes(q) || (n.open && !!n.children?.some((c) => matches(c, q)));
-	}
 	const chosen = $derived(rows.find((r) => r.path === selected));
 
 	async function load(node: Node | null): Promise<Node[]> {
@@ -127,29 +127,7 @@
 </script>
 
 <div class="share" role="dialog" aria-label="Share a folder">
-	<div class="head">
-		<button class="icon-btn" onclick={onback} aria-label="Back"><Icon name="chevron-right" size={16} /></button>
-		<strong>Share a folder</strong>
-		<span class="spacer"></span>
-	</div>
-	<p class="about">The agent can then work in it and everything inside. Only folder names are shown here.</p>
-
-	{#if unsupported}
-		<p class="about">Update webacp on your computer to browse its folders here; until then, type a path.</p>
-	{/if}
-
-	<div class="search-box">
-		<Icon name="search" size={15} />
-		<input bind:value={filter} onkeydown={onKey} placeholder="Filter, or type a path like ~/projects" spellcheck="false" autocapitalize="off" autocomplete="off" />
-	</div>
-
-	{#if roots.length > 1 && !filter}
-		<div class="places">
-			{#each roots as place (place.path)}
-				<button class="place" class:on={place.open} onclick={() => jump(place)}><Icon name={place.kind === 'home' ? 'computer' : 'folder'} size={13} />{place.name}</button>
-			{/each}
-		</div>
-	{/if}
+	<FolderNav sharing legacy={unsupported} onleave={onback} bind:query={filter} onkeydown={onKey} places={roots.length > 1 ? roots : []} onchoose={jump} />
 
 	<div class="tree" role="tree" aria-label="Folders on your computer" tabindex="-1" onkeydown={onKey} bind:this={tree}>
 		{#if isPath}
@@ -158,7 +136,7 @@
 			{#each rows as node (node.path)}
 				<div class="row-wrap" class:selected={node.path === selected} style:--depth={node.depth} role="treeitem" aria-expanded={node.open} aria-selected={node.path === selected} data-path={node.path}>
 					<button class="twisty" class:open={node.open} onclick={() => toggle(node)} aria-label={node.open ? 'Close' : 'Open'} tabindex="-1">
-						{#if node.loading}<span class="spin"></span>{:else}<Icon name="chevron-right" size={14} />{/if}
+						{#if node.loading}<Spinner />{:else}<Icon name="chevron-right" size={14} />{/if}
 					</button>
 					<button class="row" onclick={() => (selected = node.path)} ondblclick={() => toggle(node)}>
 						<Icon name={node.kind === 'home' ? 'computer' : 'folder'} size={16} />
@@ -187,88 +165,6 @@
 		gap: 10px;
 		min-height: 0;
 		flex: 1;
-	}
-	.head {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		font-size: 14px;
-	}
-	.spacer {
-		flex: 1;
-	}
-	.icon-btn {
-		all: unset;
-		cursor: pointer;
-		display: grid;
-		place-items: center;
-		width: 30px;
-		height: 30px;
-		border-radius: 8px;
-		color: var(--muted);
-	}
-	.icon-btn :global(svg) {
-		transform: rotate(180deg);
-	}
-	.icon-btn:hover {
-		background: var(--hover);
-	}
-	.about {
-		margin: 0;
-		font-size: 12.5px;
-		color: var(--muted);
-		padding: 0 4px;
-	}
-	.search-box {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		padding: 0 12px;
-		height: 40px;
-		border: 1px solid var(--line);
-		border-radius: 10px;
-		background: var(--panel);
-		color: var(--muted);
-		flex: none;
-	}
-	.search-box:focus-within {
-		border-color: var(--accent-line);
-		background: var(--bg);
-	}
-	.search-box input {
-		all: unset;
-		flex: 1;
-		min-width: 0;
-		font-size: 14px;
-		color: var(--text);
-	}
-	.places {
-		display: flex;
-		gap: 6px;
-		overflow-x: auto;
-		scrollbar-width: none;
-		flex: none;
-	}
-	.place {
-		all: unset;
-		cursor: pointer;
-		flex: none;
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		padding: 5px 11px;
-		border-radius: 999px;
-		border: 1px solid var(--line);
-		font-size: 12.5px;
-		color: var(--text);
-	}
-	.place:hover {
-		background: var(--hover);
-	}
-	.place.on {
-		background: var(--accent-soft);
-		border-color: var(--accent-line);
-		color: var(--accent);
 	}
 	.tree {
 		overflow: auto;
@@ -350,19 +246,6 @@
 		color: var(--bad);
 		padding: 8px 10px;
 	}
-	.spin {
-		width: 12px;
-		height: 12px;
-		border-radius: 50%;
-		border: 2px solid var(--line);
-		border-top-color: var(--accent);
-		animation: spin 0.7s linear infinite;
-	}
-	@keyframes spin {
-		to {
-			transform: rotate(360deg);
-		}
-	}
 	.foot {
 		display: flex;
 		align-items: center;
@@ -404,9 +287,6 @@
 		.row {
 			font-size: 15px;
 			padding: 11px 10px 11px 2px;
-		}
-		.search-box input {
-			font-size: 16px;
 		}
 	}
 </style>

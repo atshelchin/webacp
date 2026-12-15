@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { test } from 'node:test';
+import { pairingStore } from './pairing-store.mjs';
 import { FakeDevice } from '../../../clients/ts/fake-device.ts';
 import { checkCode, commitment } from '../../../clients/ts/keys.ts';
 
@@ -22,30 +23,7 @@ globalThis.localStorage = {
 globalThis.location = { hash: '', pathname: '/demo', search: '' };
 globalThis.history = { replaceState: (_s, _t, url) => void (location.hash = url.includes('#') ? url.slice(url.indexOf('#')) : '') };
 const pairings = new Map();
-const later = (value) => {
-	const request = {};
-	setTimeout(() => ((request.result = value), request.onsuccess?.()));
-	return request;
-};
-globalThis.indexedDB = {
-	open: () =>
-		later({
-			close() {},
-			transaction: () => ({
-				objectStore() {
-					const request = (result) => {
-						setTimeout(() => this.oncomplete?.());
-						return { result };
-					};
-					return {
-						get: (key) => request(pairings.get(key)),
-						put: (value, key) => request(void pairings.set(key, structuredClone(value))),
-						delete: (key) => request(void pairings.delete(key))
-					};
-				}
-			})
-		})
-};
+globalThis.indexedDB = pairingStore(pairings);
 /** The relay's answers: `approved` names the computer (its id, key and name). The first status says the computer
  * answered the check with `DEVICE_NONCE` (§2.2); the next ones, after the page revealed, that it approved; or
  * `rejected`, when set. */
@@ -290,24 +268,9 @@ test('a pairing write waits for the commit and closes the database on abort', as
 	const original = globalThis.indexedDB;
 	t.after(() => { globalThis.indexedDB = original; });
 	const failure = new Error('quota exceeded');
-	let closed = 0;
-	globalThis.indexedDB = {
-		open: () => later({
-			transaction: () => ({
-				error: failure,
-				objectStore() {
-					return { put: () => {
-						const request = later(undefined);
-						setTimeout(() => this.onabort());
-						return request;
-					} };
-				}
-			}),
-			close: () => closed++
-		})
-	};
+	globalThis.indexedDB = pairingStore(new Map(), failure);
 	await assert.rejects(savePairing({ relay: DEFAULT }), failure);
-	assert.equal(closed, 1);
+	assert.equal(indexedDB.closed, 1);
 });
 
 test('when wallet access ends, the active account computer is replaced before reconnecting', async () => {

@@ -3,6 +3,7 @@
 	// blocks it wrote (charts, graphs, diagrams) drawn where they stand.
 	// Parts are keyed by position, so a finished figure is not redrawn while
 	// the rest of the message streams in.
+	import LoadingDots from '../ui/LoadingDots.svelte';
 	import Markdown from './Markdown.svelte';
 	import GraphCard from './GraphCard.svelte';
 	import ChartCard from './ChartCard.svelte';
@@ -33,7 +34,7 @@
 		<div class="figure"><MermaidBlock source={part.source} /></div>
 	{:else if part.kind === 'pending'}
 		<div class="figure pending" class:broken={part.broken}>
-			{#if part.broken}This {part.lang} could not be read (the JSON is not valid).{:else}<span class="dots"><i></i><i></i><i></i></span> Drawing the {part.lang === 'mermaid' ? 'diagram' : part.lang}…{/if}
+			{#if part.broken}This {part.lang} could not be read (the JSON is not valid).{:else}<LoadingDots /> Drawing the {part.lang === 'mermaid' ? 'diagram' : part.lang}…{/if}
 		</div>
 	{/if}
 {/each}
@@ -55,32 +56,5 @@
 	}
 	.pending.broken {
 		color: var(--bad);
-	}
-	.dots {
-		display: inline-flex;
-		gap: 4px;
-	}
-	.dots i {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--muted);
-		animation: blink 1.2s infinite ease-in-out;
-	}
-	.dots i:nth-child(2) {
-		animation-delay: 0.15s;
-	}
-	.dots i:nth-child(3) {
-		animation-delay: 0.3s;
-	}
-	@keyframes blink {
-		0%,
-		80%,
-		100% {
-			opacity: 0.25;
-		}
-		40% {
-			opacity: 1;
-		}
 	}
 </style>

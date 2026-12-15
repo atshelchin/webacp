@@ -1,6 +1,17 @@
 // Small helpers the chat's parts share: item ids, versions, titles, errors,
 // and reading what this browser kept.
 
+import type { Chat } from './chat.svelte.ts';
+
+/** Every part operates on the same reactive conversation. */
+export abstract class ChatPart {
+	readonly chat: Chat;
+
+	constructor(chat: Chat) {
+		this.chat = chat;
+	}
+}
+
 let nextItemId = 1;
 /** A new id for a transcript item, a queued message or a toast (one counter for the page). */
 export const nextId = () => nextItemId++;
@@ -28,18 +39,26 @@ export const message = (error: unknown) => (error instanceof Error ? error.messa
 /** The file the device records a session in (`.webacp/conversations/`). */
 export const recordFile = (sessionId: string) => `${sessionId.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '')}.jsonl`;
 
-export function loadJson<T>(key: string, fallback: T): T {
+type Store = 'localStorage' | 'sessionStorage';
+
+export function loadJson<T>(key: string, fallback: T, store: Store = 'localStorage'): T {
 	try {
-		return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback;
+		const value = JSON.parse(globalThis[store].getItem(key) ?? 'null');
+		if (fallback !== null && (typeof value !== typeof fallback || Array.isArray(value) !== Array.isArray(fallback))) return fallback;
+		return value ?? fallback;
 	} catch {
 		return fallback;
 	}
 }
 
-export function loadSessionJson<T>(key: string, fallback: T): T {
+// An unavailable or full browser cache must not interrupt a live turn.
+// Only for recoverable UI state, never credentials or authorization.
+export function saveJson(key: string, value: unknown, store: Store = 'localStorage') {
 	try {
-		return JSON.parse(sessionStorage.getItem(key) ?? 'null') ?? fallback;
+		const json = JSON.stringify(value);
+		const storage = globalThis[store];
+		if (storage.getItem(key) !== json) storage.setItem(key, json);
 	} catch {
-		return fallback;
+		console.warn('Could not save chat preferences or history in this browser.');
 	}
 }

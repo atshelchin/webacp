@@ -2,19 +2,14 @@
 // action) while they are elsewhere: a system notification (notifications.ts),
 // closed when they come back or answer.
 
-import type { Chat } from './chat.svelte.ts';
 import { ask as askNotification, show as showNote } from './notifications.ts';
 import type { WaitingItem } from './types.ts';
+import { ChatPart } from './util.ts';
 
-export class Reminders {
-	readonly chat: Chat;
+export class Reminders extends ChatPart {
 	/** The notification shown for a waiting card, and that card's item id. */
 	#note: Notification | null = null;
 	#noteItem = 0;
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
 
 	/** In the conversation's effect root (its constructor). */
 	watch() {

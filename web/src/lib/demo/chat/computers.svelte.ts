@@ -6,18 +6,12 @@ import { approvedDevice, pairingFetch, rejectionText } from '../../../../../clie
 import { loadAccount } from '../../account.ts';
 import { type Device, type Pairing, forgetPairing, loadPairing, pairingStatus, presence, relayFor, savePairing, startPairing } from '../../pairing.ts';
 import type { Chat } from './chat.svelte.ts';
-import { message } from './util.ts';
+import { ChatPart, message } from './util.ts';
 
 const APP_NAME = 'webacp demo';
 const EXPIRED = 'The code expired. Get a new code or scan a fresh QR code.';
 
-export class Computers {
-	readonly chat: Chat;
-
-	constructor(chat: Chat) {
-		this.chat = chat;
-	}
-
+export class Computers extends ChatPart {
 	snapshot = () => $state.snapshot(this.chat.pairing) as Pairing;
 
 	deviceLabel(d: Device) {

@@ -1,8 +1,10 @@
 // Voice: recording what the person says (as 16 kHz mono WAV, which every
 // whisper reads without conversion), noticing when they stop talking, and
 // reading replies aloud with this browser's voice (`speechSynthesis`).
+import { encodeWav, languageOf, SentenceStream, speechText } from '../../../../../clients/ts/voice.ts';
 import { unb64 } from '../../../../../clients/ts/base64url.ts';
 
+export { languageOf };
 export type Recording = { data: string; mime: 'audio/wav'; seconds: number; url: string };
 
 const RATE = 16_000;
@@ -103,27 +105,7 @@ export async function toWav(blob: Blob): Promise<Recording> {
 	source.start();
 	const samples = (await offline.startRendering()).getChannelData(0);
 
-	const bytes = new ArrayBuffer(44 + samples.length * 2);
-	const view = new DataView(bytes);
-	const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
-	text(0, 'RIFF');
-	view.setUint32(4, 36 + samples.length * 2, true);
-	text(8, 'WAVE');
-	text(12, 'fmt ');
-	view.setUint32(16, 16, true);
-	view.setUint16(20, 1, true); // PCM
-	view.setUint16(22, 1, true); // mono
-	view.setUint32(24, RATE, true);
-	view.setUint32(28, RATE * 2, true);
-	view.setUint16(32, 2, true);
-	view.setUint16(34, 16, true);
-	text(36, 'data');
-	view.setUint32(40, samples.length * 2, true);
-	for (let i = 0; i < samples.length; i++) {
-		const s = Math.max(-1, Math.min(1, samples[i]));
-		view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-	}
-	const wav = new Blob([bytes], { type: 'audio/wav' });
+	const wav = new Blob([encodeWav(samples, RATE)], { type: 'audio/wav' });
 	return { data: await base64(wav), mime: 'audio/wav', seconds: decoded.duration, url: URL.createObjectURL(wav) };
 }
 
@@ -170,97 +152,10 @@ export const formatSeconds = (s: number) => `${Math.floor(s / 60)}:${String(Math
 
 // ---- Speaking ---------------------------------------------------------------
 
-/** The language of a text by its script, as a BCP 47 tag for the browser. */
-export function languageOf(text: string): string | undefined {
-	const kana = (text.match(/[぀-ヿ]/g) ?? []).length;
-	const hangul = (text.match(/[가-힯]/g) ?? []).length;
-	const han = (text.match(/[一-鿿]/g) ?? []).length;
-	const latinWords = (text.match(/[a-z]/gi) ?? []).length / 5;
-	if (kana && kana + han > latinWords) return 'ja-JP';
-	if (hangul && hangul > latinWords) return 'ko-KR';
-	if (han && han > latinWords) return 'zh-CN';
-	return undefined;
-}
-
-/** Markdown as it should sound: no code, no symbols, links as their text. */
-export function speakable(markdown: string): string {
-	return markdown
-		.replace(/```[\s\S]*?```/g, ' ')
-		.replace(/\{\{fig-\d+\}\}/g, ' ')
-		.replace(/`([^`]*)`/g, '$1')
-		.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-		.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-		.replace(/^\s*\|.*\|\s*$/gm, ' ')
-		.replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
-		.replace(/(\*\*|__|\*|_|~~)(?=\S)([^*_~]+?)\1/g, '$2')
-		.replace(/\$\$?[^$]*\$\$?/g, ' ')
-		.replace(/https?:\/\/\S+/g, ' ')
-		.replace(/\s+/g, ' ')
-		.trim();
-}
-
-/**
- * Cuts a reply that is still streaming into sentences to speak, as soon as
- * each is complete. Code blocks are skipped: an open one holds everything
- * after it back until it closes.
- */
-export class Sentences {
-	#taken = 0;
-	/** Nothing said yet: the first piece may end at a comma, so the voice
-	 * starts sooner (a first sentence can be long). */
-	#first = true;
-
-	/** The new complete sentences in `full` (the whole reply so far). */
-	take(full: string, final = false): string[] {
-		let text = full.replace(/```[\s\S]*?```/g, (block) => ' '.repeat(block.length));
-		const open = text.indexOf('```');
-		if (open >= 0) text = text.slice(0, open);
-		let end = text.length;
-		if (!final) {
-			// Up to the last sentence end (or line break) we have.
-			const re = /[。！？!?；;\n]|[.:](?=\s)/g;
-			let last = -1;
-			for (const m of text.matchAll(re)) last = m.index! + m[0].length;
-			end = last;
-		}
-		if (this.#first) {
-			// The first clause, as soon as it is there.
-			const comma = /[，,、：:](?=\s|[^\d])/g;
-			comma.lastIndex = this.#taken;
-			for (const m of text.matchAll(comma)) {
-				const at = m.index! + m[0].length;
-				if (m.index! < this.#taken || (end > this.#taken && at >= end)) break;
-				if (speakable(text.slice(this.#taken, at)).length >= 8) {
-					const first = speakable(text.slice(this.#taken, at));
-					this.#taken = at;
-					this.#first = false;
-					return [first, ...this.take(full, final)];
-				}
-			}
-		}
-		if (end <= this.#taken) return [];
-		const chunk = text.slice(this.#taken, end);
-		this.#taken = end;
-		this.#first = false;
-		// Short pieces join the next one, so the voice does not stutter.
-		const parts = chunk.split(/(?<=[。！？!?；;\n]|[.:](?=\s))/);
-		const out: string[] = [];
-		let carry = '';
-		for (const part of parts) {
-			carry += part;
-			if (speakable(carry).length >= 24) {
-				out.push(speakable(carry));
-				carry = '';
-			}
-		}
-		if (carry && speakable(carry)) out.push(speakable(carry));
-		return out;
-	}
-
-	reset() {
-		this.#taken = 0;
-		this.#first = true;
-	}
+// Only the demo uses {{fig-N}} as a placeholder for a figure.
+export const speakable = (text: string) => speechText(text, true);
+export class Sentences extends SentenceStream {
+	constructor() { super(speakable); }
 }
 
 type Synth = (text: string) => Promise<{ mimeType: string; data: string }>;

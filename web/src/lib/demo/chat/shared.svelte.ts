@@ -11,6 +11,15 @@ import { loadJson, nextId } from './util.ts';
 
 const PUBLIC_RELAY = 'wss://relay.webacp.dev';
 
+// The first demo stored no record path, segments or title metadata.
+function validHistoryEntry(e: HistoryEntry): boolean {
+	return e.sessionId.length > 0 && typeof e.title === 'string' && typeof e.cwd === 'string' &&
+		typeof e.agent === 'string' && typeof e.agentName === 'string' &&
+		(e.record === undefined || typeof e.record === 'string') &&
+		(e.titleBy === undefined || e.titleBy === 'user' || e.titleBy === 'agent') &&
+		(e.titleAt === undefined || Number.isFinite(e.titleAt));
+}
+
 function initialRelay() {
 	const stored = localStorage.getItem('webacp.relay');
 	if (!stored) return import.meta.env.DEV ? 'ws://127.0.0.1:8787' : PUBLIC_RELAY;
@@ -62,7 +71,7 @@ export class Shared {
 	proposals = $state<Proposal[]>([]);
 	loopWarning = $state('');
 	notes = new Notes();
-	enabled = $state<Record<string, boolean>>(loadEnabled());
+	enabled = $state<Record<string, boolean>>(loadJson('webacp.tools', {}));
 	toolLog = $state<{ name: string; detail: string; at: string }[]>([]);
 	toasts = $state<{ id: number; text: string }[]>([]);
 	/** What the person sent before, newest last (↑ / ↓ in the composer). */
@@ -88,7 +97,7 @@ export class Shared {
 	notifyOn = $state(localStorage.getItem('webacp.notify') === 'on');
 	/** The list is shared by every tab of this app; the pointer to "this
 	 * tab's conversation" is not (it lives in sessionStorage, see Chat). */
-	readonly sync = new HistorySync<HistoryEntry>({ resolve: resolveHistoryEntry, keep: isUserTitle });
+	readonly sync = new HistorySync<HistoryEntry>({ resolve: resolveHistoryEntry, keep: isUserTitle, valid: validHistoryEntry });
 
 	readonly #events = new AbortController();
 	readonly #stopEffects: () => void;
@@ -135,13 +144,5 @@ export class Shared {
 			});
 			return () => unwatch?.();
 		});
-	}
-}
-
-function loadEnabled(): Record<string, boolean> {
-	try {
-		return JSON.parse(localStorage.getItem('webacp.tools') ?? '{}');
-	} catch {
-		return {};
 	}
 }
