@@ -10,16 +10,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { RELAY, HTTP, b64, sleep, within, check, finish } from "./lib.mjs";
 
 const [bin, root, models] = process.argv.slice(2);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const RELAY = "ws://127.0.0.1:8787";
-const HTTP = "http://127.0.0.1:8787";
-let failures = 0;
-const check = (ok, what, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${what}${!ok && extra !== "" ? `  (${extra})` : ""}`); if (!ok) failures++; };
-const b64 = (buf) => Buffer.from(buf).toString("base64url");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const within = (p, ms) => Promise.race([p, sleep(ms).then(() => "timeout")]);
 const str = JSON.stringify;
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "webacp-speech-"));
@@ -208,5 +202,4 @@ try {
   await sleep(300);
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 }
-console.log(failures ? `\n${failures} FAILED` : "\nall passed");
-process.exit(failures ? 1 : 0);
+finish();

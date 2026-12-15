@@ -10,18 +10,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { RELAY, HTTP, b64, sleep, within, check, finish, results } from "./lib.mjs";
 
 const [bin, rootArg] = process.argv.slice(2);
-const RELAY = process.env.WEBACP_E2E_RELAY ?? "ws://127.0.0.1:8787";
-const HTTP = RELAY.replace(/^ws/, "http");
 const fake = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-agent.mjs");
 const scratch = os.tmpdir();
-let failures = 0;
 const str = JSON.stringify;
-const check = (ok, what, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${what}${!ok && extra !== "" ? `  (${typeof extra === "string" ? extra : str(extra)})`.slice(0, 900) : ""}`); if (!ok) failures++; };
-const b64 = (buf) => Buffer.from(buf).toString("base64url");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const within = (p, ms) => Promise.race([p, sleep(ms).then(() => "timeout")]);
 
 const root = fs.realpathSync(rootArg);
 const home = fs.mkdtempSync(path.join(scratch, "e2e-home-"));
@@ -240,8 +234,7 @@ try {
   check(agents().length === 0, "after the device stops, no agent process is left", agents());
   const panics = upLog.split("\n").filter((l) => /panicked|ERROR/.test(l));
   check(panics.length === 0, "no panic or error in the device's log", panics);
-  if (failures) console.log(upLog.split("\n").slice(-40).join("\n"));
+  if (results.failures) console.log(upLog.split("\n").slice(-40).join("\n"));
   fs.rmSync(home, { recursive: true, force: true });
 }
-console.log(failures ? `${failures} FAILED` : "all passed");
-process.exit(failures ? 1 : 0);
+finish();

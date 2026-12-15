@@ -2,6 +2,8 @@
 
 Real relay, real `webacp`, and (for `sessions.mjs`) a real Claude Code: they spend a little agent quota and take a few minutes. Not run in CI.
 
+Every script talks to the relay in `WEBACP_E2E_RELAY` (default `ws://127.0.0.1:8787`). What they share (keys, signing, waiting, PASS/FAIL lines) is in `lib.mjs`; each keeps the helpers it tunes for itself. CI only checks that they parse.
+
 ```sh
 # a local relay on ws://127.0.0.1:8787 (the installer check expects this repository name)
 (cd crates/webacp-relay && npm run dev -- --var GITHUB_REPO:local/webacp)

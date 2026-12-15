@@ -12,16 +12,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { RELAY, HTTP, b64, sleep, within, check, finish } from "./lib.mjs";
 
 const [bin, root, models, english, german] = process.argv.slice(2);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const RELAY = process.env.WEBACP_E2E_RELAY ?? "ws://127.0.0.1:8787";
-const HTTP = RELAY.replace(/^ws/, "http");
-let failures = 0;
-const check = (ok, what, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${what}${!ok && extra !== "" ? `  (${extra})` : ""}`); if (!ok) failures++; };
-const b64 = (buf) => Buffer.from(buf).toString("base64url");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const within = (p, ms) => Promise.race([p, sleep(ms).then(() => "timeout")]);
 const str = JSON.stringify;
 
 // Longer than a reply's gist (about 320 characters), and written slowly enough (~12 s) to be talked over.
@@ -210,5 +204,4 @@ try {
   try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 }); } catch (error) { console.log(`(left ${home}: ${error.code})`); }
   page.ws?.close();
 }
-console.log(failures ? `\n${failures} FAILED` : "\nall passed");
-process.exit(failures ? 1 : 0);
+finish();

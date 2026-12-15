@@ -47,6 +47,8 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run check
+      - run: npm test
+      - run: npm run build
 
   genui:
     runs-on: ubuntu-24.04
@@ -67,3 +69,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck -s sh scripts/install.sh
+
+  scripts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # preview.webacp.dev builds, and its scripts and the end-to-end tests parse
+      # (the end-to-end tests themselves need a relay and real agents: tests/e2e/README.md).
+      - run: node preview/build.mjs
+      - run: for f in preview/src/*/*.js tests/e2e/*.mjs; do node --check "$f"; done

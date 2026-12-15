@@ -15,18 +15,12 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { RELAY, HTTP, b64, sleep, within, check, sign as signEd, newKey, finish } from "./lib.mjs";
 
 const [bin, root, e2ePath] = process.argv.slice(2);
 const E2E = await import(e2ePath);
-const RELAY = "ws://127.0.0.1:8787";
-const HTTP = "http://127.0.0.1:8787";
 const SUB3 = "http://127.0.0.1:8799";
 const ORIGIN = "https://books.example";
-let failures = 0;
-const check = (ok, what, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${what}${!ok && extra !== "" ? `  (${extra})` : ""}`); if (!ok) failures++; };
-const b64 = (buf) => Buffer.from(buf).toString("base64url");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const within = (p, ms) => Promise.race([p, sleep(ms).then(() => "timeout")]);
 const str = JSON.stringify;
 
 // --- the stand-in sub3: its token keys, and who is a member ---
@@ -107,11 +101,6 @@ async function login(w, { audience } = {}) {
   return { code, log };
 }
 
-async function newKey() {
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
-  return { pair, pub: b64(await crypto.subtle.exportKey("raw", pair.publicKey)) };
-}
-const signEd = async (key, text) => b64(await crypto.subtle.sign("Ed25519", key.pair.privateKey, new TextEncoder().encode(text)));
 
 class Page {
   constructor(key, device, devicePub, { origin = ORIGIN, token: t } = {}) {
@@ -264,5 +253,4 @@ try {
   await sleep(500);
   fs.rmSync(home, { recursive: true, force: true });
 }
-console.log(failures ? `${failures} FAILED` : "all passed");
-process.exit(failures ? 1 : 0);
+finish();

@@ -5,17 +5,11 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { RELAY, HTTP, b64, sleep, within, check, sign, newKey, finish } from "./lib.mjs";
 const [bin, root, e2ePath, ...agentsArg] = process.argv.slice(2);
 const agents = agentsArg.length ? agentsArg : ["claude"];
 const E2E = await import(e2ePath);
-const RELAY = "ws://127.0.0.1:8787";
-const HTTP = "http://127.0.0.1:8787";
 const ORIGIN = "https://ledger.example";
-let failures = 0;
-const check = (ok, what, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${what}${extra !== "" ? `  (${extra})` : ""}`); if (!ok) failures++; };
-const b64 = (buf) => Buffer.from(buf).toString("base64url");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const within = (p, ms) => Promise.race([p, sleep(ms).then(() => "timeout")]);
 
 function newHome(name) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `webacp-ledger-${name}-`));
@@ -28,11 +22,6 @@ function up(home) {
   p.ready = within(new Promise((r) => { const t = setInterval(() => { if (p.log.includes("connected to the relay")) { clearInterval(t); r(true); } }, 100); }), 20000);
   return p;
 }
-async function newKey() {
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
-  return { pair, pub: b64(await crypto.subtle.exportKey("raw", pair.publicKey)) };
-}
-const sign = async (key, text) => b64(await crypto.subtle.sign("Ed25519", key.pair.privateKey, new TextEncoder().encode(text)));
 async function pairWith(home, key, { origin = ORIGIN, name = "Test App" } = {}) {
   const headers = { "content-type": "application/json" };
   if (origin) headers.Origin = origin;
@@ -152,4 +141,4 @@ for (const agent of agents) {
   page.close(); upA.kill("SIGINT"); await sleep(500);
   fs.rmSync(A.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
 }
-console.log(failures ? `\n${failures} FAILED` : "\nall passed"); process.exit(failures ? 1 : 0);
+finish();

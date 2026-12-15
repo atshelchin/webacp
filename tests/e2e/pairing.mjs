@@ -4,23 +4,13 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { RELAY, HTTP, b64, within, check, sign, newKey, finish } from "./lib.mjs";
 
 const [bin, root] = process.argv.slice(2);
-const RELAY = "ws://127.0.0.1:8787";
-const HTTP = "http://127.0.0.1:8787";
 const ORIGIN = "https://app.example";
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "webacp-m1-"));
 const env = { ...process.env, WEBACP_HOME: home, RUST_LOG: "webacp=info" };
-let failures = 0;
-const check = (ok, what, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${what}${extra ? `  (${extra})` : ""}`); if (!ok) failures++; };
-const b64 = (buf) => Buffer.from(buf).toString("base64url");
 
-async function newKey() {
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
-  const pub = b64(await crypto.subtle.exportKey("raw", pair.publicKey));
-  return { pair, pub };
-}
-const sign = async (key, text) => b64(await crypto.subtle.sign("Ed25519", key.pair.privateKey, new TextEncoder().encode(text)));
 
 async function startPairing(key, origin = ORIGIN) {
   const r = await fetch(`${HTTP}/v1/pair`, { method: "POST", headers: { Origin: origin, "content-type": "application/json" }, body: JSON.stringify({ key: key.pub, name: "Test App" }) });
@@ -44,7 +34,6 @@ async function connect(key, device, { origin = ORIGIN, ts = Date.now(), sig } = 
   }));
   return result;
 }
-const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r("timeout"), ms))]);
 
 // 1. Pair.
 const key = await newKey();
@@ -129,5 +118,4 @@ check(ps1.includes("'K7QM-2XPD'"), "install.ps1 carries the code");
 
 up.kill("SIGINT");
 fs.rmSync(home, { recursive: true, force: true });
-console.log(failures ? `\n${failures} FAILED` : "\nall passed");
-process.exit(failures ? 1 : 0);
+finish();

@@ -17,19 +17,13 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { RELAY, HTTP, b64, sleep, within, check, newKey, finish } from "./lib.mjs";
 
 const [bin, root, e2ePath] = process.argv.slice(2);
 const E2E = await import(e2ePath);
-const RELAY = process.env.WEBACP_E2E_RELAY ?? "ws://127.0.0.1:8787";
-const HTTP = RELAY.replace(/^ws/, "http");
 const SUB3_PORT = Number(process.env.WEBACP_E2E_SUB3_PORT ?? 8799);
 const SUB3 = `http://127.0.0.1:${SUB3_PORT}`;
 const ORIGIN = "https://books.example";
-let failures = 0;
-const check = (ok, what, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${what}${!ok && extra !== "" ? `  (${extra})` : ""}`); if (!ok) failures++; };
-const b64 = (buf) => Buffer.from(buf).toString("base64url");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const within = (p, ms) => Promise.race([p, sleep(ms).then(() => "timeout")]);
 const str = JSON.stringify;
 
 // --- the stand-in sub3: its token keys; everyone is a member ---
@@ -109,10 +103,6 @@ async function login(w) {
   return { code, log };
 }
 
-async function newKey(extractable = false) {
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, extractable, ["sign", "verify"]);
-  return { pair, pub: b64(await crypto.subtle.exportKey("raw", pair.publicKey)) };
-}
 
 // A page, or a program: `origin: null` and no token is how a program connects.
 class Conn {
@@ -293,5 +283,4 @@ try {
   await sleep(500);
   fs.rmSync(home, { recursive: true, force: true });
 }
-console.log(failures ? `${failures} FAILED` : "all passed");
-process.exit(failures ? 1 : 0);
+finish();
