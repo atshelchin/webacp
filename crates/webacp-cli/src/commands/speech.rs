@@ -23,16 +23,9 @@ pub async fn speech_command(home: &Home, action: Option<SpeechAction>) -> anyhow
                         mb(l["download"].as_u64().unwrap_or(0))
                     ))
                 };
-                // Pad by how wide the name shows: CJK characters take two columns.
-                let name = l["name"].as_str().unwrap_or("");
-                let wide = |c: char| matches!(c as u32, 0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFF00..=0xFF60);
-                let shown: usize = name.chars().map(|c| if wide(c) { 2 } else { 1 }).sum();
+                let name = language_column(l["name"].as_str().unwrap_or(""));
                 eprintln!(
-                    "{:<5} {}{} {}  voice {}",
-                    key,
-                    name,
-                    " ".repeat(13usize.saturating_sub(shown)),
-                    state,
+                    "{key:<5} {name} {state}  voice {}",
                     l["voice"].as_str().unwrap_or("")
                 );
                 if detailed {
@@ -86,5 +79,31 @@ pub async fn speech_command(home: &Home, action: Option<SpeechAction>) -> anyhow
             }
             Ok(())
         }
+    }
+}
+
+/// Pad by how wide the name shows: CJK characters take two columns.
+fn language_column(name: &str) -> String {
+    let wide = |c: char| matches!(c as u32, 0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFF00..=0xFF60);
+    // Rust's field width already counts one column per character.
+    let width = 13usize.saturating_sub(name.chars().filter(|&c| wide(c)).count());
+    format!("{name:<width$}")
+}
+
+#[test]
+fn speech_language_columns_count_cjk_characters_twice() {
+    for (name, padding) in [
+        ("English", 6),
+        ("Français", 5),
+        ("普通话", 7),
+        ("粵語", 9),
+        ("日本語", 7),
+        ("한국어", 7),
+        ("日本語 English", 0),
+    ] {
+        assert_eq!(
+            language_column(name),
+            format!("{name}{}", " ".repeat(padding))
+        );
     }
 }

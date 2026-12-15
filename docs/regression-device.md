@@ -88,16 +88,21 @@ Apple M2 Pro、Rust 1.100.0。每轮预热一次后取五次中位数，表中�
 | `138884b` | JSON 上限 16 KiB。单个超大块也要在复制前拒绝，越界后停止消费 | 状态 `bodies_are_read_up_to_the_limit`、`oversized_chunks_never_grow_the_body_buffer`。传输层已提供的块仍占内存 |
 | `138884b` | IPv6 按 /64 分组。10 分钟窗口最多 60 次，拒绝不延长窗口。已缓存的签名密钥在一分钟内无需因未知密钥刷新 | 状态 `limits_count_per_address_and_ipv6_per_64`、`the_pairing_limit_releases_only_expired_slots`、`a_token_from_an_unknown_key_refreshes_the_keys_at_most_once_a_minute` |
 | `31271ea` | 流式分句与整段重播一致。MOSS 保留早期停顿，逾期静音累计满一秒时截断，末批也要处理 | 样本 `the_pieces_do_not_depend_on_how_the_text_arrives`、`a_late_silence_trims_the_last_batch_but_an_early_pause_does_not` |
+| `31271ea` 的长回复 | 句号、小数和闭引号不能改变短句交付时机。整段回放只前移一次未完成的尾部 | `sentences_are_ready_after_their_closing_punctuation` 逐次断言五次输入和结束事件。`replay_does_not_scan_the_entire_tail_for_every_sentence` 约束 1,024 句时分句迭代器访问不超过字符数的两倍。旧版 9,966,602 次，现为 17,928 次。未计清洗正则及逐字输入时重复等待的部分 |
+| `4650df2` 的识别结果 | 汉字和假名之间的分词标记不应拆开词语。保留实际空格和已识别为韩语或英语的词界 | `word_markers_do_not_split_japanese_or_chinese_words` 包括“設定 ファイル”“時 々”“二 〇 二六”、韩语汉字及中英混排。原始识别结果使 `speech.mjs` 的日语回听、代理接收和页面转写均失败，修复后原断言通过。只处理标记，不能还原说话者意图中的所有空格 |
 | `4650df2` | Parakeet 的滤波器与 librosa 参考表一致，SenseVoice 仍用 Kaldi 参数 | 样本 `parakeets_filters_are_librosas`、`sensevoice_keeps_kaldis_front_end` |
 | `ad55ed6` | 同一标签下旧连接的关闭事件可能迟到。只保留 OPEN 连接，确保新连接可见 | 状态 `a_closing_socket_cannot_hide_its_replacement` 模拟连接顺序，未复现 Worker 的真实关闭时序 |
 | `b90f85e`、`d3d87ba` | 录音放在用户数据目录。临时目录权限收紧到 0700，拒绝链接 | Unix 状态 `voice_messages_are_kept_where_only_this_user_can_read_them`。和更新测试一样，允许用户数据目录本身位于系统临时目录下 |
 | `5a158ac`、`9b52fb5` | 停止朗读后复用同名流，原任务迟到的失败不能清空新队列。取消转写应释放等待项 | 状态 `a_late_failure_cannot_cancel_a_replacement_stream`、`cancelled_recognition_releases_its_waiter`。朗读依赖单个合成线程串行取句 |
 | `a32b664`、`f322e0f` | 长停顿保留整段音频。未指定语言时，第二个识别器为空或报错仍保留首份有效转写 | 样本 `a_long_pause_is_sent_whole`、模拟程序 `empty_or_failed_second_recognition_preserves_the_first_words`。真实识别需模型 |
-| `070eb23`、`98ad1ac` | 语音列表按显示宽度对齐。原生 24 kHz 首帧的 40 ms 音频应立即交出全部 960 个采样点 | 样本 `native_speech_passes_through_a_frame_at_a_time` 检查重采样器，未测真实出声延时。仍缺中日韩文字对齐断言 |
-| `9b52fb5`、`0635f3f` | 语音包需支持 HTTP/1.1 断点续传，Linux 构建环境需满足 ONNX Runtime 要求 | 缺代理断流回归。发布矩阵改用 Ubuntu 24.04，不能据此推断旧系统兼容性 |
+| `070eb23`、`98ad1ac` | 语音列表按显示宽度对齐。原生 24 kHz 首帧的 40 ms 音频应立即交出全部 960 个采样点 | 样本 `native_speech_passes_through_a_frame_at_a_time` 检查重采样器，未测真实出声延时。`speech_language_columns_count_cjk_characters_twice` 核对中日韩、英文、法文和超宽混排的列宽，未模拟组合字或特殊终端 |
+| `9b52fb5`、`0635f3f` | 语音包需支持 HTTP/1.1 断点续传，Linux 构建环境需满足 ONNX Runtime 要求 | `speech_download_resumes_after_a_proxy_drops_the_connection` 令本机代理在 6 字节中的第 3 字节后断开，断言系统 curl 使用 HTTP/1.1，从第 4 字节续传，最后文件内容为 `abcdef`。未测试 TLS。发布矩阵改用 Ubuntu 24.04，不能据此推断旧系统兼容性 |
 | `8e5fd31` | Python 助手异常时曾回退系统发音 | 旧链路已由 `7bc1c34` 删除。`9b52fb5` 引入独立 Rust 语音程序，旧回退结论不适用 |
 
 ## 复跑和边界
+
+- `node --test tests/e2e/lib.test.mjs` 检查提前完成或失败的请求不遗留定时器，已超时的监听器不能取得下一条通知。两个等待者匹配相同消息时，先同步取出消息再唤醒对应等待者，防止二者都收到同一条且误删无关消息。语音历史允许重复查看。`RUST_LOG=warn` 曾导致通话成功却等不到设备已连接日志，现在测试为设备连接单独启用日志。
+- 运行 `tests/e2e/call.mjs` 时，英语取自 `web/tests/e2e/fixtures/en.wav`。德语用 macOS 的 Anna 合成“Entschuldigung, ich möchte noch etwas fragen. Wie wird das Wetter am Wochenende in Berlin?”，转为 16 kHz 单声道 16 位 PCM WAV。测试通话使用真实本机识别和合成、录音输入和模拟代理。播放回报由脚本产生，不经过实际扬声器或麦克风。
 
 ```sh
 cargo test --locked
@@ -108,4 +113,4 @@ cargo test --locked -p webacp-speech
 - 通道测试仅在 Unix 运行。条件写锁覆盖同一设备进程，支持目录锁的 Unix 文件系统还能协调遵守该锁的进程。外部编辑器仍可能在检查和替换之间写入。
 - `e3dda97`、`6a85491`、`892f408` 是 Windows 测试编译和 lint 修复。共享测试密钥要能跨平台导入，仅 Unix 使用的辅助函数和变量要按平台编译。由 `.github/workflows/ci.yml` 的 `windows-2025` 运行 `cargo clippy --all-targets --locked -- -D warnings` 和 `cargo test --locked` 检查，Unix 本地测试无法证明。
 - 本地 Wrangler 中继联调覆盖 `tests/e2e/account.mjs`、`program-key.mjs`、`app-setup.mjs` 和 `relay-limits.mjs`。钱包和身份服务使用本地测试数据。未用生产 Cloudflare 存储或网络，缓存时限测试未覆盖并发冷启动。
-- 语音样本未验证真实模型的音质或识别率。`speech_comes_frame_by_frame_and_stops_when_told` 和 `only_the_offered_voices` 默认跳过，准备模型并设置 `WEBACP_MOSS_MODELS` 后用 `cargo test --locked -p webacp-speech -- --ignored` 运行。
+- 已运行本机语音模型验证交互链路，未测音质或总体识别率。`speech_comes_frame_by_frame_and_stops_when_told` 和 `only_the_offered_voices` 默认跳过，准备模型并设置 `WEBACP_MOSS_MODELS` 后用 `cargo test --locked -p webacp-speech -- --ignored` 运行。

@@ -832,39 +832,44 @@ async fn sha256_file(path: &Path) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+const CURL: &str = if cfg!(windows) { "curl.exe" } else { "curl" };
+
 /// Download with the system's curl (it uses proxies the way the installer
 /// does). With `resume`, a partial file is continued, and a broken
 /// connection is picked up where it stopped, again and again while it gets
 /// somewhere (curl's own retry starts the file over from where that run began).
 async fn curl(url: &str, dest: &Path, resume: bool) -> Result<(), String> {
-    let program = if cfg!(windows) { "curl.exe" } else { "curl" };
+    download(tokio::process::Command::new(CURL), url, dest, resume).await
+}
+
+// HTTP/1.1: long HTTP/2 transfers through some proxies break with PROTOCOL_ERROR.
+const CURL_OPTIONS: &[&str] = &[
+    "-fsSL",
+    "--http1.1",
+    "--connect-timeout",
+    "20",
+    "--speed-limit",
+    "1024",
+    "--speed-time",
+    "60",
+];
+
+async fn download(
+    mut command: tokio::process::Command,
+    url: &str,
+    dest: &Path,
+    resume: bool,
+) -> Result<(), String> {
+    command.args(CURL_OPTIONS);
+    if resume {
+        command.args(["-C", "-"]);
+    }
+    command.arg("-o").arg(dest).arg(url).kill_on_drop(true);
     let size = || std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
     let mut stuck = 0;
     loop {
         let before = size();
-        let mut command = tokio::process::Command::new(program);
-        // HTTP/1.1: long HTTP/2 transfers through some proxies break with PROTOCOL_ERROR.
-        command.args([
-            "-fsSL",
-            "--http1.1",
-            "--connect-timeout",
-            "20",
-            "--speed-limit",
-            "1024",
-            "--speed-time",
-            "60",
-        ]);
-        if resume {
-            command.args(["-C", "-"]);
-        }
-        let status = command
-            .arg("-o")
-            .arg(dest)
-            .arg(url)
-            .kill_on_drop(true)
-            .status()
-            .await
-            .map_err(|e| format!("curl: {e}"))?;
+        let status = command.status().await.map_err(|e| format!("curl: {e}"))?;
         if status.success() {
             return Ok(());
         }
@@ -1065,6 +1070,59 @@ impl Speech {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn speech_download_resumes_after_a_proxy_drops_the_connection() {
+        use tokio::net::TcpListener;
+        let proxy = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = "http://127.0.0.1:1/model";
+        let address = format!("http://{}", proxy.local_addr().unwrap());
+        let serve = async {
+            for resumed in [false, true] {
+                let (mut socket, _) = proxy.accept().await.unwrap();
+                let mut lines = BufReader::new(&mut socket).lines();
+                let first = lines.next_line().await.unwrap().unwrap();
+                assert_eq!(first, format!("GET {url} HTTP/1.1"));
+                let mut range = None;
+                while let Some(line) = lines.next_line().await.unwrap() {
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("range")
+                    {
+                        range = Some(value.trim().to_string());
+                    }
+                }
+                let reply = if resumed {
+                    assert_eq!(range.as_deref(), Some("bytes=3-"));
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 3-5/6\r\nContent-Length: 3\r\n\r\ndef"
+                } else {
+                    // Close halfway through a six-byte response.
+                    "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabc"
+                };
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            }
+            Ok::<(), String>(())
+        };
+        let dir = std::env::temp_dir().join(format!("webacp-speech-{}", getrandom::u64().unwrap()));
+        std::fs::create_dir(&dir).unwrap();
+        let dest = dir.join("model.part");
+        // Ignore curlrc and any environment proxy. Both the URL and the
+        // proxy are loopback, so this cannot contact an external server.
+        assert!(CURL_OPTIONS.contains(&"--http1.1"));
+        let mut cmd = tokio::process::Command::new(CURL);
+        cmd.args(["-q", "--noproxy", "", "--proxy", &address])
+            .stderr(std::process::Stdio::null());
+        let result = tokio::time::timeout(Duration::from_secs(12), async {
+            tokio::try_join!(serve, download(cmd, url, &dest, true))
+        })
+        .await;
+        let bytes = std::fs::read(&dest);
+        std::fs::remove_dir_all(dir).unwrap();
+        result.unwrap().unwrap();
+        assert_eq!(bytes.unwrap(), b"abcdef");
+    }
 
     fn scripted() -> (Arc<Speech>, mpsc::UnboundedReceiver<String>) {
         let speech = Speech::new(
