@@ -138,6 +138,16 @@ export class Config extends ChatPart {
 			const validWant =
 				wantMode && !denied.includes(wantMode) && cachedModes.available.some((m) => m.id === wantMode) ? wantMode : undefined;
 			this.chat.modes = { ...cachedModes, current: validWant ?? cachedModes.current };
+		} else if (this.chat.agentId) {
+			const denied = this.chat.agent?.deniedModes ?? [];
+			const fallback = defaultModesFor(this.chat.agentId, denied);
+			const wantMode = chosen[MODE_CHOICE_KEY];
+			if (fallback) {
+				const validWant = wantMode && !denied.includes(wantMode) && fallback.available.some((m) => m.id === wantMode) ? wantMode : undefined;
+				this.chat.modes = { ...fallback, current: validWant ?? fallback.current };
+			} else {
+				this.chat.modes = null;
+			}
 		} else {
 			this.chat.modes = null;
 		}
@@ -253,6 +263,64 @@ export class Config extends ChatPart {
 			throw error;
 		}
 	}
+
+	/** Cycle through enabled permission modes (e.g. via Shift+Tab in the composer). */
+	async cycleMode(step = 1) {
+		const modes = this.chat.modes;
+		if (!modes?.available?.length) return;
+		const denied = this.chat.agent?.deniedModes ?? [];
+		const enabled = modes.available.filter((m) => !denied.includes(m.id));
+		if (enabled.length < 2) return;
+		const idx = enabled.findIndex((m) => m.id === modes.current);
+		const next = enabled[(Math.max(0, idx) + step + enabled.length) % enabled.length];
+		if (next) await this.setMode(next.id);
+	}
+}
+
+const DEFAULT_AGENT_MODES: Record<string, { id: string; name: string; description?: string }[]> = {
+	antigravity: [
+		{ id: 'default', name: 'Default', description: 'Ask before edits and commands.' },
+		{ id: 'accept-edits', name: 'Accept edits', description: 'Auto-approve file edits; ask before commands.' },
+		{ id: 'auto', name: 'Auto', description: 'Approve edits and safe commands; ask before irreversible actions.' },
+		{ id: 'plan', name: 'Plan', description: 'Plan changes and review before applying.' }
+	],
+	claude: [
+		{ id: 'default', name: 'Default', description: 'Ask before edits and commands.' },
+		{ id: 'acceptEdits', name: 'Accept edits', description: 'Auto-approve file edits; ask before commands.' },
+		{ id: 'plan', name: 'Plan', description: 'Plan changes without making edits.' },
+		{ id: 'dontAsk', name: "Don't ask", description: 'Run without prompting for routine confirmations.' },
+		{ id: 'bypassPermissions', name: 'Bypass', description: 'Bypass permission prompts.' }
+	],
+	codex: [
+		{ id: 'read-only', name: 'Read-only', description: 'Inspect files without modifying workspace.' },
+		{ id: 'auto', name: 'Auto', description: 'Automatically approve edits in workspace.' },
+		{ id: 'full-access', name: 'Full access', description: 'Unrestricted edits and commands.' }
+	],
+	opencode: [
+		{ id: 'build', name: 'Build', description: 'Default editing and command mode.' },
+		{ id: 'plan', name: 'Plan', description: 'Plan changes before executing.' }
+	],
+	goose: [
+		{ id: 'approve', name: 'Approve', description: 'Ask before running tools.' },
+		{ id: 'smart_approve', name: 'Smart approve', description: 'Auto-approve read-only and low-risk tools.' },
+		{ id: 'auto', name: 'Auto', description: 'Auto-approve tool calls.' }
+	],
+	codebuddy: [
+		{ id: 'default', name: 'Default', description: 'Ask before edits and commands.' },
+		{ id: 'auto', name: 'Auto', description: 'Auto-approve safe actions.' },
+		{ id: 'dontAsk', name: "Don't ask", description: 'Run without confirmation prompts.' },
+		{ id: 'fullAccess', name: 'Full access', description: 'Unrestricted session permissions.' }
+	]
+};
+
+/** Built-in mode list shown before the first live session advertises modes (e.g. restored sessions). */
+export function defaultModesFor(agentId: string, denied: string[] = []): ModeState | null {
+	if (!agentId) return null;
+	const presets = DEFAULT_AGENT_MODES[agentId];
+	if (presets?.length) {
+		return readModes({ modes: { currentModeId: presets[0].id, availableModes: presets } }, true, denied);
+	}
+	return readModes({}, true, denied);
 }
 
 export function readModes(session: any, fallbackClient = true, denied: string[] = []): ModeState | null {

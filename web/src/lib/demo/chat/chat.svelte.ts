@@ -78,6 +78,13 @@ export class Chat implements Host {
 	busy = $state(false);
 	/** Messages waiting for the agent to finish its turn. */
 	queued = $state<Queued[]>([]);
+	/** Real-time Silero-VAD voice call state on this conversation. */
+	callActive = $state(false);
+	callHearing = $state(false);
+	callDucked = $state(false);
+	callQueuedText = $state('');
+	callWokeText = $state('');
+	callError = $state('');
 	/** The agent and its session are being made ready before the person
 	 * writes (`prepare`): nothing to show for it. */
 	warming = $state(false);
@@ -282,7 +289,7 @@ function forward<K extends string, T extends Record<K, (...args: never[]) => unk
 const methods = {
 	...forward((c): Connection => c.connection, 'connect', 'waitOnline', 'reconnect', 'ensureDevice', 'refreshAgents'),
 	...forward((c): Lifecycle => c.lifecycle, 'prepare', 'reset', 'setAgent', 'openEntry', 'resume'),
-	...forward((c): Config => c.config, 'setOption', 'setMode'),
+	...forward((c): Config => c.config, 'setOption', 'setMode', 'cycleMode'),
 	...forward((c): Turns => c.turns, 'send', 'sendNow', 'unqueue', 'sendFromWidget', 'cancel'),
 	...forward((c): Permissions => c.permissions, 'answer'),
 	...forward((c): PageTools => c.pageTools, 'setEnabled', 'ask', 'answerForm', 'widget', 'graph', 'chart', 'figure', 'deviceAction', 'finishDevice', 'toast'),

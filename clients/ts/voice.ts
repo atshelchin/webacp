@@ -119,3 +119,43 @@ export class SentenceStream {
 		this.#taken = 0;
 	}
 }
+
+const EDGE_RE = /^[\s.,!?。，！？:：;；"'“”‘’、]+|[\s.,!?。，！？:：;；"'“”‘’、]+$/g;
+const GREETINGS = ['hello', 'okay', 'hey', 'hi', 'ok', 'yo', '请问', '你好', '嘿', '嗨', '喂'];
+
+/**
+ * If `text` begins with one of the comma-separated `wakeWord` aliases (after an optional
+ * short greeting like `Hey` / `嘿` / `你好`), returns the trailing query (`""` if only
+ * the wake word was spoken), otherwise `null`.
+ */
+export function matchWakeWord(text: string, wakeWord: string): string | null {
+	const words = wakeWord
+		.split(/[,|，/]/)
+		.map((w) => w.replace(EDGE_RE, ''))
+		.filter(Boolean)
+		.sort((a, b) => b.length - a.length);
+	if (!words.length) return null;
+	let s = text.replace(EDGE_RE, '');
+	if (!s) return null;
+	const lower = s.toLowerCase();
+	for (const g of GREETINGS) {
+		if (!lower.startsWith(g)) continue;
+		const rest = s.slice(g.length);
+		const asciiWord = /^[a-z0-9]+$/i.test(g);
+		if (!asciiWord || !rest || !/^[a-z0-9]/i.test(rest[0]!)) {
+			const trimmed = rest.replace(EDGE_RE, '');
+			if (trimmed) s = trimmed;
+			break;
+		}
+	}
+	const sLower = s.toLowerCase();
+	for (const w of words) {
+		const wLower = w.toLowerCase();
+		if (!sLower.startsWith(wLower)) continue;
+		const rest = s.slice(w.length);
+		const endsAscii = /[a-z0-9]$/i.test(w);
+		if (endsAscii && rest && /^[a-z0-9]/i.test(rest[0]!)) continue;
+		return rest.replace(EDGE_RE, '');
+	}
+	return null;
+}

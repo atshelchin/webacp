@@ -1,6 +1,6 @@
 <script lang="ts">
 	import './controls.css';
-	import { lang, modeDescription, modeLabel, ui } from '#lib/i18n.ts';
+	import { lang, modeDescription, modeLabel, optionLabel, optionValueLabel, ui } from '#lib/i18n.ts';
 	import Icon from './Icon.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	import { isLongPaste, formatSize, lineCount, pastedText, readAttachment, type Attachment } from '../files/files.ts';
@@ -26,6 +26,7 @@
 	let copiedPreview = $state(false);
 	/** The long model list stays folded until asked for. */
 	let modelsOpen = $state(false);
+	let recorder = $state<Recorder | null>(null);
 	const t = $derived(ui($lang).composer);
 	const sheetOptions = $derived([...chat.configOptions].sort((a, b) => Number(a.category === 'model') - Number(b.category === 'model')));
 	const modeObj = $derived(chat.modes?.available.find((m) => m.id === chat.modes?.current));
@@ -42,6 +43,59 @@
 	// While the agent works, a message waits for its turn to end (chat.queued).
 	const hasDraft = $derived(!!draft.trim() || attachments.length > 0);
 	const canSend = $derived(ready && hasDraft && attaching === 0);
+
+	// ---- Slash commands (/turbo, /plan, /voice, /new, …) ------------------
+	type SlashCmd = { id: 'turbo' | 'plan' | 'default' | 'voice' | 'compact' | 'review' | 'new' | 'clear'; modeId?: string };
+	let slashIndex = $state(0);
+	let slashDismissed = $state(false);
+	const slashAll = $derived.by((): SlashCmd[] => {
+		const out: SlashCmd[] = [];
+		const denied = chat.agent?.deniedModes ?? [];
+		const available = chat.modes?.available ?? [];
+		for (const id of ['turbo', 'plan', 'default'] as const) {
+			if (available.some((m) => m.id === id) && !denied.includes(id)) out.push({ id, modeId: id });
+		}
+		out.push({ id: 'voice' }, { id: 'compact' }, { id: 'review' }, { id: 'new' }, { id: 'clear' });
+		return out;
+	});
+	const slashQuery = $derived(/^\/([a-z-]*)$/i.exec(draft)?.[1]?.toLowerCase() ?? null);
+	const slashMatches = $derived(slashQuery === null ? [] : slashAll.filter((c) => c.id.startsWith(slashQuery)));
+	const slashOpen = $derived(ready && !recorder && !slashDismissed && slashMatches.length > 0);
+
+	async function runSlash(cmd: SlashCmd) {
+		draft = '';
+		slashDismissed = false;
+		slashIndex = 0;
+		queueMicrotask(() => {
+			grow();
+			box?.focus();
+		});
+		if (cmd.modeId) {
+			await chat.setMode(cmd.modeId);
+			return;
+		}
+		if (cmd.id === 'voice') {
+			await chat.setVoiceMode(true);
+			return;
+		}
+		if (cmd.id === 'new') {
+			chat.newChat();
+			return;
+		}
+		if (cmd.id === 'clear') {
+			await chat.reset();
+			return;
+		}
+		const prompt =
+			cmd.id === 'compact'
+				? $lang === 'zh'
+					? '请总结并压缩当前对话上下文，保留关键结论、文件路径与待办事项。'
+					: 'Summarize and compact our conversation context, keeping key decisions, file paths, and open items.'
+				: $lang === 'zh'
+					? '请检查并评审当前工作区的代码改动。'
+					: 'Please review the current workspace changes.';
+		chat.send(prompt, []);
+	}
 
 	// ---- ↑ / ↓: earlier prompts; the unsent draft comes back at the end ----
 	let recall = $state(-1); // index into chat.prompts, -1: the draft
@@ -73,7 +127,6 @@
 
 	// ---- Voice message -----------------------------------------------------
 	let mic: Mic | null = null;
-	let recorder = $state<Recorder | null>(null);
 	let elapsed = $state(0);
 	let levels = $state<number[]>([]);
 	/** Bars in the recording wave: enough for the widest composer (the narrower clips the oldest). */
@@ -297,8 +350,41 @@
 	const touch = typeof matchMedia !== 'undefined' && matchMedia('(hover: none) and (pointer: coarse)').matches;
 	const plain = (e: KeyboardEvent) => !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
 
+	function onInput() {
+		slashDismissed = false;
+		slashIndex = 0;
+		grow();
+	}
+
 	function onKey(event: KeyboardEvent) {
 		if (event.isComposing) return;
+		if (event.key === 'Tab' && event.shiftKey && chat.modes) {
+			event.preventDefault();
+			void chat.cycleMode(1);
+			return;
+		}
+		if (slashOpen && slashMatches.length) {
+			if (event.key === 'ArrowDown') {
+				event.preventDefault();
+				slashIndex = (slashIndex + 1) % slashMatches.length;
+				return;
+			}
+			if (event.key === 'ArrowUp') {
+				event.preventDefault();
+				slashIndex = (slashIndex - 1 + slashMatches.length) % slashMatches.length;
+				return;
+			}
+			if ((event.key === 'Tab' && !event.shiftKey) || (event.key === 'Enter' && !event.shiftKey && !touch)) {
+				event.preventDefault();
+				void runSlash(slashMatches[slashIndex] ?? slashMatches[0]);
+				return;
+			}
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				slashDismissed = true;
+				return;
+			}
+		}
 		if (event.key === 'Enter' && !event.shiftKey && !touch) {
 			event.preventDefault();
 			submit();
@@ -363,12 +449,13 @@
 			{/if}
 			{#each sheetOptions as option (option.id)}
 				{@const current = option.options.find((o) => o.value === option.currentValue)}
+				{@const optTitle = optionLabel($lang, option)}
 				<div class="group">
-					<div class="group-title"><Icon name={option.category === 'model' ? 'model' : 'effort'} size={14} />{option.name}</div>
+					<div class="group-title"><Icon name={option.category === 'model' ? 'model' : 'effort'} size={14} />{optTitle}</div>
 					{#if option.category === 'model' && !modelsOpen}
 						<div class="choices">
 							<button class="choice" onclick={() => (modelsOpen = true)}>
-								<span class="choice-name">{current?.name ?? option.currentValue}</span>
+								<span class="choice-name">{current ? optionValueLabel($lang, option, current) : option.currentValue}</span>
 								{#if current?.description}<span class="choice-about">{current.description}</span>{/if}
 								<Icon name="chevron-down" size={16} />
 							</button>
@@ -377,7 +464,7 @@
 						<div class="choices" class:compact={option.category !== 'model'}>
 							{#each option.options as o (o.value)}
 								<button class="choice" class:on={o.value === option.currentValue} onclick={() => (chat.setOption(option.id, o.value), option.category === 'model' && (modelsOpen = false))}>
-									<span class="choice-name">{o.name}</span>
+									<span class="choice-name">{optionValueLabel($lang, option, o)}</span>
 									{#if o.description && option.category === 'model'}<span class="choice-about">{o.description}</span>{/if}
 									{#if o.value === option.currentValue && option.category === 'model'}<Icon name="check" size={16} />{/if}
 								</button>
@@ -437,11 +524,33 @@
 			<button class="send demo-round" onclick={finishRecording} aria-label={t.sendRec} disabled={preparing}><Icon name="arrow-up" size={18} /></button>
 		</div>
 	{:else}
+	{#if slashOpen}
+		<div class="slash-menu" role="listbox" aria-label={t.slashTitle}>
+			<div class="slash-title">{t.slashTitle}</div>
+			{#each slashMatches as cmd, idx (cmd.id)}
+				<button
+					type="button"
+					role="option"
+					aria-selected={idx === slashIndex}
+					class="slash-item"
+					class:on={idx === slashIndex}
+					onmouseenter={() => (slashIndex = idx)}
+					onmousedown={(e) => {
+						e.preventDefault();
+						void runSlash(cmd);
+					}}
+				>
+					<span class="slash-cmd">/{cmd.id}</span>
+					<span class="slash-desc demo-truncate">{t.slashDesc[cmd.id]}</span>
+				</button>
+			{/each}
+		</div>
+	{/if}
 	<textarea
 		onpaste={onPaste}
 		bind:this={box}
 		bind:value={draft}
-		oninput={grow}
+		oninput={onInput}
 		onkeydown={onKey}
 		rows="1"
 		placeholder={chat.status === 'offline' ? t.offlinePlaceholder : t.messagePlaceholder(chat.agentName || chat.agent?.name || '')}
@@ -461,11 +570,17 @@
 				</button>
 			</div>
 			{#each chat.configOptions as option (option.id)}
-				<label class="chip select" title={option.name}>
+				{@const optTitle = optionLabel($lang, option)}
+				{@const currentItem = option.options.find((o) => o.value === option.currentValue)}
+				{@const shownVal = currentItem ? optionValueLabel($lang, option, currentItem) : option.currentValue}
+				<label class="chip select" title={optTitle}>
 					<Icon name={option.category === 'model' ? 'model' : 'effort'} size={14} />
-					<span class="shown demo-truncate">{(option.category === 'thought_level' ? `${option.name}: ` : '') + (option.options.find((o) => o.value === option.currentValue)?.name ?? option.currentValue)}</span>
-					<select value={option.currentValue} onchange={(e) => chat.setOption(option.id, e.currentTarget.value)} aria-label={option.name}>
-						{#each option.options as o (o.value)}<option value={o.value} title={o.description}>{option.category === 'thought_level' ? `${option.name}: ${o.name}` : o.name}</option>{/each}
+					<span class="shown demo-truncate">{(option.category === 'thought_level' ? `${optTitle}: ` : '') + shownVal}</span>
+					<select value={option.currentValue} onchange={(e) => chat.setOption(option.id, e.currentTarget.value)} aria-label={optTitle}>
+						{#each option.options as o (o.value)}
+							{@const valLabel = optionValueLabel($lang, option, o)}
+							<option value={o.value} title={o.description}>{option.category === 'thought_level' ? `${optTitle}: ${valLabel}` : valLabel}</option>
+						{/each}
 					</select>
 				</label>
 			{/each}
@@ -1115,5 +1230,52 @@
 	}
 	.disabled {
 		opacity: 0.75;
+	}
+	.slash-menu {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: calc(100% + 8px);
+		z-index: 12;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: var(--card);
+		box-shadow: var(--shadow);
+		padding: 6px;
+		display: grid;
+		gap: 2px;
+	}
+	.slash-title {
+		font-size: 11px;
+		font-weight: 600;
+		color: var(--muted);
+		padding: 4px 10px 6px;
+	}
+	.slash-item {
+		all: unset;
+		box-sizing: border-box;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 8px 10px;
+		border-radius: 8px;
+		cursor: pointer;
+	}
+	.slash-item:hover,
+	.slash-item.on {
+		background: var(--hover);
+	}
+	.slash-cmd {
+		font-family: var(--mono);
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--accent);
+		min-width: 82px;
+	}
+	.slash-desc {
+		font-size: 13px;
+		color: var(--muted);
+		flex: 1;
+		min-width: 0;
 	}
 </style>

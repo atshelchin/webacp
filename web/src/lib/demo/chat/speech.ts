@@ -3,9 +3,9 @@
 // or the browser's), and the voice conversation that speaks each reply as it
 // streams.
 
-import { DeviceVoice, Sentences, type Recording } from '../voice/voice.ts';
+import { DeviceVoice, playEarcon, Sentences, voicePrefs, type BargeInMode, type Recording } from '../voice/voice.ts';
 import type { DeviceInfo, Item, Queued, SpeechInfo, SpeechInstall } from './types.ts';
-import { ChatPart, message } from './util.ts';
+import { ChatPart, message, nextId } from './util.ts';
 
 type Reply = Extract<Item, { kind: 'agent' }>;
 type Reading = { item: Reply; sent: number; done: boolean };
@@ -35,14 +35,176 @@ export class Speech extends ChatPart {
 		return Object.keys(this.chat.speechInstalls).length ? 'installing' : 'missing';
 	}
 
+	/** Whether the connected computer supports real-time Silero-VAD voice calls (`_webacp/voice/call`). */
+	get hasDeviceCall(): boolean {
+		const chat = this.chat;
+		return !!chat.conn && chat.status === 'online' && !!chat.info?.speech?.call && !!chat.info?.speech?.languages?.length;
+	}
+
 	/** The computer's speech, when it has some: it then reads replies aloud and hears voice messages. */
 	deviceVoice(): DeviceVoice | null {
 		const chat = this.chat;
 		if (!chat.conn || chat.status !== 'online' || !chat.info?.speech?.languages?.length) return null;
-		return (this.#voice ??= new DeviceVoice(async (method, params) => {
-			if (!chat.conn) throw new Error('The computer has disconnected');
-			return chat.conn.request(method, params);
-		}));
+		if (!this.#voice) {
+			const voice = new DeviceVoice(async (method, params) => {
+				if (!chat.conn) throw new Error('The computer has disconnected');
+				return chat.conn.request(method, params);
+			});
+			voice.onchange = (busy) => {
+				if (chat.hub.current === chat && chat.speaker) {
+					chat.speaking = busy;
+				}
+			};
+			this.#voice = voice;
+		}
+		return this.#voice;
+	}
+
+	/** Start or join a real-time streaming voice call on this computer (`_webacp/voice/call`). */
+	async startDeviceCall(opts: { pause: number; bargeIn: BargeInMode; wakeWord: string }) {
+		const chat = this.chat;
+		if (!chat.conn || chat.status !== 'online') throw new Error('The computer is offline');
+		await chat.lifecycle.exclusive(async () => {
+			if (chat.phase === 'idle' && chat.restored) {
+				const restored = chat.restored;
+				chat.restored = null;
+				const reopened = restored.record && restored.agent !== chat.agentId ? false : await chat.lifecycle.reopen(restored);
+				if (!reopened && restored.record) chat.continues = restored.sessionId;
+			}
+			if (chat.phase === 'idle') await chat.lifecycle.startSession();
+		});
+		const device = this.deviceVoice();
+		if (!device || !chat.sessionId) throw new Error('Voice call unavailable');
+		device.inCall = true;
+		chat.speaker.device = device;
+		chat.speaker.unlock();
+		await chat.conn.request('_webacp/voice/call', {
+			sessionId: chat.sessionId,
+			pause: opts.pause,
+			voices: voicePrefs(),
+			bargeIn: opts.bargeIn,
+			...(opts.wakeWord.trim() ? { wakeWord: opts.wakeWord.trim() } : {})
+		});
+		chat.callActive = true;
+		chat.callHearing = false;
+		chat.callDucked = false;
+		chat.callQueuedText = '';
+		chat.callWokeText = '';
+		chat.callError = '';
+		playEarcon('open');
+	}
+
+	/** Hot-update streaming call settings (pause patience, bargeIn mode, wakeWord, voices). */
+	async updateDeviceCall(opts: { pause: number; bargeIn: BargeInMode; wakeWord: string }) {
+		const chat = this.chat;
+		if (!chat.callActive || !chat.conn || !chat.sessionId) return;
+		await chat.conn
+			.request('_webacp/voice/call', {
+				sessionId: chat.sessionId,
+				pause: opts.pause,
+				voices: voicePrefs(),
+				bargeIn: opts.bargeIn,
+				...(opts.wakeWord.trim() ? { wakeWord: opts.wakeWord.trim() } : {})
+			})
+			.catch(() => {});
+	}
+
+	sendCallAudio(data: string) {
+		const chat = this.chat;
+		if (!chat.callActive || !chat.conn) return;
+		const playing = this.#voice?.playingNow();
+		chat.conn.notify('_webacp/voice/hear', { data, ...(playing ? { playing } : {}) });
+	}
+
+	tapDeviceCall() {
+		const chat = this.chat;
+		if (!chat.callActive || !chat.conn) return Promise.resolve();
+		return chat.conn.request('_webacp/voice/tap', {}).catch(() => {});
+	}
+
+	muteDeviceCall(on: boolean) {
+		const chat = this.chat;
+		if (!chat.callActive || !chat.conn) return Promise.resolve();
+		return chat.conn.request('_webacp/voice/mute', { on }).catch(() => {});
+	}
+
+	async endDeviceCall() {
+		const chat = this.chat;
+		const wasActive = chat.callActive;
+		chat.callActive = false;
+		chat.callHearing = false;
+		chat.callDucked = false;
+		chat.callQueuedText = '';
+		chat.callWokeText = '';
+		chat.callError = '';
+		if (this.#voice) {
+			this.#voice.inCall = false;
+			this.#voice.stop();
+		}
+		if (wasActive && chat.conn) {
+			await chat.conn.request('_webacp/voice/hangup', {}).catch(() => {});
+			playEarcon('end');
+		}
+	}
+
+	/** Handle `_webacp/voice/*` notifications during a streaming call or voice message. */
+	onVoiceEvent(method: string, params: any) {
+		const chat = this.chat;
+		if (method === '_webacp/voice/hearing') {
+			chat.callHearing = !!params?.on;
+			if (chat.callHearing) chat.callError = '';
+		} else if (method === '_webacp/voice/barge') {
+			const action = params?.action;
+			if (action === 'duck') {
+				chat.callDucked = true;
+				this.#voice?.duck(true);
+			} else if (action === 'release') {
+				chat.callDucked = false;
+				this.#voice?.duck(false);
+			} else if (action === 'interrupt') {
+				chat.callDucked = false;
+				this.#voice?.stop();
+				chat.speaker?.stop();
+			}
+		} else if (method === '_webacp/voice/woke') {
+			chat.callWokeText = String(params?.remainder || params?.text || '');
+			playEarcon('wake');
+		} else if (method === '_webacp/voice/heard') {
+			const text = String(params?.text ?? '');
+			if (params?.queued) {
+				chat.callQueuedText = text;
+				return;
+			}
+			chat.callQueuedText = '';
+			chat.callHearing = false;
+			chat.callWokeText = '';
+			playEarcon('send');
+			chat.turns?.closeThought();
+			if (text) chat.items.push({ kind: 'user', id: nextId(), text });
+			chat.busy = true;
+			chat.usedAt = Date.now();
+			chat.conversations?.remember(text || 'Voice message');
+		} else if (method === '_webacp/voice/turn_ended') {
+			chat.turns?.closeThought();
+			chat.busy = false;
+			if (params?.error) chat.notice(String(params.error), 'error');
+			if (chat.inAppFolder) chat.loadLoop();
+			if (chat.config?.hasPending && chat.phase === 'ready') void chat.config.applyPendingOptions();
+		} else if (method === '_webacp/voice/error') {
+			chat.callError = String(params?.message ?? '');
+		} else if (method === '_webacp/voice/ended') {
+			chat.callActive = false;
+			chat.callHearing = false;
+			chat.callDucked = false;
+			chat.callQueuedText = '';
+			chat.callWokeText = '';
+			if (this.#voice) this.#voice.inCall = false;
+		} else if (method === '_webacp/voice/transcript') {
+			const text = String(params?.text ?? '').trim();
+			if (!text) return;
+			const last = chat.items.findLast((i) => i.kind === 'user' && !!i.audio && !i.text);
+			if (last?.kind === 'user') last.text = text;
+		}
 	}
 
 	/** A `_webacp/speech/…` notification, for the computer's voice. */
@@ -109,6 +271,7 @@ export class Speech extends ChatPart {
 	dispose() {
 		this.#disposed = true;
 		clearTimeout(this.#speechWatch);
+		if (this.chat.callActive) void this.endDeviceCall();
 		if (this.#voice) {
 			if (this.chat.speaker.device === this.#voice) this.chat.speaker.device = null;
 			this.#voice.dispose();
@@ -189,6 +352,7 @@ export class Speech extends ChatPart {
 		chat.voiceMode = on;
 		this.stopReply();
 		this.#interrupted = !on;
+		if (!on && chat.callActive) void this.endDeviceCall();
 		if (on) {
 			speaker.device = this.deviceVoice();
 			speaker.unlock();
@@ -230,7 +394,7 @@ export class Speech extends ChatPart {
 	/** Read a turn's gist. A tool boundary ends a message, not the turn. */
 	speakStream(final = false) {
 		const chat = this.chat;
-		if (this.#interrupted || chat.replay || (!chat.voiceMode && !this.#voiceTurn) || chat.hub.current !== chat) return;
+		if (chat.callActive || this.#interrupted || chat.replay || (!chat.voiceMode && !this.#voiceTurn) || chat.hub.current !== chat) return;
 		const last = chat.items.at(-1);
 		const item = last?.kind === 'agent' ? last : undefined;
 		const prior = this.#streamed;

@@ -32,7 +32,7 @@ export type DeviceInfo = {
 	roots: string[];
 	parked: Parked[];
 	/** The computer's speech: since 0.10 (DESIGN.md §18) `engine` "webacp-speech" and the languages installed. */
-	speech?: { engine: string | null; languages?: string[] };
+	speech?: { engine: string | null; languages?: string[]; call?: { rate: number } };
 	/** Since 0.1.2: pages may not add shared folders. */
 	lockRoots?: boolean;
 	/** Since 0.2.0: this page's own folder on the computer, once made

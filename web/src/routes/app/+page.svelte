@@ -314,7 +314,7 @@
 			{/key}
 			<div class="dock">
 				{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer {chat} />{/if}
-				<p class="fine">{t.workspace.fineStart} {#if chat.modes}{@const activeMode = chat.modes.available.find((m) => m.id === chat.modes?.current)}{t.workspace.fineMode} <strong>{activeMode ? modeLabel($lang, activeMode) : chat.modes.current}</strong>{$lang === 'zh' ? '；' : '. '}{/if}{t.workspace.fineEnd}</p>
+				<p class="fine">{t.workspace.fineLine(chat.modes ? modeLabel($lang, chat.modes.available.find((m) => m.id === chat.modes?.current) ?? { id: chat.modes.current, name: chat.modes.current }) : undefined)}</p>
 			</div>
 		{/if}
 
@@ -664,7 +664,7 @@
 		text-decoration: underline;
 	}
 	.dock {
-		padding: 0 20px max(10px, env(safe-area-inset-bottom));
+		padding: 0 20px max(14px, env(safe-area-inset-bottom));
 	}
 	.term-loading {
 		padding: 10px 14px;

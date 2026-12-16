@@ -348,3 +348,30 @@ fn real_audio_through_silero() {
     ear.hear(&pcm[1000..], NOBODY);
     assert_eq!(ear.frames as usize, pcm.len() / CHUNK);
 }
+
+#[test]
+fn wake_and_tap_modes_capture_candidates_or_wait_for_tap_without_ducking() {
+    let mut tap = Script::new(1500.0);
+    tap.ear.barge_mode = BargeMode::Tap;
+    tap.run(0.5, 0.95, 1000.0, SPEAKING);
+    assert!(!tap.heard.iter().any(|h| matches!(
+        h.1,
+        Heard::Duck | Heard::Interrupt { .. } | Heard::Candidate { .. }
+    )));
+
+    let mut wake = Script::new(1500.0);
+    wake.ear.barge_mode = BargeMode::Wake;
+    wake.run(0.45, 0.95, 700.0, SPEAKING);
+    assert!(
+        !wake
+            .heard
+            .iter()
+            .any(|h| matches!(h.1, Heard::Duck | Heard::Interrupt { .. }))
+    );
+    wake.run(0.003, 0.01, 900.0, SPEAKING);
+    assert!(
+        wake.heard
+            .iter()
+            .any(|h| matches!(h.1, Heard::Candidate { .. }))
+    );
+}

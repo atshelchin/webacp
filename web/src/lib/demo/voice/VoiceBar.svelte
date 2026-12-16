@@ -1,16 +1,24 @@
 <script lang="ts">
-	// A voice conversation, inline: the chat stays in view (its widgets, charts
-	// and tool rows), and this bar at the bottom listens, sends what was said,
-	// reads the reply aloud as it streams, then listens again. Tap the mic to
-	// send early or to interrupt the voice. The words live in the chat; this
-	// bar only says where things stand. The person answers permission
-	// requests, forms and device requests in the chat.
+	// A voice conversation, inline: streams 16 kHz PCM through the computer's
+	// Silero-VAD call engine when available (`_webacp/voice/*`), or falls back
+	// to browser-side turn detection & SpeechRecognition. Supports Natural,
+	// Wake-Word (great for external Bluetooth speakers), and Tap barge-in modes.
 	import '../ui/controls.css';
 	import { lang, ui } from '#lib/i18n.ts';
 	import LoadingDots from '../ui/LoadingDots.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import { message, type Chat } from '../chat/chat.svelte.ts';
-	import { Mic, Recorder, Turns } from './voice.ts';
+	import {
+		Mic,
+		PcmStreamer,
+		Recorder,
+		Turns,
+		matchWakeWord,
+		playEarcon,
+		saveVoiceCallPrefs,
+		voiceCallPrefs,
+		type BargeInMode
+	} from './voice.ts';
 	let { chat }: { chat: Chat } = $props();
 
 	type Phase = 'starting' | 'listening' | 'sending' | 'waiting' | 'muted' | 'error';
@@ -19,15 +27,30 @@
 	let problem = $state('');
 	let mic: Mic | null = null;
 	let recorder: Recorder | null = null;
+	let streamer: PcmStreamer | null = null;
 	let turns = new Turns();
 	let heard = $state(false);
+	let settingsOpen = $state(false);
 	let frame = 0;
+	let sustainedVoiceFrames = 0;
+
+	const defaultWake = $derived(chat.agentName || chat.agent?.name || 'Antigravity');
+	const initialPrefs = voiceCallPrefs();
+	let bargeIn = $state<BargeInMode>(initialPrefs.bargeIn);
+	let wakeWord = $state<string>(initialPrefs.wakeWord);
+	let pause = $state<number>(initialPrefs.pause);
+	let chime = $state<boolean>(initialPrefs.chime);
+
+	// Browser SpeechRecognition fallback for wake-word interruption when computer lacks streaming call.
+	let wakeRec: any = null;
+	let lastWakeTrigger = 0;
 
 	const t = $derived(ui($lang).voiceBar);
+	const hasDeviceCall = $derived(!!chat.speech?.hasDeviceCall);
+	const activeWake = $derived(wakeWord.trim() || defaultWake);
+	const firstWake = $derived(activeWake.split(/[,|，/]/)[0]?.trim() || defaultWake);
 	const permissionPending = $derived(chat.waitingPermissions.length > 0);
-	// A form, a device request or a widget answer the person must give in the chat.
 	const needsChat = $derived(chat.waitingCards.some((i) => i.kind !== 'permission' && i.rpcId !== undefined));
-	// What the agent is doing, as a kind of work, never its command or files.
 	const working = $derived.by(() => {
 		const tool = chat.items.findLast((i) => i.kind === 'tool');
 		if (tool?.kind !== 'tool' || tool.status === 'completed' || tool.status === 'failed') return '';
@@ -35,13 +58,36 @@
 		return kinds[(tool.toolKind ?? '') as keyof typeof kinds] ?? kinds.fallback;
 	});
 
+	function persistPrefs(next: Partial<{ bargeIn: BargeInMode; wakeWord: string; pause: number; chime: boolean }>) {
+		if (next.bargeIn !== undefined) bargeIn = next.bargeIn;
+		if (next.wakeWord !== undefined) wakeWord = next.wakeWord;
+		if (next.pause !== undefined) pause = next.pause;
+		if (next.chime !== undefined) chime = next.chime;
+		saveVoiceCallPrefs({ bargeIn, wakeWord: activeWake, pause, chime }, defaultWake);
+		if (hasDeviceCall && chat.callActive) {
+			void chat.speech.updateDeviceCall({ pause, bargeIn, wakeWord: activeWake });
+		}
+		if (!hasDeviceCall) syncBrowserWakeRecognizer();
+	}
+
 	async function start() {
 		const source = new Mic();
 		mic = source;
 		try {
 			if (!(await source.open()) || mic !== source) return;
-			listen();
-			loop();
+			if (hasDeviceCall) {
+				await chat.speech.startDeviceCall({ pause, bargeIn, wakeWord: activeWake });
+				if (mic !== source) return;
+				const pcm = new PcmStreamer();
+				streamer = pcm;
+				await pcm.start(source.stream!, (data) => chat.speech.sendCallAudio(data));
+				if (mic !== source) return void pcm.close();
+				phase = 'listening';
+				loopDevice();
+			} else {
+				listen();
+				loopFallback();
+			}
 		} catch (error) {
 			if (mic !== source) return;
 			releaseMic();
@@ -53,15 +99,15 @@
 	function listen() {
 		if (!mic?.stream) return;
 		recorder = new Recorder(mic.stream);
-		turns = new Turns();
+		turns = new Turns(0.08, Math.round(pause * 1000));
 		heard = false;
 		phase = 'listening';
+		syncBrowserWakeRecognizer();
 	}
 
 	async function send() {
 		if (!recorder || !mic?.stream) return;
 		const current = recorder;
-		// Keep listening right away: the person can go on, or talk over the reply.
 		listen();
 		try {
 			const owner = chat;
@@ -69,33 +115,112 @@
 			const recording = await current.finish();
 			if (mic !== source || chat !== owner) return URL.revokeObjectURL(recording.url);
 			problem = '';
+			playEarcon('send');
 			owner.send('', [], recording);
 		} catch (error) {
 			problem = message(error);
 		}
 	}
 
-	function loop() {
+	function loopDevice() {
+		const now = mic?.level() ?? 0;
+		level = level * 0.55 + now * 0.45;
+		heard = chat.callHearing;
+		frame = requestAnimationFrame(loopDevice);
+	}
+
+	function loopFallback() {
 		const now = mic?.level() ?? 0;
 		level = level * 0.6 + now * 0.4;
-		// Talking over the agent's voice stops it; the person keeps the floor. Not while muted: noise in the room
-		// must not cut the voice off when the person has said they are not talking.
-		if (chat.speaking && now > 0.12 && phase !== 'muted') chat.speech.stopReply();
+		if (phase !== 'muted' && chat.speaking && bargeIn === 'natural') {
+			// Require ~5 consecutive voiced frames (~80ms) so clicks/knocks never cut off speech.
+			if (now > 0.12) {
+				sustainedVoiceFrames++;
+				if (sustainedVoiceFrames >= 5) {
+					sustainedVoiceFrames = 0;
+					chat.speech.stopReply();
+				}
+			} else {
+				sustainedVoiceFrames = 0;
+			}
+		} else {
+			sustainedVoiceFrames = 0;
+		}
 		if (recorder) {
 			if (turns.feed(now)) send();
 			heard = turns.heard;
 			if (recorder.seconds > 120) send();
 		}
-		frame = requestAnimationFrame(loop);
+		frame = requestAnimationFrame(loopFallback);
+	}
+
+	function syncBrowserWakeRecognizer() {
+		if (hasDeviceCall) return stopBrowserWakeRecognizer();
+		const SR = (globalThis as any).SpeechRecognition || (globalThis as any).webkitSpeechRecognition;
+		const shouldRun = !!SR && bargeIn === 'wake' && phase !== 'muted' && phase !== 'error' && phase !== 'starting';
+		if (!shouldRun) return stopBrowserWakeRecognizer();
+		if (wakeRec) return;
+		try {
+			const rec = new SR();
+			rec.continuous = true;
+			rec.interimResults = true;
+			rec.lang = $lang === 'zh' ? 'zh-CN' : navigator.language || 'en-US';
+			rec.onresult = (ev: any) => {
+				if (phase === 'muted' || (!chat.speaking && !chat.busy)) return;
+				for (let i = ev.resultIndex; i < ev.results.length; i++) {
+					const res = ev.results[i];
+					const transcript = res[0]?.transcript ?? '';
+					const remainder = matchWakeWord(transcript, activeWake);
+					if (remainder === null) continue;
+					const now = Date.now();
+					if (now - lastWakeTrigger < 900 && !res.isFinal) continue;
+					lastWakeTrigger = now;
+					playEarcon('wake');
+					chat.speech.stopReply();
+					if (chat.busy && !permissionPending) chat.cancel();
+					if (res.isFinal && remainder) {
+						recorder?.cancel();
+						listen();
+						chat.send(remainder);
+					}
+					break;
+				}
+			};
+			rec.onend = () => {
+				if (wakeRec === rec && phase !== 'muted' && bargeIn === 'wake') {
+					try { rec.start(); } catch {}
+				}
+			};
+			rec.start();
+			wakeRec = rec;
+		} catch {
+			wakeRec = null;
+		}
+	}
+
+	function stopBrowserWakeRecognizer() {
+		const rec = wakeRec;
+		wakeRec = null;
+		if (!rec) return;
+		rec.onend = null;
+		try { rec.stop(); } catch {}
 	}
 
 	function tapMic() {
+		if (hasDeviceCall) {
+			if (phase === 'muted') {
+				phase = 'listening';
+				void chat.speech.muteDeviceCall(false);
+				return;
+			}
+			void chat.speech.tapDeviceCall();
+			return;
+		}
 		if (phase === 'muted') {
 			listen();
 		} else if (chat.speaking) {
 			chat.speech.stopReply();
 		} else if (chat.busy && !permissionPending) {
-			// Stop the agent, keep listening.
 			chat.cancel();
 		} else if (recorder && heard) {
 			send();
@@ -103,14 +228,25 @@
 	}
 
 	function toggleMute() {
+		if (hasDeviceCall) {
+			const nextMuted = phase !== 'muted';
+			phase = nextMuted ? 'muted' : 'listening';
+			heard = false;
+			void chat.speech.muteDeviceCall(nextMuted);
+			return;
+		}
 		if (phase === 'muted') return listen();
 		recorder?.cancel();
 		recorder = null;
 		phase = 'muted';
+		stopBrowserWakeRecognizer();
 	}
 
 	function releaseMic() {
 		cancelAnimationFrame(frame);
+		stopBrowserWakeRecognizer();
+		streamer?.close();
+		streamer = null;
 		recorder?.cancel();
 		recorder = null;
 		mic?.close();
@@ -119,7 +255,32 @@
 
 	function close() {
 		releaseMic();
+		if (hasDeviceCall) void chat.speech.endDeviceCall();
 		chat.setVoiceMode(false);
+	}
+
+	function onWindowKey(event: KeyboardEvent) {
+		if (event.defaultPrevented || event.isComposing) return;
+		if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
+		const target = event.target;
+		if (target instanceof HTMLElement && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable)) {
+			if (event.key === 'Escape' && settingsOpen) {
+				event.preventDefault();
+				settingsOpen = false;
+			}
+			return;
+		}
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			if (settingsOpen) settingsOpen = false;
+			else close();
+		} else if (event.code === 'Space' && !event.repeat && phase !== 'error' && phase !== 'starting') {
+			event.preventDefault();
+			tapMic();
+		} else if ((event.key === 'm' || event.key === 'M') && !event.ctrlKey && !event.metaKey && !event.altKey && phase !== 'error' && phase !== 'starting') {
+			event.preventDefault();
+			toggleMute();
+		}
 	}
 
 	$effect(() => {
@@ -132,41 +293,251 @@
 		if (phase === 'error') return t.micUnavailable;
 		if (phase === 'starting') return t.startingMic;
 		if (phase === 'muted') return t.muted;
-		if (chat.speaking) return t.speakingInterrupt;
+		if (chat.callDucked) return t.duckedSpeech;
+		if (chat.speaking) {
+			if (bargeIn === 'wake') return t.speakingWake(firstWake);
+			if (bargeIn === 'tap') return t.speakingTap;
+			return t.speakingInterrupt;
+		}
 		if (chat.busy && !permissionPending) return working || t.thinking;
 		if (needsChat) return t.waitingInChat;
-		return heard ? t.listeningSend : t.listening;
+		if (heard) return hasDeviceCall ? t.listening : t.listeningSend;
+		if (bargeIn === 'wake') return t.listeningWake(firstWake);
+		if (bargeIn === 'tap') return t.listeningTap;
+		return t.listening;
 	});
-	const bars = $derived([0.5, 1, 0.7].map((f) => 0.3 + Math.min(level, 1) * 0.7 * f));
+
+	const modeBadge = $derived(bargeIn === 'wake' ? `${t.modeWake}: ${firstWake}` : bargeIn === 'tap' ? t.modeTap : t.modeNatural);
+	const displayProblem = $derived(problem || chat.callError || '');
+	const METER_WEIGHTS = [0.35, 0.55, 0.78, 0.95, 1.0, 0.85, 0.95, 0.75, 0.9, 0.65, 0.48, 0.32];
+	const bars = $derived(
+		METER_WEIGHTS.map((w, idx) => {
+			const base = chat.speaking && !chat.callDucked ? 0.35 + ((idx % 3) * 0.12) : 0.22;
+			const amp = phase === 'muted' ? 0.16 : Math.min(1, base + Math.min(level, 1) * 0.78 * w);
+			return amp;
+		})
+	);
+	const wakePresets = $derived([...new Set([defaultWake, '小智', 'Jarvis'])].filter(Boolean));
 </script>
 
-{#if permissionPending}
-	<div class="permission" role="status">
-		<Icon name="shield" size={16} />
-		{t.choosePerm}
-	</div>
-{/if}
-<div class="voice-bar" class:speaking={chat.speaking} class:waiting={phase === 'waiting'}>
-	<button class="mic {phase} demo-round" class:heard onclick={tapMic} aria-label={chat.speaking ? t.interrupt : chat.busy && !permissionPending ? t.interruptAgent : t.sendNow} disabled={phase === 'error' || phase === 'starting'}>
-		<Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={20} />
-	</button>
-	<div class="state">
-		{#if phase === 'listening' && !chat.speaking}
-			<span class="meter" aria-hidden="true">{#each bars as h, i (i)}<i style:transform="scaleY({h})"></i>{/each}</span>
-		{:else}
-			<LoadingDots fixed />
-		{/if}
-		<span class="status demo-truncate" aria-live="polite">{status}</span>
-		{#if problem}<span class="problem demo-truncate">{problem}</span>{/if}
-	</div>
-	<div class="actions">
-		<button class="ctl demo-round" onclick={toggleMute} aria-label={phase === 'muted' ? t.unmute : t.mute} disabled={phase === 'error' || phase === 'starting'}><Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={18} /></button>
-		{#if chat.busy}<button class="ctl demo-round" onclick={() => (chat.cancel())} aria-label={t.stopAgent}><Icon name="stop" size={16} /></button>{/if}
-		<button class="end demo-round" onclick={close} aria-label={t.endVoice}><Icon name="x" size={18} /></button>
+<svelte:window onkeydown={onWindowKey} />
+
+<div class="voice-wrap">
+	{#if settingsOpen}
+		<button class="pop-scrim" aria-label={t.voiceSettings} onclick={() => (settingsOpen = false)}></button>
+		<div class="popover" role="dialog" aria-label={t.voiceSettings}>
+			<div class="pop-head">
+				<strong>{t.voiceSettings}</strong>
+				<button type="button" class="pop-close demo-icon" onclick={() => (settingsOpen = false)} aria-label="Close"><Icon name="x" size={14} /></button>
+			</div>
+			<div class="seg" role="radiogroup" aria-label={t.voiceSettings}>
+				<button type="button" class:on={bargeIn === 'natural'} onclick={() => persistPrefs({ bargeIn: 'natural' })}>{t.modeNatural}</button>
+				<button type="button" class:on={bargeIn === 'wake'} onclick={() => persistPrefs({ bargeIn: 'wake' })}>{t.modeWake}</button>
+				<button type="button" class:on={bargeIn === 'tap'} onclick={() => persistPrefs({ bargeIn: 'tap' })}>{t.modeTap}</button>
+			</div>
+			<p class="pop-hint">
+				{bargeIn === 'wake' ? t.modeWakeHint : bargeIn === 'tap' ? t.modeTapHint : t.modeNaturalHint}
+			</p>
+			{#if bargeIn === 'wake'}
+				<label class="pop-field">
+					<span>{t.wakeWordLabel}</span>
+					<input
+						type="text"
+						value={wakeWord}
+						oninput={(e) => persistPrefs({ wakeWord: e.currentTarget.value })}
+						placeholder={t.wakeWordPlaceholder}
+					/>
+				</label>
+				<div class="preset-row">
+					{#each wakePresets as preset (preset)}
+						<button type="button" class="preset" class:on={wakeWord === preset} onclick={() => persistPrefs({ wakeWord: preset })}>{preset}</button>
+					{/each}
+				</div>
+			{/if}
+			<div class="pop-row">
+				<span>{t.pauseLabel}</span>
+				<div class="seg small">
+					<button type="button" class:on={pause <= 1.1} onclick={() => persistPrefs({ pause: 1.0 })}>{t.pauseFast}</button>
+					<button type="button" class:on={pause > 1.1 && pause < 1.9} onclick={() => persistPrefs({ pause: 1.5 })}>{t.pauseBalanced}</button>
+					<button type="button" class:on={pause >= 1.9} onclick={() => persistPrefs({ pause: 2.2 })}>{t.pausePatient}</button>
+				</div>
+			</div>
+			<label class="pop-toggle">
+				<input type="checkbox" checked={chime} onchange={(e) => persistPrefs({ chime: e.currentTarget.checked })} />
+				<span>{t.chimeLabel}</span>
+			</label>
+		</div>
+	{/if}
+
+	{#if permissionPending}
+		<div class="permission" role="status">
+			<Icon name="shield" size={16} />
+			{t.choosePerm}
+		</div>
+	{/if}
+	<div class="voice-bar" class:speaking={chat.speaking} class:heard={heard && phase !== 'muted'} class:ducked={chat.callDucked}>
+		<button class="mic {phase} demo-round" class:heard onclick={tapMic} aria-label={chat.speaking ? t.interrupt : chat.busy && !permissionPending ? t.interruptAgent : t.sendNow} disabled={phase === 'error' || phase === 'starting'}>
+			<Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={20} />
+		</button>
+		<div class="state">
+			{#if (phase === 'listening' || chat.speaking) && phase !== 'muted'}
+				<span class="meter" class:speaking={chat.speaking} class:heard={heard} aria-hidden="true">
+					{#each bars as h, i (i)}<i style:transform="scaleY({h})"></i>{/each}
+				</span>
+			{:else}
+				<LoadingDots fixed />
+			{/if}
+			<div class="status-col">
+				<span class="status demo-truncate" aria-live="polite">{status}</span>
+				{#if chat.callQueuedText}
+					<span class="sub-chip demo-truncate">{t.queuedBanner(chat.callQueuedText)}</span>
+				{:else if chat.callWokeText}
+					<span class="sub-chip woke demo-truncate">{t.wokeBanner(firstWake)}</span>
+				{:else if displayProblem}
+					<span class="problem demo-truncate">{displayProblem}</span>
+				{/if}
+			</div>
+		</div>
+		<div class="actions">
+			<button type="button" class="mode-pill" class:wake={bargeIn === 'wake'} onclick={() => (settingsOpen = !settingsOpen)} aria-expanded={settingsOpen} title={t.voiceSettings}>
+				<span>{modeBadge}</span>
+				<Icon name="chevron-down" size={13} />
+			</button>
+			<button class="ctl demo-round" onclick={toggleMute} aria-label={phase === 'muted' ? t.unmute : t.mute} title="{phase === 'muted' ? t.unmute : t.mute} (M)" disabled={phase === 'error' || phase === 'starting'}><Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={18} /></button>
+			{#if chat.busy}<button class="ctl demo-round" onclick={() => chat.cancel()} aria-label={t.stopAgent}><Icon name="stop" size={16} /></button>{/if}
+			<button class="end demo-round" onclick={close} aria-label={t.endVoice} title="{t.endVoice} (Esc)"><Icon name="x" size={18} /></button>
+		</div>
 	</div>
 </div>
 
 <style>
+	.voice-wrap {
+		position: relative;
+	}
+	.pop-scrim {
+		all: unset;
+		position: fixed;
+		inset: 0;
+		z-index: 19;
+	}
+	.popover {
+		position: absolute;
+		right: 0;
+		bottom: calc(100% + 10px);
+		width: min(360px, 92vw);
+		z-index: 20;
+		background: var(--card);
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		box-shadow: var(--shadow-lg);
+		padding: 14px;
+		display: grid;
+		gap: 10px;
+	}
+	.pop-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: 13.5px;
+	}
+	.pop-close {
+		width: 26px;
+		height: 26px;
+	}
+	.seg {
+		display: grid;
+		grid-auto-flow: column;
+		grid-auto-columns: 1fr;
+		gap: 3px;
+		padding: 3px;
+		border-radius: 8px;
+		background: var(--panel);
+		border: 1px solid var(--line);
+	}
+	.seg button {
+		all: unset;
+		cursor: pointer;
+		text-align: center;
+		font-size: 12px;
+		font-weight: 500;
+		padding: 6px 4px;
+		border-radius: 6px;
+		color: var(--muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.seg button.on {
+		background: var(--card);
+		color: var(--text);
+		font-weight: 600;
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+	}
+	.seg.small button {
+		padding: 4px 6px;
+		font-size: 11.5px;
+	}
+	.pop-hint {
+		margin: 0;
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--muted);
+	}
+	.pop-field {
+		display: grid;
+		gap: 5px;
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.pop-field input {
+		font-size: 13px;
+		padding: 6px 9px;
+	}
+	.preset-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.preset {
+		all: unset;
+		cursor: pointer;
+		font-size: 11.5px;
+		padding: 3px 9px;
+		border-radius: 999px;
+		border: 1px solid var(--line);
+		background: var(--panel);
+		color: var(--muted);
+	}
+	.preset:hover {
+		background: var(--hover);
+		color: var(--text);
+	}
+	.preset.on {
+		border-color: var(--accent-line);
+		background: var(--accent-soft);
+		color: var(--accent);
+	}
+	.pop-row {
+		display: grid;
+		gap: 6px;
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.pop-toggle {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 12.5px;
+		color: var(--text);
+		cursor: pointer;
+	}
+	.pop-toggle input {
+		width: 15px;
+		height: 15px;
+		padding: 0;
+		margin: 0;
+		accent-color: var(--accent);
+	}
 	.permission {
 		display: flex;
 		align-items: center;
@@ -184,23 +555,31 @@
 		gap: 12px;
 		padding: 10px 12px;
 		border: 1px solid var(--line);
-		border-radius: 16px;
+		border-radius: 14px;
 		background: var(--card);
 		box-shadow: var(--shadow);
+		transition: border-color 150ms ease, box-shadow 150ms ease;
+	}
+	.voice-bar.heard {
+		border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
+	}
+	.voice-bar.speaking {
+		border-color: var(--accent-line);
 	}
 	.mic {
 		flex: none;
-		width: 46px;
-		height: 46px;
+		width: 44px;
+		height: 44px;
 		background: var(--accent);
 		color: #fff;
-		transition: background 0.15s;
+		transition: background 0.15s, transform 0.15s;
 	}
 	.mic:hover:not(:disabled) {
 		background: var(--accent-hover);
 	}
 	.mic.listening.heard {
 		background: var(--ok);
+		box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 20%, transparent);
 	}
 	.mic.muted,
 	.mic.error {
@@ -215,33 +594,85 @@
 		gap: 10px;
 		overflow: hidden;
 	}
+	.status-col {
+		display: grid;
+		gap: 1px;
+		min-width: 0;
+	}
 	.status {
-		font-size: 14px;
+		font-size: 13.5px;
 		font-weight: 550;
+	}
+	.sub-chip {
+		font-size: 11.5px;
+		color: var(--muted);
+	}
+	.sub-chip.woke {
+		color: var(--ok);
 	}
 	.problem {
 		color: var(--bad);
-		font-size: 13px;
+		font-size: 12.5px;
 	}
 	.meter {
 		flex: none;
 		display: inline-flex;
 		align-items: center;
-		gap: 3px;
-		height: 20px;
+		gap: 2.5px;
+		height: 22px;
 	}
 	.meter i {
-		width: 3px;
+		width: 2.5px;
 		height: 20px;
 		border-radius: 2px;
-		background: var(--accent);
+		background: var(--muted);
+		opacity: 0.55;
 		transform-origin: center;
-		transition: transform 0.08s linear;
+		transition: transform 0.08s linear, background-color 0.15s ease;
+	}
+	.meter.speaking i {
+		background: var(--accent);
+		opacity: 0.9;
+	}
+	.meter.heard i {
+		background: var(--ok);
+		opacity: 1;
 	}
 	.actions {
 		flex: none;
 		display: flex;
-		gap: 8px;
+		align-items: center;
+		gap: 6px;
+	}
+	.mode-pill {
+		all: unset;
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		height: 30px;
+		padding: 0 9px;
+		border-radius: 6px;
+		border: 1px solid var(--line);
+		background: var(--panel);
+		color: var(--muted);
+		font-size: 12px;
+		font-weight: 500;
+		max-width: 150px;
+		white-space: nowrap;
+	}
+	.mode-pill span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.mode-pill:hover {
+		background: var(--hover);
+		color: var(--text);
+	}
+	.mode-pill.wake {
+		border-color: var(--accent-line);
+		background: var(--accent-soft);
+		color: var(--accent);
 	}
 	.ctl,
 	.end {
@@ -259,6 +690,13 @@
 		background: color-mix(in srgb, var(--bad) 22%, var(--bg));
 	}
 	@media (max-width: 640px) {
+		.voice-bar {
+			flex-wrap: wrap;
+			gap: 8px;
+		}
+		.mode-pill {
+			max-width: 120px;
+		}
 		.status {
 			white-space: normal;
 			display: -webkit-box;

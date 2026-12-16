@@ -173,6 +173,7 @@ export class Connection extends ChatPart {
 				else if (method === '_webacp/tools/cancel') chat.pageTools.cancelCall(params.id);
 				else if (method === '_webacp/speech/progress') chat.speechInstalls = { ...chat.speechInstalls, ...chat.speech.installsFrom([{ done: params.done ?? 0, total: params.total ?? 0, lang: params.lang ?? '' }]) };
 				else if (method.startsWith('_webacp/speech/')) chat.speech.notify(method, params);
+				else if (method.startsWith('_webacp/voice/')) chat.speech.onVoiceEvent(method, params);
 				else if (method === '_webacp/manage/terminal/output') chat.manage.onTerminalOutput(params?.term, params?.data);
 				else if (method === '_webacp/manage/terminal/exit') chat.manage.onTerminalExit(params?.term, params?.code ?? null);
 				else if (method === '_webacp/agent_exited') {

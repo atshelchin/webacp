@@ -88,6 +88,10 @@ const DICT = {
 			fineStart: 'Runs on your computer.',
 			fineMode: 'Current mode:',
 			fineEnd: 'Permissions depend on your agent settings.',
+			fineLine: (modeName?: string) =>
+				modeName
+					? `Runs on your computer · Mode: ${modeName} (Shift+Tab) · Permissions depend on agent settings.`
+					: 'Runs on your computer. Permissions depend on your agent settings.',
 			installMissing: (name: string) => `${name} isn’t on this computer yet.`,
 			installRemote: 'Install on this computer',
 			installingRemote: 'Installing…',
@@ -366,7 +370,18 @@ const DICT = {
 			recordTitle: 'Record a voice message',
 			voiceCallLabel: 'Voice conversation',
 			voiceCallTitle: 'Voice conversation: talk, and hear the replies',
-			voiceMsgSummary: (dur: string) => `Voice message · ${dur}`
+			voiceMsgSummary: (dur: string) => `Voice message · ${dur}`,
+			slashTitle: 'Quick commands',
+			slashDesc: {
+				turbo: 'Switch to Turbo mode (auto-approve this session)',
+				plan: 'Switch to Plan mode',
+				default: 'Switch to Default permission mode',
+				voice: 'Start real-time voice conversation',
+				compact: 'Summarize and compact conversation context',
+				review: 'Ask the agent to review current changes',
+				new: 'Start a new conversation',
+				clear: 'Clear current conversation'
+			}
 		},
 		thread: {
 			thoughtFor: (s: number) => `Thought for ${s}s`,
@@ -419,7 +434,28 @@ const DICT = {
 			mute: 'Mute',
 			unmute: 'Unmute',
 			stopAgent: 'Stop the agent',
-			endVoice: 'End the voice conversation'
+			endVoice: 'End the voice conversation',
+			voiceSettings: 'Voice interruption & wake word',
+			modeNatural: 'Natural barge-in',
+			modeWake: 'Wake word',
+			modeTap: 'Tap only',
+			modeNaturalHint: 'Talk anytime to duck and interrupt — echoes are filtered out.',
+			modeWakeHint: 'Best for Bluetooth speakers: say your wake word to interrupt & ask.',
+			modeTapHint: 'No accidental interruptions in noisy rooms: press Space or tap mic.',
+			wakeWordLabel: 'Wake word / Assistant name',
+			wakeWordPlaceholder: 'e.g. Antigravity, Jarvis',
+			pauseLabel: 'Pause before sending',
+			pauseFast: 'Fast 1.0s',
+			pauseBalanced: 'Balanced 1.5s',
+			pausePatient: 'Patient 2.2s',
+			chimeLabel: 'Soft earcon chimes',
+			wokeBanner: (w: string) => `Woke by “${w}”`,
+			queuedBanner: (text: string) => `Queued: ${text}`,
+			duckedSpeech: 'Lowering voice — keep talking to interrupt',
+			speakingWake: (w: string) => `Speaking — say “${w}” to interrupt`,
+			speakingTap: 'Speaking — press Space or tap to stop',
+			listeningWake: (w: string) => `Listening — say “${w}” anytime`,
+			listeningTap: 'Listening — press Space or tap mic to send'
 		},
 		voiceBubble: {
 			play: 'Play the voice message',
@@ -549,6 +585,10 @@ const DICT = {
 			fineStart: '运行在你的本机电脑上，',
 			fineMode: '当前权限模式：',
 			fineEnd: '具体权限取决于 Agent 设置。',
+			fineLine: (modeName?: string) =>
+				modeName
+					? `运行在你的本机电脑上 · 权限模式：${modeName}（Shift+Tab 切换）· 具体权限取决于 Agent 设置`
+					: '运行在你的本机电脑上 · 具体权限取决于 Agent 设置',
 			installMissing: (name: string) => `这台电脑尚未安装 ${name}。`,
 			installRemote: '在电脑上远程安装',
 			installingRemote: '正在安装…',
@@ -825,7 +865,18 @@ const DICT = {
 			recordTitle: '录制语音消息',
 			voiceCallLabel: '实时语音对话',
 			voiceCallTitle: '语音对话：直接说话，并实时朗读回复',
-			voiceMsgSummary: (dur: string) => `语音消息 · ${dur}`
+			voiceMsgSummary: (dur: string) => `语音消息 · ${dur}`,
+			slashTitle: '快捷指令',
+			slashDesc: {
+				turbo: '切换为极速全放行 (Turbo) 模式',
+				plan: '切换为仅规划 (Plan) 模式',
+				default: '切换回默认询问模式',
+				voice: '进入实时语音对话（支持蓝牙音箱/唤醒词打断）',
+				compact: '发送 /compact 压缩上下文摘要',
+				review: '发送 /review 检查当前代码改动',
+				new: '开启一段新对话',
+				clear: '清空当前对话'
+			}
 		},
 		thread: {
 			thoughtFor: (s: number) => `思考了 ${s} 秒`,
@@ -878,7 +929,29 @@ const DICT = {
 			mute: '静音',
 			unmute: '取消静音',
 			stopAgent: '停止 Agent',
-			endVoice: '结束语音对话'
+			endVoice: '结束语音对话',
+			voiceSettings: '打断方式与唤醒词设置',
+			modeNatural: '自然打断',
+			modeWake: '唤醒词打断',
+			modeTap: '按键打断',
+			modeNaturalHint: '说话即自动压低音量并接管对话，自动过滤回声。',
+			modeWakeHint: '最适合蓝牙音箱外放：说出助手名字即可自然打断并继续提问。',
+			modeTapHint: '嘈杂环境防误触：仅按空格或点击麦克风时打断朗读。',
+			wakeWordLabel: '唤醒词 / 助手名字（可用逗号分隔多个）',
+			wakeWordPlaceholder: '如 Antigravity, 小智',
+			pauseLabel: '说完停顿判定',
+			pauseFast: '灵敏 1.0s',
+			pauseBalanced: '标准 1.5s',
+			pauseTapHint: '停止说话后等待多久视为本句结束',
+			pausePatient: '从容 2.2s',
+			chimeLabel: '交互提示音',
+			wokeBanner: (w: string) => `已通过「${w}」唤醒并打断`,
+			queuedBanner: (text: string) => `待下轮发送：${text}`,
+			duckedSpeech: '已轻声避让 — 继续说话即可打断',
+			speakingWake: (w: string) => `正在朗读 — 喊「${w}」可随时打断追问`,
+			speakingTap: '正在朗读 — 按空格或点击停止',
+			listeningWake: (w: string) => `正在聆听 — 说「${w}」即可随时插话`,
+			listeningTap: '正在聆听 — 说完点发送或按空格'
 		},
 		voiceBubble: {
 			play: '播放语音消息',
@@ -985,4 +1058,47 @@ export function modeLabel(l: Lang, mode: { id: string; name: string }): string {
 export function modeDescription(l: Lang, mode: { id: string; description?: string }): string | undefined {
 	if (l === 'zh') return ZH_MODE_NAMES[mode.id]?.description ?? mode.description;
 	return mode.description;
+}
+
+const ZH_OPTION_NAMES: Record<string, string> = {
+	model: '模型',
+	thought_level: '思考强度',
+	thinking_effort: '思考强度',
+	effort: '思考强度',
+	'Thinking Level': '思考强度',
+	'Thinking effort': '思考强度',
+	Effort: '思考强度',
+	Model: '模型'
+};
+
+const ZH_THOUGHT_VALUES: Record<string, string> = {
+	low: '低',
+	medium: '中',
+	high: '高',
+	xhigh: '超高',
+	max: '最高',
+	default: '默认',
+	off: '关闭',
+	minimal: '极简',
+	Extra: '超高',
+	Low: '低',
+	Medium: '中',
+	High: '高',
+	Default: '默认'
+};
+
+export function optionLabel(l: Lang, option: { id: string; name: string; category?: string }): string {
+	if (l === 'zh') return ZH_OPTION_NAMES[option.id] ?? ZH_OPTION_NAMES[option.name] ?? option.name;
+	return option.name;
+}
+
+export function optionValueLabel(
+	l: Lang,
+	option: { id: string; category?: string },
+	item: { value: string; name: string }
+): string {
+	if (l === 'zh' && (option.category === 'thought_level' || option.id === 'thought_level' || option.id === 'effort' || option.id === 'thinking_effort')) {
+		return ZH_THOUGHT_VALUES[item.value] ?? ZH_THOUGHT_VALUES[item.name] ?? item.name;
+	}
+	return item.name;
 }

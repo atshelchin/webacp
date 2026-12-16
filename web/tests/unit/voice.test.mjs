@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Speech } from '../../src/lib/demo/chat/speech.ts';
-import { DeviceVoice, Mic, Speaker, Sentences, speakable, languageOf } from '../../src/lib/demo/voice/voice.ts';
+import { DeviceVoice, Mic, Speaker, Sentences, languageOf, matchWakeWord, speakable } from '../../src/lib/demo/voice/voice.ts';
 
 function install(t, name, value) {
 	const old = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -222,4 +222,122 @@ test('a failed device voice reports the error and falls back in order, never aft
 	await new Promise(setImmediate);
 	assert.ok(!events.includes('已取消'));
 	assert.equal(speaker.busy, false);
+});
+
+test('matchWakeWord handles English greetings, Chinese prefixes, punctuation, and word boundaries', () => {
+	assert.equal(matchWakeWord('Hey Nova, stop and explain this', 'Nova'), 'stop and explain this');
+	assert.equal(matchWakeWord('小智，帮我看一下报错', '小智'), '帮我看一下报错');
+	assert.equal(matchWakeWord('你好小智！换一种实现', '小智'), '换一种实现');
+	assert.equal(matchWakeWord('Supernovas are bright tonight', 'nova'), null);
+	assert.equal(matchWakeWord('小智', '小智'), '');
+});
+
+test('DeviceVoice tracks playingNow, ducks GainNode, and protects stopped call-* streams', async (t) => {
+	const gainTargets = [];
+	const stopped = [];
+	const gainNode = {
+		gain: {
+			value: 1,
+			setTargetAtTime(val) { gainTargets.push(val); }
+		},
+		connect() {}
+	};
+	install(t, 'AudioContext', class {
+		currentTime = 0;
+		destination = {};
+		async resume() {}
+		async close() {}
+		createGain() { return gainNode; }
+		createBuffer(_, size, rate) {
+			return { duration: size / rate, getChannelData: () => new Float32Array(size) };
+		}
+		createBufferSource() {
+			return {
+				connect() {},
+				start() {},
+				stop() { stopped.push('src'); }
+			};
+		}
+	});
+	const voice = new DeviceVoice(async () => {});
+	voice.inCall = true;
+	voice.notify('_webacp/speech/audio', { stream: 'call-1', data: 'AAAA', rate: 16000, seq: 7 });
+	assert.equal(voice.busy, true);
+	assert.deepEqual(voice.playingNow(), { stream: 'call-1', seq: 7 });
+
+	voice.duck(true);
+	voice.duck(false);
+	assert.deepEqual(gainTargets, [0.22, 1.0]);
+
+	voice.stop();
+	assert.equal(stopped.length, 1);
+	assert.equal(voice.busy, false);
+	// Late chunks from an interrupted call-1 stream must stay silent, while call-2 auto-opens.
+	voice.notify('_webacp/speech/audio', { stream: 'call-1', data: 'AAAA', rate: 16000, seq: 8 });
+	assert.equal(voice.busy, false);
+	voice.notify('_webacp/speech/audio', { stream: 'call-2', data: 'AAAA', rate: 16000, seq: 0 });
+	assert.equal(voice.busy, true);
+	assert.deepEqual(voice.playingNow(), { stream: 'call-2', seq: 0 });
+	voice.dispose();
+});
+
+test('Speech handles real-time _webacp/voice/* call lifecycle, ducking, wake, queue, and turn end', () => {
+	const events = [];
+	const items = [];
+	const chat = {
+		status: 'online',
+		agentId: 'antigravity',
+		inAppFolder: false,
+		replay: null,
+		voiceMode: true,
+		phase: 'ready',
+		busy: false,
+		callActive: true,
+		callHearing: false,
+		callDucked: false,
+		callQueuedText: '',
+		callWokeText: '',
+		callError: '',
+		items,
+		turns: { closeThought() { events.push('closeThought'); } },
+		conversations: { remember(title) { events.push(['remember', title]); } },
+		config: { hasPending: false },
+		hub: { current: null },
+		speaker: {
+			device: null,
+			stop() { events.push('speaker.stop'); }
+		},
+		notice(msg, tone) { events.push(['notice', msg, tone]); }
+	};
+	chat.hub.current = chat;
+	const speech = new Speech(chat);
+
+	speech.onVoiceEvent('_webacp/voice/hearing', { on: true });
+	assert.equal(chat.callHearing, true);
+	speech.onVoiceEvent('_webacp/voice/barge', { action: 'duck' });
+	assert.equal(chat.callDucked, true);
+	speech.onVoiceEvent('_webacp/voice/barge', { action: 'release' });
+	assert.equal(chat.callDucked, false);
+	speech.onVoiceEvent('_webacp/voice/woke', { text: '停一下' });
+	assert.equal(chat.callWokeText, '停一下');
+	speech.onVoiceEvent('_webacp/voice/barge', { action: 'interrupt' });
+	assert.ok(events.includes('speaker.stop'));
+
+	speech.onVoiceEvent('_webacp/voice/heard', { text: '排队中的消息', queued: true });
+	assert.equal(chat.callQueuedText, '排队中的消息');
+	assert.equal(items.length, 0);
+
+	speech.onVoiceEvent('_webacp/voice/heard', { text: '帮我写个测试' });
+	assert.equal(chat.callQueuedText, '');
+	assert.equal(chat.callWokeText, '');
+	assert.equal(chat.busy, true);
+	assert.equal(items.length, 1);
+	assert.equal(items[0].text, '帮我写个测试');
+
+	speech.onVoiceEvent('_webacp/voice/turn_ended', {});
+	assert.equal(chat.busy, false);
+	speech.onVoiceEvent('_webacp/voice/error', { message: 'mic lost' });
+	assert.equal(chat.callError, 'mic lost');
+	speech.onVoiceEvent('_webacp/voice/ended', {});
+	assert.equal(chat.callActive, false);
 });

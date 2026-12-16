@@ -23,6 +23,14 @@ export const unb64url = (text: string): Uint8Array<ArrayBuffer> => {
 	return bytesOf(atob(text.replace(/-/g, '+').replace(/_/g, '/')));
 };
 
+/** Plain base64 (RFC 4648 with padding), matching `_webacp/voice/hear` on the computer. */
+export const b64 = (bytes: ArrayBuffer | Uint8Array): string => {
+	const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+	const own = view as NativeBytes;
+	if (own.toBase64) return own.toBase64({ alphabet: 'base64' });
+	return btoa(binary(view));
+};
+
 /** Plain base64, as forgiving as atob (padding optional, spaces skipped): how the
  * device sends file parts and audio. */
 export const unb64 = (text: string): Uint8Array<ArrayBuffer> => (native.fromBase64 ? native.fromBase64(text, { alphabet: 'base64' }) : bytesOf(atob(text)));

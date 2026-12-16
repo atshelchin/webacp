@@ -10,7 +10,7 @@ import { pairingStore } from './pairing-store.mjs';
 
 register('./svelte-hooks.mjs', import.meta.url);
 const { Hub } = await import('../../src/lib/demo/chat/hub.svelte.ts');
-const { readModes } = await import('../../src/lib/demo/chat/config.svelte.ts');
+const { Config, readModes, defaultModesFor } = await import('../../src/lib/demo/chat/config.svelte.ts');
 const { said } = await import('../../src/lib/demo/chat/util.ts');
 
 test('the demo still offers Cursor and custom agents can have Object prototype names', () => {
@@ -549,4 +549,39 @@ test('switching to Turbo queues safely when busy, survives backing update, and p
 		[{ sessionId: 's-1', modeId: 'auto' }, { sessionId: 's-2', modeId: 'auto' }]
 	);
 	assert.equal(chat.modes.current, 'turbo');
+});
+
+test('defaultModesFor provides fallback modes for restored sessions and cycleMode steps through enabled modes', async () => {
+	const agy = defaultModesFor('antigravity');
+	assert.ok(agy);
+	assert.equal(agy.via, 'modes');
+	assert.deepEqual(agy.available.map((m) => m.id), ['default', 'accept-edits', 'auto', 'plan', 'turbo']);
+
+	const claude = defaultModesFor('claude');
+	assert.ok(claude.available.some((m) => m.id === 'bypassPermissions'));
+	assert.equal(claude.available.some((m) => m.id === 'turbo'), false);
+
+	const other = defaultModesFor('custom-agent');
+	assert.equal(other.via, 'client');
+	assert.deepEqual(other.available.map((m) => m.id), ['default', 'turbo']);
+
+	const chat = {
+		agentId: 'antigravity',
+		agent: { deniedModes: [] },
+		sessionId: '',
+		phase: 'idle',
+		busy: false,
+		configOptions: [],
+		modes: null,
+		s: { choices: {} }
+	};
+	const config = new Config(chat);
+	config.cachedOptions();
+	assert.equal(chat.modes?.current, 'default');
+	assert.ok(chat.modes?.available.some((m) => m.id === 'turbo'));
+
+	await config.cycleMode(1);
+	assert.equal(chat.modes?.current, 'accept-edits');
+	await config.cycleMode(1);
+	assert.equal(chat.modes?.current, 'auto');
 });

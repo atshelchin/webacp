@@ -60,6 +60,9 @@ pub const MAX_S: f64 = 300.0;
 /// … and past this, its next short pause ends it.
 const SOFT_S: f64 = MAX_S - 30.0;
 const SPLIT_PAUSE_S: f64 = 0.4;
+/// Shorter pause before testing a wake-word candidate while the agent is speaking.
+const WAKE_SILENCE_MS: f64 = 750.0;
+const MAX_WAKE_WINDOW_MS: f64 = 12_000.0;
 /// Nobody talking this long: what was heard is dropped (no minutes of silence kept).
 const FORCE_RESTART_S: f64 = 120.0;
 /// The default pause that ends a turn.
@@ -301,6 +304,18 @@ pub struct Floor {
     pub agent: bool,
 }
 
+/// How the person takes the floor while the agent holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BargeMode {
+    /// Duck then interrupt on sustained speech over estimated echo.
+    #[default]
+    Natural,
+    /// Ignore raw barge audio; transcribe utterances during playback and interrupt only on a wake word.
+    Wake,
+    /// Only an explicit tap interrupts.
+    Tap,
+}
+
 /// What the ear noticed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Heard {
@@ -311,6 +326,9 @@ pub enum Heard {
     Duck,
     /// … only a sound: back up.
     Release,
+    /// An utterance captured while the agent held the floor in `BargeMode::Wake`,
+    /// sent for wake-word verification before interrupting.
+    Candidate { audio: Vec<i16> },
     /// The person took the floor: the agent's voice and turn stop.
     /// `continued`: they were going on with what they had just said.
     Interrupt { continued: bool },
@@ -322,7 +340,12 @@ pub struct Ear {
     silero: Silero,
     gate: Gate,
     barge: Barge,
+    pub barge_mode: BargeMode,
     turns: Turns,
+    wake_turns: Turns,
+    wake_from: usize,
+    wake_speech_ms: f64,
+    wake_last_speech: usize,
     patience: Patience,
     /// A pause ends a turn (false: only `tap` does).
     pub auto: bool,
@@ -350,11 +373,17 @@ pub struct Ear {
 impl Ear {
     pub fn new(pause_ms: f64) -> Ear {
         let patience = Patience::new(pause_ms);
+        let wake_patience = Patience::new(WAKE_SILENCE_MS);
         Ear {
             silero: Silero::new(),
             gate: Gate::default(),
             barge: Barge::default(),
+            barge_mode: BargeMode::Natural,
             turns: Turns::new(patience.end_silence_ms, patience),
+            wake_turns: Turns::new(WAKE_SILENCE_MS, wake_patience),
+            wake_from: 0,
+            wake_speech_ms: 0.0,
+            wake_last_speech: 0,
             patience,
             auto: true,
             muted: false,
@@ -471,15 +500,19 @@ impl Ear {
         }
         if !self.person && floor.agent {
             self.agent_at = now;
-            // The agent's own voice never counts as the person's turn: only a confirmed barge-in does.
-            match self.barge.feed(level, now, floor.playing) {
-                Some(Verdict::Duck) => self.out.push(Heard::Duck),
-                Some(Verdict::Release) => self.out.push(Heard::Release),
-                Some(Verdict::Interrupt) => self.take_floor(now),
-                None => {}
+            match self.barge_mode {
+                BargeMode::Natural => match self.barge.feed(level, now, floor.playing) {
+                    Some(Verdict::Duck) => self.out.push(Heard::Duck),
+                    Some(Verdict::Release) => self.out.push(Heard::Release),
+                    Some(Verdict::Interrupt) => self.take_floor(now),
+                    None => {}
+                },
+                BargeMode::Tap => {}
+                BargeMode::Wake => self.feed_wake(level, now),
             }
             return;
         }
+        self.reset_wake();
         self.unduck();
         // Its voice still rings in the room for a moment.
         if !self.person && now - self.agent_at < ECHO_TAIL_MS {
@@ -571,10 +604,54 @@ impl Ear {
     fn listen(&mut self) {
         self.take.clear();
         self.turns = Turns::new(self.end_wait(), self.patience);
+        self.reset_wake();
         self.person = false;
         self.from = 0;
         self.speech_ms = 0.0;
         self.last_speech = 0;
+    }
+
+    fn feed_wake(&mut self, level: f32, now: f64) {
+        if level > VOICE_IN {
+            self.wake_speech_ms += FRAME_MS;
+            self.wake_last_speech = self.take.len();
+        }
+        let before = self.wake_turns.heard;
+        let over = self.wake_turns.feed(level, now);
+        if !before && self.wake_turns.heard {
+            self.wake_from = self.start_of(now, self.wake_turns.started_at);
+            self.wake_speech_ms = FRAME_MS * 4.0;
+            self.wake_last_speech = self.take.len();
+        }
+        if !self.wake_turns.heard {
+            if self.take.len() > Self::samples(FORCE_RESTART_S * 1000.0) {
+                self.take.clear();
+                self.last_speech = 0;
+            }
+            return;
+        }
+        let too_long =
+            self.take.len().saturating_sub(self.wake_from) > Self::samples(MAX_WAKE_WINDOW_MS);
+        if over || too_long {
+            if self.wake_speech_ms >= MIN_SPEECH_MS {
+                let to = (self.wake_last_speech + Self::samples(SUFFIX_S * 1000.0))
+                    .max(self.wake_from + RATE as usize / 2);
+                let audio = self.take[self.wake_from.min(self.take.len())..to.min(self.take.len())]
+                    .to_vec();
+                self.out.push(Heard::Candidate { audio });
+            }
+            self.reset_wake();
+            self.take.clear();
+            self.last_speech = 0;
+        }
+    }
+
+    fn reset_wake(&mut self) {
+        let p = Patience::new(WAKE_SILENCE_MS);
+        self.wake_turns = Turns::new(WAKE_SILENCE_MS, p);
+        self.wake_from = 0;
+        self.wake_speech_ms = 0.0;
+        self.wake_last_speech = 0;
     }
 
     fn unduck(&mut self) {

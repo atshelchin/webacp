@@ -11,12 +11,12 @@
 pub mod ear;
 pub mod silero;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use base64::Engine as _;
 use serde_json::{Value, json};
 
-use ear::{END_SILENCE_MS, Ear, Floor, Heard};
+use ear::{BargeMode, END_SILENCE_MS, Ear, Floor, Heard};
 
 /// Internal: a transcription done (pushed on the channel's own queue).
 pub const WORDS: &str = "\u{1f}call/words";
@@ -118,6 +118,10 @@ pub struct Call {
     waiting: bool,
     /// The page's own prompts in flight in this session.
     page_prompts: Vec<String>,
+    /// Short wake words matched while the agent speaks (`BargeMode::Wake`).
+    wake_words: Vec<String>,
+    /// Turn numbers captured as `Heard::Candidate` waiting for wake-word check.
+    candidates: HashSet<u64>,
     /// Words that wait for the agent's turn to end (it was working with a tool).
     queue: VecDeque<(String, Option<String>)>,
     /// For the next turn: what the person heard of the reply they stopped.
@@ -147,6 +151,8 @@ impl Call {
             prompt: None,
             waiting: false,
             page_prompts: Vec::new(),
+            wake_words: Vec::new(),
+            candidates: HashSet::new(),
             queue: VecDeque::new(),
             note: None,
             reading: None,
@@ -176,6 +182,28 @@ impl Call {
         }
         if let Some(context) = params.get("context").and_then(Value::as_array) {
             self.context = context.clone();
+        }
+        if let Some(wake) = params.get("wakeWord") {
+            let mut words: Vec<String> = wake
+                .as_str()
+                .unwrap_or("")
+                .split([',', '|', '，', '/'])
+                .map(str::trim)
+                .filter(|w| !w.is_empty())
+                .map(str::to_string)
+                .collect();
+            // Longest match first so compound names win over short prefixes.
+            words.sort_by_key(|w| std::cmp::Reverse(w.chars().count()));
+            self.wake_words = words;
+        }
+        if let Some(mode) = params.get("bargeIn").and_then(Value::as_str) {
+            self.ear.barge_mode = match mode {
+                "wake" if !self.wake_words.is_empty() => BargeMode::Wake,
+                "tap" => BargeMode::Tap,
+                _ => BargeMode::Natural,
+            };
+        } else if self.ear.barge_mode == BargeMode::Wake && self.wake_words.is_empty() {
+            self.ear.barge_mode = BargeMode::Natural;
         }
     }
 
@@ -268,6 +296,15 @@ impl Call {
                     json!({ "action": "release" }),
                 )),
                 Heard::Interrupt { continued } => out.extend(self.interrupt(continued)),
+                Heard::Candidate { audio } => {
+                    self.turns += 1;
+                    self.candidates.insert(self.turns);
+                    out.push(Effect::Transcribe {
+                        turn: self.turns,
+                        wav: base64::engine::general_purpose::STANDARD.encode(wav(&audio)),
+                        lang: self.lang.clone(),
+                    });
+                }
                 Heard::Turn { audio } => {
                     self.turns += 1;
                     out.push(Effect::Transcribe {
@@ -330,6 +367,10 @@ impl Call {
 
     /// The words of a turn (`WORDS`).
     pub fn words(&mut self, params: &Value) -> Vec<Effect> {
+        let is_candidate = params
+            .get("turn")
+            .and_then(Value::as_u64)
+            .is_some_and(|t| self.candidates.remove(&t));
         let text = params
             .get("text")
             .and_then(Value::as_str)
@@ -341,10 +382,28 @@ impl Call {
             .and_then(Value::as_str)
             .map(str::to_owned);
         if let Some(error) = params.get("error").and_then(Value::as_str) {
+            if is_candidate {
+                return Vec::new();
+            }
             return vec![Effect::Notify(
                 "_webacp/voice/error",
                 json!({ "message": format!("could not hear what was said: {error}") }),
             )];
+        }
+        if is_candidate {
+            let Some(remainder) = match_wake_word(&text, &self.wake_words) else {
+                return Vec::new();
+            };
+            let mut out = self.interrupt(false);
+            out.push(Effect::Notify(
+                "_webacp/voice/woke",
+                json!({ "text": text, "remainder": remainder }),
+            ));
+            if !remainder.is_empty() {
+                self.queue.push_back((remainder.to_string(), lang));
+                out.extend(self.flush());
+            }
+            return out;
         }
         if text.is_empty() {
             return vec![Effect::Notify(
@@ -352,7 +411,12 @@ impl Call {
                 json!({ "on": false }),
             )];
         }
-        self.queue.push_back((text, lang));
+        let cleaned = if self.wake_words.is_empty() {
+            text
+        } else {
+            strip_wake_prefix(&text, &self.wake_words)
+        };
+        self.queue.push_back((cleaned, lang));
         self.flush()
     }
 
@@ -611,6 +675,105 @@ fn wav(samples: &[i16]) -> Vec<u8> {
     out
 }
 
+fn is_edge_sep(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '.' | ','
+                | '!'
+                | '?'
+                | '。'
+                | '，'
+                | '！'
+                | '？'
+                | ':'
+                | '：'
+                | ';'
+                | '；'
+                | '"'
+                | '\''
+                | '“'
+                | '”'
+                | '‘'
+                | '’'
+                | '、'
+        )
+}
+
+fn trim_edge(s: &str) -> &str {
+    s.trim_matches(is_edge_sep)
+}
+
+fn strip_ci_prefix<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let mut si = s.char_indices();
+    for pc in prefix.chars() {
+        let (_, sc) = si.next()?;
+        if !sc.to_lowercase().eq(pc.to_lowercase()) {
+            return None;
+        }
+    }
+    Some(match si.next() {
+        Some((idx, _)) => &s[idx..],
+        None => "",
+    })
+}
+
+/// If `text` begins with one of `wake_words` (after an optional short greeting
+/// such as `Hey` / `嘿` / `你好`), returns the trailing utterance without the
+/// wake word (empty string if they only said the wake word).
+pub fn match_wake_word<'a>(text: &'a str, wake_words: &[String]) -> Option<&'a str> {
+    const GREETINGS: &[&str] = &[
+        "hello", "okay", "hey", "hi", "ok", "yo", "请问", "你好", "嘿", "嗨", "喂",
+    ];
+    let mut s = trim_edge(text);
+    if s.is_empty() || wake_words.is_empty() {
+        return None;
+    }
+    for g in GREETINGS {
+        if let Some(rest) = strip_ci_prefix(s, g) {
+            let ascii_word = g.chars().all(|c| c.is_ascii_alphanumeric());
+            if !ascii_word
+                || rest
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_ascii_alphanumeric())
+            {
+                let next = trim_edge(rest);
+                if !next.is_empty() {
+                    s = next;
+                }
+                break;
+            }
+        }
+    }
+    for wake in wake_words {
+        let w = trim_edge(wake);
+        if w.is_empty() {
+            continue;
+        }
+        if let Some(rest) = strip_ci_prefix(s, w) {
+            let ends_ascii = w.chars().last().is_some_and(|c| c.is_ascii_alphanumeric());
+            if ends_ascii
+                && rest
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric())
+            {
+                continue;
+            }
+            return Some(trim_edge(rest));
+        }
+    }
+    None
+}
+
+fn strip_wake_prefix(text: &str, wake_words: &[String]) -> String {
+    match match_wake_word(text, wake_words) {
+        Some(rest) if !rest.is_empty() => rest.to_string(),
+        _ => text.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -807,5 +970,69 @@ mod tests {
         assert_eq!(&w[0..4], b"RIFF");
         assert_eq!(w.len(), 44 + 6);
         assert_eq!(u32::from_le_bytes(w[24..28].try_into().unwrap()), 16_000);
+    }
+
+    #[test]
+    fn wake_word_matches_greetings_punctuation_and_boundaries() {
+        let words = vec!["Antigravity".to_string(), "小智".to_string()];
+        assert_eq!(match_wake_word("Antigravity", &words), Some(""));
+        assert_eq!(
+            match_wake_word("Hey, Antigravity! Switch to dark mode.", &words),
+            Some("Switch to dark mode")
+        );
+        assert_eq!(
+            match_wake_word("嘿，小智：换成柱状图", &words),
+            Some("换成柱状图")
+        );
+        assert_eq!(match_wake_word("Antigravityx hello", &words), None);
+        assert_eq!(
+            match_wake_word("What is the weather tomorrow?", &words),
+            None
+        );
+        assert_eq!(match_wake_word("Hi there friend", &words), None);
+    }
+
+    #[test]
+    fn wake_barge_in_ignores_echo_and_wakes_with_followup() {
+        let mut c = Call::new(
+            "s1".into(),
+            7,
+            &json!({ "bargeIn": "wake", "wakeWord": "Antigravity, 小智" }),
+        );
+        let id = prompted(&mut c);
+        c.agent_said(&chunk("s1", "Here is the detailed summary. More follows."));
+        assert!(c.reading.is_some());
+
+        // Candidate speech captured while agent holds the floor that is NOT the wake word is ignored.
+        c.candidates.insert(90);
+        let ignored =
+            c.words(&json!({ "turn": 90, "text": "Here is the detailed summary", "lang": "en" }));
+        assert!(
+            ignored.is_empty(),
+            "non-wake echo must not interrupt: {ignored:?}"
+        );
+        assert!(c.reading.is_some());
+
+        // Candidate speech starting with wake word + follow-up interrupts and queues the follow-up.
+        c.candidates.insert(91);
+        let woke = c.words(&json!({ "turn": 91, "text": "嘿小智，换成折线图", "lang": "zh" }));
+        assert!(woke.contains(&Effect::Stop("call-1".into())));
+        assert!(woke.iter().any(|e| matches!(
+            e,
+            Effect::Notify("_webacp/voice/woke", p) if p["remainder"] == "换成折线图"
+        )));
+        assert!(woke.iter().any(|e| matches!(
+            e,
+            Effect::Notify("_webacp/voice/heard", p) if p["text"] == "换成折线图" && p["queued"] == true
+        )));
+
+        // Once the cancelled turn finishes, the follow-up prompt is sent immediately.
+        let flushed = c.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "cancelled" } }),
+        );
+        assert!(flushed.iter().any(|e| matches!(
+            e,
+            Effect::Prompt { message, .. } if message["params"]["prompt"][0]["text"] == "换成折线图"
+        )));
     }
 }

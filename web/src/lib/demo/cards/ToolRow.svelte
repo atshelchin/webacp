@@ -6,7 +6,23 @@
 	type Tool = { title: string; status: string; toolKind?: string; content: any[]; rawInput?: unknown };
 	let { tool }: { tool: Tool } = $props();
 	let open = $state(false);
+	let copiedPart = $state(-1);
+	let copyTimer: ReturnType<typeof setTimeout> | undefined;
 	const t = $derived(ui($lang).thread);
+	const cardsText = $derived(ui($lang).cards);
+
+	async function copyPart(i: number, text: string) {
+		try {
+			await navigator.clipboard?.writeText(text);
+			copiedPart = i;
+			clearTimeout(copyTimer);
+			copyTimer = setTimeout(() => {
+				copiedPart = -1;
+			}, 1500);
+		} catch {
+			// clipboard unavailable
+		}
+	}
 
 	const icons: Record<string, 'file' | 'pencil' | 'trash' | 'move' | 'search' | 'terminal' | 'brain' | 'globe'> = {
 		read: 'file', edit: 'pencil', delete: 'trash', move: 'move', search: 'search',
@@ -47,7 +63,17 @@
 	{#if open}
 		<div class="details">
 			{#each details as part, i (i)}
-				<div class="label">{part.label}</div>
+				<div class="part-head">
+					<div class="label">{part.label}</div>
+					<button
+						type="button"
+						class="copy-part demo-link"
+						onclick={() => void copyPart(i, part.text())}
+						aria-label={`${cardsText.copy} ${part.label}`}
+					>
+						{copiedPart === i ? cardsText.copied : cardsText.copy}
+					</button>
+				</div>
 				<pre class:diff={part.diff}>{#each part.text().split('\n') as line, j (j)}<span class:add={part.diff && line.startsWith('+ ')} class:del={part.diff && line.startsWith('- ')}>{line}{'\n'}</span>{/each}</pre>
 			{/each}
 		</div>
@@ -101,12 +127,29 @@
 		padding: 8px 12px 12px;
 		background: var(--panel);
 	}
+	.part-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		margin: 6px 0 4px;
+	}
 	.label {
 		font-size: 11px;
 		text-transform: uppercase;
 		letter-spacing: 0.05em;
 		color: var(--muted);
-		margin: 6px 0 4px;
+	}
+	.copy-part {
+		font-size: 11px;
+		color: var(--muted);
+		padding: 1px 6px;
+		border-radius: 5px;
+	}
+	.copy-part:hover {
+		color: var(--text);
+		background: var(--hover);
+		text-decoration: none;
 	}
 	pre {
 		margin: 0;
