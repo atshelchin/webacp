@@ -16,7 +16,7 @@ import { REFUSED, WebAcp, type DeviceStatus } from '../webacp.ts';
 
 export const PUBLIC_RELAY = 'wss://relay.webacp.dev';
 /** The membership webacp sells on sub3, and its monthly tier. */
-export const PRODUCT = 'webacp/pro';
+export const PRODUCT = 'webacp/relay';
 export const TIER = 'pro';
 
 export interface ManagedAgent {

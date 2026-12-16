@@ -10,7 +10,7 @@ the computers' permissions are the same in both; it is also the origin computers
 Your computers, their agents and your membership, from any browser: sign in with the wallet your computers signed in
 with (`webacp login`); see each computer; install an agent, sign it in (a link, a one-time code, a pasted code), set
 its API key, let goose use Claude Code's sign-in; open a terminal on it (its own shell); see and revoke the browsers
-that use it; restart webacp; become a member or renew on sub3 (product `webacp/pro`, tier `pro`).
+that use it; restart webacp; become a member or renew on sub3 (product `webacp/relay`, tier `pro`).
 `console-redirect/` is the Worker that sends console.webacp.dev, where it first was, here.
 
 ## The demo (`/demo`)

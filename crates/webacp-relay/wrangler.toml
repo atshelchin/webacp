@@ -15,7 +15,7 @@ GITHUB_REPO = "atshelchin/webacp"
 # Accounts (docs/DESIGN.md §14): the sub3 membership that keeps a signed-in
 # computer working after its free week. Until the product exists on sub3,
 # nobody is shut out.
-SUB3_PRODUCT = "webacp/pro"
+SUB3_PRODUCT = "webacp/relay"
 
 [observability]
 enabled = true
