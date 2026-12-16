@@ -419,6 +419,10 @@ const DICT = {
 			actTerminal: 'Toggle remote web terminal',
 			actConsole: 'Manage agents & computer',
 			actSettings: 'Open workspace settings',
+			actExportMd: 'Export conversation as Markdown (.md)',
+			actCopyMd: 'Copy full conversation Markdown',
+			actShortcuts: 'Keyboard shortcuts',
+			copiedMdToast: 'Conversation copied as Markdown.',
 			navHint: '↑↓ Navigate · Enter Select · Esc Close'
 		},
 		thread: {
@@ -447,7 +451,12 @@ const DICT = {
 			copyUser: 'Copy message',
 			reuseUser: 'Edit in composer',
 			brokenBlock: (kind: string) => `This ${kind} could not be read (the JSON is not valid).`,
-			drawingBlock: (kind: string) => `Drawing the ${kind === 'mermaid' ? 'diagram' : kind}…`
+			drawingBlock: (kind: string) => `Drawing the ${kind === 'mermaid' ? 'diagram' : kind}…`,
+			toolGroupSummary: (n: number, last: string) => `Ran ${n} tools · ${last}`,
+			expandTools: 'Show all',
+			collapseTools: 'Collapse',
+			permKeyHint: '1–9 or Alt+1',
+			streamingBelow: 'Generating…'
 		},
 		notices: {
 			reopenFailedShow: 'This conversation could not be reopened on your computer.',
@@ -581,7 +590,80 @@ const DICT = {
 			workInTitle: 'Work in',
 			close: 'Close',
 			filterPlaceholder: 'Filter, or type a path like ~/projects',
-			loading: 'Loading'
+			loading: 'Loading',
+			notInShared: (p: string, locked: boolean) => `${p} is not in a shared folder${locked ? '.' : ': share it below.'}`,
+			shareDialogLabel: 'Share a folder',
+			treeLabel: 'Folders on your computer',
+			sharePath: (p: string) => `Share ${p}`,
+			closeTwisty: 'Close',
+			openTwisty: 'Open',
+			sharedBadge: 'Shared',
+			noFoldersInside: 'No folders inside',
+			chooseAbove: 'Choose a folder above',
+			alreadyShared: 'Already shared',
+			sharingBusy: 'Sharing…',
+			shareNamed: (name?: string) => `Share${name ? ` ${name}` : ''}`
+		},
+		toolsPanel: {
+			title: 'This page',
+			close: 'Close',
+			introBefore: 'What the agent on your computer can use here. Each runs in this page, through ',
+			introAfter: '.',
+			tabNotes: 'Notes',
+			tabAccess: 'Agent access',
+			tabLog: 'Activity',
+			notesIntroBefore: "This site's own feature. The agent reads and writes it with ",
+			notesIntroAfter: '; try “Turn my launch plan into a checklist note for next week.”',
+			allNotes: '← All notes',
+			edit: 'Edit',
+			done: 'Done',
+			deleteNote: 'Delete',
+			insertNote: 'Send to chat',
+			untitled: 'Untitled',
+			noNotes: 'No notes. Ask the agent to write one.',
+			newNote: 'New note',
+			accessFoot: 'Changes apply at once; an agent may only notice them on its next turn or session.',
+			clearLog: 'Clear',
+			noCalls: 'No calls yet.'
+		},
+		proposal: {
+			prefix: 'Proposal',
+			approve: 'Approve',
+			decline: 'Decline',
+			saving: 'Saving…'
+		},
+		mermaid: {
+			failed: (problem: string) => `This diagram could not be drawn: ${problem}`,
+			copy: 'Copy',
+			copied: 'Copied',
+			source: 'Source',
+			diagram: 'Diagram',
+			expand: 'Expand',
+			close: 'Close'
+		},
+		shortcuts: {
+			title: 'Keyboard shortcuts',
+			close: 'Close',
+			groupGlobal: 'Global navigation',
+			groupComposer: 'Composer & mentions',
+			groupThread: 'Permissions & replies',
+			groupVoice: 'Real-time voice',
+			items: {
+				cmdK: 'Open global command palette & search',
+				shortcuts: 'Show keyboard shortcuts',
+				stopTurn: 'Stop current generation (or Esc when empty)',
+				send: 'Send message',
+				newline: 'Insert new line',
+				cycleMode: 'Cycle permission mode',
+				slash: 'Open slash command menu',
+				atFile: 'Reference workspace file on computer',
+				atAttach: 'Attach remote file contents cleanly',
+				history: 'Browse earlier sent prompts',
+				permKeys: 'Choose permission option (Alt+1…9 works while typing)',
+				voiceSpace: 'Interrupt reply / send current phrase',
+				voiceMute: 'Mute / unmute microphone',
+				voiceEsc: 'Close settings or end voice conversation'
+			}
 		}
 	},
 	zh: {
@@ -969,6 +1051,10 @@ const DICT = {
 			actTerminal: '打开 / 关闭远程终端',
 			actConsole: '管理 Agent 与电脑环境',
 			actSettings: '打开工作台设置',
+			actExportMd: '导出对话为 Markdown (.md)',
+			actCopyMd: '复制完整对话 Markdown',
+			actShortcuts: '键盘快捷键速查',
+			copiedMdToast: '已复制完整对话 Markdown。',
 			navHint: '↑↓ 选择 · Enter 确认 · Esc 关闭'
 		},
 		thread: {
@@ -997,7 +1083,12 @@ const DICT = {
 			copyUser: '复制消息',
 			reuseUser: '填入输入框重新编辑',
 			brokenBlock: (kind: string) => `无法解析该 ${kind} 数据（JSON 格式无效）。`,
-			drawingBlock: (kind: string) => `正在绘制${kind === 'mermaid' ? '流程图' : kind === 'chart' ? '图表' : kind === 'graph' ? '函数图像' : kind}…`
+			drawingBlock: (kind: string) => `正在绘制${kind === 'mermaid' ? '流程图' : kind === 'chart' ? '图表' : kind === 'graph' ? '函数图像' : kind}…`,
+			toolGroupSummary: (n: number, last: string) => `已执行 ${n} 项工具调用 · ${last}`,
+			expandTools: '展开全部',
+			collapseTools: '收起',
+			permKeyHint: '按 1–9 或 Alt+1',
+			streamingBelow: '正在生成新回复'
 		},
 		notices: {
 			reopenFailedShow: '无法在电脑上重新打开该对话。',
@@ -1132,7 +1223,80 @@ const DICT = {
 			workInTitle: '工作目录',
 			close: '关闭',
 			filterPlaceholder: '筛选名称，或输入路径如 ~/projects',
-			loading: '加载中'
+			loading: '加载中',
+			notInShared: (p: string, locked: boolean) => `${p} 不在已共享目录内${locked ? '。' : '：可在下方添加共享目录。'}`,
+			shareDialogLabel: '共享文件夹',
+			treeLabel: '电脑上的文件夹',
+			sharePath: (p: string) => `共享 ${p}`,
+			closeTwisty: '收起',
+			openTwisty: '展开',
+			sharedBadge: '已共享',
+			noFoldersInside: '没有子文件夹',
+			chooseAbove: '请在上方选择要共享的文件夹',
+			alreadyShared: '已共享',
+			sharingBusy: '正在共享…',
+			shareNamed: (name?: string) => (name ? `共享 ${name}` : '共享目录')
+		},
+		toolsPanel: {
+			title: '本页工具与笔记',
+			close: '关闭',
+			introBefore: '电脑上的 Agent 可直接调用这些网页端能力（通过 ',
+			introAfter: ' 注册）。',
+			tabNotes: '笔记',
+			tabAccess: 'Agent 权限',
+			tabLog: '调用记录',
+			notesIntroBefore: '工作台内置笔记能力，Agent 可通过 ',
+			notesIntroAfter: ' 读写笔记；试试“把发布计划整理成下周待办笔记”。',
+			allNotes: '← 全部笔记',
+			edit: '编辑',
+			done: '完成',
+			deleteNote: '删除',
+			insertNote: '填入对话',
+			untitled: '无标题笔记',
+			noNotes: '暂无笔记，可以让 Agent 帮你整理并写入。',
+			newNote: '新建笔记',
+			accessFoot: '权限开关立即生效；部分 Agent 可能需要等到下一轮对话或新会话感知变更。',
+			clearLog: '清空',
+			noCalls: '暂无工具调用记录。'
+		},
+		proposal: {
+			prefix: '提案',
+			approve: '批准',
+			decline: '拒绝',
+			saving: '保存中…'
+		},
+		mermaid: {
+			failed: (problem: string) => `图表渲染失败：${problem}`,
+			copy: '复制源码',
+			copied: '已复制',
+			source: '源码',
+			diagram: '图表',
+			expand: '放大',
+			close: '关闭'
+		},
+		shortcuts: {
+			title: '键盘快捷键',
+			close: '关闭',
+			groupGlobal: '全局导航',
+			groupComposer: '输入框与引用',
+			groupThread: '权限确认与生成',
+			groupVoice: '实时语音通话',
+			items: {
+				cmdK: '打开全局搜索与指令面板',
+				shortcuts: '打开键盘快捷键速查',
+				stopTurn: '停止当前生成（或空白输入框按 Esc）',
+				send: '发送消息',
+				newline: '换行输入',
+				cycleMode: '循环切换权限模式',
+				slash: '唤起快捷指令菜单',
+				atFile: '检索并引用工作区文件',
+				atAttach: '直接附带远程文件源码',
+				history: '翻阅历史发送记录',
+				permKeys: '快速批准 / 拒绝权限（输入框内可用 Alt+1…9）',
+				voiceSpace: '打断当前播报或立即发送语音',
+				voiceMute: '静音 / 取消静音',
+				voiceEsc: '关闭设置浮层或结束语音对话'
+			}
 		}
 	}
 } as const;
@@ -1231,4 +1395,46 @@ export function permissionOptionLabel(l: Lang, name: string, kind?: string): str
 	if (exact) return exact;
 	if (kind === 'allow_always' && /^always/i.test(name.trim())) return '始终允许';
 	return name;
+}
+
+const ZH_TOOL_GROUPS: Record<string, { title: string; about: string }> = {
+	interface: { title: '界面交互', about: 'Agent 可在对话中直接渲染并交互的内容。' },
+	app: { title: '本页笔记应用', about: '当前网页自有的功能，以 MCP 工具形式暴露给 Agent。' },
+	device: { title: '浏览器与设备能力', about: '每次调用前均会由你确认或由浏览器征求权限。' }
+};
+
+const ZH_TOOL_LABELS: Record<string, string> = {
+	set_conversation_title: '命名当前对话',
+	show_widget: '交互式微组件',
+	show_graph: '函数图像绘制',
+	show_model: '3D 模型展示',
+	forma_spec: 'Forma 3D 建模语法参考',
+	show_chart: '数据图表绘制',
+	ask_user: '对话表单与选择卡片',
+	show_toast: '顶部轻提示通知',
+	notes_list: '列出笔记',
+	notes_read: '读取笔记',
+	notes_save: '创建或更新笔记',
+	notes_delete: '删除笔记',
+	device_info: '设备与浏览器信息',
+	get_location: '获取地理位置',
+	clipboard_read: '读取剪贴板',
+	clipboard_write: '写入剪贴板',
+	notify: '系统桌面通知',
+	take_photo: '调用摄像头拍照',
+	pick_files: '从浏览器选择文件',
+	speak: '语音朗读',
+	open_url: '打开网页链接'
+};
+
+export function toolGroupTitle(l: Lang, g: { id: string; title: string }): string {
+	return l === 'zh' ? ZH_TOOL_GROUPS[g.id]?.title ?? g.title : g.title;
+}
+
+export function toolGroupAbout(l: Lang, g: { id: string; about: string }): string {
+	return l === 'zh' ? ZH_TOOL_GROUPS[g.id]?.about ?? g.about : g.about;
+}
+
+export function toolLabel(l: Lang, tool: { name: string; label: string }): string {
+	return l === 'zh' ? ZH_TOOL_LABELS[tool.name] ?? tool.label : tool.label;
 }

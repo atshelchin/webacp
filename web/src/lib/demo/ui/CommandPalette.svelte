@@ -4,8 +4,9 @@
 	import { lang, modeDescription, modeLabel, ui } from '#lib/i18n.ts';
 	import Icon, { type IconName } from './Icon.svelte';
 	import { said, type Chat } from '../chat/chat.svelte.ts';
+	import { conversationToMarkdown, downloadMarkdown } from '../chat/export.ts';
 
-	let { chat, open, onclose }: { chat: Chat; open: boolean; onclose: () => void } = $props();
+	let { chat, open, onclose, onopenshortcuts }: { chat: Chat; open: boolean; onclose: () => void; onopenshortcuts?: () => void } = $props();
 	let query = $state('');
 	let active = $state(0);
 	let inputEl: HTMLInputElement | undefined = $state();
@@ -71,6 +72,42 @@
 			label: t.actSettings,
 			run: () => (chat.settingsTab = chat.pairing && chat.device ? 'computer' : chat.account ? 'account' : 'connection')
 		});
+		if (chat.items.length > 0) {
+			out.push({
+				key: 'act-export-md',
+				group: t.groupActions,
+				icon: 'file',
+				label: t.actExportMd,
+				run: () => {
+					const { filename, markdown } = conversationToMarkdown(chat, $lang);
+					downloadMarkdown(filename, markdown);
+				}
+			});
+			out.push({
+				key: 'act-copy-md',
+				group: t.groupActions,
+				icon: 'copy',
+				label: t.actCopyMd,
+				run: async () => {
+					const { markdown } = conversationToMarkdown(chat, $lang);
+					try {
+						await navigator.clipboard.writeText(markdown);
+						chat.toast(t.copiedMdToast);
+					} catch {
+						// clipboard unavailable
+					}
+				}
+			});
+		}
+		if (onopenshortcuts) {
+			out.push({
+				key: 'act-shortcuts',
+				group: t.groupActions,
+				icon: 'globe',
+				label: t.actShortcuts,
+				run: () => onopenshortcuts()
+			});
+		}
 
 		// 2. Permission modes
 		if (chat.modes?.available?.length) {

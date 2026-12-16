@@ -33,14 +33,30 @@
 	// Diagrams written in Mermaid (flowcharts, sequence, timelines, mind maps,
 	// state, …), drawn in the page's colors and type. Loaded only when a
 	// message has one. If the source does not parse, it shows as code.
+	import { lang, ui } from '#lib/i18n.ts';
 	import LoadingDots from '../ui/LoadingDots.svelte';
+	import Icon from '../ui/Icon.svelte';
 	import { mix, onSchemeChange, palette, token } from './palette.ts';
 	let { source }: { source: string } = $props();
 
 	let svg = $state('');
 	let problem = $state('');
 	let scheme = $state(0);
+	let showSource = $state(false);
+	let expanded = $state(false);
+	let copied = $state(false);
+	const t = $derived(ui($lang).mermaid);
 	$effect(() => onSchemeChange(() => scheme++));
+
+	async function copySource() {
+		try {
+			await navigator.clipboard.writeText(source);
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
+		} catch {
+			// clipboard unavailable
+		}
+	}
 
 	const cache = new Map<string, string>();
 
@@ -127,11 +143,30 @@
 </script>
 
 {#if svg}
-	<figure class="diagram">{@html svg}</figure>
+	<figure class="diagram">
+		<div class="mmd-bar">
+			<button type="button" onclick={() => (showSource = !showSource)}>{showSource ? t.diagram : t.source}</button>
+			<button type="button" onclick={copySource}>{copied ? t.copied : t.copy}</button>
+			<button type="button" onclick={() => (expanded = true)} aria-label={t.expand} title={t.expand}><Icon name="expand" size={13} /></button>
+		</div>
+		{#if showSource}
+			<pre class="mmd-src">{source}</pre>
+		{:else}
+			{@html svg}
+		{/if}
+	</figure>
+	{#if expanded}
+		<div class="mmd-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && (expanded = false)}>
+			<div class="mmd-modal" role="dialog" aria-modal="true" aria-label={t.diagram}>
+				<button type="button" class="mmd-close" onclick={() => (expanded = false)} aria-label={t.close}><Icon name="x" size={16} /></button>
+				<div class="mmd-canvas">{@html svg}</div>
+			</div>
+		</div>
+	{/if}
 {:else if problem}
 	<figure class="diagram broken">
 		<pre>{source}</pre>
-		<figcaption>This diagram could not be drawn: {problem}</figcaption>
+		<figcaption>{t.failed(problem)}</figcaption>
 	</figure>
 {:else}
 	<figure class="diagram loading" aria-busy="true"><LoadingDots /></figure>
@@ -139,6 +174,7 @@
 
 <style>
 	.diagram {
+		position: relative;
 		margin: 0;
 		border: 1px solid var(--line);
 		border-radius: 16px;
@@ -147,6 +183,91 @@
 		overflow-x: auto;
 		display: flex;
 		justify-content: center;
+	}
+	.mmd-bar {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		opacity: 0;
+		transition: opacity 0.15s;
+	}
+	.diagram:hover .mmd-bar,
+	.diagram:focus-within .mmd-bar {
+		opacity: 1;
+	}
+	@media (hover: none) {
+		.mmd-bar {
+			opacity: 1;
+		}
+	}
+	.mmd-bar button {
+		all: unset;
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		font-size: 11.5px;
+		padding: 3px 8px;
+		border-radius: 6px;
+		border: 1px solid var(--line);
+		background: var(--card);
+		color: var(--muted);
+	}
+	.mmd-bar button:hover {
+		color: var(--text);
+		border-color: var(--line-strong);
+	}
+	.mmd-src {
+		width: 100%;
+		margin: 0;
+		padding-top: 18px;
+		font-family: var(--mono);
+		font-size: 12.5px;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.mmd-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 45;
+		background: rgba(0, 0, 0, 0.55);
+		display: grid;
+		place-items: center;
+		padding: 24px;
+	}
+	.mmd-modal {
+		position: relative;
+		max-width: 92vw;
+		max-height: 88dvh;
+		overflow: auto;
+		border: 1px solid var(--line);
+		border-radius: 16px;
+		background: var(--bg);
+		padding: 28px;
+		box-shadow: var(--shadow-lg);
+	}
+	.mmd-close {
+		all: unset;
+		position: absolute;
+		top: 10px;
+		right: 10px;
+		cursor: pointer;
+		display: grid;
+		place-items: center;
+		width: 28px;
+		height: 28px;
+		border-radius: 50%;
+		color: var(--muted);
+	}
+	.mmd-close:hover {
+		background: var(--hover);
+		color: var(--text);
+	}
+	.mmd-canvas :global(svg) {
+		max-width: 100%;
+		height: auto;
 	}
 	.diagram :global(svg) {
 		max-width: 100%;

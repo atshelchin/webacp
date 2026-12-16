@@ -7,12 +7,28 @@
 	import { lang as uiLang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import { message, type Chat, type SpeechInfo } from '../chat/chat.svelte.ts';
-	import { setVoicePref, voicePrefs } from './voice.ts';
+	import { saveVoiceCallPrefs, setVoicePref, voiceCallPrefs, voicePrefs, type BargeInMode } from './voice.ts';
 
 	let { chat }: { chat: Chat } = $props();
 	let info = $state<SpeechInfo | null>(null);
 	let error = $state('');
 	let prefs = $state<Record<string, string>>(voicePrefs());
+	const initialCallPrefs = voiceCallPrefs();
+	let bargeIn = $state<BargeInMode>(initialCallPrefs.bargeIn);
+	let wakeWord = $state(initialCallPrefs.wakeWord);
+	let pauseMs = $state(initialCallPrefs.pause);
+	let chime = $state(initialCallPrefs.chime);
+	const vb = $derived(ui($uiLang).voiceBar);
+
+	function updateCallPrefs(patch: { bargeIn?: BargeInMode; wakeWord?: string; pause?: number; chime?: boolean }) {
+		if (patch.bargeIn !== undefined) bargeIn = patch.bargeIn;
+		if (patch.wakeWord !== undefined) wakeWord = patch.wakeWord;
+		if (patch.pause !== undefined) pauseMs = patch.pause;
+		if (patch.chime !== undefined) chime = patch.chime;
+		saveVoiceCallPrefs({ bargeIn, wakeWord, pause: pauseMs, chime });
+		const effectiveWake = wakeWord.trim() || chat.agentName || chat.agent?.name || 'Antigravity';
+		if (chat.callActive) void chat.speech.updateDeviceCall({ pause: pauseMs, bargeIn, wakeWord: effectiveWake });
+	}
 
 	const SAMPLES: Record<string, string> = {
 		zh: '你好，我是你的语音助手。今天有什么可以帮你的？',
@@ -121,6 +137,33 @@
 				</li>
 			{/each}
 		</ul>
+		<div class="call-prefs">
+			<div class="cp-title">{vb.voiceSettings}</div>
+			<div class="cp-seg" role="radiogroup" aria-label={vb.voiceSettings}>
+				<button type="button" class:on={bargeIn === 'natural'} onclick={() => updateCallPrefs({ bargeIn: 'natural' })}>{vb.modeNatural}</button>
+				<button type="button" class:on={bargeIn === 'wake'} onclick={() => updateCallPrefs({ bargeIn: 'wake' })}>{vb.modeWake}</button>
+				<button type="button" class:on={bargeIn === 'tap'} onclick={() => updateCallPrefs({ bargeIn: 'tap' })}>{vb.modeTap}</button>
+			</div>
+			<p class="cp-hint">{bargeIn === 'wake' ? vb.modeWakeHint : bargeIn === 'tap' ? vb.modeTapHint : vb.modeNaturalHint}</p>
+			{#if bargeIn === 'wake'}
+				<label class="cp-field">
+					<span>{vb.wakeWordLabel}</span>
+					<input type="text" value={wakeWord} oninput={(e) => updateCallPrefs({ wakeWord: e.currentTarget.value })} placeholder={vb.wakeWordPlaceholder} />
+				</label>
+			{/if}
+			<div class="cp-row">
+				<span class="cp-label">{vb.pauseLabel}</span>
+				<div class="cp-seg compact">
+					<button type="button" class:on={pauseMs === 1000} onclick={() => updateCallPrefs({ pause: 1000 })}>{vb.pauseFast}</button>
+					<button type="button" class:on={pauseMs === 1500} onclick={() => updateCallPrefs({ pause: 1500 })}>{vb.pauseBalanced}</button>
+					<button type="button" class:on={pauseMs === 2200} onclick={() => updateCallPrefs({ pause: 2200 })}>{vb.pausePatient}</button>
+				</div>
+			</div>
+			<label class="cp-check">
+				<input type="checkbox" checked={chime} onchange={(e) => updateCallPrefs({ chime: e.currentTarget.checked })} />
+				<span>{vb.chimeLabel}</span>
+			</label>
+		</div>
 		<p class="foot">{t.footnote(computer)}</p>
 	{/if}
 </section>
@@ -140,6 +183,78 @@
 	}
 	.foot {
 		font-size: 12px;
+	}
+	.call-prefs {
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--card);
+		padding: 12px;
+		display: grid;
+		gap: 8px;
+	}
+	.cp-title {
+		font-size: 13px;
+		font-weight: 600;
+	}
+	.cp-seg {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 4px;
+		padding: 3px;
+		border-radius: 8px;
+		background: var(--panel);
+		border: 1px solid var(--line);
+	}
+	.cp-seg button {
+		all: unset;
+		cursor: pointer;
+		text-align: center;
+		font-size: 12px;
+		font-weight: 500;
+		padding: 5px 6px;
+		border-radius: 6px;
+		color: var(--muted);
+	}
+	.cp-seg button.on {
+		background: var(--card);
+		color: var(--text);
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+	}
+	.cp-hint {
+		margin: 0;
+		font-size: 12px;
+		color: var(--muted);
+		line-height: 1.45;
+	}
+	.cp-field {
+		display: grid;
+		gap: 4px;
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.cp-field input {
+		font: inherit;
+		font-size: 13px;
+		padding: 6px 8px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		background: var(--bg);
+		color: var(--text);
+	}
+	.cp-row {
+		display: grid;
+		gap: 4px;
+	}
+	.cp-label {
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.cp-check {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 12.5px;
+		cursor: pointer;
 	}
 	.warn {
 		color: var(--bad);

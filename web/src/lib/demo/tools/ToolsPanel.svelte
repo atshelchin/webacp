@@ -1,34 +1,42 @@
 <script lang="ts">
+	import { lang, toolGroupAbout, toolGroupTitle, toolLabel, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import Markdown from '../render/Markdown.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	import { GROUPS, TOOLS } from './tools.ts';
-	let { chat, onclose }: { chat: Chat; onclose: () => void } = $props();
+	let { chat, onclose, oninsert }: { chat: Chat; onclose: () => void; oninsert?: (text: string) => void } = $props();
 	let tab = $state<'notes' | 'access' | 'log'>('notes');
 	let editing = $state(false);
+	const t = $derived(ui($lang).toolsPanel);
 	const note = $derived(chat.notes.get(chat.notes.selected));
 	const on = (name: string) => chat.enabled[name] !== false;
 </script>
 
 <aside class="panel">
 	<div class="head">
-		<h2>This page</h2>
-		<button class="close" onclick={onclose} aria-label="Close"><Icon name="x" size={16} /></button>
+		<h2>{t.title}</h2>
+		<button class="close" onclick={onclose} aria-label={t.close}><Icon name="x" size={16} /></button>
 	</div>
-	<p class="intro">What the agent on your computer can use here. Each runs in this page, through <code>_webacp/tools/register</code>.</p>
+	<p class="intro">{t.introBefore}<code>_webacp/tools/register</code>{t.introAfter}</p>
 	<div class="tabs" role="tablist">
-		<button role="tab" aria-selected={tab === 'notes'} class:on={tab === 'notes'} onclick={() => (tab = 'notes')}>Notes</button>
-		<button role="tab" aria-selected={tab === 'access'} class:on={tab === 'access'} onclick={() => (tab = 'access')}>Agent access</button>
-		<button role="tab" aria-selected={tab === 'log'} class:on={tab === 'log'} onclick={() => (tab = 'log')}>Activity{chat.toolLog.length ? ` · ${chat.toolLog.length}` : ''}</button>
+		<button role="tab" aria-selected={tab === 'notes'} class:on={tab === 'notes'} onclick={() => (tab = 'notes')}>{t.tabNotes}</button>
+		<button role="tab" aria-selected={tab === 'access'} class:on={tab === 'access'} onclick={() => (tab = 'access')}>{t.tabAccess}</button>
+		<button role="tab" aria-selected={tab === 'log'} class:on={tab === 'log'} onclick={() => (tab = 'log')}>{t.tabLog}{chat.toolLog.length ? ` · ${chat.toolLog.length}` : ''}</button>
 	</div>
 
 	{#if tab === 'notes'}
-		<p class="intro">This site's own feature. The agent reads and writes it with <code>notes_*</code>; try “Turn my launch plan into a checklist note for next week.”</p>
+		<p class="intro">{t.notesIntroBefore}<code>notes_*</code>{t.notesIntroAfter}</p>
 		{#if note}
 			<div class="note">
 				<div class="note-head">
-					<button class="link" onclick={() => ((chat.notes.selected = ''), (editing = false))}>← All notes</button>
-					<button class="link" onclick={() => (editing = !editing)}>{editing ? 'Done' : 'Edit'}</button>
+					<button class="link" onclick={() => ((chat.notes.selected = ''), (editing = false))}>{t.allNotes}</button>
+					<div class="note-acts">
+						{#if oninsert}
+							<button class="link" onclick={() => oninsert(`### ${note.title}\n${note.body}`)}>{t.insertNote}</button>
+						{/if}
+						<button class="link" onclick={() => (editing = !editing)}>{editing ? t.done : t.edit}</button>
+						<button class="link danger" onclick={() => ((chat.notes.remove(note.id)), (editing = false))}>{t.deleteNote}</button>
+					</div>
 				</div>
 				{#if editing}
 					<input bind:value={note.title} oninput={() => chat.notes.touch()} />
@@ -43,34 +51,37 @@
 				{#each chat.notes.items as n (n.id)}
 					<li><button onclick={() => (chat.notes.selected = n.id)}><strong>{n.title}</strong><span>{new Date(n.updated).toLocaleString()}</span></button></li>
 				{:else}
-					<li class="intro">No notes. Ask the agent to write one.</li>
+					<li class="intro">{t.noNotes}</li>
 				{/each}
 			</ul>
-			<button class="secondary new" onclick={() => ((editing = true), chat.notes.save({ title: 'Untitled', body: '' }))}><Icon name="plus" size={14} /> New note</button>
+			<button class="secondary new" onclick={() => ((editing = true), chat.notes.save({ title: t.untitled, body: '' }))}><Icon name="plus" size={14} /> {t.newNote}</button>
 		{/if}
 	{:else if tab === 'access'}
 		{#each GROUPS as group (group.id)}
 			<section>
-				<h3>{group.title}</h3>
-				<p class="intro">{group.about}</p>
-				{#each TOOLS.filter((t) => t.group === group.id) as tool (tool.name)}
+				<h3>{toolGroupTitle($lang, group)}</h3>
+				<p class="intro">{toolGroupAbout($lang, group)}</p>
+				{#each TOOLS.filter((tool) => tool.group === group.id) as tool (tool.name)}
 					<label class="toggle">
-						<span><strong>{tool.label}</strong><code>{tool.name}</code></span>
+						<span><strong>{toolLabel($lang, tool)}</strong><code>{tool.name}</code></span>
 						<input type="checkbox" role="switch" checked={on(tool.name)} onchange={(e) => chat.setEnabled(tool.name, e.currentTarget.checked)} />
 					</label>
 				{/each}
 			</section>
 		{/each}
-		<p class="intro">Changes apply at once; an agent may only notice them on its next turn or session.</p>
+		<p class="intro">{t.accessFoot}</p>
 	{:else}
 		{#if chat.toolLog.length}
+			<div class="log-head">
+				<button class="link" onclick={() => (chat.toolLog = [])}>{t.clearLog}</button>
+			</div>
 			<ul class="log">
 				{#each chat.toolLog.slice(0, 50) as entry, i (i)}
 					<li><span class="at">{entry.at}</span> <code>{entry.name}</code> <span class="detail">{entry.detail}</span></li>
 				{/each}
 			</ul>
 		{:else}
-			<p class="intro">No calls yet.</p>
+			<p class="intro">{t.noCalls}</p>
 		{/if}
 	{/if}
 </aside>
@@ -171,7 +182,21 @@
 	}
 	.note-head {
 		display: flex;
+		align-items: center;
 		justify-content: space-between;
+		gap: 8px;
+	}
+	.note-acts {
+		display: inline-flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.link.danger {
+		color: var(--bad);
+	}
+	.log-head {
+		display: flex;
+		justify-content: flex-end;
 	}
 	.note textarea {
 		font-family: var(--mono);

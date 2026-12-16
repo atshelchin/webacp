@@ -16,7 +16,7 @@
 	</div>
 {:else}
 	<div class="card demo-request" role="group" aria-label={t.permissionRequest}>
-		<div class="head"><Icon name="shield" size={16} /> {t.wantsTo(agent)}</div>
+		<div class="head"><span><Icon name="shield" size={16} /> {t.wantsTo(agent)}</span><span class="perm-hint">{t.permKeyHint}</span></div>
 		<div class="title">{item.title}</div>
 		<div class="options">
 			{#each item.options as option, i (option.optionId)}
@@ -30,8 +30,23 @@
 
 <style>
 	.head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
 		font-size: 13px;
 		color: var(--muted);
+	}
+	.head span:first-child {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.perm-hint {
+		font-family: var(--mono);
+		font-size: 11px;
+		color: var(--faint);
+		white-space: nowrap;
 	}
 	.title {
 		margin: 6px 0 12px;

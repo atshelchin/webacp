@@ -1,3 +1,7 @@
+<script lang="ts" module>
+	const savedDrafts = new Map<string, string>();
+</script>
+
 <script lang="ts">
 	import './controls.css';
 	import { untrack } from 'svelte';
@@ -65,6 +69,7 @@
 
 	async function runSlash(cmd: SlashCmd) {
 		draft = '';
+		if (activeDraftKey) savedDrafts.delete(activeDraftKey);
 		slashDismissed = false;
 		slashIndex = 0;
 		queueMicrotask(() => {
@@ -101,6 +106,24 @@
 	// ---- Workspace @ file mentions ----------------------------------------
 	let cursorPos = $state(0);
 	let prevDraftLen = 0;
+	const draftKey = $derived(`${chat.device?.id ?? ''}:${chat.conversation || '__new__'}`);
+	let activeDraftKey = '';
+	$effect(() => {
+		const nextKey = draftKey;
+		if (nextKey === activeDraftKey) return;
+		untrack(() => {
+			if (activeDraftKey) {
+				if (draft) savedDrafts.set(activeDraftKey, draft);
+				else savedDrafts.delete(activeDraftKey);
+			}
+			activeDraftKey = nextKey;
+			const restored = savedDrafts.get(nextKey) ?? '';
+			draft = restored;
+			cursorPos = restored.length;
+			prevDraftLen = restored.length;
+			queueMicrotask(grow);
+		});
+	});
 	let atDismissed = $state(false);
 	let atIndex = $state(0);
 	let atLoading = $state(false);
@@ -403,6 +426,10 @@
 
 	export function fill(text: string) {
 		draft = text;
+		if (activeDraftKey) {
+			if (text) savedDrafts.set(activeDraftKey, text);
+			else savedDrafts.delete(activeDraftKey);
+		}
 		cursorPos = text.length;
 		prevDraftLen = text.length;
 		slashDismissed = false;
@@ -418,6 +445,7 @@
 		const text = draft;
 		const files = $state.snapshot(attachments) as Attachment[];
 		draft = '';
+		if (activeDraftKey) savedDrafts.delete(activeDraftKey);
 		cursorPos = 0;
 		prevDraftLen = 0;
 		attachments = [];
@@ -440,6 +468,10 @@
 		atDismissed = false;
 		slashIndex = 0;
 		const val = box?.value ?? draft;
+		if (activeDraftKey) {
+			if (val) savedDrafts.set(activeDraftKey, val);
+			else savedDrafts.delete(activeDraftKey);
+		}
 		const sel = box?.selectionStart ?? val.length;
 		cursorPos = prevDraftLen === 0 && val.length > 0 && sel === 0 ? val.length : sel;
 		prevDraftLen = val.length;
@@ -510,6 +542,9 @@
 			recall = -1;
 			draft = saved;
 			queueMicrotask(grow);
+		} else if (event.key === 'Escape' && !slashOpen && !atOpen && !draft && chat.busy) {
+			event.preventDefault();
+			chat.cancel();
 		}
 	}
 </script>

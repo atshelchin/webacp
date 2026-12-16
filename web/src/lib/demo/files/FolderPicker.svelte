@@ -51,7 +51,7 @@
 		const q = query.trim().toLowerCase();
 		return q && !isPath ? folders.filter((f) => f.name.toLowerCase().includes(q)) : folders;
 	});
-	const short = (path: string) => path.split('/').filter(Boolean).slice(-2).join('/');
+	const short = (path: string) => path.split(/[\\/]/).filter(Boolean).slice(-2).join('/');
 	const recent = $derived(chat.recentFolders
 		.filter((f) => f !== chat.cwd && roots.some((r) => f.startsWith(r)))
 		.slice(0, 5)
@@ -77,7 +77,7 @@
 			if (typed && query.trim() === path) query = '';
 		} catch (error) {
 			if (request !== navigation) return;
-			if (typed) problem = `${path} is not in a shared folder${chat.info?.lockRoots ? '.' : ': share it below.'}`;
+			if (typed) problem = t.notInShared(path ?? '', !!chat.info?.lockRoots);
 			else if (/Unknown webacp method/.test(message(error))) legacy = true;
 			else problem = message(error);
 		} finally {

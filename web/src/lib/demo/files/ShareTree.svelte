@@ -6,11 +6,13 @@
 	import '../ui/controls.css';
 	import './folders.css';
 	import { tick, untrack } from 'svelte';
+	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import Spinner from '../ui/Spinner.svelte';
 	import FolderNav from './FolderNav.svelte';
 	import { message, type Chat } from '../chat/chat.svelte.ts';
 	let { chat, onshared, onback }: { chat: Chat; onshared: (path: string) => void; onback: () => void } = $props();
+	const t = $derived(ui($lang).folders);
 
 	type Node = { name: string; path: string; shared: boolean; kind?: string; depth: number; open: boolean; loading: boolean; children: Node[] | null; empty?: boolean };
 
@@ -126,34 +128,34 @@
 	});
 </script>
 
-<div class="share demo-folders" role="dialog" aria-label="Share a folder">
+<div class="share demo-folders" role="dialog" aria-label={t.shareDialogLabel}>
 	<FolderNav sharing legacy={unsupported} onleave={onback} bind:query={filter} onkeydown={onKey} places={roots.length > 1 ? roots : []} onchoose={jump} />
 
-	<div class="tree" role="tree" aria-label="Folders on your computer" tabindex="-1" onkeydown={onKey} bind:this={tree}>
+	<div class="tree" role="tree" aria-label={t.treeLabel} tabindex="-1" onkeydown={onKey} bind:this={tree}>
 		{#if isPath}
-			<button class="row" onclick={() => share(filter.trim())}><Icon name="plus" size={16} /><span class="name demo-truncate">Share {filter.trim()}</span></button>
+			<button class="row" onclick={() => share(filter.trim())}><Icon name="plus" size={16} /><span class="name demo-truncate">{t.sharePath(filter.trim())}</span></button>
 		{:else}
 			{#each rows as node (node.path)}
 				<div class="row-wrap" class:selected={node.path === selected} style:--depth={node.depth} role="treeitem" aria-expanded={node.open} aria-selected={node.path === selected} data-path={node.path}>
-					<button class="twisty" class:open={node.open} onclick={() => toggle(node)} aria-label={node.open ? 'Close' : 'Open'} tabindex="-1">
+					<button class="twisty" class:open={node.open} onclick={() => toggle(node)} aria-label={node.open ? t.closeTwisty : t.openTwisty} tabindex="-1">
 						{#if node.loading}<Spinner />{:else}<Icon name="chevron-right" size={14} />{/if}
 					</button>
 					<button class="row" onclick={() => (selected = node.path)} ondblclick={() => toggle(node)}>
 						<Icon name={node.kind === 'home' ? 'computer' : 'folder'} size={16} />
 						<span class="name demo-truncate">{node.name}</span>
-						{#if node.shared}<span class="badge">Shared</span>{/if}
+						{#if node.shared}<span class="badge">{t.sharedBadge}</span>{/if}
 					</button>
 				</div>
-				{#if node.open && node.empty}<div class="none" style:--depth={node.depth + 1}>No folders inside</div>{/if}
+				{#if node.open && node.empty}<div class="none" style:--depth={node.depth + 1}>{t.noFoldersInside}</div>{/if}
 			{/each}
 		{/if}
 		{#if problem}<div class="problem">{problem}</div>{/if}
 	</div>
 
 	<div class="foot">
-		<span class="where demo-truncate" title={chosen?.path}><span dir="ltr">{chosen ? chosen.path : 'Choose a folder above'}</span></span>
+		<span class="where demo-truncate" title={chosen?.path}><span dir="ltr">{chosen ? chosen.path : t.chooseAbove}</span></span>
 		<button class="primary demo-truncate" disabled={!chosen || chosen.shared || sharing} onclick={() => chosen && share(chosen.path)}>
-			{chosen?.shared ? 'Already shared' : sharing ? 'Sharing…' : `Share${chosen ? ` ${chosen.name}` : ''}`}
+			{chosen?.shared ? t.alreadyShared : sharing ? t.sharingBusy : t.shareNamed(chosen?.name)}
 		</button>
 	</div>
 </div>

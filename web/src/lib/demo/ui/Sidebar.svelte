@@ -142,7 +142,7 @@
 			{#each group.entries as entry (entry.sessionId)}
 				{@const live = chat.hub.liveOf(entry.sessionId)}
 				{@const ed = editing?.id === entry.sessionId ? editing : null}
-				<div class="entry" class:current={entry.sessionId === chat.conversation}>
+				<div class="entry" class:current={entry.sessionId === chat.conversation} class:waiting={live === 'waiting'}>
 					{#if ed}
 						<input class="rename" bind:value={ed.draft} use:focusSelect aria-label={t.convTitleLabel} spellcheck="false"
 							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitEdit(); } else if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); } }}
@@ -338,6 +338,9 @@
 	}
 	.entry.current .open {
 		font-weight: 550;
+	}
+	.entry.waiting {
+		background: color-mix(in srgb, #e5a00d 10%, transparent);
 	}
 	.open {
 		all: unset;

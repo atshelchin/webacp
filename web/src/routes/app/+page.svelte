@@ -7,6 +7,7 @@
 	import Icon from '#lib/demo/ui/Icon.svelte';
 	import Composer from '#lib/demo/ui/Composer.svelte';
 	import CommandPalette from '#lib/demo/ui/CommandPalette.svelte';
+	import ShortcutsModal from '#lib/demo/ui/ShortcutsModal.svelte';
 	import Sidebar from '#lib/demo/ui/Sidebar.svelte';
 	import PairingView from '#lib/demo/devices/PairingView.svelte';
 	import VoiceBar from '#lib/demo/voice/VoiceBar.svelte';
@@ -89,6 +90,7 @@
 	let threadAttempt = $state(0);
 	let toolsOpen = $state(false);
 	let paletteOpen = $state(false);
+	let shortcutsOpen = $state(false);
 	let composer: ReturnType<typeof Composer> | undefined = $state();
 
 	function onGlobalKey(event: KeyboardEvent) {
@@ -96,6 +98,37 @@
 			if (!paired) return;
 			event.preventDefault();
 			paletteOpen = !paletteOpen;
+			return;
+		}
+		if ((event.metaKey || event.ctrlKey) && event.key === '/' && !event.altKey) {
+			event.preventDefault();
+			shortcutsOpen = !shortcutsOpen;
+			return;
+		}
+		if ((event.metaKey || event.ctrlKey) && event.key === '.' && !event.altKey) {
+			if (chat.busy) {
+				event.preventDefault();
+				chat.cancel();
+			}
+			return;
+		}
+		if (
+			event.key === '?' &&
+			!event.metaKey &&
+			!event.ctrlKey &&
+			!event.altKey &&
+			!event.isComposing &&
+			!document.querySelector('[aria-modal="true"], dialog[open]')
+		) {
+			const target = event.target;
+			if (
+				target instanceof HTMLElement &&
+				(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable)
+			) {
+				return;
+			}
+			event.preventDefault();
+			shortcutsOpen = true;
 		}
 	}
 
@@ -206,6 +239,7 @@
 					{/if}
 				{/if}
 				<button type="button" class="icon-button" class:active={toolsOpen} onclick={() => (toolsOpen = !toolsOpen)} aria-label={t.header.toolsTitle} title={t.header.toolsTitle}><Icon name="panel" size={18} /></button>
+				<button type="button" class="icon-button sc-help" onclick={() => (shortcutsOpen = true)} aria-label={t.shortcuts.title} title={`${t.shortcuts.title} (?)`}>?</button>
 			{:else}
 				<div class="spacer"></div>
 			{/if}
@@ -342,7 +376,15 @@
 		{#await import('#lib/demo/tools/ToolsPanel.svelte')}
 			<aside class="panel" role="status">{t.workspace.loadingTools}</aside>
 		{:then tools}
-			<tools.default {chat} onclose={() => (toolsOpen = false)} />
+			<tools.default
+				{chat}
+				onclose={() => (toolsOpen = false)}
+				oninsert={(md) => {
+					if (chat.voiceMode) void chat.setVoiceMode(false);
+					if (narrow) toolsOpen = false;
+					queueMicrotask(() => composer?.fill(md));
+				}}
+			/>
 		{:catch}
 			<aside class="panel" role="alert">{t.workspace.toolsError} <button type="button" onclick={() => (toolsOpen = false)}>{t.workspace.close}</button></aside>
 		{/await}
@@ -367,7 +409,8 @@
 	{#each chat.toasts as toast (toast.id)}<div class="toast"><span class="from">{t.workspace.fromAgent}</span>{toast.text}</div>{/each}
 </div>
 
-<CommandPalette {chat} open={paletteOpen} onclose={() => (paletteOpen = false)} />
+<CommandPalette {chat} open={paletteOpen} onclose={() => (paletteOpen = false)} onopenshortcuts={() => (shortcutsOpen = true)} />
+<ShortcutsModal open={shortcutsOpen} onclose={() => (shortcutsOpen = false)} />
 
 <style>
 	.app {

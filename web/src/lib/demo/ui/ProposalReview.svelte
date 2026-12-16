@@ -1,10 +1,12 @@
 <script lang="ts">
+	import { lang, ui } from '#lib/i18n.ts';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	import type { Proposal } from '../coach/loop.ts';
 
 	let { chat, proposal }: { chat: Chat; proposal: Proposal } = $props();
 	let open = $state(false);
 	let saving = $state(false);
+	const t = $derived(ui($lang).proposal);
 
 	async function decide(answer: 'approved' | 'declined') {
 		if (saving) return;
@@ -21,15 +23,15 @@
      review. Mount the full document only when the person wants to see it. -->
 <details class="proposal" bind:open>
 	<summary>
-		<strong>Proposal: {proposal.title}</strong>
+		<strong>{t.prefix}: {proposal.title}</strong>
 		{#if !open && proposal.why}<span>{proposal.why}</span>{/if}
 	</summary>
 	{#if open}
 		<div class="body">{proposal.text || proposal.changes || proposal.evidence || proposal.why || ''}</div>
 		<div class="actions">
-			<button disabled={saving} onclick={() => decide('approved')}>Approve</button>
-			<button disabled={saving} onclick={() => decide('declined')}>Decline</button>
-			{#if saving}<span role="status">Saving…</span>{/if}
+			<button disabled={saving} onclick={() => decide('approved')}>{t.approve}</button>
+			<button disabled={saving} onclick={() => decide('declined')}>{t.decline}</button>
+			{#if saving}<span role="status">{t.saving}</span>{/if}
 		</div>
 	{/if}
 </details>

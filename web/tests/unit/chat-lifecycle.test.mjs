@@ -12,7 +12,8 @@ register('./svelte-hooks.mjs', import.meta.url);
 const { Hub } = await import('../../src/lib/demo/chat/hub.svelte.ts');
 const { Config, readModes, defaultModesFor } = await import('../../src/lib/demo/chat/config.svelte.ts');
 const { Files } = await import('../../src/lib/demo/chat/files.ts');
-const { permissionOptionLabel } = await import('../../src/lib/i18n.ts');
+const { conversationToMarkdown } = await import('../../src/lib/demo/chat/export.ts');
+const { permissionOptionLabel, toolGroupTitle, toolLabel } = await import('../../src/lib/i18n.ts');
 const { said } = await import('../../src/lib/demo/chat/util.ts');
 
 test('the demo still offers Cursor and custom agents can have Object prototype names', () => {
@@ -642,4 +643,31 @@ test('permissionOptionLabel preserves English and translates Chinese option labe
 	assert.equal(permissionOptionLabel('zh', 'Allow once', 'allow_once'), '允许一次');
 	assert.equal(permissionOptionLabel('zh', 'Always allow tools', 'allow_always'), '始终允许');
 	assert.equal(permissionOptionLabel('zh', 'Reject', 'reject_once'), '拒绝');
+});
+
+test('conversationToMarkdown formats turns/tools and tool i18n helpers translate labels', () => {
+	const exported = conversationToMarkdown(
+		{
+			conversation: 'conv-1',
+			agentName: 'Antigravity',
+			cwd: '/repo/app',
+			history: [{ sessionId: 'conv-1', title: 'Fix Chart Rendering' }],
+			items: [
+				{ kind: 'user', id: 1, text: 'Build a bar chart', attachments: [{ name: 'data.csv', kind: 'text' }] },
+				{ kind: 'tool', id: 2, status: 'completed', title: 'Read data.csv', content: [] },
+				{ kind: 'agent', id: 3, text: 'Done!' }
+			]
+		},
+		'zh'
+	);
+	assert.equal(exported.filename, 'fix-chart-rendering.md');
+	assert.match(exported.markdown, /# Fix Chart Rendering/);
+	assert.match(exported.markdown, /工作目录.*\/repo\/app/);
+	assert.match(exported.markdown, /\[completed\] Read data\.csv/);
+	assert.match(exported.markdown, /## Antigravity\n\nDone!/);
+
+	assert.equal(toolGroupTitle('en', { id: 'app', title: "This site's notes app" }), "This site's notes app");
+	assert.equal(toolGroupTitle('zh', { id: 'app', title: "This site's notes app" }), '本页笔记应用');
+	assert.equal(toolLabel('zh', { name: 'show_chart', label: 'Charts in the conversation' }), '数据图表绘制');
+	assert.equal(toolLabel('en', { name: 'show_chart', label: 'Charts in the conversation' }), 'Charts in the conversation');
 });

@@ -27,7 +27,34 @@
 	let content: HTMLElement | undefined = $state();
 	let atBottom = $state(true);
 	let copiedId = $state(0);
+	let openGroups = $state<Record<number, boolean>>({});
 	const t = $derived(ui($lang).thread);
+
+	type ToolItem = Extract<(typeof chat.items)[number], { kind: 'tool' }>;
+	type DisplayRow =
+		| { kind: 'item'; item: (typeof chat.items)[number]; idx: number }
+		| { kind: 'tool-group'; id: number; tools: ToolItem[] };
+
+	const displayRows = $derived.by((): DisplayRow[] => {
+		const list = chat.items;
+		const out: DisplayRow[] = [];
+		for (let idx = 0; idx < list.length; idx++) {
+			const it = list[idx];
+			if (it.kind === 'tool' && it.status === 'completed') {
+				let end = idx + 1;
+				while (end < list.length && list[end].kind === 'tool' && (list[end] as ToolItem).status === 'completed') {
+					end++;
+				}
+				if (end - idx >= 4) {
+					out.push({ kind: 'tool-group', id: it.id, tools: list.slice(idx, end) as ToolItem[] });
+					idx = end - 1;
+					continue;
+				}
+			}
+			out.push({ kind: 'item', item: it, idx });
+		}
+		return out;
+	});
 	async function copyMessage(id: number, text: string) {
 		try {
 			await navigator.clipboard.writeText(text);
@@ -78,12 +105,23 @@
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
 
-	// 1–9 answer the waiting permission request (when not typing).
+	// 1–9 answer the waiting permission request (when not typing); Alt+1–9 also works while typing.
 	function onKey(event: KeyboardEvent) {
-		if (event.defaultPrevented || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-		if (!/^[1-9]$/.test(event.key) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+		if (event.defaultPrevented || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.shiftKey) return;
+		if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
 		const waiting = chat.waitingPermissions[0];
 		if (!waiting || !(event.target instanceof HTMLElement)) return;
+		if (event.altKey) {
+			const m = /^Digit([1-9])$/.exec(event.code);
+			if (!m) return;
+			const n = Number(m[1]);
+			if (n <= waiting.options.length) {
+				event.preventDefault();
+				chat.answer(waiting, waiting.options[n - 1].optionId);
+			}
+			return;
+		}
+		if (!/^[1-9]$/.test(event.key)) return;
 		const target = event.target;
 		const typing = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement ||
 			target instanceof HTMLSelectElement || target.isContentEditable;
@@ -100,7 +138,32 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="thread" bind:this={content} onclick={openImage}>
 		{@render checkNotice()}
-		{#each chat.items as item, i (item.id)}
+		{#each displayRows as row (row.kind === 'tool-group' ? `tg-${row.id}` : row.item.id)}
+			{#if row.kind === 'tool-group'}
+				{@const expanded = !!openGroups[row.id]}
+				<div class="tool-group">
+					<button
+						type="button"
+						class="tg-head"
+						aria-expanded={expanded}
+						onclick={() => (openGroups[row.id] = !expanded)}
+					>
+						<Icon name="list" size={14} />
+						<span class="tg-title demo-truncate">{t.toolGroupSummary(row.tools.length, row.tools.at(-1)!.title)}</span>
+						<span class="tg-act">{expanded ? t.collapseTools : t.expandTools}</span>
+						<Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={14} />
+					</button>
+					{#if expanded}
+						<div class="tg-body">
+							{#each row.tools as toolItem (toolItem.id)}
+								<ToolRow tool={toolItem} />
+							{/each}
+						</div>
+					{/if}
+				</div>
+			{:else}
+			{@const item = row.item}
+			{@const i = row.idx}
 			{#if item.kind === 'user'}
 				<div class="user">
 					{#if item.attachments?.length}
@@ -172,13 +235,19 @@
 			{:else if item.kind === 'viewer'}
 				<FileViewer link={item.link} mime={item.mime} />
 			{/if}
+			{/if}
 		{/each}
 		{#if chat.updating}<div class="working"><LoadingDots /> {t.updatingWebacp(chat.info?.name ?? '')}</div>{/if}
 		{#if starting}<div class="working"><LoadingDots /> {t.startingAgent(chat.agent?.name ?? 'Agent')}</div>
 		{:else if chat.busy && !chat.waitingPermissions.length}<div class="working"><LoadingDots /></div>{/if}
 	</div>
 </div>
-{#if !atBottom}<button class="to-bottom" onclick={toBottom} aria-label={t.jumpLatest}><Icon name="arrow-down" size={16} /></button>{/if}
+{#if !atBottom}
+	<button class="to-bottom" class:streaming={chat.busy} onclick={toBottom} aria-label={t.jumpLatest}>
+		{#if chat.busy}<span class="sb-dot" aria-hidden="true"></span><span class="sb-label">{t.streamingBelow}</span>{/if}
+		<Icon name="arrow-down" size={16} />
+	</button>
+{/if}
 {#if viewing}<ImageViewer src={viewing.src} alt={viewing.alt} onclose={() => (viewing = null)} />{/if}
 
 <style>
@@ -356,16 +425,74 @@
 		left: 50%;
 		transform: translateX(-50%);
 		bottom: 150px;
-		width: 34px;
+		min-width: 34px;
 		height: 34px;
-		border-radius: 50%;
+		border-radius: 999px;
 		padding: 0;
-		display: grid;
-		place-items: center;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
 		background: var(--bg);
 		color: var(--text);
 		border: 1px solid var(--line);
 		box-shadow: var(--shadow);
+	}
+	.to-bottom.streaming {
+		padding: 0 12px;
+		font-size: 12.5px;
+		font-weight: 500;
+		border-color: var(--accent-line);
+	}
+	.sb-dot {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--accent);
+		animation: pulse 1.1s ease-in-out infinite;
+	}
+	@keyframes pulse {
+		50% {
+			opacity: 0.35;
+		}
+	}
+	.tool-group {
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--panel);
+		overflow: hidden;
+	}
+	.tg-head {
+		all: unset;
+		box-sizing: border-box;
+		width: 100%;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 12px;
+		font-size: 13px;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.tg-head:hover {
+		background: var(--hover);
+		color: var(--text);
+	}
+	.tg-title {
+		flex: 1;
+		min-width: 0;
+	}
+	.tg-act {
+		font-size: 12px;
+		color: var(--accent);
+		white-space: nowrap;
+	}
+	.tg-body {
+		border-top: 1px solid var(--line);
+		padding: 8px;
+		display: grid;
+		gap: 8px;
+		background: var(--bg);
 	}
 	@media (max-width: 640px) {
 		.scroller {
