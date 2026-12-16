@@ -95,3 +95,30 @@ test('expiry and remote answers close the right card, and a late click cannot an
 	assert.match(old.answer, /cancelled/);
 	assert.equal(chat.items[1].answer, 'Answered on another page');
 });
+
+test('turbo mode auto-approves incoming and waiting permission requests safely (never reject)', async () => {
+	const { chat, permissions, ask } = setup();
+	const pending = ask(10, [always, once, reject]);
+	assert.equal(chat.waitingPermissions.length, 1);
+
+	// Switching to turbo approves waiting requests with allow_once (never allow_always or reject).
+	chat.modes = { current: 'turbo', available: [{ id: 'default', name: 'Default' }, { id: 'turbo', name: 'Turbo' }] };
+	permissions.approveAllWaiting();
+	assert.deepEqual(await pending, { outcome: { outcome: 'selected', optionId: 'once' } });
+	assert.equal(chat.items[0].answer, 'Allow once');
+	assert.equal(chat.waitingPermissions.length, 0);
+
+	// Incoming permission requests while turbo is active resolve immediately.
+	const autoResult = await ask(11, [reject, always, once]);
+	assert.deepEqual(autoResult, { outcome: { outcome: 'selected', optionId: 'once' } });
+	assert.equal(chat.items[1].answer, 'Allow once');
+	assert.equal(chat.items[1].auto, true);
+	assert.equal(chat.waitingPermissions.length, 0);
+
+	// If device policy denies turbo, permission requests stay manual.
+	chat.agent = { deniedModes: ['turbo'] };
+	const blocked = ask(12, [once, reject]);
+	assert.equal(chat.waitingPermissions.length, 1);
+	permissions.answer(chat.items[2], 'no');
+	assert.deepEqual(await blocked, { outcome: { outcome: 'selected', optionId: 'no' } });
+});

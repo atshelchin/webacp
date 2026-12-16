@@ -1,15 +1,17 @@
 <script lang="ts">
 	import '../ui/controls.css';
+	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import Markdown from '../render/Markdown.svelte';
 	let { text, started, ended }: { text: string; started: number; ended?: number } = $props();
 	let open = $state(false);
-	const seconds = $derived(ended && Math.max(1, Math.round((ended - started) / 1000)));
+	const t = $derived(ui($lang).thread);
+	const seconds = $derived(ended ? Math.max(1, Math.round((ended - started) / 1000)) : 0);
 </script>
 
 <div class="thought">
 	<button class="toggle demo-link" onclick={() => (open = !open)} aria-expanded={open}>
-		<span class:live={!ended}>{ended ? `Thought for ${seconds}s` : 'Thinking…'}</span>
+		<span class:live={!ended}>{ended ? t.thoughtFor(seconds) : t.thinking}</span>
 		<Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} />
 	</button>
 	{#if open}<div class="body"><Markdown {text} /></div>{/if}

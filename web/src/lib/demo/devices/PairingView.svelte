@@ -1,11 +1,19 @@
 <script lang="ts">
+	import { lang, ui } from '#lib/i18n.ts';
+	import { short } from '../chat/util.ts';
 	import Icon from '../ui/Icon.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
+
+	const PUBLIC_RELAY = 'wss://relay.webacp.dev';
+
 	let { chat }: { chat: Chat } = $props();
 	let scanning = $state(false);
+	let checkingWallet = $state(false);
 	let feedback = $state<{ command: string; copied: boolean } | null>(null);
 	let os = $state<'unix' | 'windows'>(navigator.userAgent.includes('Windows') ? 'windows' : 'unix');
 	const commands = $derived(chat.joining ? null : chat.commands);
+	const t = $derived(ui($lang).pairing);
+	const customRelay = $derived(chat.relay !== PUBLIC_RELAY);
 
 	/** A relay's host, as the person would recognise it. */
 	const hostOf = (relay: string) => {
@@ -15,6 +23,26 @@
 			return relay;
 		}
 	};
+
+	const activeStep = $derived(
+		chat.pairCheck && chat.pairState === 'waiting' ? 2 : 1
+	);
+
+	const checkGroups = $derived.by(() => {
+		const digits = (chat.pairCheck ?? '').replace(/\s+/g, '');
+		if (digits.length === 6) return [digits.slice(0, 3).split(''), digits.slice(3, 6).split('')];
+		return [digits.split(''), []];
+	});
+
+	async function refreshWalletComputers() {
+		checkingWallet = true;
+		try {
+			await chat.refreshAccount();
+			if (chat.device && chat.status !== 'online') await chat.connect();
+		} finally {
+			checkingWallet = false;
+		}
+	}
 
 	async function copy(command: string) {
 		try {
@@ -32,112 +60,344 @@
 </script>
 
 <div class="pair">
-	<div class="mark"><Icon name="computer" size={22} /></div>
-	<h1>{chat.adding ? 'Add another computer' : 'Use the agent on your computer'}</h1>
-	<p class="lead">
-		Claude Code, Codex or goose on your own machine, right in this page. Pair only pages you trust.
-		A paired page can change the agent’s permission mode. Some actions can run without asking.
-	</p>
+	<ol class="stepper" aria-label="Connection steps">
+		<li class:active={activeStep === 1} class:done={activeStep > 1}><span>{t.step1}</span></li>
+		<li class="sep" aria-hidden="true"></li>
+		<li class:active={activeStep === 2}><span>{t.step2}</span></li>
+		<li class="sep" aria-hidden="true"></li>
+		<li><span>{t.step3}</span></li>
+	</ol>
+
+	<div class="head-block">
+		<h1>{chat.adding ? t.titleAdd : t.titleNew}</h1>
+		<p class="lead">{t.lead}</p>
+		{#if customRelay}
+			<div class="relay-bar">
+				<span class="relay-pill">{t.currentRelay}: <code>{chat.relay}</code></span>
+				<button type="button" class="link-btn" onclick={() => void chat.hub.useRelay(PUBLIC_RELAY)}>
+					{t.usePublicRelay}
+				</button>
+			</div>
+		{/if}
+	</div>
 
 	{#if chat.relayAsk}
 		<!-- A join link or QR code may come from anyone: its relay is used for this one computer only, once agreed. -->
-		<div class="relay-ask">
-			<p class="note">This invitation pairs through another relay: <strong>{hostOf(chat.relayAsk.relay)}</strong></p>
-			<p class="hint">
-				That relay would carry your messages with this one computer (encrypted end to end) and see when you use it. Everything
-				else stays on {hostOf(chat.relay)}. Continue only if you or the computer's owner run that relay.
-			</p>
-			<button class="secondary" onclick={() => chat.pairThroughRelay()}>Pair through {hostOf(chat.relayAsk.relay)}</button>
+		<div class="panel-card relay-ask">
+			<p class="ask-title">{t.relayAskTitle(hostOf(chat.relayAsk.relay))}</p>
+			<p class="hint">{t.relayAskDesc(hostOf(chat.relayAsk.relay))}</p>
+			<button type="button" onclick={() => chat.pairThroughRelay()}>{t.relayAskBtn(hostOf(chat.relayAsk.relay))}</button>
 		</div>
 	{:else if chat.pairCheck && chat.pairState === 'waiting'}
 		<!-- The pairing check (PROTOCOL §2.2): the person compares the digits on the computer and approves there. -->
-		<div class="check" role="status">
-			<p>Your computer now shows a check code. It must be the same as this one:</p>
-			<strong class="digits">{chat.pairCheck}</strong>
-			<p class="hint">
-				The same? Answer <code>y</code> in the terminal. Different? Answer no: something between this page and your computer is
-				pretending to be one of them.
-			</p>
-			<div class="waiting"><span class="pulse"></span>Waiting for you to confirm on the computer</div>
+		<div class="panel-card check" role="status">
+			<p>{t.checkLead}</p>
+			<div class="digit-board" aria-label={chat.pairCheck}>
+				<div class="digit-group">
+					{#each checkGroups[0] as d, i (i)}
+						<span class="digit">{d}</span>
+					{/each}
+				</div>
+				{#if checkGroups[1].length}
+					<span class="digit-dot" aria-hidden="true">·</span>
+					<div class="digit-group">
+						{#each checkGroups[1] as d, i (i)}
+							<span class="digit">{d}</span>
+						{/each}
+					</div>
+				{/if}
+			</div>
+			<p class="hint">{t.checkHint}</p>
+			<div class="waiting"><span class="pulse"></span>{t.checkWaiting}</div>
 		</div>
 	{:else if chat.joining && (chat.pairState === 'waiting' || chat.pairState === 'starting')}
-		<div class="joining">
-			<div class="waiting"><span class="pulse"></span>Connecting to your computer…</div>
-			<p>As soon as it answers, this page shows a six-digit check code; your terminal shows it too.</p>
+		<div class="panel-card joining">
+			<div class="waiting"><span class="pulse"></span>{t.joining}</div>
+			<p class="hint">{t.joiningHint}</p>
 		</div>
 	{:else if chat.pairState === 'starting'}
-		<div class="waiting" role="status"><span class="pulse"></span>Getting a pairing code…</div>
+		<div class="panel-card waiting" role="status"><span class="pulse"></span>{t.gettingCode}</div>
 	{:else if chat.pairState === 'waiting' && commands}
 		{@const command = commands[os]}
 		{@const copied = feedback?.command === command && feedback.copied}
-		<div class="steps">
-			<div class="tabs" role="group" aria-label="Operating system">
-				<button aria-pressed={os === 'unix'} class:on={os === 'unix'} onclick={() => (os = 'unix')}>macOS / Linux</button>
-				<button aria-pressed={os === 'windows'} class:on={os === 'windows'} onclick={() => (os = 'windows')}>Windows</button>
+		<div class="panel-card steps">
+			<div class="cmd-box">
+				<div class="cmd-head">
+					<div class="tabs" role="group" aria-label="Operating system">
+						<button type="button" aria-pressed={os === 'unix'} class:on={os === 'unix'} onclick={() => (os = 'unix')}>macOS / Linux</button>
+						<button type="button" aria-pressed={os === 'windows'} class:on={os === 'windows'} onclick={() => (os = 'windows')}>Windows</button>
+					</div>
+					<button type="button" class="copy-btn" onclick={() => copy(command)} aria-live="polite">
+						<Icon name={copied ? 'check' : 'copy'} size={14} /> {copied ? t.copied : t.copy}
+					</button>
+				</div>
+				<div class="cmd">
+					<code>{command}</code>
+				</div>
 			</div>
-			<p>Paste this into {os === 'windows' ? 'PowerShell' : 'a terminal'} on the computer with your agents.</p>
-			<div class="cmd">
-				<code>{command}</code>
-				<button class="secondary" onclick={() => copy(command)} aria-live="polite"><Icon name={copied ? 'check' : 'copy'} size={14} /> {copied ? 'Copied' : 'Copy'}</button>
-			</div>
+			<p class="step-note">{t.pasteInto(os)}</p>
 			{#if feedback?.command === command && !feedback.copied}
-				<p class="note" role="alert">Couldn’t copy automatically. Select the command above and copy it manually.</p>
+				<p class="note" role="alert">{t.copyManual}</p>
 			{/if}
-			<p class="hint">On first setup, the terminal opens wallet sign-in to register this computer. Then compare the check codes before approving. Already installed? <code>{commands.installed}</code></p>
-			<div class="waiting"><span class="pulse"></span>Waiting for your computer · code <strong>{chat.pairCode}</strong></div>
+			<p class="hint">{t.alreadyInstalled} <code>{commands.installed}</code></p>
+			<div class="waiting"><span class="pulse"></span>{t.waitingCode} <strong>{chat.pairCode}</strong></div>
 		</div>
 	{:else}
 		{#if chat.pairNote}<p class="note" role="alert">{chat.pairNote}</p>{/if}
-		{#if !chat.account}
-			<button class="start" onclick={() => chat.signInWithWallet()} disabled={chat.signingIn}>
-				<Icon name="key" size={16} />
-				{chat.signingIn ? 'Waiting for your wallet…' : 'Sign in with your wallet'}
-			</button>
-			<p class="hint">
-				Your computer signed in with <code>webacp login</code>? Sign in with the same wallet and it shows up here, no code to
-				type. You sign one message that lets this browser use your computers for 30 days; each computer checks it, and you can
-				revoke it any time.
-			</p>
-		{/if}
 		{#if chat.accountNote}<p class="note">{chat.accountNote}</p>{/if}
-		{#if !chat.account}<div class="or"><span>or pair with a code</span></div>{/if}
-		<button class={chat.account ? 'start' : 'secondary'} onclick={() => chat.beginPairing(chat.adding)} disabled={chat.signingIn}>
-			{chat.pairState === 'ended' ? 'Get a new code' : 'Connect your computer'}
-		</button>
+
+		{#if chat.account}
+			<div class="primary-card">
+				<div class="wallet-head">
+					<div class="wallet-id">
+						<Icon name="key" size={15} />
+						<span>{t.signedInAs}</span>
+						<code>{short(chat.account.address)}</code>
+					</div>
+					<button type="button" class="link-btn" onclick={() => chat.signOutWallet()}>{t.signOut}</button>
+				</div>
+				<p class="hint">{t.autoConnectHint}</p>
+				{#if customRelay}
+					<p class="relay-hint"><code>{t.devRelayCmdHint(chat.relay)}</code></p>
+				{/if}
+				<button type="button" class="start" onclick={refreshWalletComputers} disabled={checkingWallet}>
+					<Icon name="reload" size={15} />
+					{checkingWallet ? t.refreshingComputers : t.refreshComputers}
+				</button>
+			</div>
+
+			<div class="or"><span>{t.orWays}</span></div>
+			<div class="secondary-grid">
+				<div class="alt-card">
+					<div class="alt-title">{t.cmdTitle}</div>
+					<p class="hint">{t.connectHint}</p>
+					<button type="button" class="secondary scan" onclick={() => chat.beginPairing(chat.adding)} disabled={chat.signingIn}>
+						<Icon name="terminal" size={15} />
+						{chat.pairState === 'ended' ? t.connectAgain : t.connectPrimary}
+					</button>
+				</div>
+				<div class="alt-card">
+					<div class="alt-title">{t.scanTitle}</div>
+					<p class="hint">{t.scanHint}</p>
+					<button type="button" class="secondary scan" disabled={chat.signingIn} onclick={() => (scanning = true)}>
+						<Icon name="scan" size={15} /> {t.scanBtn}
+					</button>
+				</div>
+			</div>
+		{:else}
+			<div class="dual-grid">
+				<div class="primary-card">
+					<div class="card-title">{t.walletTitle}</div>
+					<p class="hint">{t.walletHint}</p>
+					<button type="button" class="start" onclick={() => chat.signInWithWallet()} disabled={chat.signingIn}>
+						<Icon name="key" size={15} />
+						{chat.signingIn ? t.walletWaiting : t.walletBtn}
+					</button>
+				</div>
+
+				<div class="primary-card">
+					<div class="card-title">{t.cmdTitle}</div>
+					<p class="hint">{t.connectHint}</p>
+					<button type="button" class="secondary strong-btn" onclick={() => chat.beginPairing(chat.adding)} disabled={chat.signingIn}>
+						<Icon name="terminal" size={15} />
+						{chat.pairState === 'ended' ? t.connectAgain : t.connectPrimary}
+					</button>
+				</div>
+			</div>
+
+			<div class="or"><span>{t.orWays}</span></div>
+			<div class="alt-card compact">
+				<div class="alt-inline">
+					<div>
+						<div class="alt-title">{t.scanTitle}</div>
+						<p class="hint">{t.scanHint}</p>
+					</div>
+					<button type="button" class="secondary scan-inline" disabled={chat.signingIn} onclick={() => (scanning = true)}>
+						<Icon name="scan" size={15} /> {t.scanBtn}
+					</button>
+				</div>
+			</div>
+		{/if}
 	{/if}
+
 	{#if chat.adding || chat.relayAsk || chat.pairState === 'waiting' || chat.pairState === 'starting'}
 		<div class="controls">
 			{#if chat.pairState === 'waiting' && chat.pairSeconds}
-				<span role="timer">Expires in {Math.floor(chat.pairSeconds / 60)}:{String(chat.pairSeconds % 60).padStart(2, '0')}</span>
+				<span role="timer">{t.expiresIn(String(Math.floor(chat.pairSeconds / 60)), String(chat.pairSeconds % 60).padStart(2, '0'))}</span>
 			{/if}
-			<button class="link" onclick={() => ((scanning = false), chat.cancelPairing())}>Cancel</button>
+			<button type="button" class="link" onclick={() => ((scanning = false), chat.cancelPairing())}>{t.cancel}</button>
 		</div>
 	{/if}
+
 	{#if scanning}
 		{#await import('./QrScanner.svelte')}
-			<span role="status">Opening scanner…</span>
-			<button class="link" onclick={() => (scanning = false)}>Cancel scan</button>
+			<span role="status">{t.openingScanner}</span>
+			<button type="button" class="link" onclick={() => (scanning = false)}>{t.cancelScan}</button>
 		{:then { default: QrScanner }}
 			<QrScanner onclose={() => (scanning = false)} onresult={(invite, relay) => ((scanning = false), chat.join(invite, relay))} />
 		{:catch}
-			<p class="note" role="alert">Couldn’t load the scanner. Check your connection and try again.</p>
-			<button class="link" onclick={() => (scanning = false)}>Dismiss</button>
+			<p class="note" role="alert">{t.scannerError}</p>
+			<button type="button" class="link" onclick={() => (scanning = false)}>{t.dismiss}</button>
 		{/await}
-	{:else if !chat.joining && !chat.pairCheck && !chat.relayAsk && chat.pairState !== 'starting'}
-		<button class="scan" disabled={chat.signingIn} onclick={() => (scanning = true)}><Icon name="scan" size={16} /> Scan a QR code</button>
-		<p class="hint qr-hint">Already have webacp on a computer? Run <code>webacp link</code> there and scan the code it shows.</p>
 	{/if}
 </div>
 
 <style>
+	.pair {
+		min-width: 0;
+		width: 100%;
+		max-width: 600px;
+		margin: auto;
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 16px;
+		padding: 20px 4px;
+		overflow-wrap: anywhere;
+	}
+	.stepper {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-family: var(--mono);
+		font-size: 11px;
+		letter-spacing: 0.04em;
+		color: var(--muted);
+	}
+	.stepper li.active {
+		color: var(--accent);
+		font-weight: 700;
+	}
+	.stepper li.done {
+		color: var(--ok);
+	}
+	.stepper .sep {
+		flex: 1;
+		height: 1px;
+		background: var(--line);
+		min-width: 12px;
+	}
+	.head-block {
+		display: grid;
+		gap: 6px;
+	}
+	h1 {
+		margin: 0;
+		font-size: clamp(24px, 4vw, 30px);
+		font-weight: 650;
+		letter-spacing: -0.03em;
+		line-height: 1.15;
+	}
+	.lead {
+		margin: 0;
+		color: var(--muted);
+		line-height: 1.55;
+		font-size: 14.5px;
+	}
+	.relay-bar {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 8px 12px;
+		margin-top: 2px;
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.relay-pill {
+		font-family: var(--mono);
+		font-size: 11.5px;
+	}
+	.link-btn {
+		all: unset;
+		cursor: pointer;
+		color: var(--accent);
+		font-size: 12.5px;
+		font-weight: 550;
+	}
+	.link-btn:hover {
+		text-decoration: underline;
+	}
+	.dual-grid,
+	.secondary-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
+	}
+	.primary-card {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		padding: 16px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--card);
+		box-shadow: var(--shadow);
+		min-width: 0;
+	}
+	.primary-card .hint {
+		flex: 1;
+	}
+	.card-title {
+		font-size: 14.5px;
+		font-weight: 650;
+		color: var(--text);
+	}
+	.wallet-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+	.wallet-id {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 13.5px;
+		font-weight: 600;
+	}
+	.relay-hint {
+		margin: 0;
+		padding: 8px 10px;
+		border-radius: 6px;
+		background: var(--panel);
+		border: 1px solid var(--line);
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.start,
+	.strong-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		height: 40px;
+		padding: 0 16px;
+		border-radius: 6px;
+		font-size: 13.5px;
+		font-weight: 600;
+	}
+	.start {
+		background: var(--accent);
+		border-color: var(--accent);
+		color: #fff;
+	}
+	.start:hover:not(:disabled) {
+		background: var(--accent-hover);
+		border-color: var(--accent-hover);
+	}
 	.or {
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		width: 100%;
-		max-width: 360px;
 		color: var(--muted);
-		font-size: 12px;
+		font-family: var(--mono);
+		font-size: 11px;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
 	}
 	.or::before,
 	.or::after {
@@ -145,113 +405,183 @@
 		flex: 1;
 		border-top: 1px solid var(--line);
 	}
-	.pair {
-		min-width: 0;
-		overflow-wrap: anywhere;
-		max-width: 600px;
-		margin: auto;
+	.alt-card {
 		display: flex;
 		flex-direction: column;
-		align-items: center;
-		text-align: center;
-		gap: 14px;
-		padding: 24px;
-	}
-	.mark {
-		width: 48px;
-		height: 48px;
-		border-radius: 14px;
-		display: grid;
-		place-items: center;
-		background: var(--panel);
+		gap: 8px;
+		padding: 14px;
 		border: 1px solid var(--line);
+		border-radius: 8px;
+		background: var(--panel);
+		min-width: 0;
 	}
-	h1 {
-		margin: 0;
-		font-size: 28px;
-		letter-spacing: -0.02em;
+	.alt-card.compact {
+		padding: 12px 14px;
 	}
-	.lead {
-		margin: 0;
-		color: var(--muted);
-		line-height: 1.6;
-		font-size: 15.5px;
+	.alt-inline {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		flex-wrap: wrap;
 	}
-	.steps {
+	.alt-title {
+		font-size: 13.5px;
+		font-weight: 600;
+		color: var(--text);
+	}
+	.alt-card .hint {
+		flex: 1;
+	}
+	.scan,
+	.scan-inline {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 7px;
+		border-radius: 6px;
+		padding: 8px 12px;
+		font-size: 13px;
+	}
+	.scan {
 		width: 100%;
-		text-align: left;
+	}
+	.panel-card {
 		display: grid;
 		gap: 12px;
-		margin-top: 8px;
+		padding: 16px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--card);
+		box-shadow: var(--shadow);
 	}
-	.steps p {
-		margin: 0;
-		font-size: 14.5px;
+	.cmd-box {
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		overflow: hidden;
+		background: var(--code-bg);
+	}
+	.cmd-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 7px 10px;
+		background: var(--code-head);
+		border-bottom: 1px solid #2b2f3a;
 	}
 	.tabs {
 		display: inline-flex;
-		justify-self: center;
-		background: var(--panel);
-		border-radius: 999px;
-		padding: 3px;
-		border: 1px solid var(--line);
+		gap: 4px;
 	}
 	.tabs button {
 		all: unset;
 		cursor: pointer;
-		padding: 5px 14px;
-		border-radius: 999px;
-		font-size: 13px;
-		color: var(--muted);
+		padding: 4px 10px;
+		border-radius: 4px;
+		font-family: var(--mono);
+		font-size: 11.5px;
+		color: var(--code-muted);
 	}
 	.tabs button.on {
-		background: var(--bg);
-		color: var(--text);
-		box-shadow: var(--shadow);
+		background: #2b2f3a;
+		color: #fff;
+		font-weight: 600;
 	}
-	.tabs button:focus-visible,
-	.link:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
+	.copy-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		padding: 4px 10px;
+		font-size: 12px;
+		border-radius: 4px;
+		background: transparent;
+		border: 1px solid #393e4c;
+		color: var(--code-fg);
+	}
+	.copy-btn:hover {
+		background: #2b2f3a;
+		border-color: #4f5669;
 	}
 	.cmd {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		background: var(--code-bg);
+		padding: 12px 14px;
 		color: var(--code-fg);
-		border-radius: 12px;
-		padding: 12px 12px 12px 16px;
 	}
 	.cmd code {
-		flex: 1;
-		min-width: 0;
+		display: block;
 		font-size: 13px;
+		line-height: 1.5;
 		word-break: break-all;
 		user-select: all;
 	}
-	.cmd button {
-		display: inline-flex;
+	.step-note {
+		margin: 0;
+		font-size: 13.5px;
+	}
+	.digit-board {
+		display: flex;
 		align-items: center;
+		justify-content: center;
+		gap: 10px;
+		padding: 12px 8px;
+		border-radius: 8px;
+		background: var(--panel);
+		border: 1px solid var(--line);
+		flex-wrap: wrap;
+	}
+	.digit-group {
+		display: flex;
 		gap: 6px;
-		flex: none;
+	}
+	.digit {
+		display: grid;
+		place-items: center;
+		width: 36px;
+		height: 46px;
+		border-radius: 6px;
+		border: 1px solid var(--line-strong);
+		background: var(--card);
+		font-family: var(--mono);
+		font-size: 24px;
+		font-weight: 700;
+		color: var(--text);
+	}
+	.digit-dot {
+		font-family: var(--mono);
+		font-size: 22px;
+		color: var(--accent);
+		font-weight: 700;
+	}
+	.check p,
+	.joining p,
+	.relay-ask p {
+		margin: 0;
+	}
+	.ask-title {
+		font-weight: 600;
 	}
 	.hint {
+		margin: 0;
 		color: var(--muted);
-		font-size: 13px !important;
-		line-height: 1.6;
+		font-size: 12.5px;
+		line-height: 1.5;
 	}
 	.waiting,
 	.controls {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		gap: 10px;
-		font-size: 13.5px;
+		gap: 8px;
+		font-size: 13px;
 		color: var(--muted);
-		margin-top: 4px;
+	}
+	.waiting strong {
+		font-family: var(--mono);
+		color: var(--text);
 	}
 	.controls {
+		font-family: var(--mono);
+		font-size: 12px;
 		font-variant-numeric: tabular-nums;
 		gap: 16px;
 	}
@@ -271,94 +601,42 @@
 			opacity: 0.25;
 		}
 	}
-	.relay-ask {
-		display: grid;
-		justify-items: center;
-		gap: 10px;
-		margin-top: 8px;
-	}
-	.relay-ask p {
-		margin: 0;
-	}
-	.joining,
-	.check {
-		display: grid;
-		gap: 8px;
-		margin-top: 8px;
-	}
-	.check p {
-		margin: 0;
-	}
-	.digits {
-		font-size: 34px;
-		letter-spacing: 0.08em;
-		font-variant-numeric: tabular-nums;
-	}
-	.joining p {
-		margin: 0;
-		color: var(--muted);
-		font-size: 14px;
-	}
-	.qr-hint {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 6px;
-		flex-wrap: wrap;
-		margin: 6px 0 0;
-	}
-	.scan {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: 8px;
-		align-self: center;
-		background: transparent;
-		border: 1px solid var(--line);
-		color: var(--text);
-		border-radius: 999px;
-		padding: 9px 16px;
-		font-size: 14px;
-		margin-top: 10px;
-		flex-wrap: wrap;
-	}
-	.scan:hover {
-		background: var(--hover);
+	.tabs button:focus-visible,
+	.link:focus-visible,
+	.link-btn:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 	.note {
 		color: var(--bad);
 		margin: 0;
-		font-size: 14px;
-	}
-	.start {
-		padding: 11px 22px;
-		border-radius: 999px;
-		font-size: 15px;
-		background: var(--text);
-		border-color: var(--text);
-		color: var(--bg);
+		font-size: 13.5px;
 	}
 	.link {
 		all: unset;
 		cursor: pointer;
 		color: var(--muted);
-		font-size: 13.5px;
+		font-size: 13px;
 	}
-	@media (max-width: 480px) {
+	@media (max-width: 520px) {
 		.pair {
-			padding: 16px 4px;
+			padding: 10px 0;
 			gap: 12px;
+		}
+		.dual-grid,
+		.secondary-grid {
+			grid-template-columns: 1fr;
+		}
+		.scan-inline {
+			width: 100%;
+		}
+		.digit {
+			width: 30px;
+			height: 40px;
+			font-size: 20px;
 		}
 		.waiting {
 			flex-wrap: wrap;
-			gap: 6px;
-		}
-		.cmd {
-			flex-direction: column;
-			align-items: stretch;
-		}
-		.cmd button {
-			justify-content: center;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {

@@ -1,12 +1,14 @@
 <script lang="ts">
+	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import type { PlanEntry } from '../chat/chat.svelte.ts';
 	let { entries }: { entries: PlanEntry[] } = $props();
+	const t = $derived(ui($lang).thread);
 	const done = $derived(entries.filter((e) => e.status === 'completed').length);
 </script>
 
 <div class="plan">
-	<div class="head"><Icon name="list" size={15} /> Plan · {done} of {entries.length} done</div>
+	<div class="head"><Icon name="list" size={15} /> {t.planProgress(done, entries.length)}</div>
 	<ul>
 		{#each entries as entry, i (i)}
 			<li class={entry.status}>

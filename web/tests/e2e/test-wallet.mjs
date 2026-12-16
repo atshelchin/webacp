@@ -119,7 +119,7 @@ export async function runWallet({ bin, root, home, relay, url, loginFile }, scen
 		await browser.close();
 		await sleep(500);
 		if (failures || (loginFile && process.env.KEEP)) console.log(`screenshots and logs kept in ${home}`);
-		else fs.rmSync(home, { recursive: true, force: true });
+		else try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }); } catch {}
 	}
 	finish();
 }

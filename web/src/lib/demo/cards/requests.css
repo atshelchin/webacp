@@ -3,7 +3,7 @@
 .demo-question {
 	border: 1px solid var(--accent-line);
 	background: var(--accent-soft);
-	border-radius: 12px;
+	border-radius: 8px;
 	padding: 14px 16px;
 }
 .demo-request > :where(.head),
@@ -13,10 +13,10 @@
 	gap: 6px;
 }
 .demo-question {
-	border-radius: 14px;
+	border-radius: 8px;
 }
 .demo-question.done {
-	background: var(--bg);
+	background: var(--card);
 	border-color: var(--line);
 }
 .demo-question > .head {
@@ -29,6 +29,6 @@
 	gap: 8px;
 }
 .demo-question :is(.actions, .choices) button {
-	border-radius: 999px;
-	padding: 7px 16px;
+	border-radius: 6px;
+	padding: 7px 14px;
 }

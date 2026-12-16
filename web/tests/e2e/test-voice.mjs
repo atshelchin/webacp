@@ -9,7 +9,7 @@ import { chromium } from 'playwright-core';
 
 import { agentLog, check, failures, finish, sleep } from './test-device.mjs';
 
-const DEMO = process.env.DEMO_URL ?? 'http://localhost:5280/demo';
+const DEMO = process.env.DEMO_URL ?? 'http://localhost:5280/app';
 const RELAY = process.env.RELAY ?? 'ws://127.0.0.1:8797';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const str = JSON.stringify;

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import './requests.css';
+	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import Markdown from '../render/Markdown.svelte';
 	import type { FormField, FormSpec } from '../tools/tools.ts';
@@ -40,18 +41,19 @@
 		onanswer(out);
 	}
 
-	const summary = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v ?? ''));
+	const t = $derived(ui($lang).cards);
+	const summary = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? t.yes : t.no) : String(v ?? ''));
 </script>
 
 <div class="form-card demo-question" class:done={answered !== undefined}>
-	<div class="head"><Icon name="list" size={15} /> {spec.title ?? `${agent} asks`}</div>
+	<div class="head"><Icon name="list" size={15} /> {spec.title ?? t.asks(agent)}</div>
 	{#if spec.message}<div class="message"><Markdown text={spec.message} /></div>{/if}
 
 	{#if answered !== undefined}
 		{#if answered === null}
-			<p class="result muted">You dismissed this.</p>
+			<p class="result muted">{t.dismissed}</p>
 		{:else if spec.options && !fields.length}
-			<p class="result">You chose <strong>{summary(answered.choice)}</strong></p>
+			<p class="result">{t.youChose} <strong>{summary(answered.choice)}</strong></p>
 		{:else}
 			<dl class="result">
 				{#each fields as f, fi (`${fi}:${f.name}`)}<dt>{f.label ?? f.name}</dt><dd>{summary(answered[f.name]) || '—'}</dd>{/each}
@@ -62,7 +64,7 @@
 			{#each spec.options as option, oi (`${oi}:${option}`)}
 				<button type="button" onclick={() => onanswer({ choice: option })}>{option}</button>
 			{/each}
-			<button type="button" class="skip" onclick={() => onanswer(null)}>Skip</button>
+			<button type="button" class="skip" onclick={() => onanswer(null)}>{t.skip}</button>
 		</div>
 	{:else}
 		<form onsubmit={submit}>
@@ -73,7 +75,7 @@
 						<textarea bind:value={values[f.name]} placeholder={f.placeholder} required={f.required} rows="3"></textarea>
 					{:else if kind(f) === 'select'}
 						<select bind:value={values[f.name]} required={f.required}>
-							<option value="" disabled>Choose…</option>
+							<option value="" disabled>{t.choose}</option>
 							{#each f.options ?? [] as o, oi (`${oi}:${o}`)}<option value={o}>{o}</option>{/each}
 						</select>
 					{:else if kind(f) === 'radio'}
@@ -89,7 +91,7 @@
 							{/each}
 						</div>
 					{:else if kind(f) === 'checkbox'}
-						<label class="inline"><input type="checkbox" bind:checked={values[f.name] as boolean} /> {f.placeholder ?? 'Yes'}</label>
+						<label class="inline"><input type="checkbox" bind:checked={values[f.name] as boolean} /> {f.placeholder ?? t.yes}</label>
 					{:else if kind(f) === 'range'}
 						<div class="range"><input type="range" min={f.min} max={f.max} step={f.step} bind:value={values[f.name]} /><output>{values[f.name]}</output></div>
 					{:else}
@@ -98,8 +100,8 @@
 				</label>
 			{/each}
 			<div class="actions">
-				<button type="button" class="secondary" onclick={() => onanswer(null)}>Skip</button>
-				<button type="submit">{spec.submitLabel ?? 'Send'}</button>
+				<button type="button" class="secondary" onclick={() => onanswer(null)}>{t.skip}</button>
+				<button type="submit">{spec.submitLabel ?? t.send}</button>
 			</div>
 		</form>
 	{/if}

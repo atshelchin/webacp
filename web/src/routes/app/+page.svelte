@@ -1,0 +1,857 @@
+<script lang="ts">
+	import { onDestroy, onMount, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { lang, modeLabel, ui } from '#lib/i18n.ts';
+	import { Hub } from '#lib/demo/chat/hub.svelte.ts';
+	import Icon from '#lib/demo/ui/Icon.svelte';
+	import Composer from '#lib/demo/ui/Composer.svelte';
+	import Sidebar from '#lib/demo/ui/Sidebar.svelte';
+	import PairingView from '#lib/demo/devices/PairingView.svelte';
+	import VoiceBar from '#lib/demo/voice/VoiceBar.svelte';
+	import JobWizard from '#lib/demo/settings/JobWizard.svelte';
+	import { installGuide } from '#lib/demo/devices/agent-install.ts';
+
+	// Several conversations run at once; the page shows one of them.
+	const hub = new Hub((url) => void goto(url, { shallow: true, replace: true, state: untrack(() => page.state) }));
+	let wantConsole = $state(false);
+	onMount(() => {
+		const u = new URL(location.href);
+		if (u.searchParams.get('panel') === 'console') {
+			wantConsole = true;
+			u.searchParams.delete('panel');
+			void goto(u.pathname + u.search + u.hash, { replaceState: true });
+		}
+		void hub.init();
+	});
+	onDestroy(() => {
+		hub.dispose();
+		if (import.meta.env.DEV && (window as any).hub === hub) delete (window as any).hub;
+	});
+	const chat = $derived(hub.current);
+	if (import.meta.env.DEV) (window as any).hub = hub; // for poking at it in the console
+
+	/** The agent the person picked but this computer does not have. */
+	let installFor = $state('');
+	let copiedInstall = $state(false);
+	async function copyInstall(text: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			copiedInstall = true;
+			setTimeout(() => (copiedInstall = false), 1500);
+		} catch {
+			// clipboard blocked: the command stays visible to copy by hand
+		}
+	}
+
+	let narrow = $state(typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches);
+	// svelte-ignore state_referenced_locally
+	let sidebarOpen = $state(!narrow);
+	// On a phone the composer sits at the bottom even before the first message.
+	let phone = $state(typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches);
+	$effect(() => {
+		const narrowQuery = window.matchMedia('(max-width: 860px)');
+		const updateNarrow = () => {
+			const wasNarrow = narrow;
+			narrow = narrowQuery.matches;
+			if (!wasNarrow && narrow) {
+				sidebarOpen = false;
+				toolsOpen = false;
+			}
+		};
+		narrowQuery.addEventListener('change', updateNarrow);
+		const query = window.matchMedia('(max-width: 640px)');
+		const update = () => (phone = query.matches);
+		query.addEventListener('change', update);
+		// The on-screen keyboard: size the app to what is visible (iOS does not).
+		const viewport = window.visualViewport;
+		const fit = () => {
+			if (!viewport) return;
+			document.documentElement.style.setProperty('--app-height', `${viewport.height}px`);
+			if (viewport.offsetTop) window.scrollTo(0, 0);
+		};
+		viewport?.addEventListener('resize', fit);
+		viewport?.addEventListener('scroll', fit);
+		fit();
+		return () => {
+			narrowQuery.removeEventListener('change', updateNarrow);
+			query.removeEventListener('change', update);
+			viewport?.removeEventListener('resize', fit);
+			viewport?.removeEventListener('scroll', fit);
+			document.documentElement.style.removeProperty('--app-height');
+		};
+	});
+
+	const t = $derived(ui($lang));
+	// The folder, short: its last two parts.
+	const shortCwd = $derived(chat.inAppFolder ? t.workspace.thisAppFolder : chat.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join('/'));
+	let threadAttempt = $state(0);
+	let toolsOpen = $state(false);
+	let composer: ReturnType<typeof Composer> | undefined = $state();
+
+	const paired = $derived(!!chat.device && !chat.adding);
+	$effect(() => {
+		if (wantConsole && paired) {
+			wantConsole = false;
+			chat.settingsTab = 'agents';
+		}
+	});
+	// Made ready in the background before the person writes: still an empty conversation.
+	const starting = $derived(chat.phase === 'starting' && !chat.warming);
+	const empty = $derived(chat.items.length === 0 && !starting);
+	const parked = $derived(chat.phase === 'idle' && chat.offerResume ? chat.info?.parked?.[0] : undefined);
+	const hasAnyAgent = $derived(!!chat.info?.agents.some((a) => a.available));
+	const currentManaged = $derived(chat.managedAgents.find((a) => a.id === chat.agentId));
+	const currentJob = $derived(chat.agentId ? chat.manageJobs[chat.agentId] : undefined);
+	const installJob = $derived(installFor ? chat.manageJobs[installFor] : undefined);
+	const installManaged = $derived(installFor ? chat.managedAgents.find((a) => a.id === installFor) : undefined);
+
+	$effect(() => {
+		if (installFor && chat.info?.agents.some((a) => a.id === installFor && a.available)) {
+			const installedId = installFor;
+			installFor = '';
+			void chat.setAgent(installedId);
+		}
+	});
+
+	const suggestionsEn = [
+		'Make an interactive chart of the file types in this folder.',
+		'Build me a loan calculator I can play with.',
+		'Turn my launch plan note into a checklist for next week.',
+		'Where am I, and what time is it there?'
+	];
+	const suggestionsZh = [
+		'为当前目录里的文件类型生成一个交互式分布图表。',
+		'帮我做一个可交互调整参数的房贷计算器。',
+		'把我的发布计划整理成下周待办清单笔记。',
+		'我现在在哪，当地时间是多少？'
+	];
+	const suggestions = $derived($lang === 'zh' ? suggestionsZh : suggestionsEn);
+
+	const statusText = $derived({
+		connecting: t.header.connecting,
+		online: t.header.online,
+		offline: t.header.offline,
+		closed: t.header.closed
+	});
+</script>
+
+<svelte:head><title>webacp</title></svelte:head>
+{#snippet checkNotice()}
+	{#if chat.checkNotice}<div class="banner"><Icon name="check" size={15} /> {chat.checkNotice} <button type="button" class="link" onclick={() => (chat.checkNotice = '')}>{t.workspace.dismiss}</button></div>{/if}
+{/snippet}
+
+{#key chat.s}
+<div class="app" class:with-sidebar={sidebarOpen} class:with-tools={toolsOpen && paired} lang={$lang}>
+	{#if sidebarOpen}<Sidebar {chat} onpick={() => narrow && (sidebarOpen = false)} />{/if}
+
+	<main>
+		<header>
+			<button type="button" class="icon-button" onclick={() => (sidebarOpen = !sidebarOpen)} aria-label={t.header.toggleSidebar}><Icon name="menu" size={18} /></button>
+			{#if paired}
+				<label class="agent-pick">
+					<select value={chat.agentId} onchange={(e) => {
+						const id = e.currentTarget.value;
+						const agent = chat.info?.agents.find((a) => a.id === id);
+						if (agent && !agent.available) {
+							e.currentTarget.value = chat.agentId; // it cannot be chosen: snap back
+							installFor = id;
+						} else {
+							chat.setAgent(id);
+						}
+					}} disabled={!chat.info || starting} aria-label="Agent">
+						{#each chat.info?.agents ?? [] as agent (agent.id)}
+							<option value={agent.id}>{agent.name}{agent.available ? '' : t.header.notInstalled}</option>
+						{/each}
+						{#if !chat.info}<option value="">{t.header.loadingAgents}</option>{/if}
+					</select>
+					<Icon name="chevron-down" size={15} />
+				</label>
+				<div class="spacer"></div>
+				<span class="status {chat.status}" class:reconnecting={chat.reconnecting && chat.status !== 'online'} title="Your computer: {chat.device?.name ?? ''}">
+					<i></i>{chat.reconnecting && chat.status !== 'online' ? t.header.reconnecting : statusText[chat.status]}
+				</span>
+				<span class="badge" class:on={chat.encrypted} title={chat.encrypted ? t.header.encryptedTitle : t.header.notEncryptedTitle}>
+					<Icon name={chat.encrypted ? 'lock' : 'unlock'} size={12} />{chat.encrypted ? t.header.encrypted : t.header.notEncrypted}
+				</span>
+				{#if chat.info?.manage}
+					<button
+						type="button"
+						class="icon-button"
+						class:active={chat.settingsTab === 'agents'}
+						onclick={() => (chat.settingsTab = 'agents')}
+						aria-label={t.header.console}
+						title={t.header.consoleTitle}
+					><Icon name="tool" size={17} /></button>
+					{#if chat.status === 'online'}
+						<button
+							type="button"
+							class="icon-button"
+							class:active={chat.terminalOpen}
+							onclick={() => (chat.terminalOpen = !chat.terminalOpen)}
+							aria-label={t.header.terminal}
+							title={t.header.terminalTitle}
+						><Icon name="terminal" size={17} /></button>
+					{/if}
+				{/if}
+				<button type="button" class="icon-button" class:active={toolsOpen} onclick={() => (toolsOpen = !toolsOpen)} aria-label={t.header.toolsTitle} title={t.header.toolsTitle}><Icon name="panel" size={18} /></button>
+			{:else}
+				<div class="spacer"></div>
+			{/if}
+		</header>
+
+		{#if installFor}
+			{@const agent = chat.info?.agents.find((a) => a.id === installFor)}
+			{@const g = installGuide(installFor, agent?.command)}
+			<div class="install-card">
+				<div class="install-text">
+					<div><strong>{t.workspace.installMissing(agent?.name ?? installFor)}</strong></div>
+					{#if installJob}
+						<JobWizard job={installJob} {chat} />
+					{:else}
+						{#if g.command}<div class="install-cmd"><code>{g.command}</code><button type="button" class="link" onclick={() => copyInstall(g.command ?? '')} aria-live="polite">{copiedInstall ? t.workspace.copied : t.workspace.copy}</button></div>{/if}
+						{#if g.note}<div class="install-note">{g.note}</div>{/if}
+					{/if}
+				</div>
+				<div class="install-actions">
+					{#if chat.info?.manage && installManaged?.install && !installJob}
+						<button type="button" class="small" onclick={() => void chat.installAgent(installFor)}>{t.workspace.installRemote}</button>
+					{/if}
+					{#if g.site}<a class="link" href={g.site} target="_blank" rel="noopener noreferrer">{t.workspace.openSite}</a>{/if}
+					<button type="button" class="link" onclick={async () => { await chat.refreshAgents(); await chat.loadManage(); installFor = ''; }}>{t.workspace.installedIt}</button>
+					<button type="button" class="link muted" onclick={() => (installFor = '')}>{t.workspace.dismiss}</button>
+				</div>
+			</div>
+		{/if}
+
+		{#if chat.upgrade}
+			<div class="banner upgrade">
+				{t.workspace.upgradeOver}
+				<a href={chat.upgrade} target="_blank" rel="noopener noreferrer">{t.workspace.becomeMember}</a> {t.workspace.withWalletThen}
+				<button type="button" class="link" onclick={() => chat.retryAfterUpgrade()}>{t.workspace.tryAgain}</button>.
+			</div>
+		{/if}
+
+		{#if !paired}
+			<div class="center"><PairingView {chat} /></div>
+		{:else if empty}
+			<div class="center">
+				<div class="hero">
+					{@render checkNotice()}
+					{#if parked}
+						<div class="resume">
+							<div>
+								<strong>{chat.info?.agents.find((a) => a.id === parked.agent)?.name ?? parked.agent}</strong> {t.workspace.resumeFrom}
+								{chat.info?.name}: {t.workspace.resumeAgo(parked.parkedSeconds)}
+							</div>
+							<button type="button" onclick={() => chat.resume(parked)}>{t.workspace.pickItUp}</button>
+						</div>
+					{/if}
+
+					{#if chat.status === 'online' && chat.info && !hasAnyAgent && chat.info.manage}
+						<div class="setup-box">
+							<div class="setup-head">
+								<strong>{t.workspace.noAgentsTitle}</strong>
+								<p>{t.workspace.noAgentsSub}</p>
+							</div>
+							<div class="setup-list">
+								{#each chat.managedAgents.filter((a) => a.install) as ma (ma.id)}
+									{@const job = chat.manageJobs[ma.id]}
+									<div class="setup-item">
+										<div class="setup-row">
+											<strong>{ma.name}</strong>
+											{#if !job || job.state !== 'running'}
+												<button type="button" class="small" onclick={() => void chat.installAgent(ma.id)}>{t.settings.agents.install}</button>
+											{/if}
+										</div>
+										{#if job}<JobWizard {job} {chat} />{/if}
+									</div>
+								{/each}
+							</div>
+						</div>
+					{:else if chat.status === 'online' && currentManaged && currentManaged.available && currentManaged.signedIn === false && !currentManaged.chosen && !currentManaged.keysSet.length}
+						<div class="signin-nudge">
+							<div class="nudge-row">
+								<span>{t.workspace.needsSignInBanner(currentManaged.name)}</span>
+								<div class="nudge-actions">
+									{#if currentManaged.login}
+										<button type="button" class="small" onclick={() => void chat.loginAgent(currentManaged.id)}>{t.workspace.signInNow}</button>
+									{/if}
+									<button type="button" class="secondary small" onclick={() => (chat.settingsTab = 'agents')}>{t.workspace.openConsole}</button>
+								</div>
+							</div>
+							{#if currentJob}<JobWizard job={currentJob} {chat} />{/if}
+						</div>
+					{/if}
+
+					<h1>{chat.status === 'offline' ? t.workspace.heroOffline : t.workspace.heroPrompt(chat.agent?.name ?? 'your agent')}</h1>
+					{#if chat.status === 'offline'}
+						<p class="sub">{t.workspace.heroOfflineSub1}<code>webacp up</code>{t.workspace.heroOfflineSub2}<code>webacp service install</code>{t.workspace.heroOfflineSub3}</p>
+					{:else}
+						<p class="sub">{t.workspace.heroSubPrefix}<code title={chat.cwd}>{shortCwd || '…'}</code>{t.workspace.heroSubMid}{chat.info?.name ?? 'your computer'}{t.workspace.heroSubSuffix}</p>
+					{/if}
+					{#if !phone}<div class="hero-composer">{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer bind:this={composer} {chat} autofocus />{/if}</div>{/if}
+					<div class="suggestions">
+						{#each suggestions as s (s)}
+							<button type="button" onclick={() => composer?.fill(s)} disabled={chat.status !== 'online'}>{s}</button>
+						{/each}
+					</div>
+				</div>
+			</div>
+			{#if phone}<div class="dock">{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer bind:this={composer} {chat} />{/if}</div>{/if}
+		{:else}
+			{#key threadAttempt}
+				{#await import('#lib/demo/render/Thread.svelte')}
+					<div class="center" role="status">{t.workspace.loadingThread}</div>
+				{:then view}
+					<view.default {chat} {starting} {checkNotice} />
+				{:catch}
+					<div class="center" role="alert">
+						<p>{t.workspace.loadError}</p>
+						<button type="button" onclick={() => threadAttempt++}>{t.workspace.retry}</button>
+					</div>
+				{/await}
+			{/key}
+			<div class="dock">
+				{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer {chat} />{/if}
+				<p class="fine">{t.workspace.fineStart} {#if chat.modes}{@const activeMode = chat.modes.available.find((m) => m.id === chat.modes?.current)}{t.workspace.fineMode} <strong>{activeMode ? modeLabel($lang, activeMode) : chat.modes.current}</strong>{$lang === 'zh' ? '；' : '. '}{/if}{t.workspace.fineEnd}</p>
+			</div>
+		{/if}
+
+		{#if chat.terminalOpen && paired && chat.status === 'online' && chat.info?.manage}
+			{#await import('#lib/console/TerminalDrawer.svelte')}
+				<div class="term-loading" role="status">{t.terminal.opening}</div>
+			{:then term}
+				<term.default {chat} onclose={() => (chat.terminalOpen = false)} />
+			{/await}
+		{/if}
+	</main>
+
+	{#if toolsOpen && paired}
+		{#await import('#lib/demo/tools/ToolsPanel.svelte')}
+			<aside class="panel" role="status">{t.workspace.loadingTools}</aside>
+		{:then tools}
+			<tools.default {chat} onclose={() => (toolsOpen = false)} />
+		{:catch}
+			<aside class="panel" role="alert">{t.workspace.toolsError} <button type="button" onclick={() => (toolsOpen = false)}>{t.workspace.close}</button></aside>
+		{/await}
+	{/if}
+	{#if narrow && (sidebarOpen || (toolsOpen && paired))}
+		<button type="button" class="backdrop" aria-label={t.workspace.close} onclick={() => ((sidebarOpen = false), (toolsOpen = false))}></button>
+	{/if}
+</div>
+{/key}
+
+{#if chat.settingsTab}
+	{#await import('#lib/demo/settings/SettingsDialog.svelte')}
+		<span class="sr-only" role="status">Loading settings…</span>
+	{:then dialog}
+		<dialog.default {chat} initialTab={chat.settingsTab} onclose={() => (chat.settingsTab = null)} />
+	{:catch}
+		<div class="banner" role="alert">Could not load settings. <button type="button" class="link" onclick={() => (chat.settingsTab = null)}>{t.workspace.close}</button></div>
+	{/await}
+{/if}
+
+<div class="toasts" aria-live="polite">
+	{#each chat.toasts as toast (toast.id)}<div class="toast"><span class="from">{t.workspace.fromAgent}</span>{toast.text}</div>{/each}
+</div>
+
+<style>
+	.app {
+		height: var(--app-height, 100dvh);
+		display: grid;
+		grid-template-columns: 1fr;
+	}
+	.app.with-sidebar {
+		grid-template-columns: 260px 1fr;
+	}
+	.app.with-tools {
+		grid-template-columns: 1fr 320px;
+	}
+	.app.with-sidebar.with-tools {
+		grid-template-columns: 260px 1fr 320px;
+	}
+	main {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 0;
+	}
+	header {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 10px 14px;
+		min-height: 54px;
+		border-bottom: 1px solid var(--line);
+		box-sizing: border-box;
+	}
+	.panel {
+		padding: 20px;
+		background: var(--panel);
+	}
+	.spacer {
+		flex: 1;
+	}
+	.icon-button {
+		all: unset;
+		cursor: pointer;
+		width: 32px;
+		height: 32px;
+		border-radius: 6px;
+		display: grid;
+		place-items: center;
+		color: var(--muted);
+	}
+	.icon-button:hover,
+	.icon-button.active {
+		background: var(--hover);
+		color: var(--text);
+	}
+	.icon-button.active {
+		color: var(--accent);
+	}
+	.agent-pick {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		border-radius: 6px;
+		padding: 0 8px;
+		height: 34px;
+		font-size: 15.5px;
+		font-weight: 600;
+		color: var(--text);
+	}
+	.agent-pick:hover {
+		background: var(--hover);
+	}
+	.agent-pick select {
+		all: unset;
+		cursor: pointer;
+		padding-right: 2px;
+	}
+	.install-card {
+		margin: 10px 14px 0;
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 12px;
+		border: 1px solid var(--accent-line);
+		background: var(--accent-soft);
+		border-radius: 8px;
+		padding: 12px 14px;
+		font-size: 13.5px;
+	}
+	.install-text {
+		display: grid;
+		gap: 6px;
+		min-width: 0;
+		flex: 1;
+	}
+	.install-cmd {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+	.install-cmd code {
+		font-family: var(--mono);
+		background: var(--card);
+		border: 1px solid var(--line);
+		padding: 2px 6px;
+		border-radius: 4px;
+	}
+	.install-note {
+		color: var(--muted);
+	}
+	.install-actions {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex-shrink: 0;
+		flex-wrap: wrap;
+	}
+	.small {
+		padding: 5px 10px;
+		font-size: 12.5px;
+	}
+	.status {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-family: var(--mono);
+		font-size: 11.5px;
+		color: var(--muted);
+	}
+	.status i {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--faint);
+	}
+	.status.online i {
+		background: var(--ok);
+	}
+	.status.offline i {
+		background: var(--warn);
+	}
+	.status.connecting i {
+		background: var(--accent);
+	}
+	.badge {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		font-family: var(--mono);
+		font-size: 11px;
+		padding: 3px 8px;
+		border-radius: 4px;
+		border: 1px solid var(--line);
+		color: var(--muted);
+	}
+	.badge.on {
+		color: var(--ok);
+		border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+	}
+	.center {
+		flex: 1;
+		overflow-y: auto;
+		display: flex;
+		padding: 0 20px;
+	}
+	.hero {
+		width: 100%;
+		max-width: 760px;
+		margin: auto;
+		padding: 20px 0 8vh;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 12px;
+	}
+	.hero h1 {
+		margin: 0;
+		font-size: clamp(24px, 3.6vw, 30px);
+		font-weight: 650;
+		letter-spacing: -0.025em;
+		text-align: center;
+	}
+	.sub {
+		margin: 0 0 8px;
+		color: var(--muted);
+		font-size: 14px;
+		text-align: center;
+		overflow-wrap: anywhere;
+	}
+	.hero-composer {
+		width: 100%;
+	}
+	.setup-box,
+	.signin-nudge {
+		width: 100%;
+		box-sizing: border-box;
+		border: 1px solid var(--line);
+		background: var(--card);
+		border-radius: 10px;
+		padding: 14px 16px;
+		display: grid;
+		gap: 10px;
+		box-shadow: var(--shadow);
+	}
+	.setup-head strong {
+		font-size: 14.5px;
+	}
+	.setup-head p {
+		margin: 3px 0 0;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.setup-list {
+		display: grid;
+		gap: 8px;
+	}
+	.setup-item {
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		padding: 10px 12px;
+		background: var(--panel);
+	}
+	.setup-row,
+	.nudge-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
+	.nudge-actions {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.suggestions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 8px;
+		margin-top: 6px;
+	}
+	.suggestions button {
+		background: var(--card);
+		color: var(--muted);
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		padding: 7px 12px;
+		font-size: 13px;
+		font-weight: 450;
+	}
+	.suggestions button:hover:not(:disabled) {
+		background: var(--hover);
+		border-color: var(--line-strong);
+		color: var(--text);
+	}
+	.resume {
+		width: 100%;
+		box-sizing: border-box;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		border: 1px solid var(--accent-line);
+		background: var(--accent-soft);
+		border-radius: 8px;
+		padding: 12px 14px 12px 16px;
+		font-size: 14px;
+		margin-bottom: 12px;
+	}
+	.resume button {
+		flex: none;
+		border-radius: 6px;
+	}
+	.banner {
+		width: 100%;
+		box-sizing: border-box;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 13.5px;
+		color: var(--ok);
+		border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent);
+		border-radius: 8px;
+		padding: 10px 14px;
+		margin-bottom: 10px;
+	}
+	.banner.upgrade {
+		margin: 10px 14px 0;
+		width: auto;
+		color: var(--warn);
+		border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+		background: color-mix(in srgb, var(--warn) 8%, var(--card));
+	}
+	.banner .link {
+		margin-left: auto;
+	}
+	.link {
+		all: unset;
+		cursor: pointer;
+		color: var(--muted);
+		font-size: 13px;
+	}
+	.link:hover {
+		color: var(--text);
+		text-decoration: underline;
+	}
+	.dock {
+		padding: 0 20px max(10px, env(safe-area-inset-bottom));
+	}
+	.term-loading {
+		padding: 10px 14px;
+		border-top: 1px solid var(--line);
+		background: var(--panel);
+		font-family: var(--mono);
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+	}
+	.backdrop {
+		all: unset;
+		position: fixed;
+		inset: 0;
+		z-index: 9;
+		background: rgba(0, 0, 0, 0.34);
+		animation: fade 0.15s ease-out;
+	}
+	@keyframes fade {
+		from {
+			opacity: 0;
+		}
+	}
+	.dock > :global(*) {
+		max-width: 760px;
+		margin-left: auto;
+		margin-right: auto;
+	}
+	.fine {
+		text-align: center;
+		font-size: 12px;
+		color: var(--muted);
+		margin: 8px auto 0;
+	}
+	.toasts {
+		position: fixed;
+		top: 64px;
+		left: 50%;
+		transform: translateX(-50%);
+		display: grid;
+		gap: 8px;
+		z-index: 20;
+	}
+	.toast {
+		background: var(--text);
+		color: var(--bg);
+		padding: 10px 16px;
+		border-radius: 8px;
+		font-size: 14px;
+		max-width: min(420px, 90vw);
+		box-shadow: var(--shadow-lg);
+		display: grid;
+		gap: 2px;
+		animation: drop 0.25s ease-out;
+	}
+	.toast .from {
+		font-size: 11px;
+		opacity: 0.6;
+	}
+	@keyframes drop {
+		from {
+			opacity: 0;
+			transform: translateY(-6px);
+		}
+	}
+	@media (max-width: 860px) {
+		.app.with-sidebar,
+		.app.with-tools,
+		.app.with-sidebar.with-tools {
+			grid-template-columns: 1fr;
+		}
+		.app.with-sidebar :global(.sidebar) {
+			position: fixed;
+			inset: 0 auto 0 0;
+			width: 270px;
+			z-index: 10;
+			box-shadow: var(--shadow-lg);
+		}
+		.app.with-tools :global(.panel) {
+			position: fixed;
+			inset: 0 0 0 auto;
+			width: min(340px, 90vw);
+			z-index: 10;
+		}
+		/* Only when something is wrong. */
+		.status {
+			display: none;
+		}
+		.status.offline,
+		.status.reconnecting {
+			display: inline-flex;
+		}
+	}
+	.status.reconnecting i {
+		background: var(--warn);
+		animation: blink 1.2s infinite ease-in-out;
+	}
+	@keyframes blink {
+		0%,
+		100% {
+			opacity: 1;
+		}
+		50% {
+			opacity: 0.25;
+		}
+	}
+	@media (max-width: 640px) {
+		header {
+			padding: max(6px, env(safe-area-inset-top)) 8px 6px;
+			min-height: 50px;
+			gap: 4px;
+		}
+		.icon-button {
+			width: 38px;
+			height: 38px;
+		}
+		.agent-pick {
+			font-size: 15px;
+			min-width: 0;
+		}
+		.agent-pick select {
+			max-width: 44vw;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		/* Just the lock: the words take too much room. */
+		.badge {
+			border: none;
+			padding: 4px;
+			font-size: 0;
+			gap: 0;
+		}
+		.center {
+			padding: 0 16px;
+			overflow-x: hidden;
+		}
+		.hero {
+			padding-bottom: 2vh;
+		}
+		.hero h1 {
+			font-size: 23px;
+		}
+		.sub {
+			font-size: 13.5px;
+		}
+		/* Suggestions in a row that scrolls sideways, as cards. */
+		.suggestions {
+			flex-wrap: nowrap;
+			justify-content: flex-start;
+			overflow-x: auto;
+			align-self: stretch;
+			margin: 10px -16px 0;
+			padding: 0 16px 4px;
+			scrollbar-width: none;
+			scroll-snap-type: x mandatory;
+			scroll-padding-inline: 16px;
+		}
+		.suggestions::-webkit-scrollbar {
+			display: none;
+		}
+		.suggestions button {
+			flex: none;
+			width: 200px;
+			white-space: normal;
+			text-align: left;
+			border-radius: 8px;
+			padding: 10px 12px;
+			font-size: 13.5px;
+			line-height: 1.4;
+			scroll-snap-align: start;
+		}
+		.dock {
+			padding: 0 10px max(8px, env(safe-area-inset-bottom));
+		}
+		.fine {
+			display: none;
+		}
+		.resume {
+			flex-direction: column;
+			align-items: stretch;
+			text-align: left;
+		}
+	}
+</style>

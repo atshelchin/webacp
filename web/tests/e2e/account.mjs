@@ -18,7 +18,7 @@ import { agentLog, check, sleep } from './test-device.mjs';
 import { address, members, owner, runWallet, SUB3, token } from './test-wallet.mjs';
 
 const [bin, root, fake] = process.argv.slice(2);
-const DEMO = process.env.DEMO_URL ?? 'http://localhost:5280/demo';
+const DEMO = process.env.DEMO_URL ?? 'http://localhost:5280/app';
 const RELAY = process.env.RELAY ?? 'ws://127.0.0.1:8797';
 const str = JSON.stringify;
 
@@ -61,10 +61,11 @@ await runWallet({ bin, root, home, relay: RELAY, url: DEMO }, async ({ page, sho
 	check(grants.length === 1 && grants[0].origin === new URL(DEMO).origin && /Chrome/.test(grants[0].label), 'the computer remembers this browser, by its label', str(grants));
 
 	await page.getByRole('button', { name: 'Settings' }).click();
+	await page.getByRole('tab', { name: 'Account' }).click();
 	const panel = page.locator('section.account');
 	await panel.getByText('this one').waitFor({ timeout: 10000 }).catch(() => {});
 	const shown = await panel.innerText().catch(() => '');
-	check(shown.includes(`${address.slice(0, 6)}`) && shown.includes('this one') && /Free until/.test(shown), 'Settings shows the wallet, the free week and this browser', shown);
+	check(shown.toLowerCase().includes(owner.slice(0, 6)) && shown.includes('this one') && /Free until/.test(shown), 'Settings shows the wallet, the free week and this browser', shown);
 	await shot('settings');
 
 	// After the free week: the page says where to become a member; paying lets it back in.
@@ -83,6 +84,7 @@ await runWallet({ bin, root, home, relay: RELAY, url: DEMO }, async ({ page, sho
 
 	// Signing out in the page leaves the computer out of the list.
 	await page.getByRole('button', { name: 'Settings' }).click().catch(() => {});
+	await page.getByRole('tab', { name: 'Account' }).click().catch(() => {});
 	await page.locator('section.account').getByRole('button', { name: 'Sign out' }).click();
 	await page.getByRole('button', { name: 'Sign in with your wallet' }).first().waitFor({ timeout: 10000 }).catch(() => {});
 	check(await page.getByRole('button', { name: 'Sign in with your wallet' }).first().isVisible().catch(() => false), 'signing out in the page drops the computer from it');

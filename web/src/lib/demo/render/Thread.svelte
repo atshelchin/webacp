@@ -1,5 +1,6 @@
 <script lang="ts">
 	import '../ui/controls.css';
+	import { lang, ui } from '#lib/i18n.ts';
 	import LoadingDots from '../ui/LoadingDots.svelte';
 	import type { Snippet } from 'svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
@@ -26,13 +27,14 @@
 	let content: HTMLElement | undefined = $state();
 	let atBottom = $state(true);
 	let copiedId = $state(0);
+	const t = $derived(ui($lang).thread);
 	async function copyMessage(id: number, text: string) {
 		try {
 			await navigator.clipboard.writeText(text);
 			copiedId = id;
 			setTimeout(() => { if (copiedId === id) copiedId = 0; }, 1500);
 		} catch {
-			chat.notice('Clipboard unavailable. Select the reply and copy it manually.', 'info');
+			chat.notice(t.clipboardUnavailable, 'info');
 		}
 	}
 	const placed = $derived(chat.placedFigures);
@@ -107,7 +109,7 @@
 								{#if a.src}<img src={a.src} alt={a.name} />
 								{:else if a.pasted}
 									<details class="pasted">
-										<summary><Icon name="pasted" size={14} /><span class="demo-truncate">{a.name}</span><small>Pasted text · {lineCount(a.pasted)} lines</small></summary>
+										<summary><Icon name="pasted" size={14} /><span class="demo-truncate">{a.name}</span><small>{ui($lang).composer.pastedLines(lineCount(a.pasted))}</small></summary>
 										<pre>{a.pasted}</pre>
 									</details>
 								{:else}<span class="file"><Icon name="file" size={14} />{a.name}</span>{/if}
@@ -117,7 +119,7 @@
 					{#if item.audio}<VoiceBubble url={item.audio.url} seconds={item.audio.seconds} />{/if}
 					{#if item.text}<div class="bubble">{item.text}</div>{/if}
 					{#if item.segments && item.segments.some((s) => !s.main)}
-						<div class="speaker-segments" aria-label="Other voices" title="Only the main speaker is kept; these stretches were other voices"><span class="ignored">Also heard other voices — left out</span></div>
+						<div class="speaker-segments" aria-label={t.otherVoicesLabel} title={t.otherVoicesTitle}><span class="ignored">{t.otherVoicesText}</span></div>
 					{/if}
 				</div>
 			{:else if item.kind === 'agent'}
@@ -126,8 +128,8 @@
 					<!-- Once per reply: after its last piece (the next item is the person's). -->
 					{#if chat.items[i + 1] ? chat.items[i + 1].kind === 'user' : !chat.busy}
 					<div class="msg-actions">
-						<button class="demo-action" onclick={() => copyMessage(item.id, item.text)} aria-label="Copy the reply" title="Copy"><Icon name={copiedId === item.id ? 'check' : 'copy'} size={15} /></button>
-						<button class="demo-action" class:on={chat.speakingId === item.id} onclick={() => chat.readAloud(item)} aria-label={chat.speakingId === item.id ? 'Stop reading' : 'Read aloud'} title={chat.speakingId === item.id ? 'Stop reading' : 'Read aloud'}><Icon name={chat.speakingId === item.id ? 'stop' : 'speaker'} size={15} /></button>
+						<button class="demo-action" onclick={() => copyMessage(item.id, item.text)} aria-label={t.copyReply} title={t.copyTitle}><Icon name={copiedId === item.id ? 'check' : 'copy'} size={15} /></button>
+						<button class="demo-action" class:on={chat.speakingId === item.id} onclick={() => chat.readAloud(item)} aria-label={chat.speakingId === item.id ? t.stopReading : t.readAloud} title={chat.speakingId === item.id ? t.stopReading : t.readAloud}><Icon name={chat.speakingId === item.id ? 'stop' : 'speaker'} size={15} /></button>
 					</div>
 					{/if}
 				</div>
@@ -136,19 +138,19 @@
 			{:else if item.kind === 'tool'}
 				<ToolRow tool={item} />
 			{:else if item.kind === 'permission'}
-				<PermissionCard {item} agent={chat.agentName || 'The agent'} onanswer={(id) => chat.answer(item, id)} />
+				<PermissionCard {item} agent={chat.agentName || 'Agent'} onanswer={(id) => chat.answer(item, id)} />
 			{:else if item.kind === 'plan'}
 				<PlanCard entries={item.entries} />
 			{:else if item.kind === 'notice'}
 				<div class="notice {item.tone}">{item.text}</div>
 			{:else if item.kind === 'form'}
-				<FormCard spec={item.spec} answered={item.values} agent={chat.agentName || 'The agent'} onanswer={(v) => chat.answerForm(item, v)} />
+				<FormCard spec={item.spec} answered={item.values} agent={chat.agentName || 'Agent'} onanswer={(v) => chat.answerForm(item, v)} />
 			{:else if item.kind === 'widget' && item.figure && placed.has(item.figure)}
 				<!-- placed in the agent's message -->
 			{:else if item.kind === 'widget'}
 				<WidgetFrame title={item.title} html={item.html} onreply={(text) => chat.sendFromWidget(item.title, text)} />
 			{:else if item.kind === 'device'}
-				<DeviceCard request={item.request} outcome={item.outcome} agent={chat.agentName || 'The agent'} onfinish={(o, r) => chat.finishDevice(item, o, r)} />
+				<DeviceCard request={item.request} outcome={item.outcome} agent={chat.agentName || 'Agent'} onfinish={(o, r) => chat.finishDevice(item, o, r)} />
 			{:else if item.kind === 'graph' && !(item.figure && placed.has(item.figure))}
 				<GraphCard spec={item.spec} />
 			{:else if item.kind === 'chart' && !(item.figure && placed.has(item.figure))}
@@ -163,12 +165,12 @@
 				<FileViewer link={item.link} mime={item.mime} />
 			{/if}
 		{/each}
-		{#if chat.updating}<div class="working"><LoadingDots /> Updating webacp on {chat.info?.name ?? 'your computer'}…</div>{/if}
-		{#if starting}<div class="working"><LoadingDots /> Starting {chat.agent?.name ?? 'the agent'}…</div>
+		{#if chat.updating}<div class="working"><LoadingDots /> {t.updatingWebacp(chat.info?.name ?? '')}</div>{/if}
+		{#if starting}<div class="working"><LoadingDots /> {t.startingAgent(chat.agent?.name ?? 'Agent')}</div>
 		{:else if chat.busy && !chat.waitingPermissions.length}<div class="working"><LoadingDots /></div>{/if}
 	</div>
 </div>
-{#if !atBottom}<button class="to-bottom" onclick={toBottom} aria-label="Jump to the latest"><Icon name="arrow-down" size={16} /></button>{/if}
+{#if !atBottom}<button class="to-bottom" onclick={toBottom} aria-label={t.jumpLatest}><Icon name="arrow-down" size={16} /></button>{/if}
 {#if viewing}<ImageViewer src={viewing.src} alt={viewing.alt} onclose={() => (viewing = null)} />{/if}
 
 <style>
@@ -180,7 +182,7 @@
 	.thread {
 		max-width: 760px;
 		margin: 0 auto;
-		padding: 12px 0 32px;
+		padding: 20px 0 36px;
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
@@ -191,6 +193,9 @@
 		align-items: flex-end;
 		gap: 6px;
 		margin-top: 10px;
+	}
+	.user:first-child {
+		margin-top: 0;
 	}
 	.attached {
 		display: flex;

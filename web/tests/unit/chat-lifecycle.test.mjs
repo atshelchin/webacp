@@ -10,6 +10,7 @@ import { pairingStore } from './pairing-store.mjs';
 
 register('./svelte-hooks.mjs', import.meta.url);
 const { Hub } = await import('../../src/lib/demo/chat/hub.svelte.ts');
+const { readModes } = await import('../../src/lib/demo/chat/config.svelte.ts');
 const { said } = await import('../../src/lib/demo/chat/util.ts');
 
 test('the demo still offers Cursor and custom agents can have Object prototype names', () => {
@@ -443,4 +444,109 @@ test('two renames in one millisecond keep the last edit even when it sorts first
 	chat.renameConversation(entry.sessionId, 'Z');
 	chat.renameConversation(entry.sessionId, 'A');
 	assert.equal(chat.history[0].title, 'A');
+});
+
+test('readModes adds Turbo to Antigravity/OpenCode without duplicating native bypass modes', () => {
+	const agy = readModes({
+		sessionId: 's1',
+		modes: {
+			currentModeId: 'default',
+			availableModes: [
+				{ id: 'default', name: 'Default' },
+				{ id: 'accept-edits', name: 'Accept edits' },
+				{ id: 'auto', name: 'Auto', description: 'Approve edits and safe commands; ask before irreversible actions.' },
+				{ id: 'plan', name: 'Plan' }
+			]
+		}
+	});
+	assert.equal(agy.via, 'modes');
+	assert.equal(agy.turboBacking, 'auto');
+	assert.ok(agy.available.some((m) => m.id === 'turbo'));
+
+	const opencode = readModes({
+		sessionId: 's2',
+		configOptions: [
+			{ id: 'mode', category: 'mode', type: 'select', currentValue: 'build', options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }] }
+		]
+	});
+	assert.equal(opencode.via, 'config');
+	assert.equal(opencode.turboBacking, 'build');
+	assert.ok(opencode.available.some((m) => m.id === 'turbo'));
+
+	const claude = readModes({
+		sessionId: 's3',
+		modes: {
+			currentModeId: 'default',
+			availableModes: [
+				{ id: 'default', name: 'Default' },
+				{ id: 'bypassPermissions', name: 'Bypass permissions' }
+			]
+		}
+	});
+	assert.equal(claude.available.some((m) => m.id === 'turbo'), false);
+
+	const goose = readModes({
+		sessionId: 's4',
+		modes: {
+			currentModeId: 'approve',
+			availableModes: [
+				{ id: 'auto', name: 'auto', description: 'Automatically approve tool calls' },
+				{ id: 'approve', name: 'approve', description: 'Ask before every tool call' }
+			]
+		}
+	});
+	assert.equal(goose.available.some((m) => m.id === 'turbo'), false);
+
+	const deepseek = readModes({ sessionId: 's5' });
+	assert.equal(deepseek.via, 'client');
+	assert.deepEqual(deepseek.available.map((m) => m.id), ['default', 'turbo']);
+});
+
+test('switching to Turbo queues safely when busy, survives backing update, and persists across new sessions', async (t) => {
+	let sessions = 0;
+	const { chat, calls } = onlineChat(t, (method) => {
+		if (method === 'initialize') return {};
+		if (method === 'session/new') {
+			return {
+				sessionId: `s-${++sessions}`,
+				modes: {
+					currentModeId: 'default',
+					availableModes: [
+						{ id: 'default', name: 'Default' },
+						{ id: 'auto', name: 'Auto', description: 'Ask before irreversible actions.' },
+						{ id: 'plan', name: 'Plan' }
+					]
+				}
+			};
+		}
+		if (method === 'session/set_mode') {
+			queueMicrotask(() => chat.turns.onUpdate({ sessionUpdate: 'current_mode_update', currentModeId: 'auto' }));
+			return {};
+		}
+		return {};
+	});
+
+	await chat.lifecycle.startSession();
+	assert.equal(chat.modes.current, 'default');
+	chat.busy = true;
+	await chat.setMode('turbo');
+	assert.equal(chat.modes.current, 'turbo');
+	assert.equal(calls.some((c) => c.method === 'session/set_mode'), false, 'mode change during busy turn waits for turn end');
+	assert.equal(chat.config.hasPending, true);
+
+	chat.busy = false;
+	await chat.config.applyPendingOptions();
+	await new Promise(setImmediate);
+	assert.deepEqual(calls.find((c) => c.method === 'session/set_mode')?.params, { sessionId: 's-1', modeId: 'auto' });
+	assert.equal(chat.modes.current, 'turbo', 'current_mode_update to backing mode keeps Turbo selected');
+
+	// New session for the same agent restores persisted Turbo choice automatically.
+	await chat.reset();
+	assert.equal(chat.modes.current, 'turbo');
+	await chat.lifecycle.exclusive(async () => {});
+	assert.deepEqual(
+		calls.filter((c) => c.method === 'session/set_mode').map((c) => c.params),
+		[{ sessionId: 's-1', modeId: 'auto' }, { sessionId: 's-2', modeId: 'auto' }]
+	);
+	assert.equal(chat.modes.current, 'turbo');
 });

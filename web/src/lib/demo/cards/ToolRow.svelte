@@ -1,10 +1,12 @@
 <script lang="ts">
 	import '../ui/controls.css';
+	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import Spinner from '../ui/Spinner.svelte';
 	type Tool = { title: string; status: string; toolKind?: string; content: any[]; rawInput?: unknown };
 	let { tool }: { tool: Tool } = $props();
 	let open = $state(false);
+	const t = $derived(ui($lang).thread);
 
 	const icons: Record<string, 'file' | 'pencil' | 'trash' | 'move' | 'search' | 'terminal' | 'brain' | 'globe'> = {
 		read: 'file', edit: 'pencil', delete: 'trash', move: 'move', search: 'search',
@@ -14,12 +16,12 @@
 	const details = $derived.by(() => {
 		// Collapsed rows only need to know whether there is anything to show.
 		const parts: { label: string; text: () => string; diff?: boolean }[] = [];
-		if (tool.rawInput && Object.keys(tool.rawInput as object).length) parts.push({ label: 'Input', text: () => JSON.stringify(tool.rawInput, null, 2) });
+		if (tool.rawInput && Object.keys(tool.rawInput as object).length) parts.push({ label: t.toolInput, text: () => JSON.stringify(tool.rawInput, null, 2) });
 		for (const c of tool.content ?? []) {
 			if (!open && parts.length) break;
 			if (c.type === 'diff') parts.push({ label: c.path ?? 'diff', text: () => diffText(c.oldText ?? '', c.newText ?? ''), diff: true });
-			else if (c.type === 'content' && c.content?.type === 'text') parts.push({ label: 'Output', text: () => c.content.text });
-			else if (c.type === 'terminal') parts.push({ label: 'Terminal', text: () => `(terminal ${c.terminalId})` });
+			else if (c.type === 'content' && c.content?.type === 'text') parts.push({ label: t.toolOutput, text: () => c.content.text });
+			else if (c.type === 'terminal') parts.push({ label: t.toolTerminal, text: () => `(terminal ${c.terminalId})` });
 		}
 		return parts;
 	});

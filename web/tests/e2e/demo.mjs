@@ -14,7 +14,7 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 
 const [bin, root, fake] = process.argv.slice(2);
-const DEMO = process.env.DEMO_URL ?? 'http://localhost:5280/demo';
+const DEMO = process.env.DEMO_URL ?? 'http://localhost:5280/app';
 const RELAY = process.env.RELAY ?? 'ws://127.0.0.1:8797';
 let failures = 0;
 const check = (ok, what, extra = '') => {
@@ -45,7 +45,7 @@ const shot = (name) => page.screenshot({ path: path.join(home, `${name}.png`) })
 let up;
 try {
 	const loaded = await page.goto(DEMO);
-	check(loaded?.ok() && new URL(page.url()).pathname === '/demo', 'the demo is served at /demo', page.url());
+	check(loaded?.ok() && new URL(page.url()).pathname === '/app', 'the app is served at /app', page.url());
 
 	await page.getByRole('button', { name: 'Connect your computer' }).click();
 	const code = (await page.locator('.waiting strong').textContent({ timeout: 15000 }))?.trim() ?? '';

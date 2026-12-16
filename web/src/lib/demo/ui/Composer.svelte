@@ -1,5 +1,6 @@
 <script lang="ts">
 	import './controls.css';
+	import { lang, modeDescription, modeLabel, ui } from '#lib/i18n.ts';
 	import Icon from './Icon.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	import { isLongPaste, formatSize, lineCount, pastedText, readAttachment, type Attachment } from '../files/files.ts';
@@ -11,6 +12,8 @@
 	let box: HTMLTextAreaElement | undefined = $state();
 	let folderOpen = $state(false);
 	let attachments = $state<Attachment[]>([]);
+	let attaching = $state(0);
+	let imageSeq = 0;
 	let dragging = $state(false);
 	let picker: HTMLInputElement | undefined = $state();
 	let camera: HTMLInputElement | undefined = $state();
@@ -18,15 +21,27 @@
 	let sheetOpen = $state(false);
 	/** An attached image, open full screen. */
 	let viewing = $state<{ src: string; alt: string } | null>(null);
+	/** An attached text file or long paste, open for preview before sending. */
+	let previewingAtt = $state<Attachment | null>(null);
+	let copiedPreview = $state(false);
 	/** The long model list stays folded until asked for. */
 	let modelsOpen = $state(false);
+	const t = $derived(ui($lang).composer);
 	const sheetOptions = $derived([...chat.configOptions].sort((a, b) => Number(a.category === 'model') - Number(b.category === 'model')));
-	const modeName = $derived(chat.modes?.available.find((m) => m.id === chat.modes?.current)?.name);
+	const modeObj = $derived(chat.modes?.available.find((m) => m.id === chat.modes?.current));
+	const modeName = $derived(modeObj ? modeLabel($lang, modeObj) : chat.modes?.current);
+	const modeDesc = $derived(modeObj ? modeDescription($lang, modeObj) : undefined);
+	const isTurbo = $derived(
+		chat.modes?.current === 'turbo' ||
+		chat.modes?.current === 'bypassPermissions' ||
+		chat.modes?.current === 'fullAccess' ||
+		chat.modes?.current === 'full-access'
+	);
 
 	const ready = $derived(chat.status === 'online' && !!chat.agentId && !!chat.cwd);
 	// While the agent works, a message waits for its turn to end (chat.queued).
 	const hasDraft = $derived(!!draft.trim() || attachments.length > 0);
-	const canSend = $derived(ready && hasDraft);
+	const canSend = $derived(ready && hasDraft && attaching === 0);
 
 	// ---- ↑ / ↓: earlier prompts; the unsent draft comes back at the end ----
 	let recall = $state(-1); // index into chat.prompts, -1: the draft
@@ -100,6 +115,7 @@
 			const recording = await current.finish();
 			if (recorder !== current || recording.seconds < 0.5) {
 				URL.revokeObjectURL(recording.url);
+				if (recorder === current) chat.notice(t.recordingTooShort, 'info');
 				return;
 			}
 			chat.send(draft, $state.snapshot(attachments) as Attachment[], recording);
@@ -133,32 +149,119 @@
 		return cancelRecording;
 	});
 
-	async function attach(files: Iterable<File>) {
-		for (const file of files) attachments.push(await readAttachment(file));
-		box?.focus();
+	function normalizeClipboardFile(file: File): File {
+		if (file.name && file.name !== 'image.png' && file.name !== 'blob') return file;
+		const ext = file.type === 'image/jpeg' ? '.jpg' : file.type === 'image/webp' ? '.webp' : file.type === 'image/gif' ? '.gif' : file.type.startsWith('image/') ? '.png' : '';
+		const base = file.type.startsWith('image/') ? `pasted-image-${++imageSeq}` : `pasted-file-${++imageSeq}`;
+		return new File([file], `${base}${ext}`, { type: file.type, lastModified: file.lastModified });
 	}
 
-	function onPaste(event: ClipboardEvent) {
-		const files = [...(event.clipboardData?.files ?? [])];
+	function extractClipboardFiles(data: DataTransfer | null): File[] {
+		const direct = [...(data?.files ?? [])];
+		if (direct.length) return direct.map(normalizeClipboardFile);
+		const out: File[] = [];
+		for (const item of [...(data?.items ?? [])]) {
+			if (item.kind !== 'file') continue;
+			const file = item.getAsFile();
+			if (file) out.push(normalizeClipboardFile(file));
+		}
+		return out;
+	}
+
+	async function attach(files: Iterable<File>) {
+		const list = [...files];
+		if (!list.length) return;
+		attaching += list.length;
+		try {
+			for (const file of list) {
+				try {
+					attachments.push(await readAttachment(file));
+				} catch (error) {
+					chat.notice(t.readError(file.name || 'file', error instanceof Error ? error.message : String(error)), 'error');
+				} finally {
+					attaching = Math.max(0, attaching - 1);
+				}
+			}
+		} finally {
+			box?.focus();
+		}
+	}
+
+	function handlePaste(event: ClipboardEvent, allowShortText: boolean) {
+		const files = extractClipboardFiles(event.clipboardData);
 		if (files.length) {
 			event.preventDefault();
-			attach(files);
-			return;
+			void attach(files);
+			return true;
 		}
 		// A long text: a card, like a file, so the box stays readable.
 		const text = event.clipboardData?.getData('text/plain') ?? '';
 		if (isLongPaste(text)) {
 			event.preventDefault();
 			attachments.push(pastedText(text));
+			box?.focus();
+			return true;
+		}
+		if (!allowShortText && text) {
+			event.preventDefault();
+			draft = draft ? `${draft}${draft.endsWith('\n') ? '' : '\n'}${text}` : text;
+			queueMicrotask(() => {
+				grow();
+				box?.focus();
+			});
+			return true;
+		}
+		return false;
+	}
+
+	function onPaste(event: ClipboardEvent) {
+		handlePaste(event, true);
+	}
+
+	function onWindowPaste(event: ClipboardEvent) {
+		if (!ready || recorder || folderOpen || sheetOpen || viewing || previewingAtt) return;
+		const target = event.target;
+		if (target === box) return;
+		if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
+		if (target instanceof HTMLElement && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable)) {
+			return;
+		}
+		handlePaste(event, false);
+	}
+
+	function onWindowKey(event: KeyboardEvent) {
+		if (previewingAtt && event.key === 'Escape') {
+			event.preventDefault();
+			previewingAtt = null;
+			return;
+		}
+		if (recorder && !preparing) {
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				cancelRecording();
+			} else if (event.key === 'Enter' && !event.shiftKey) {
+				event.preventDefault();
+				void finishRecording();
+			}
+		}
+	}
+
+	async function copyPreviewText(text: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			copiedPreview = true;
+			setTimeout(() => (copiedPreview = false), 1500);
+		} catch {
+			// clipboard blocked
 		}
 	}
 
 	function onDrop(event: DragEvent) {
 		event.preventDefault();
 		dragging = false;
-		if (event.dataTransfer?.files.length) attach(event.dataTransfer.files);
+		if (event.dataTransfer?.files.length) void attach(event.dataTransfer.files);
 	}
-	const shortCwd = $derived(chat.inAppFolder ? 'App data' : (chat.cwd.split('/').filter(Boolean).at(-1) ?? chat.cwd));
+	const shortCwd = $derived(chat.inAppFolder ? t.appData : (chat.cwd.split('/').filter(Boolean).at(-1) ?? chat.cwd));
 
 	$effect(() => {
 		if (autofocus) box?.focus();
@@ -211,12 +314,13 @@
 	}
 </script>
 
+<svelte:window onkeydown={onWindowKey} onpaste={onWindowPaste} />
 <div
 	class="composer"
 	class:disabled={!ready}
 	class:dragging
 	role="group"
-	aria-label="Message"
+	aria-label={t.messageGroup}
 	ondragover={(e) => {
 		if (!ready || !e.dataTransfer?.types.includes('Files')) return;
 		e.preventDefault();
@@ -227,27 +331,31 @@
 	}}
 	ondrop={onDrop}
 >
-	{#if dragging}<div class="drop">Drop files to attach</div>{/if}
+	{#if dragging}<div class="drop">{t.dropFiles}</div>{/if}
 	{#if folderOpen}
 		<button class="scrim" aria-label="Close" onclick={() => (folderOpen = false)}></button>
 		<FolderPicker {chat} onclose={() => (folderOpen = false)} />
 	{/if}
 	{#if sheetOpen}
 		<button class="scrim sheet-scrim" aria-label="Close" onclick={() => (sheetOpen = false)}></button>
-		<div class="sheet" role="dialog" aria-label="Attach and options">
+		<div class="sheet" role="dialog" aria-label={t.attachOptionsLabel}>
 			<div class="grabber" aria-hidden="true"></div>
 			<div class="tiles">
-				<button class="tile" onclick={() => ((sheetOpen = false), picker?.click())} disabled={!ready}><Icon name="paperclip" size={22} /><span>Files</span></button>
-				<button class="tile" onclick={() => ((sheetOpen = false), camera?.click())} disabled={!ready}><Icon name="camera" size={22} /><span>Camera</span></button>
-				<button class="tile" onclick={() => ((sheetOpen = false), (folderOpen = true))}><Icon name="folder" size={22} /><span class="tile-name demo-truncate">{shortCwd || 'Folder'}</span></button>
+				<button class="tile" onclick={() => ((sheetOpen = false), picker?.click())} disabled={!ready}><Icon name="paperclip" size={22} /><span>{t.filesTile}</span></button>
+				<button class="tile" onclick={() => ((sheetOpen = false), camera?.click())} disabled={!ready}><Icon name="camera" size={22} /><span>{t.cameraTile}</span></button>
+				<button class="tile" onclick={() => ((sheetOpen = false), (folderOpen = true))}><Icon name="folder" size={22} /><span class="tile-name demo-truncate">{shortCwd || t.folder}</span></button>
 			</div>
 			{#if chat.modes}
+				{@const compactModes = chat.modes.available.length <= 3}
 				<div class="group">
-					<div class="group-title"><Icon name="shield" size={14} />Permissions · {modeName ?? ''}</div>
-					<div class="choices compact">
+					<div class="group-title"><Icon name="shield" size={14} />{t.permissionsLabel} · {modeName ?? ''}</div>
+					<div class="choices" class:compact={compactModes}>
 						{#each chat.modes.available as mode (mode.id)}
+							{@const desc = modeDescription($lang, mode)}
 							<button class="choice" class:on={mode.id === chat.modes.current} disabled={chat.agent?.deniedModes.includes(mode.id)} onclick={() => chat.setMode(mode.id)}>
-								<span class="choice-name">{mode.name}</span>
+								<span class="choice-name">{modeLabel($lang, mode)}</span>
+								{#if !compactModes && desc}<span class="choice-about">{desc}</span>{/if}
+								{#if !compactModes && mode.id === chat.modes.current}<Icon name="check" size={16} />{/if}
 							</button>
 						{/each}
 					</div>
@@ -281,16 +389,16 @@
 		</div>
 	{/if}
 	{#if chat.queued.length}
-		<div class="queued" aria-label="Waiting to be sent">
+		<div class="queued" aria-label={t.waitingToSend}>
 			{#each chat.queued as q (q.id)}
 				<div class="q">
 					<Icon name="clock" size={14} />
-					<span class="q-text demo-truncate">{q.text || (q.recording ? `Voice message · ${formatSeconds(q.recording.seconds)}` : q.attachments.map((a) => a.name).join(', '))}</span>
-					<button class="q-now" onclick={() => chat.sendNow(q.id)} title="Stop the agent's turn and send this now">Send now</button>
-					<button class="q-x" onclick={() => chat.unqueue(q.id)} aria-label="Remove"><Icon name="x" size={13} /></button>
+					<span class="q-text demo-truncate">{q.text || (q.recording ? t.voiceMsgSummary(formatSeconds(q.recording.seconds)) : q.attachments.map((a) => a.name).join(', '))}</span>
+					<button class="q-now" onclick={() => chat.sendNow(q.id)} title={t.sendNowTitle}>{t.sendNow}</button>
+					<button class="q-x" onclick={() => chat.unqueue(q.id)} aria-label={t.remove}><Icon name="x" size={13} /></button>
 				</div>
 			{/each}
-			<div class="q-note">Sent when {chat.agentName || 'the agent'} finishes this turn.</div>
+			<div class="q-note">{t.queuedNote(chat.agentName)}</div>
 		</div>
 	{/if}
 	{#if attachments.length}
@@ -298,27 +406,35 @@
 			{#each attachments as a (a.id)}
 				<div class="att" title="{a.name} · {formatSize(a.size)}">
 					{#if a.kind === 'image' && a.dataUrl}
-						<button class="thumb" onclick={() => (viewing = { src: a.dataUrl!, alt: a.name })} aria-label="View {a.name}"><img src={a.dataUrl} alt={a.name} /></button>
-					{:else if a.pasted}
-						<span class="file-icon pasted"><Icon name="pasted" size={16} /></span>
-						<span class="meta"><span class="name demo-truncate">{a.name}</span><span class="size">Pasted text · {lineCount(a.text)} lines</span></span>
+						<button class="thumb" onclick={() => (viewing = { src: a.dataUrl!, alt: a.name })} aria-label={t.viewItem(a.name)}><img src={a.dataUrl} alt={a.name} /></button>
+						{#if chat.phase === 'ready' && chat.promptCaps.image === false}
+							<span class="img-warn" title={t.imageUnsupported(chat.agentName || chat.agent?.name || '')}>!</span>
+						{/if}
+					{:else if a.pasted || a.kind === 'text'}
+						<button type="button" class="att-open" onclick={() => (previewingAtt = a)} title={t.viewItem(a.name)}>
+							<span class="file-icon" class:pasted={a.pasted}><Icon name={a.pasted ? 'pasted' : 'text'} size={16} /></span>
+							<span class="meta">
+								<span class="name demo-truncate">{a.name}</span>
+								<span class="size">{a.pasted ? t.pastedLines(lineCount(a.text)) : `${t.textKind} · ${formatSize(a.size)}`}</span>
+							</span>
+						</button>
 					{:else}
-						<span class="file-icon"><Icon name="text" size={16} /></span>
-						<span class="meta"><span class="name demo-truncate">{a.name}</span><span class="size">{a.kind === 'text' ? 'Text' : 'File'} · {formatSize(a.size)}</span></span>
+						<span class="file-icon"><Icon name="file" size={16} /></span>
+						<span class="meta"><span class="name demo-truncate">{a.name}</span><span class="size">{t.fileKind} · {formatSize(a.size)}</span></span>
 					{/if}
-					<button class="remove" onclick={() => (attachments = attachments.filter((x) => x.id !== a.id))} aria-label="Remove {a.name}"><Icon name="x" size={12} /></button>
+					<button class="remove" onclick={() => (attachments = attachments.filter((x) => x.id !== a.id))} aria-label="{t.remove} {a.name}"><Icon name="x" size={12} /></button>
 				</div>
 			{/each}
 		</div>
 	{/if}
 	{#if recorder}
 		<div class="recording" aria-live="polite">
-			<button class="round ghost demo-round" onclick={cancelRecording} aria-label="Discard the recording" disabled={preparing}><Icon name="x" size={18} /></button>
+			<button class="round ghost demo-round" onclick={cancelRecording} aria-label={t.discardRec} disabled={preparing}><Icon name="x" size={18} /></button>
 			<div class="wave" aria-hidden="true">
 				{#each levels as level, i (i)}<i style:height="{Math.max(3, level * 30)}px"></i>{/each}
 			</div>
 			<span class="time"><b class="rec-dot"></b>{formatSeconds(elapsed)}</span>
-			<button class="send demo-round" onclick={finishRecording} aria-label="Send the voice message" disabled={preparing}><Icon name="arrow-up" size={18} /></button>
+			<button class="send demo-round" onclick={finishRecording} aria-label={t.sendRec} disabled={preparing}><Icon name="arrow-up" size={18} /></button>
 		</div>
 	{:else}
 	<textarea
@@ -328,20 +444,20 @@
 		oninput={grow}
 		onkeydown={onKey}
 		rows="1"
-		placeholder={chat.status === 'offline' ? 'Your computer is offline' : `Message ${chat.agentName || chat.agent?.name || 'your agent'}`}
+		placeholder={chat.status === 'offline' ? t.offlinePlaceholder : t.messagePlaceholder(chat.agentName || chat.agent?.name || '')}
 		disabled={!ready}
 	></textarea>
 	<div class="bar">
-		<button class="round more demo-round" onclick={() => (sheetOpen = true)} disabled={chat.status !== 'online'} aria-label="Attach, folder, model and more"><Icon name="plus" size={20} /></button>
+		<button class="round more demo-round" onclick={() => (sheetOpen = true)} disabled={chat.status !== 'online'} aria-label={t.moreLabel}><Icon name="plus" size={20} /></button>
 		<div class="chips">
 			<input bind:this={picker} type="file" multiple hidden onchange={(e) => (attach(e.currentTarget.files ?? []), (e.currentTarget.value = ''))} />
 			<input bind:this={camera} type="file" accept="image/*" capture="environment" hidden onchange={(e) => (attach(e.currentTarget.files ?? []), (e.currentTarget.value = ''))} />
-			<button class="chip icon" onclick={() => picker?.click()} disabled={!ready} aria-label="Attach images or files" title="Attach images or files (or paste, or drop them here)">
+			<button class="chip icon" onclick={() => picker?.click()} disabled={!ready} aria-label={t.attachLabel} title={t.attachTitle}>
 				<Icon name="paperclip" size={16} />
 			</button>
 			<div class="folder">
 				<button class="chip" onclick={() => (folderOpen = !folderOpen)} disabled={chat.status !== 'online'} title={chat.cwd}>
-					<Icon name={chat.inAppFolder ? 'data' : 'folder'} size={14} />{shortCwd || 'Folder'}
+					<Icon name={chat.inAppFolder ? 'data' : 'folder'} size={14} />{shortCwd || t.folder}
 				</button>
 			</div>
 			{#each chat.configOptions as option (option.id)}
@@ -354,12 +470,12 @@
 				</label>
 			{/each}
 			{#if chat.modes}
-				<label class="chip select">
+				<label class="chip select" class:turbo={isTurbo} title={modeDesc ?? modeName ?? ''}>
 					<Icon name="shield" size={14} />
 					<span class="shown demo-truncate">{modeName ?? chat.modes.current}</span>
-					<select value={chat.modes.current} onchange={(e) => chat.setMode(e.currentTarget.value)} aria-label="Permission mode">
+					<select value={chat.modes.current} onchange={(e) => chat.setMode(e.currentTarget.value)} aria-label={t.permissionMode}>
 						{#each chat.modes.available as mode (mode.id)}
-							<option value={mode.id} disabled={chat.agent?.deniedModes.includes(mode.id)}>{mode.name}</option>
+							<option value={mode.id} disabled={chat.agent?.deniedModes.includes(mode.id)} title={modeDescription($lang, mode)}>{modeLabel($lang, mode)}</option>
 						{/each}
 					</select>
 				</label>
@@ -367,12 +483,12 @@
 		</div>
 		<div class="actions">
 			{#if hasDraft}
-				<button class="send demo-round" onclick={submit} disabled={!canSend} aria-label={chat.busy ? 'Send when the agent is done' : 'Send'}><Icon name="arrow-up" size={18} /></button>
+				<button class="send demo-round" onclick={submit} disabled={!canSend} aria-label={chat.busy ? t.sendWhenDone : t.send}><Icon name="arrow-up" size={18} /></button>
 			{:else if chat.busy}
-				<button class="send stop demo-round" onclick={() => chat.cancel()} aria-label="Stop"><Icon name="stop" size={14} /></button>
+				<button class="send stop demo-round" onclick={() => chat.cancel()} aria-label={t.stop}><Icon name="stop" size={14} /></button>
 			{:else}
-				<button class="round ghost demo-round" onclick={record} disabled={!ready} aria-label="Record a voice message" title="Record a voice message"><Icon name="mic" size={18} /></button>
-				<button class="send demo-round" onclick={() => chat.setVoiceMode(true)} disabled={!ready} aria-label="Voice conversation" title="Voice conversation: talk, and hear the replies"><Icon name="voice" size={18} /></button>
+				<button class="round ghost demo-round" onclick={record} disabled={!ready} aria-label={t.recordTitle} title={t.recordTitle}><Icon name="mic" size={18} /></button>
+				<button class="send demo-round" onclick={() => chat.setVoiceMode(true)} disabled={!ready} aria-label={t.voiceCallLabel} title={t.voiceCallTitle}><Icon name="voice" size={18} /></button>
 			{/if}
 		</div>
 	</div>
@@ -380,18 +496,39 @@
 </div>
 
 {#if viewing}<ImageViewer src={viewing.src} alt={viewing.alt} onclose={() => (viewing = null)} />{/if}
+{#if previewingAtt}
+	<div class="preview-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && (previewingAtt = null)}>
+		<div class="preview-dialog" role="dialog" aria-modal="true" aria-label={previewingAtt.name}>
+			<div class="preview-head">
+				<div class="preview-title">
+					<strong class="demo-truncate">{previewingAtt.name}</strong>
+					<span>{previewingAtt.pasted ? t.pastedLines(lineCount(previewingAtt.text)) : formatSize(previewingAtt.size)}</span>
+				</div>
+				<div class="preview-actions">
+					{#if previewingAtt.text !== undefined}
+						<button type="button" class="secondary small" onclick={() => previewingAtt?.text !== undefined && copyPreviewText(previewingAtt.text)}>
+							{copiedPreview ? t.copied : t.copy}
+						</button>
+					{/if}
+					<button type="button" class="demo-icon" onclick={() => (previewingAtt = null)} aria-label={t.previewClose}><Icon name="x" size={16} /></button>
+				</div>
+			</div>
+			<pre class="preview-body">{previewingAtt.text ?? ''}</pre>
+		</div>
+	</div>
+{/if}
 
 <style>
 	.composer {
 		position: relative;
 		border: 1px solid var(--line);
-		border-radius: 26px;
-		background: var(--bg);
+		border-radius: 12px;
+		background: var(--card);
 		box-shadow: var(--shadow);
-		padding: 12px 12px 10px 18px;
+		padding: 12px 12px 10px 16px;
 	}
 	.composer:focus-within {
-		border-color: var(--faint);
+		border-color: var(--accent);
 	}
 	.composer.dragging {
 		border-color: var(--accent);
@@ -426,6 +563,97 @@
 		background: var(--panel);
 		overflow: visible;
 	}
+	.att-open {
+		all: unset;
+		cursor: pointer;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 100%;
+		border-radius: 11px;
+		transition: background-color 120ms ease;
+	}
+	.att-open:hover {
+		background: var(--hover);
+	}
+	.img-warn {
+		position: absolute;
+		left: 4px;
+		bottom: 4px;
+		width: 16px;
+		height: 16px;
+		border-radius: 50%;
+		background: var(--warn);
+		color: #fff;
+		font-size: 11px;
+		font-weight: 700;
+		display: grid;
+		place-items: center;
+		box-shadow: 0 0 0 1.5px var(--bg);
+	}
+	.preview-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 50;
+		background: rgb(8 9 12 / 0.55);
+		display: grid;
+		place-items: center;
+		padding: 16px;
+	}
+	.preview-dialog {
+		width: min(680px, 100%);
+		max-height: min(82dvh, 720px);
+		display: flex;
+		flex-direction: column;
+		background: var(--card);
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		box-shadow: var(--shadow-lg);
+		overflow: hidden;
+	}
+	.preview-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 12px 14px;
+		border-bottom: 1px solid var(--line);
+		background: var(--panel);
+	}
+	.preview-title {
+		display: grid;
+		gap: 2px;
+		min-width: 0;
+	}
+	.preview-title strong {
+		font-size: 13.5px;
+		font-weight: 600;
+	}
+	.preview-title span {
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.preview-actions {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex: none;
+	}
+	.preview-actions .small {
+		padding: 4px 10px;
+		font-size: 12px;
+	}
+	.preview-body {
+		margin: 0;
+		padding: 14px 16px;
+		overflow: auto;
+		font-family: var(--mono);
+		font-size: 12.5px;
+		line-height: 1.55;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		color: var(--text);
+	}
 	.thumb {
 		all: unset;
 		cursor: zoom-in;
@@ -454,7 +682,7 @@
 	}
 	.meta {
 		display: grid;
-		padding-right: 14px;
+		padding-right: 18px;
 		max-width: 180px;
 	}
 	.name {
@@ -519,13 +747,13 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		height: 32px;
-		padding: 0 12px;
-		border-radius: 999px;
+		height: 30px;
+		padding: 0 10px;
+		border-radius: 6px;
 		border: 1px solid var(--line);
 		background: transparent;
 		color: var(--muted);
-		font-size: 13px;
+		font-size: 12.5px;
 		font-weight: 500;
 		cursor: pointer;
 		max-width: 220px;
@@ -561,6 +789,16 @@
 	}
 	.chip.select:has(select:focus-visible) {
 		outline: 2px solid var(--accent);
+	}
+	.chip.select.turbo {
+		border-color: var(--accent-line);
+		background: var(--accent-soft);
+		color: var(--accent);
+	}
+	.chip.select.turbo:hover:not(:has(select:disabled)) {
+		border-color: var(--accent);
+		background: color-mix(in srgb, var(--accent) 16%, transparent);
+		color: var(--accent);
 	}
 	.scrim {
 		all: unset;
@@ -832,7 +1070,7 @@
 			display: none !important;
 		}
 		.composer {
-			border-radius: 24px;
+			border-radius: 12px;
 			padding: 10px 10px 8px 14px;
 		}
 		textarea {
@@ -864,8 +1102,12 @@
 	}
 	.send {
 		flex: none;
-		background: var(--text);
-		color: var(--bg);
+		background: var(--accent);
+		color: #fff;
+		border-radius: 8px;
+	}
+	.send:hover:not(:disabled) {
+		background: var(--accent-hover);
 	}
 	.send:disabled {
 		background: var(--faint);

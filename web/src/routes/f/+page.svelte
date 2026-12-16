@@ -167,7 +167,7 @@
 				<p>This file is on a computer this browser is not connected to.</p>
 				<p class="hint">
 					Sign in with the wallet that computer signed in with (<code>webacp login</code>) and it lets this browser in, after it checks your signature
-					itself. Or pair this browser with it in <a href="/demo">the demo</a>, then open this link again.
+					itself. Or pair this browser with it in <a href="/app">the webacp app</a>, then open this link again.
 				</p>
 				<button onclick={signIn}>{signedIn ? 'Sign in with your wallet again' : 'Sign in with your wallet'}</button>
 			</div>

@@ -45,6 +45,7 @@ function inlineHashes(file) {
 const pages = [
 	{ route: '/', file: 'index.html', analytics: true },
 	{ route: '/f/', file: 'f/index.html', analytics: false },
+	{ route: '/app', file: 'app.html', analytics: true },
 	{ route: '/console', file: 'console.html', analytics: true },
 	{ route: '/demo', file: 'demo.html', analytics: true }
 ];
@@ -53,7 +54,11 @@ text += `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin
 for (const page of pages) {
 	if (!fs.existsSync(path.join(out, page.file))) throw new Error(`${page.file} was not built`);
 	const csp = strict(inlineHashes(page.file), page);
-	text += `${page.route}\n  Content-Security-Policy: ${csp}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n`;
+	text += `${page.route}\n  ! Content-Security-Policy\n  Content-Security-Policy: ${csp}\n  ! X-Content-Type-Options\n  X-Content-Type-Options: nosniff\n  ! Referrer-Policy\n  Referrer-Policy: strict-origin-when-cross-origin\n`;
+}
+for (const doc of ['llms.txt', 'llms-full.txt']) {
+	if (!fs.existsSync(path.join(out, doc))) throw new Error(`${doc} was not built`);
+	text += `/${doc}\n  ! Content-Type\n  Content-Type: text/plain; charset=utf-8\n  ! X-Content-Type-Options\n  X-Content-Type-Options: nosniff\n`;
 }
 text += `/service-worker.js\n  Cache-Control: no-cache\n`;
 fs.appendFileSync(path.join(out, '_headers'), text);

@@ -30,7 +30,7 @@ import type { Device } from '../../pairing.ts';
 import type { Host } from '../tools/tools.ts';
 import type { Hub } from './hub.svelte.ts';
 import type { Shared } from './shared.svelte.ts';
-import type { AgentInfo, ConfigChoice, Item, Mode, Queued, Restored, WaitingItem } from './types.ts';
+import type { AgentInfo, ConfigChoice, Item, ModeState, Queued, Restored, WaitingItem } from './types.ts';
 import { atLeast, nextId } from './util.ts';
 import { Connection } from './connection.ts';
 import { Lifecycle } from './lifecycle.ts';
@@ -46,6 +46,7 @@ import { Conversations } from './conversations.svelte.ts';
 import { Computers } from './computers.svelte.ts';
 import { Wallet } from './wallet.ts';
 import { Reminders } from './reminders.svelte.ts';
+import { Manage } from './manage.ts';
 
 export type * from './types.ts';
 export { atLeast, message, said } from './util.ts';
@@ -67,7 +68,7 @@ export class Chat implements Host {
 	phase = $state<'idle' | 'starting' | 'ready'>('idle');
 	sessionId = $state('');
 	agentName = $state('');
-	modes = $state<{ current: string; available: Mode[] } | null>(null);
+	modes = $state<ModeState | null>(null);
 	/** The session's model / effort selects; before a session, the ones seen
 	 * last time for this agent, with the person's choices. */
 	configOptions = $state<ConfigChoice[]>([]);
@@ -120,6 +121,7 @@ export class Chat implements Host {
 	readonly computers = new Computers(this);
 	readonly wallet = new Wallet(this);
 	readonly reminders = new Reminders(this);
+	readonly manage = new Manage(this);
 
 	constructor(hub: Hub) {
 		this.hub = hub;
@@ -236,6 +238,7 @@ export class Chat implements Host {
 			if (item.recording) URL.revokeObjectURL(item.recording.url);
 		}
 		this.queued = [];
+		this.manage.dispose();
 		this.connection.dispose();
 		this.reminders.close();
 	}
@@ -247,6 +250,8 @@ const shared = [
 	'relay', 'pairing', 'online', 'pairState', 'pairCode', 'pairSeconds',
 	'pairCheck', 'account', 'accountState', 'accountNote', 'upgrade', 'signingIn',
 	'pairNote', 'adding', 'checkNotice', 'joining', 'relayAsk', 'info',
+	'managedAgents', 'manageOs', 'manageJobs', 'manageNote', 'manageLoading',
+	'terminalOpen', 'settingsTab',
 	'speechInstalls', 'offerResume', 'history', 'goals', 'proposals', 'toolLog',
 	'toasts', 'prompts', 'recentFolders', 'voiceMode', 'speakingId', 'speaking',
 	'updating', 'enabled',
@@ -289,6 +294,7 @@ const methods = {
 	...forward((c): Hub => c.hub, 'openHistory', 'forgetDevice', 'selectDevice'),
 	...forward((c): Wallet => c.wallet, 'signInWithWallet', 'refreshAccount', 'signOutWallet', 'accountList', 'revokeBrowser', 'revokeEveryBrowser', 'retryAfterUpgrade'),
 	...forward((c): Reminders => c.reminders, 'enableNotifications'),
+	...forward((c): Manage => c.manage, 'loadManage', 'installAgent', 'loginAgent', 'answerManageJob', 'cancelManageJob', 'dismissManageJob', 'setAgentKey', 'checkAgent', 'useAgentChoice', 'restartComputer', 'openTerminal', 'terminalInput', 'terminalResize', 'closeTerminal'),
 };
 for (const [key, value] of Object.entries(methods)) {
 	Object.defineProperty(Chat.prototype, key, { value, writable: true, configurable: true });

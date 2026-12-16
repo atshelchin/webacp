@@ -1,5 +1,6 @@
 <script lang="ts" generics="Place extends { path: string; name: string; kind?: string; open?: boolean }">
 	import '../ui/controls.css';
+	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import Spinner from '../ui/Spinner.svelte';
 
@@ -17,22 +18,23 @@
 		places: Place[];
 		onchoose: (place: Place) => void;
 	} = $props();
+	const t = $derived(ui($lang).folders);
 </script>
 
 {#if sharing}
 	<div class="head back">
-		<button class="icon-btn demo-icon" onclick={onleave} aria-label="Back"><Icon name="chevron-right" size={16} /></button>
-		<strong>Share a folder</strong>
+		<button class="icon-btn demo-icon" onclick={onleave} aria-label={t.back}><Icon name="chevron-right" size={16} /></button>
+		<strong>{t.shareFolderTitle}</strong>
 		<span class="spacer"></span>
 	</div>
-	<p class="about">The agent can then work in it and everything inside. Only folder names are shown here.</p>
+	<p class="about">{t.shareFolderAbout}</p>
 	{#if legacy}
-		<p class="about">Update webacp on your computer to browse its folders here; until then, type a path.</p>
+		<p class="about">{t.shareFolderLegacy}</p>
 	{/if}
 {:else}
 	<div class="head">
-		<strong>Work in</strong>
-		<button class="icon-btn demo-icon" onclick={onleave} aria-label="Close"><Icon name="x" size={16} /></button>
+		<strong>{t.workInTitle}</strong>
+		<button class="icon-btn demo-icon" onclick={onleave} aria-label={t.close}><Icon name="x" size={16} /></button>
 	</div>
 {/if}
 
@@ -47,9 +49,9 @@
 			spellcheck="false"
 			autocapitalize="off"
 			autocomplete="off"
-			placeholder="Filter, or type a path like ~/projects"
+			placeholder={t.filterPlaceholder}
 		/>
-		{#if loading}<Spinner size={14} label="Loading" />{/if}
+		{#if loading}<Spinner size={14} label={t.loading} />{/if}
 	</div>
 	{#if !query && places.length}
 		<div class={sharing ? 'places' : 'recent'}>

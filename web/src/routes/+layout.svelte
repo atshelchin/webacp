@@ -13,66 +13,74 @@
 
 <style>
 	:global(:root) {
-		--bg: #ffffff;
-		--panel: #f7f7f8;
-		--sidebar: #f9f9f9;
-		--hover: #ececee;
-		--bubble: #f1f1f3;
-		--line: #e5e5e8;
-		--text: #17181c;
-		--muted: #6b6e78;
-		--faint: #c9cbd1;
-		--accent: #3b5bdb;
-		--accent-soft: #eef2fe;
-		--accent-line: #cfd9fb;
-		--ok: #2f9e6e;
-		--warn: #d08a17;
+		--bg: #fafaf8;
+		--card: #ffffff;
+		--panel: #f2f2ee;
+		--sidebar: #f3f3ef;
+		--hover: #e8e8e2;
+		--bubble: #eeeeea;
+		--line: #dcdcd5;
+		--line-strong: #bebeb6;
+		--text: #0e1014;
+		--muted: #565b66;
+		--faint: #9ca1ad;
+		--accent: #0038ff;
+		--accent-hover: #002cd1;
+		--accent-soft: #edf1ff;
+		--accent-line: #c5d2ff;
+		--ok: #1f8a5b;
+		--warn: #b87400;
 		--bad: #c92a2a;
 		/* Data colors, in this order, for every series, curve and point
 		   (graphs, widgets, charts): one palette, tuned to the accent. */
-		--c1: #3b5bdb;
+		--c1: #0038ff;
 		--c2: #e8590c;
-		--c3: #2b8a3e;
+		--c3: #1f8a5b;
 		--c4: #9c36b5;
 		--c5: #0c8599;
 		--c6: #d6336c;
-		--code-bg: #1e1f24;
-		--code-head: #2a2b31;
-		--code-fg: #e6e6e8;
-		--code-muted: #9a9ca5;
-		--code-inline: #ececee;
-		--shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 16px rgb(0 0 0 / 0.05);
-		--shadow-lg: 0 12px 40px rgb(0 0 0 / 0.16);
-		--mono: ui-monospace, 'SF Mono', Menlo, monospace;
+		--code-bg: #14161b;
+		--code-head: #1d2027;
+		--code-fg: #ececef;
+		--code-muted: #9ca1ad;
+		--code-inline: #eaeae4;
+		--shadow: 0 1px 2px rgb(14 16 20 / 0.04), 0 4px 16px rgb(14 16 20 / 0.04);
+		--shadow-lg: 0 12px 40px rgb(14 16 20 / 0.16);
+		--sans: 'Helvetica Neue', 'Neue Haas Grotesk Display Pro', -apple-system, BlinkMacSystemFont,
+			'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', system-ui, sans-serif;
+		--mono: 'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace;
 		color-scheme: light;
 	}
 	@media (prefers-color-scheme: dark) {
 		:global(:root) {
-			--bg: #1b1c20;
-			--panel: #222328;
-			--sidebar: #16171a;
-			--hover: #2b2c32;
-			--bubble: #2c2d33;
-			--line: #33353c;
-			--text: #ececef;
-			--muted: #9d9fa8;
-			--faint: #4a4c55;
-			--accent: #7c94ff;
-			--accent-soft: #1f2440;
-			--accent-line: #343d6b;
+			--bg: #101114;
+			--card: #15171c;
+			--panel: #17191e;
+			--sidebar: #0c0d10;
+			--hover: #20232a;
+			--bubble: #1e2028;
+			--line: #272a32;
+			--line-strong: #3d414d;
+			--text: #f3f3ef;
+			--muted: #9ca1ad;
+			--faint: #585d69;
+			--accent: #4f7bff;
+			--accent-hover: #6c91ff;
+			--accent-soft: #18213d;
+			--accent-line: #2d3e73;
 			--ok: #4cc38a;
 			--warn: #e5a53a;
 			--bad: #ff6b6b;
-			--c1: #7c94ff;
+			--c1: #4f7bff;
 			--c2: #ff922b;
 			--c3: #51cf66;
 			--c4: #da77f2;
 			--c5: #3bc9db;
 			--c6: #f783ac;
-			--code-bg: #111215;
-			--code-head: #1a1b1f;
-			--code-inline: #2b2c32;
-			--shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 16px rgb(0 0 0 / 0.25);
+			--code-bg: #0b0c0f;
+			--code-head: #14161b;
+			--code-inline: #22252d;
+			--shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 16px rgb(0 0 0 / 0.25);
 			color-scheme: dark;
 		}
 	}
@@ -80,18 +88,18 @@
 		margin: 0;
 		background: var(--bg);
 		color: var(--text);
-		font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', 'PingFang SC', sans-serif;
+		font: 14px/1.45 var(--sans);
 		-webkit-font-smoothing: antialiased;
 	}
-	:global(input, select, textarea) {
+	:global(:where(input, select, textarea)) {
 		font: inherit;
 		color: inherit;
-		background: var(--bg);
+		background: var(--card);
 		border: 1px solid var(--line);
 		border-radius: 6px;
 		padding: 7px 9px;
 	}
-	:global(input:focus, select:focus, textarea:focus) {
+	:global(:where(input:focus, select:focus, textarea:focus)) {
 		outline: 2px solid var(--accent-soft);
 		border-color: var(--accent);
 	}
@@ -106,7 +114,7 @@
 			-webkit-tap-highlight-color: transparent;
 		}
 	}
-	:global(button) {
+	:global(:where(button)) {
 		font: inherit;
 		font-weight: 550;
 		border: 1px solid var(--accent);
@@ -115,13 +123,22 @@
 		border-radius: 6px;
 		padding: 7px 14px;
 		cursor: pointer;
+		transition: background-color 120ms ease, border-color 120ms ease;
 	}
-	:global(button.secondary) {
-		background: var(--bg);
+	:global(:where(button:hover:not(:disabled):not(.secondary):not(.demo-icon):not(.demo-action):not(.demo-link))) {
+		background: var(--accent-hover);
+		border-color: var(--accent-hover);
+	}
+	:global(:where(button.secondary)) {
+		background: var(--card);
 		color: var(--text);
 		border-color: var(--line);
 	}
-	:global(button:disabled) {
+	:global(:where(button.secondary:hover:not(:disabled))) {
+		background: var(--hover);
+		border-color: var(--line-strong);
+	}
+	:global(:where(button:disabled)) {
 		opacity: 0.45;
 		cursor: default;
 	}

@@ -6,6 +6,7 @@
 	// bar only says where things stand. The person answers permission
 	// requests, forms and device requests in the chat.
 	import '../ui/controls.css';
+	import { lang, ui } from '#lib/i18n.ts';
 	import LoadingDots from '../ui/LoadingDots.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import { message, type Chat } from '../chat/chat.svelte.ts';
@@ -22,6 +23,7 @@
 	let heard = $state(false);
 	let frame = 0;
 
+	const t = $derived(ui($lang).voiceBar);
 	const permissionPending = $derived(chat.waitingPermissions.length > 0);
 	// A form, a device request or a widget answer the person must give in the chat.
 	const needsChat = $derived(chat.waitingCards.some((i) => i.kind !== 'permission' && i.rpcId !== undefined));
@@ -29,17 +31,8 @@
 	const working = $derived.by(() => {
 		const tool = chat.items.findLast((i) => i.kind === 'tool');
 		if (tool?.kind !== 'tool' || tool.status === 'completed' || tool.status === 'failed') return '';
-		const kinds: Record<string, string> = {
-			execute: 'Running a command…',
-			read: 'Reading files…',
-			edit: 'Editing files…',
-			delete: 'Editing files…',
-			move: 'Editing files…',
-			search: 'Searching…',
-			fetch: 'Looking it up…',
-			think: 'Thinking…'
-		};
-		return kinds[tool.toolKind ?? ''] ?? 'Working…';
+		const kinds = t.workingKinds;
+		return kinds[(tool.toolKind ?? '') as keyof typeof kinds] ?? kinds.fallback;
 	});
 
 	async function start() {
@@ -136,13 +129,13 @@
 	});
 
 	const status = $derived.by(() => {
-		if (phase === 'error') return 'The microphone is not available';
-		if (phase === 'starting') return 'Starting the microphone…';
-		if (phase === 'muted') return 'Muted';
-		if (chat.speaking) return 'Speaking — talk to interrupt';
-		if (chat.busy && !permissionPending) return working || 'Thinking…';
-		if (needsChat) return 'Waiting for you in the chat';
-		return heard ? 'Listening — pause or tap to send' : 'Listening…';
+		if (phase === 'error') return t.micUnavailable;
+		if (phase === 'starting') return t.startingMic;
+		if (phase === 'muted') return t.muted;
+		if (chat.speaking) return t.speakingInterrupt;
+		if (chat.busy && !permissionPending) return working || t.thinking;
+		if (needsChat) return t.waitingInChat;
+		return heard ? t.listeningSend : t.listening;
 	});
 	const bars = $derived([0.5, 1, 0.7].map((f) => 0.3 + Math.min(level, 1) * 0.7 * f));
 </script>
@@ -150,11 +143,11 @@
 {#if permissionPending}
 	<div class="permission" role="status">
 		<Icon name="shield" size={16} />
-		Choose an option on the permission card in chat.
+		{t.choosePerm}
 	</div>
 {/if}
 <div class="voice-bar" class:speaking={chat.speaking} class:waiting={phase === 'waiting'}>
-	<button class="mic {phase} demo-round" class:heard onclick={tapMic} aria-label={chat.speaking ? 'Interrupt' : chat.busy && !permissionPending ? 'Interrupt the agent' : 'Send now'} disabled={phase === 'error' || phase === 'starting'}>
+	<button class="mic {phase} demo-round" class:heard onclick={tapMic} aria-label={chat.speaking ? t.interrupt : chat.busy && !permissionPending ? t.interruptAgent : t.sendNow} disabled={phase === 'error' || phase === 'starting'}>
 		<Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={20} />
 	</button>
 	<div class="state">
@@ -167,9 +160,9 @@
 		{#if problem}<span class="problem demo-truncate">{problem}</span>{/if}
 	</div>
 	<div class="actions">
-		<button class="ctl demo-round" onclick={toggleMute} aria-label={phase === 'muted' ? 'Unmute' : 'Mute'} disabled={phase === 'error' || phase === 'starting'}><Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={18} /></button>
-		{#if chat.busy}<button class="ctl demo-round" onclick={() => (chat.cancel())} aria-label="Stop the agent"><Icon name="stop" size={16} /></button>{/if}
-		<button class="end demo-round" onclick={close} aria-label="End the voice conversation"><Icon name="x" size={18} /></button>
+		<button class="ctl demo-round" onclick={toggleMute} aria-label={phase === 'muted' ? t.unmute : t.mute} disabled={phase === 'error' || phase === 'starting'}><Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={18} /></button>
+		{#if chat.busy}<button class="ctl demo-round" onclick={() => (chat.cancel())} aria-label={t.stopAgent}><Icon name="stop" size={16} /></button>{/if}
+		<button class="end demo-round" onclick={close} aria-label={t.endVoice}><Icon name="x" size={18} /></button>
 	</div>
 </div>
 
@@ -192,7 +185,7 @@
 		padding: 10px 12px;
 		border: 1px solid var(--line);
 		border-radius: 16px;
-		background: var(--bg);
+		background: var(--card);
 		box-shadow: var(--shadow);
 	}
 	.mic {
@@ -200,8 +193,11 @@
 		width: 46px;
 		height: 46px;
 		background: var(--accent);
-		color: var(--bg);
+		color: #fff;
 		transition: background 0.15s;
+	}
+	.mic:hover:not(:disabled) {
+		background: var(--accent-hover);
 	}
 	.mic.listening.heard {
 		background: var(--ok);
@@ -252,9 +248,15 @@
 		background: var(--hover);
 		color: var(--text);
 	}
+	.ctl:hover:not(:disabled) {
+		background: var(--line);
+	}
 	.end {
 		background: color-mix(in srgb, var(--bad) 14%, var(--bg));
 		color: var(--bad);
+	}
+	.end:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--bad) 22%, var(--bg));
 	}
 	@media (max-width: 640px) {
 		.status {

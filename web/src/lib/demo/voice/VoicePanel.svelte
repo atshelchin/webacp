@@ -4,6 +4,7 @@
 	// language not installed yet its download, which the computer makes once.
 	import '../ui/controls.css';
 	import '../settings/settings.css';
+	import { lang as uiLang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import { message, type Chat, type SpeechInfo } from '../chat/chat.svelte.ts';
 	import { setVoicePref, voicePrefs } from './voice.ts';
@@ -26,6 +27,7 @@
 		ko: '안녕하세요, 음성 도우미입니다. 오늘 무엇을 도와드릴까요?'
 	};
 
+	const t = $derived(ui($uiLang).settings.voice);
 	const computer = $derived(chat.info?.name ?? 'your computer');
 	const speech = $derived(chat.computerSpeech);
 	type Voice = SpeechInfo['languages'][string]['voices'][number];
@@ -69,7 +71,6 @@
 		if (!info) return [];
 		return Object.entries(info.languages).sort(([a, x], [b, y]) => Number(y.installed) - Number(x.installed) || Number(mine(b)) - Number(mine(a)) || x.name.localeCompare(y.name));
 	});
-	/** This language's install, if one is going on ('*': the computer's own languages, asked without naming them). */
 	/** One of the computer's own languages (those it installs by itself). */
 	const mine = (lang: string) => (info?.computerLanguages ?? [info?.computer]).includes(lang);
 	const install = (lang: string) => chat.speechInstalls[lang] ?? (lang === info?.computer ? chat.speechInstalls['*'] : undefined);
@@ -78,19 +79,11 @@
 
 <section class="voice" aria-label="Voice">
 	{#if speech === 'none'}
-		<p class="note">
-			Replies are read with this browser's voice, and voice messages go to the agent as recordings. Update webacp on {computer} (0.10 or later) to have it read aloud and hear you, in natural voices, on the computer.
-		</p>
+		<p class="note">{t.needUpdate(computer)}</p>
 	{:else if chat.status !== 'online'}
-		<p class="note">Connect to {computer} to choose its voices.</p>
+		<p class="note">{t.needOnline(computer)}</p>
 	{:else}
-		<p class="note">
-			{#if speech === 'ready'}
-				{computer} reads replies aloud and hears your voice messages, on the computer: nothing goes to an online service or into this browser.
-			{:else}
-				{computer} has no speech yet. Until it has, this browser's voice reads replies and voice messages go to the agent as recordings.
-			{/if}
-		</p>
+		<p class="note">{speech === 'ready' ? t.readyDesc(computer) : t.notReadyDesc(computer)}</p>
 		{#if error}<p class="note warn">{error}</p>{/if}
 		<ul class="langs demo-settings-list">
 			{#each rows as [lang, l] (lang)}
@@ -98,11 +91,11 @@
 				<li class:off={!l.installed}>
 					<div class="name">
 						<strong>{l.name}</strong>
-						{#if mine(lang)}<span class="tag">this computer's language</span>{/if}
+						{#if mine(lang)}<span class="tag">{t.nativeTag}</span>{/if}
 					</div>
 					{#if l.installed}
 						<div class="controls">
-							<select value={chosen} onchange={(e) => choose(lang, e.currentTarget.value)} aria-label="Voice for {l.name}">
+							<select value={chosen} onchange={(e) => choose(lang, e.currentTarget.value)} aria-label={t.voiceFor(l.name)}>
 								{#each groups(l.voices) as [model, voices] (model)}
 									<optgroup label={model}>
 										{#each voices as v (v.id)}
@@ -111,24 +104,24 @@
 									</optgroup>
 								{/each}
 							</select>
-							<button type="button" class="icon demo-icon" onclick={() => chat.previewVoice(lang, chosen, SAMPLES[lang] ?? 'Hello.')} aria-label="Listen to the voice for {l.name}" title="Listen"><Icon name="speaker" size={15} /></button>
+							<button type="button" class="icon demo-icon" onclick={() => chat.previewVoice(lang, chosen, SAMPLES[lang] ?? 'Hello.')} aria-label={t.listenTo(l.name)} title={t.listen}><Icon name="speaker" size={15} /></button>
 						</div>
 					{:else if install(lang)}
 						{@const i = install(lang)!}
-						<div class="progress" role="progressbar" aria-valuenow={percent(i)} aria-valuemin="0" aria-valuemax="100" aria-label="Getting {l.name}">
+						<div class="progress" role="progressbar" aria-valuenow={percent(i)} aria-valuemin="0" aria-valuemax="100" aria-label={t.getting(l.name)}>
 							<div class="bar" style:width="{percent(i)}%"></div>
-							<span>{i.total ? `${percent(i)}% · ${mb(i.done)} of ${mb(i.total)}` : 'Starting…'}</span>
+							<span>{i.total ? `${percent(i)}% · ${mb(i.done)} ${t.of} ${mb(i.total)}` : t.starting}</span>
 						</div>
 					{:else}
 						<div class="controls">
 							<span class="size">{mb(l.download)}</span>
-							<button type="button" class="ghost demo-secondary" onclick={() => chat.installSpeech([lang])}>Install</button>
+							<button type="button" class="ghost demo-secondary" onclick={() => chat.installSpeech([lang])}>{t.install}</button>
 						</div>
 					{/if}
 				</li>
 			{/each}
 		</ul>
-		<p class="foot">Voices and recognizers are open models, downloaded once to {computer} from models.webacp.dev.</p>
+		<p class="foot">{t.footnote(computer)}</p>
 	{/if}
 </section>
 
@@ -163,14 +156,16 @@
 		align-items: center;
 		gap: 8px;
 		min-width: 0;
-		font-size: 14px;
+		font-size: 13.5px;
+		flex-wrap: wrap;
 	}
 	.tag {
 		font-size: 11px;
 		color: var(--accent);
 		background: var(--accent-soft);
-		border-radius: 999px;
-		padding: 1px 8px;
+		border: 1px solid var(--accent-line);
+		border-radius: 4px;
+		padding: 1px 6px;
 		white-space: nowrap;
 	}
 	.controls {
@@ -183,25 +178,27 @@
 		font: inherit;
 		font-size: 13px;
 		color: var(--text);
-		background: var(--bg);
+		background: var(--card);
 		border: 1px solid var(--line);
-		border-radius: 8px;
+		border-radius: 6px;
 		padding: 5px 8px;
-		max-width: 220px;
+		max-width: 210px;
 	}
 	button.ghost {
 		padding: 5px 12px;
 	}
 	.size {
-		font-size: 12px;
+		font-family: var(--mono);
+		font-size: 11.5px;
 		color: var(--muted);
 	}
 	.progress {
 		position: relative;
 		width: 200px;
-		height: 22px;
-		border-radius: 999px;
-		background: var(--hover);
+		height: 24px;
+		border-radius: 6px;
+		background: var(--panel);
+		border: 1px solid var(--line);
 		overflow: hidden;
 		flex: none;
 	}
@@ -216,7 +213,8 @@
 		position: relative;
 		display: block;
 		text-align: center;
-		font-size: 11.5px;
+		font-family: var(--mono);
+		font-size: 11px;
 		line-height: 22px;
 		color: var(--text);
 	}

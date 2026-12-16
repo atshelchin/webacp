@@ -1,20 +1,22 @@
 <script lang="ts">
 	import './requests.css';
 	import '../ui/controls.css';
+	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import type { Item } from '../chat/chat.svelte.ts';
 	type Permission = Extract<Item, { kind: 'permission' }>;
 	let { item, agent, onanswer }: { item: Permission; agent: string; onanswer: (optionId: string | null) => void } = $props();
+	const t = $derived(ui($lang).thread);
 	const tone = (kind: string | undefined) => ((kind ?? '').startsWith('reject') ? 'reject' : kind === 'allow_always' ? 'always' : 'allow');
 </script>
 
 {#if item.answer}
 	<div class="answered" title={item.title}>
-		<Icon name="shield" size={13} /><span class="what demo-truncate">{item.callId ? 'You chose' : item.title}</span><strong>{item.answer}</strong>
+		<Icon name="shield" size={13} /><span class="what demo-truncate">{item.auto ? t.autoApproved : item.callId ? t.youChose : item.title}</span><strong>{item.answer}</strong>
 	</div>
 {:else}
-	<div class="card demo-request" role="group" aria-label="Permission request">
-		<div class="head"><Icon name="shield" size={16} /> {agent} wants to</div>
+	<div class="card demo-request" role="group" aria-label={t.permissionRequest}>
+		<div class="head"><Icon name="shield" size={16} /> {t.wantsTo(agent)}</div>
 		<div class="title">{item.title}</div>
 		<div class="options">
 			{#each item.options as option, i (option.optionId)}

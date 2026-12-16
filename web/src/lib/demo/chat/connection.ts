@@ -5,6 +5,8 @@
 
 import { browserLabel, upgradeLink as upgradeUrl } from '../../../../../clients/ts/accounts.ts';
 import { connectUrl } from '../../../../../clients/ts/pairing.ts';
+import { get } from 'svelte/store';
+import { lang, ui } from '../../i18n.ts';
 import { WebAcp, REFUSED } from '../../webacp.ts';
 import { RpcError } from '../../../../../clients/ts/rpc.ts';
 import { usable } from '../../account.ts';
@@ -63,6 +65,7 @@ export class Connection extends ChatPart {
 		this.chat.conn?.close();
 		this.chat.conn = null;
 		this.chat.status = 'closed';
+		this.chat.manage.resetTerminals();
 		const page = window as typeof window & { webacpFiles?: ReturnType<typeof connectionReader> };
 		if (this.#reader && page.webacpFiles === this.#reader) delete page.webacpFiles;
 		this.#reader = undefined;
@@ -170,6 +173,8 @@ export class Connection extends ChatPart {
 				else if (method === '_webacp/tools/cancel') chat.pageTools.cancelCall(params.id);
 				else if (method === '_webacp/speech/progress') chat.speechInstalls = { ...chat.speechInstalls, ...chat.speech.installsFrom([{ done: params.done ?? 0, total: params.total ?? 0, lang: params.lang ?? '' }]) };
 				else if (method.startsWith('_webacp/speech/')) chat.speech.notify(method, params);
+				else if (method === '_webacp/manage/terminal/output') chat.manage.onTerminalOutput(params?.term, params?.data);
+				else if (method === '_webacp/manage/terminal/exit') chat.manage.onTerminalExit(params?.term, params?.code ?? null);
 				else if (method === '_webacp/agent_exited') {
 					chat.phase = 'idle';
 					chat.busy = false;
@@ -207,6 +212,7 @@ export class Connection extends ChatPart {
 			const loaded = await conn.request<DeviceInfo>('_webacp/info');
 			if (!current()) return;
 			chat.info = loaded;
+			if (loaded.manage) void chat.manage.loadManage();
 			// webacp restarted on the computer (an update, a reboot): the agent is gone.
 			if (chat.phase === 'ready' && !(loaded as any).running) {
 				chat.phase = 'idle';
@@ -282,7 +288,7 @@ export class Connection extends ChatPart {
 			await this.chat.hub.openHistory(entry);
 			return;
 		}
-		this.chat.notice('That conversation is not on this device yet (or it has not synced).', 'info');
+		this.chat.notice(ui(get(lang)).thread.notSynced, 'info');
 		this.chat.prepare();
 	}
 

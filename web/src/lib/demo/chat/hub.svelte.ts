@@ -175,7 +175,7 @@ export class Hub {
 		if (!max) return; // the device has no limit (0): nothing to make room for
 		let live = this.chats.filter((c) => c !== keep && c.live);
 		while (live.length >= max) {
-			const idle = live.filter((c) => !c.busy && c !== this.current).sort((a, b) => a.usedAt - b.usedAt);
+			const idle = live.filter((c) => !c.busy && c !== this.current && !c.manage.hasOpenTerminals).sort((a, b) => a.usedAt - b.usedAt);
 			const victim = idle[0];
 			if (!victim) break;
 			victim.retire();
@@ -194,6 +194,10 @@ export class Hub {
 		const chat = this.current;
 		if (id === chat.device?.id) return;
 		chat.cancelPairing();
+		this.s.managedAgents = [];
+		this.s.manageJobs = {};
+		this.s.manageNote = '';
+		this.s.terminalOpen = false;
 		await this.#dropOthers();
 		if (this.current === chat) await chat.useDevice(id);
 	}
@@ -201,6 +205,10 @@ export class Hub {
 	async forgetDevice() {
 		const chat = this.current;
 		chat.cancelPairing();
+		this.s.managedAgents = [];
+		this.s.manageJobs = {};
+		this.s.manageNote = '';
+		this.s.terminalOpen = false;
 		await this.#dropOthers();
 		if (this.current === chat) await chat.dropCurrentDevice();
 	}

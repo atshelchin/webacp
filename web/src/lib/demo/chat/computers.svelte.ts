@@ -2,6 +2,8 @@
 // computer (a code, or an invitation from `webacp link`), their online
 // status, switching between them and dropping one.
 
+import { get } from 'svelte/store';
+import { lang, ui } from '../../i18n.ts';
 import { validRelay } from '../../../../../clients/ts/invitation.ts';
 import { approvedDevice, pairingFetch, rejectionText } from '../../../../../clients/ts/pairing.ts';
 import { loadAccount } from '../../account.ts';
@@ -9,7 +11,7 @@ import { type Device, type Pairing, forgetPairing, loadPairing, pairingStatus, p
 import type { Chat } from './chat.svelte.ts';
 import { ChatPart, message } from './util.ts';
 
-const APP_NAME = 'webacp demo';
+const APP_NAME = 'webacp';
 const EXPIRED = 'The code expired. Get a new code or scan a fresh QR code.';
 
 export class Computers extends ChatPart {
@@ -181,7 +183,7 @@ export class Computers extends ChatPart {
 					this.#clearPairing();
 					const next = chat.device ? chat.hub.replaceDevice() : chat;
 					next.pairing = paired;
-					next.checkNotice = `Paired with ${added.name ?? added.id}, check code ${answer.checkCode ?? ''}. Everything between this page and it is encrypted end to end.`;
+					next.checkNotice = ui(get(lang)).pairing.pairedBanner(added.name ?? added.id, answer.checkCode ?? '');
 					next.conversations.loadHistory();
 					await next.connect();
 					if (!next.s.disposed) void next.computers.refreshPresence();

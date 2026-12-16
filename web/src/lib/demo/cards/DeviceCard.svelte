@@ -1,5 +1,6 @@
 <script lang="ts">
 	import './requests.css';
+	import { lang, ui } from '#lib/i18n.ts';
 	import { cutText, jpeg } from '../../../../../clients/ts/attachments.ts';
 	import Icon from '../ui/Icon.svelte';
 	import type { DeviceAction, ToolResult } from '../tools/tools.ts';
@@ -84,7 +85,8 @@
 		onfinish('Opened', { content: [{ type: 'text', text: 'The person opened the link.' }] });
 	}
 
-	const titles = { camera: 'wants to take a photo', files: 'asks you to choose files', open_url: 'wants to open a link' };
+	const t = $derived(ui($lang).cards);
+	const titles = $derived({ camera: t.cameraTitle, files: t.filesTitle, open_url: t.openUrlTitle });
 </script>
 
 <div class="device demo-question" class:done={!!outcome}>
@@ -97,28 +99,28 @@
 			<!-- svelte-ignore a11y_media_has_caption -->
 			<video bind:this={video} srcobject={stream} autoplay playsinline muted></video>
 			<div class="actions">
-				<button class="secondary" onclick={() => refuse('cancelled the photo')}>Cancel</button>
-				<button onclick={capture}>Take photo</button>
+				<button class="secondary" onclick={() => refuse('cancelled the photo')}>{t.cancel}</button>
+				<button onclick={capture}>{t.takePhoto}</button>
 			</div>
 		{:else}
-			<p>Nothing is captured until you press the shutter. The photo goes to the agent on your computer.</p>
+			<p>{t.cameraNote}</p>
 			{#if error}<p class="error">{error}</p>{/if}
 			<div class="actions">
-				<button class="secondary" onclick={() => refuse('did not turn the camera on')}>Not now</button>
-				<button onclick={startCamera} disabled={!!pending}>Turn on the camera</button>
+				<button class="secondary" onclick={() => refuse('did not turn the camera on')}>{t.notNow}</button>
+				<button onclick={startCamera} disabled={!!pending}>{t.turnOnCamera}</button>
 			</div>
 		{/if}
 	{:else if request.action === 'files'}
 		<input type="file" accept={request.accept} multiple={request.multiple} onchange={(e) => (picked = e.currentTarget.files)} />
 		<div class="actions">
-			<button class="secondary" onclick={() => refuse('did not choose files')}>Not now</button>
-			<button onclick={sendFiles} disabled={!picked?.length}>Send to the agent</button>
+			<button class="secondary" onclick={() => refuse('did not choose files')}>{t.notNow}</button>
+			<button onclick={sendFiles} disabled={!picked?.length}>{t.sendToAgent}</button>
 		</div>
 	{:else if request.action === 'open_url'}
 		<p class="url">{request.url}</p>
 		<div class="actions">
-			<button class="secondary" onclick={() => refuse('did not open the link')}>Don't open</button>
-			<button onclick={openLink}>Open in a new tab</button>
+			<button class="secondary" onclick={() => refuse('did not open the link')}>{t.dontOpen}</button>
+			<button onclick={openLink}>{t.openInNewTab}</button>
 		</div>
 	{/if}
 </div>

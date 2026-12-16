@@ -126,7 +126,7 @@
 	}
 	.tabs button.on {
 		color: var(--text);
-		border-color: var(--text);
+		border-color: var(--accent);
 	}
 	.notes {
 		list-style: none;
@@ -144,8 +144,8 @@
 		gap: 2px;
 		padding: 10px 12px;
 		border: 1px solid var(--line);
-		border-radius: 10px;
-		background: var(--bg);
+		border-radius: 8px;
+		background: var(--card);
 	}
 	.notes button:hover {
 		border-color: var(--faint);
@@ -180,9 +180,9 @@
 	}
 	.body {
 		font-size: 14px;
-		background: var(--bg);
+		background: var(--card);
 		border: 1px solid var(--line);
-		border-radius: 10px;
+		border-radius: 8px;
 		padding: 10px 12px;
 	}
 	.link {
@@ -201,9 +201,9 @@
 		justify-content: space-between;
 		gap: 10px;
 		padding: 8px 10px;
-		background: var(--bg);
+		background: var(--card);
 		border: 1px solid var(--line);
-		border-radius: 10px;
+		border-radius: 8px;
 		cursor: pointer;
 	}
 	.toggle span {

@@ -4,7 +4,6 @@
 // and stopped. One change at a time.
 
 import { RpcError } from '../../../../../clients/ts/rpc.ts';
-import { readModes } from './config.svelte.ts';
 import type { HistoryEntry, Parked, Restored } from './types.ts';
 import { ChatPart, message, recordFile, saveJson } from './util.ts';
 
@@ -45,9 +44,9 @@ export class Lifecycle extends ChatPart {
 			if (!init.agentCapabilities?.loadSession) throw new Error('cannot reopen sessions');
 			const loaded = await chat.conn!.request('session/load', { sessionId: restored.sessionId, cwd: restored.cwd, mcpServers: [] });
 			chat.sessionId = restored.sessionId;
-			chat.modes = readModes(loaded);
-			chat.config.takeOptions(loaded?.configOptions);
+			chat.config.takeSession(loaded);
 			chat.phase = 'ready';
+			await chat.config.restoreSessionChoices();
 			return true;
 		} catch {
 			chat.phase = 'idle';
@@ -135,7 +134,9 @@ export class Lifecycle extends ChatPart {
 			await chat.connection.waitOnline();
 			await this.#initialize(chat.agentId);
 			const chosen = chat.s.choices[chat.agentId] ?? {};
-			const configOptions = Object.entries(chosen).map(([configId, value]) => ({ configId, value }));
+			const configOptions = Object.entries(chosen)
+				.filter(([configId]) => !configId.startsWith('__'))
+				.map(([configId, value]) => ({ configId, value }));
 			const continues = chat.continues;
 			const session = await chat.conn!.request('session/new', {
 				cwd: chat.cwd,
@@ -147,14 +148,9 @@ export class Lifecycle extends ChatPart {
 			chat.turns.startSegment();
 			chat.conversations.continued = continues;
 			chat.continues = '';
-			chat.modes = readModes(session);
-			chat.config.takeOptions(session.configOptions);
-			// An agent that ignores setup options: set them now.
-			for (const option of chat.configOptions) {
-				const want = chosen[option.id];
-				if (want && want !== option.currentValue && option.options.some((o) => o.value === want)) await chat.setOption(option.id, want);
-			}
+			chat.config.takeSession(session);
 			chat.phase = 'ready';
+			await chat.config.restoreSessionChoices();
 			localStorage.setItem('webacp.agent', chat.agentId);
 			chat.files.rememberFolder(chat.cwd);
 		} catch (error) {
@@ -247,7 +243,7 @@ export class Lifecycle extends ChatPart {
 		chat.agentName = chat.info?.agents.find((a) => a.id === chat.agentId)?.name ?? entry.agentName;
 		chat.cwd = entry.cwd;
 		chat.sessionId = '';
-		chat.modes = null;
+		chat.config.cachedOptions();
 		chat.busy = false;
 		chat.phase = 'idle';
 		const restored: Restored = { sessionId: entry.sessionId, agent: entry.agent, cwd: entry.cwd, record: entry.record };
@@ -295,7 +291,7 @@ export class Lifecycle extends ChatPart {
 			chat.agentId = parked.agent;
 			chat.agentName = chat.info?.agents.find((a) => a.id === parked.agent)?.name ?? resumed.initialize?.agentInfo?.title ?? parked.agent;
 			chat.promptCaps = resumed.initialize?.agentCapabilities?.promptCapabilities ?? {};
-			chat.modes = null;
+			chat.config.cachedOptions();
 			chat.phase = 'ready';
 			if (chat.info) chat.info.parked = [];
 			if (!quiet) chat.notice(`Picked up ${chat.agentName} where you left it. What it wrote meanwhile follows.`, 'info');

@@ -441,7 +441,7 @@ pub async fn link(home: &Home, relay: &str, app: Option<&str>, yes: bool) -> any
     let invitation = format!("webacp:join?invite={id}{relay_part}");
     let link = format!(
         "{}#join={id}{relay_part}",
-        app.unwrap_or("https://webacp.dev/demo")
+        app.unwrap_or("https://webacp.dev/app")
             .trim_end_matches('/')
     );
     let p = crate::ui::Paint::err();
@@ -458,7 +458,7 @@ pub async fn link(home: &Home, relay: &str, app: Option<&str>, yes: bool) -> any
         );
     } else {
         eprintln!("  {}", p.bold("Scan it in the web app you want to use"));
-        eprintln!("  {}", p.dim("(in webacp.dev/demo: Add a computer → Scan QR code), or open this link on that device:"));
+        eprintln!("  {}", p.dim("(in webacp.dev/app: Add a computer → Scan QR code), or open this link on that device:"));
     }
     eprintln!();
     eprintln!("  {}", p.cyan(&link));

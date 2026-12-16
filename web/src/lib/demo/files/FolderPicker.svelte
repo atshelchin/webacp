@@ -7,6 +7,7 @@
 	import '../ui/controls.css';
 	import './folders.css';
 	import { untrack } from 'svelte';
+	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import FolderNav from './FolderNav.svelte';
 	import ShareTree from './ShareTree.svelte';
@@ -26,6 +27,7 @@
 	let active = $state(-1);
 	/** Choosing a folder of the computer to share (a tree). */
 	let sharingMode = $state(false);
+	const t = $derived(ui($lang).folders);
 
 	const roots = $derived(chat.info?.roots ?? []);
 	const home = $derived(list?.home ?? cache.get('')?.home ?? '');
@@ -145,7 +147,7 @@
 	});
 </script>
 
-<div class="picker demo-folders" role="dialog" aria-label="Choose a folder">
+<div class="picker demo-folders" role="dialog" aria-label={t.chooseFolder}>
 	{#if !sharingMode}
 		<FolderNav {legacy} {loading} onleave={onclose} bind:input bind:query onkeydown={onKey} places={recent} onchoose={(place) => pick(place.path)} />
 	{/if}
@@ -161,33 +163,33 @@
 			}}
 		/>
 	{:else if legacy}
-		<p class="hint">Type a folder inside one your computer shares (update webacp on it to browse folders here).</p>
+		<p class="hint">{t.legacyHint}</p>
 		<input class="plain" bind:value={query} spellcheck="false" autocapitalize="off" placeholder={chat.cwd} />
-		<button class="primary demo-truncate" onclick={() => pick(query.trim() || chat.cwd)}>Use this folder</button>
+		<button class="primary demo-truncate" onclick={() => pick(query.trim() || chat.cwd)}>{t.useThisFolder}</button>
 	{:else}
 		{#if chat.hasAppFolder && !query}
 			<button class="app-row" class:current={chat.inAppFolder} onclick={useApp} title={chat.info?.workspace ?? ''}>
 				<Icon name="data" size={16} />
 				<span class="app-text">
-					<span class="name demo-truncate">This app's own folder</span>
-					<span class="sub demo-truncate">The agents keep this app's data there, on your computer</span>
+					<span class="name demo-truncate">{t.thisAppFolder}</span>
+					<span class="sub demo-truncate">{t.thisAppFolderSub}</span>
 				</span>
-				<span class="app-use">{chat.inAppFolder ? 'Current' : 'Use'}</span>
+				<span class="app-use">{chat.inAppFolder ? t.current : t.use}</span>
 			</button>
 		{/if}
 
-		<nav class="crumbs" aria-label="Where">
-			<button class="crumb" class:here={!list?.path} onclick={() => open(null)}>Shared</button>
+		<nav class="crumbs" aria-label={t.where}>
+			<button class="crumb" class:here={!list?.path} onclick={() => open(null)}>{t.shared}</button>
 			{#each crumbs as c, i (c.path)}
 				<Icon name="chevron-right" size={13} />
 				<button class="crumb" class:here={i === crumbs.length - 1} onclick={() => open(c.path)} title={c.path}>{c.name}</button>
 			{/each}
 		</nav>
 
-		<div class="rows" role="listbox" aria-label="Folders">
+		<div class="rows" role="listbox" aria-label={t.foldersLabel}>
 			{#if isPath}
-				<button class="row" onclick={() => open(query.trim(), true)}><Icon name="folder" size={16} /><span class="name demo-truncate">Open {query.trim()}</span></button>
-				{#if !chat.info?.lockRoots}<button class="row" onclick={() => share(query.trim())}><Icon name="plus" size={16} /><span class="name demo-truncate">Share {query.trim()} with pages</span></button>{/if}
+				<button class="row" onclick={() => open(query.trim(), true)}><Icon name="folder" size={16} /><span class="name demo-truncate">{t.openPrefix}{query.trim()}</span></button>
+				{#if !chat.info?.lockRoots}<button class="row" onclick={() => share(query.trim())}><Icon name="plus" size={16} /><span class="name demo-truncate">{t.sharePrefix}{query.trim()}{t.shareSuffix}</span></button>{/if}
 			{:else}
 				{#each shown as folder, i (folder.path)}
 					<div class="row-wrap" class:active={i === active} class:current={folder.path === chat.cwd}>
@@ -195,35 +197,35 @@
 							<Icon name="folder" size={16} />
 							<span class="name demo-truncate">{list?.path ? folder.name : tilde(folder.path)}</span>
 						</button>
-						<button class="use" onclick={() => pick(folder.path)} title="Work in {folder.path}">{folder.path === chat.cwd ? 'Current' : 'Use'}</button>
+						<button class="use" onclick={() => pick(folder.path)} title={folder.path}>{folder.path === chat.cwd ? t.current : t.use}</button>
 					</div>
 				{:else}
-					{#if list && !loading}<div class="empty">{query ? `No folder matches “${query}”.` : 'No folders in here.'}</div>{/if}
+					{#if list && !loading}<div class="empty">{query ? t.noMatch(query) : t.emptyHere}</div>{/if}
 				{/each}
-				{#if list?.truncated}<div class="empty">Only the first 1000 are listed: filter to find one.</div>{/if}
+				{#if list?.truncated}<div class="empty">{t.truncated}</div>{/if}
 			{/if}
 			{#if problem}<div class="problem">{problem}</div>{/if}
 		</div>
 
 		{#if naming}
 			<form class="inline" onsubmit={(e) => (e.preventDefault(), makeFolder())}>
-				<input class="plain" bind:value={newName} placeholder="New folder name" autocapitalize="off" spellcheck="false" />
-				<button class="primary small demo-truncate" type="submit">Create</button>
+				<input class="plain" bind:value={newName} placeholder={t.newFolderName} autocapitalize="off" spellcheck="false" />
+				<button class="primary small demo-truncate" type="submit">{t.create}</button>
 			</form>
 		{/if}
 
 		<div class="foot">
-			{#if list?.path}<button class="link demo-link" onclick={() => (naming = !naming)}><Icon name="plus" size={14} /> New folder</button>{/if}
-			{#if !chat.info?.lockRoots}<button class="link demo-link" onclick={() => (sharingMode = true)}><Icon name="folder" size={14} /> Share another…</button>{/if}
+			{#if list?.path}<button class="link demo-link" onclick={() => (naming = !naming)}><Icon name="plus" size={14} /> {t.newFolder}</button>{/if}
+			{#if !chat.info?.lockRoots}<button class="link demo-link" onclick={() => (sharingMode = true)}><Icon name="folder" size={14} /> {t.shareAnother}</button>{/if}
 			<span class="spacer"></span>
 			{#if list?.path}
 				<button class="primary demo-truncate" onclick={() => list?.path && pick(list.path)}>
-					{list.path === chat.cwd ? 'Keep' : 'Work in'}
+					{list.path === chat.cwd ? t.keep : t.workInPrefix}
 					{list.path.split('/').filter(Boolean).at(-1)}
 				</button>
 			{/if}
 		</div>
-		{#if chat.phase !== 'idle' || chat.items.length}<p class="hint">Another folder starts a new chat.</p>{/if}
+		{#if chat.phase !== 'idle' || chat.items.length}<p class="hint">{t.anotherFolderHint}</p>{/if}
 	{/if}
 </div>
 

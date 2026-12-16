@@ -1,12 +1,13 @@
 <script lang="ts">
 	import './controls.css';
 	import { groupHistory } from '../../../../../clients/ts/history.ts';
+	import { lang, setLang, ui } from '#lib/i18n.ts';
 	import Icon from './Icon.svelte';
+	import LogoMark from '#lib/LogoMark.svelte';
 	import ProposalReview from './ProposalReview.svelte';
 	import { permission as notifyPermission, supported as notifySupported } from '../chat/notifications.ts';
 	import { said, type Chat, type HistoryEntry } from '../chat/chat.svelte.ts';
 	let { chat, onpick = () => {} }: { chat: Chat; onpick?: () => void } = $props();
-	let settings = $state(false);
 	let refreshing = $state(false);
 	async function refresh() {
 		refreshing = true;
@@ -44,28 +45,36 @@
 		node.select();
 	};
 
+	const t = $derived(ui($lang).sidebar);
 	const groups = $derived(groupHistory(chat.history, Date.now(), {
-		today: 'Today',
-		week: 'Previous 7 days',
-		older: 'Older'
+		today: t.today,
+		week: t.week,
+		older: t.older
 	}));
 </script>
 
 <aside class="sidebar">
 	<div class="top">
-		<a class="brand" href="/">webacp</a>
-		<button class="new" onclick={() => (chat.newChat(), onpick())} disabled={!chat.device}>
-			<Icon name="plus" size={16} /> New chat
+		<div class="brand-row">
+			<a class="brand" href="/"><LogoMark size={20} /><span>webacp</span></a>
+			<div class="lang-switch" role="group" aria-label="Language">
+				<button type="button" class="lang-btn" aria-pressed={$lang === 'en'} onclick={() => setLang('en')}>EN</button>
+				<span class="lang-sep" aria-hidden="true">/</span>
+				<button type="button" class="lang-btn" aria-pressed={$lang === 'zh'} onclick={() => setLang('zh')}>中文</button>
+			</div>
+		</div>
+		<button type="button" class="new" onclick={() => (chat.newChat(), onpick())} disabled={!chat.device}>
+			<Icon name="plus" size={16} /> {t.newChat}
 		</button>
 	</div>
 
 	{#if chat.device && canAskNotify}
 		<div class="notify-hint">
-			<div class="nh-title"><Icon name="bell" size={15} /> Get told when a conversation needs you</div>
-			<div class="nh-sub">Even with this app in another tab.</div>
+			<div class="nh-title"><Icon name="bell" size={15} /> {t.notifyTitle}</div>
+			<div class="nh-sub">{t.notifySub}</div>
 			<div class="row">
-				<button class="link demo-link" onclick={turnOn}>Turn on</button>
-				<button class="link muted demo-link" onclick={notNow}>Not now</button>
+				<button type="button" class="link demo-link" onclick={turnOn}>{t.turnOn}</button>
+				<button type="button" class="link muted demo-link" onclick={notNow}>{t.notNow}</button>
 			</div>
 		</div>
 	{/if}
@@ -75,7 +84,7 @@
 			{#if chat.s.loopWarning}
 				<div class="warning" role="status">
 					{chat.s.loopWarning}
-					<button class="link demo-link" disabled={refreshing || chat.status !== 'online'} onclick={refresh}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
+					<button type="button" class="link demo-link" disabled={refreshing || chat.status !== 'online'} onclick={refresh}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
 				</div>
 			{/if}
 			{#each chat.goals as goal (goal.file)}
@@ -110,46 +119,49 @@
 							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitEdit(); } else if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); } }}
 							onblur={commitEdit} />
 					{:else}
-						<button class="open" onclick={() => (chat.openHistory(entry), onpick())} title="{entry.agentName} · {entry.record ? 'kept in the app’s folder on your computer' : entry.cwd}"
+						<button type="button" class="open" onclick={() => (chat.openHistory(entry), onpick())} title="{entry.agentName} · {entry.record ? 'kept in the app’s folder on your computer' : entry.cwd}"
 							>{#if live}<span class="live {live}" title={live === 'waiting' ? 'Waiting for you' : live === 'busy' ? 'Working' : 'Running'}></span>{/if}{#if entry.record}<span class="kept"><Icon name="data" size={12} /></span>{/if}{said(entry.title)}</button
 						>
-						<button class="rename-btn" onclick={() => startEdit(entry)} aria-label="Rename this conversation" title="Rename"><Icon name="pencil" size={13} /></button>
+						<button type="button" class="rename-btn" onclick={() => startEdit(entry)} aria-label={t.renameLabel} title={t.rename}><Icon name="pencil" size={13} /></button>
 					{/if}
-					<button class="forget" onclick={() => chat.forgetHistory(entry)} aria-label="Remove from the list"><Icon name="x" size={13} /></button>
+					<button type="button" class="forget" onclick={() => chat.forgetHistory(entry)} aria-label={t.removeLabel}><Icon name="x" size={13} /></button>
 				</div>
 			{/each}
 		{:else}
-			{#if chat.device}<p class="empty">Your conversations with this computer show up here. Click one to reopen it.</p>{/if}
+			{#if chat.device}<p class="empty">{t.empty}</p>{/if}
 		{/each}
 	</nav>
 
 	<div class="bottom">
 		{#if chat.pairing && chat.device}
-			<div class="devices">
+			<div class="device-card">
 				<span class="dot demo-presence" class:on={chat.status === 'online'} class:off={chat.status === 'offline'}></span>
-				<Icon name="computer" size={15} />
-				<select value={chat.device.id} onchange={(e) => chat.selectDevice(e.currentTarget.value)} aria-label="Computer">
+				<Icon name="computer" size={14} />
+				<select value={chat.device.id} onchange={(e) => chat.selectDevice(e.currentTarget.value)} aria-label={t.computerLabel}>
 					{#each chat.pairing.devices as d (d.id)}
-						<option value={d.id}>{chat.deviceLabel(d)}{chat.online[d.id] === false ? ' (offline)' : ''}</option>
+						<option value={d.id}>{chat.deviceLabel(d)}{chat.online[d.id] === false ? t.offlineSuffix : ''}</option>
 					{/each}
 				</select>
+				<button type="button" class="demo-icon add-dev" onclick={() => (chat.beginPairing(true), onpick())} aria-label={t.addComputer} title={t.addComputer}>
+					<Icon name="plus" size={14} />
+				</button>
 			</div>
-			<div class="actions">
-				<button class="link demo-link" onclick={() => chat.beginPairing(true)}>Add a computer</button>
-				<button class="link demo-link" onclick={() => (settings = !settings)}>Settings</button>
+			<div class="footer-btns">
+				<button type="button" class="foot-btn" onclick={() => (chat.settingsTab = 'computer')}>
+					<Icon name="settings" size={14} /> <span>{t.settings}</span>
+				</button>
+				{#if chat.info?.manage && chat.status === 'online'}
+					<button type="button" class="foot-btn" onclick={() => ((chat.terminalOpen = !chat.terminalOpen), onpick())}>
+						<Icon name="terminal" size={14} /> <span>{t.terminal}</span>
+					</button>
+				{/if}
 			</div>
-		{/if}
-		{#if !chat.device}
-			<div class="actions"><button class="link demo-link" onclick={() => (settings = true)}>Settings</button></div>
-		{/if}
-		{#if settings}
-			{#await import('../settings/SettingsDialog.svelte')}
-				<span role="status">Loading settings…</span>
-			{:then dialog}
-				<dialog.default {chat} onclose={() => (settings = false)} />
-			{:catch}
-				<span role="alert">Could not load settings. <button class="link demo-link" onclick={() => (settings = false)}>Close</button></span>
-			{/await}
+		{:else}
+			<div class="footer-btns">
+				<button type="button" class="foot-btn" onclick={() => (chat.settingsTab = chat.account ? 'account' : 'connection')}>
+					<Icon name="settings" size={14} /> <span>{t.settings}</span>
+				</button>
+			</div>
 		{/if}
 	</div>
 </aside>
@@ -168,27 +180,69 @@
 		display: grid;
 		gap: 10px;
 	}
+	.brand-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 2px 6px;
+	}
 	.brand {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
 		font-weight: 700;
 		font-size: 17px;
+		letter-spacing: -0.03em;
 		color: var(--text);
 		text-decoration: none;
-		padding: 4px 8px;
+	}
+	.lang-switch {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		padding: 2px 6px;
+		border: 1px solid var(--line);
+		border-radius: 4px;
+		font-family: var(--mono);
+		font-size: 11px;
+	}
+	.lang-btn {
+		border: none;
+		background: transparent;
+		color: var(--muted);
+		padding: 1px 3px;
+		font: inherit;
+		font-weight: 500;
+		cursor: pointer;
+		border-radius: 2px;
+	}
+	.lang-btn[aria-pressed='true'] {
+		color: var(--text);
+		font-weight: 700;
+	}
+	.lang-btn:hover {
+		color: var(--text);
+	}
+	.lang-sep {
+		color: var(--line-strong);
 	}
 	.new {
 		display: flex;
 		align-items: center;
 		gap: 8px;
 		justify-content: flex-start;
-		background: transparent;
+		background: var(--card);
 		color: var(--text);
 		border: 1px solid var(--line);
-		border-radius: 10px;
+		border-radius: 6px;
 		padding: 8px 10px;
 		font-weight: 550;
+		font-size: 13.5px;
 	}
 	.new:hover:not(:disabled) {
 		background: var(--hover);
+		border-color: var(--line-strong);
 	}
 	.history {
 		flex: 1;
@@ -197,36 +251,43 @@
 		padding: 0 4px;
 	}
 	.group {
-		font-size: 12px;
+		font-family: var(--mono);
+		font-size: 11px;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
 		color: var(--muted);
 		padding: 14px 8px 6px;
-		font-weight: 550;
+		font-weight: 600;
 	}
 	.entry {
 		display: flex;
 		align-items: center;
-		border-radius: 8px;
+		border-radius: 6px;
 	}
 	.entry:hover,
 	.entry.current {
 		background: var(--hover);
+	}
+	.entry.current .open {
+		font-weight: 550;
 	}
 	.open {
 		all: unset;
 		flex: 1;
 		min-width: 0;
 		padding: 7px 8px;
-		font-size: 14px;
+		font-size: 13.5px;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		cursor: pointer;
 	}
 	.loop {
-		margin: 4px 10px 8px;
+		margin: 4px 4px 8px;
 		padding: 10px;
 		border: 1px solid var(--line);
-		border-radius: 12px;
+		border-radius: 8px;
+		background: var(--card);
 		display: flex;
 		flex-direction: column;
 		gap: 10px;
@@ -250,7 +311,8 @@
 	}
 	.count {
 		color: var(--muted);
-		font-size: 12px;
+		font-family: var(--mono);
+		font-size: 11.5px;
 		font-variant-numeric: tabular-nums;
 	}
 	.line {
@@ -315,10 +377,10 @@
 		min-width: 0;
 		margin: 2px 4px;
 		padding: 5px 7px;
-		font-size: 14px;
+		font-size: 13.5px;
 		border: 1px solid var(--accent);
 		border-radius: 6px;
-		background: var(--bg);
+		background: var(--card);
 		color: var(--text);
 	}
 	@media (hover: none) {
@@ -328,10 +390,11 @@
 		}
 	}
 	.notify-hint {
-		margin: 4px 10px 8px;
+		margin: 4px 4px 8px;
 		padding: 10px 12px;
 		border: 1px solid var(--line);
-		border-radius: 12px;
+		border-radius: 8px;
+		background: var(--card);
 		display: grid;
 		gap: 6px;
 		font-size: 13px;
@@ -346,13 +409,6 @@
 		color: var(--muted);
 		font-size: 12.5px;
 	}
-	.hint {
-		color: var(--muted);
-		font-weight: 400;
-	}
-	.hint.warn {
-		color: var(--warn);
-	}
 	.empty {
 		font-size: 13px;
 		color: var(--muted);
@@ -365,46 +421,67 @@
 		display: grid;
 		gap: 8px;
 	}
-	.devices {
+	.device-card {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		padding: 0 6px;
+		gap: 7px;
+		padding: 5px 6px 5px 9px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		background: var(--card);
 		color: var(--muted);
 	}
-	.devices select {
+	.device-card select {
 		all: unset;
 		flex: 1;
 		min-width: 0;
-		font-size: 14px;
-		font-weight: 550;
+		font-size: 13px;
+		font-weight: 600;
 		color: var(--text);
 		cursor: pointer;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	.add-dev {
+		width: 24px;
+		height: 24px;
+		flex: none;
+	}
 	.dot.off {
 		background: var(--warn);
 	}
-	.actions {
+	.footer-btns {
 		display: flex;
-		gap: 14px;
-		padding: 0 6px;
+		align-items: center;
+		gap: 6px;
 	}
-	.link:focus-visible, .open:focus-visible, .forget:focus-visible, .rename-btn:focus-visible {
+	.foot-btn {
+		all: unset;
+		box-sizing: border-box;
+		cursor: pointer;
+		flex: 1;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		padding: 6px 10px;
+		border-radius: 6px;
+		font-size: 12.5px;
+		font-weight: 500;
+		color: var(--muted);
+		border: 1px solid transparent;
+	}
+	.foot-btn:hover {
+		background: var(--hover);
+		color: var(--text);
+	}
+	.foot-btn:focus-visible, .link:focus-visible, .open:focus-visible, .forget:focus-visible, .rename-btn:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
-	}
-	.link.danger:hover {
-		color: var(--bad);
 	}
 	.row {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-	}
-	.small {
-		padding: 5px 10px;
-		font-size: 12.5px;
 	}
 </style>

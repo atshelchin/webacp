@@ -232,7 +232,7 @@ export class Turns extends ChatPart {
 				return;
 			}
 			case 'current_mode_update':
-				if (chat.modes) chat.modes.current = u.currentModeId;
+				chat.config.onModeUpdate(u.currentModeId);
 				return;
 			case 'config_option_update':
 				chat.config.takeOptions(u.configOptions);

@@ -3,12 +3,14 @@
 	// the one command that updates it. From then on it keeps itself current.
 	import './requests.css';
 	import '../ui/controls.css';
+	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import { updateCommands } from '../../../../../clients/ts/install.ts';
 	import { atLeast, type Chat } from '../chat/chat.svelte.ts';
 	let { chat, device, version, why }: { chat: Chat; device: string; version: string; why: string } = $props();
 	const commands = $derived(updateCommands(chat.relay));
 	const done = $derived(atLeast(chat.info?.version, '0.1.2'));
+	const t = $derived(ui($lang).cards);
 	let copied = $state('');
 	async function copy(text: string) {
 		await navigator.clipboard.writeText(text);
@@ -19,18 +21,18 @@
 
 <div class="card demo-request" class:done>
 	{#if done}
-		<div class="head"><Icon name="check" size={16} /> webacp on {device} is now {chat.info?.version}, and keeps itself up to date. Send it again.</div>
+		<div class="head"><Icon name="check" size={16} /> {t.updateDone(device, chat.info?.version ?? '')}</div>
 	{:else}
-		<div class="head"><Icon name="computer" size={16} /> {why} need a newer webacp on {device} (it has {version}).</div>
-		<p>Run this once on it; from then on webacp updates itself, and this page updates it when needed:</p>
+		<div class="head"><Icon name="computer" size={16} /> {t.updateNeed(why, device, version)}</div>
+		<p>{t.updateRunOnce}</p>
 		{#each [commands.unix, commands.windows] as command, i (command)}
 			<div class="cmd">
 				<span class="os">{i ? 'Windows' : 'macOS / Linux'}</span>
 				<code>{command}</code>
-				<button class="demo-icon" onclick={() => copy(command)} aria-label="Copy"><Icon name={copied === command ? 'check' : 'copy'} size={14} /></button>
+				<button class="demo-icon" onclick={() => copy(command)} aria-label={t.copy}><Icon name={copied === command ? 'check' : 'copy'} size={14} /></button>
 			</div>
 		{/each}
-		<p class="small">This page notices when it is done.</p>
+		<p class="small">{t.updateNotice}</p>
 	{/if}
 </div>
 

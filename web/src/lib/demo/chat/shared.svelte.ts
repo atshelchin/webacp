@@ -6,7 +6,7 @@ import { Notes } from '../tools/notes.svelte.ts';
 import { Speaker } from '../voice/voice.ts';
 import { HistorySync } from './history-sync.ts';
 import { isUserTitle, resolveHistoryEntry } from './conversations.svelte.ts';
-import type { DeviceInfo, Goal, HistoryEntry, Proposal, SpeechInstall } from './types.ts';
+import type { DeviceInfo, Goal, HistoryEntry, ManageJob, ManagedAgent, Proposal, SpeechInstall } from './types.ts';
 import { loadJson, nextId } from './util.ts';
 
 const PUBLIC_RELAY = 'wss://relay.webacp.dev';
@@ -59,6 +59,14 @@ export class Shared {
 	pairRun = 0;
 	pairAbort?: AbortController;
 	info = $state<DeviceInfo | null>(null);
+	/** Remote management state (`_webacp/manage*`, when `info.manage` is true). */
+	managedAgents = $state<ManagedAgent[]>([]);
+	manageOs = $state('');
+	manageJobs = $state<Record<string, ManageJob>>({});
+	manageNote = $state('');
+	manageLoading = $state(false);
+	terminalOpen = $state(false);
+	settingsTab = $state<'computer' | 'agents' | 'voice' | 'account' | 'connection' | null>(null);
 	/** The computer getting speech (`installSpeech`): bytes so far and in all. */
 	speechInstalls = $state<Record<string, SpeechInstall>>({});
 	/** The person's model / effort choices, per agent. */

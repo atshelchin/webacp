@@ -2,16 +2,52 @@
 // answer, including during voice conversations (PROTOCOL §3.5).
 
 import { NO_REPLY, type RpcId } from '../../../../../clients/ts/rpc.ts';
-import type { Item } from './types.ts';
+import type { Item, PermissionOption } from './types.ts';
 import { ChatPart, nextId } from './util.ts';
+
+/** Pick the safest non-destructive allow option for Turbo mode (`allow_once` first). */
+export function pickAllowOption(options: PermissionOption[] = []): PermissionOption | undefined {
+	return (
+		options.find((o) => o.kind === 'allow_once') ??
+		options.find((o) => o.optionId === 'allow_once' || o.optionId === 'allow') ??
+		options.find((o) => !(o.kind ?? '').startsWith('reject') && o.kind !== 'allow_always') ??
+		options.find((o) => o.kind === 'allow_always')
+	);
+}
 
 export class Permissions extends ChatPart {
 	#answers = new Map<RpcId, { itemId: number; resolve: (result: unknown) => void }>();
+
+	isTurbo(): boolean {
+		return this.chat.modes?.current === 'turbo' && !this.chat.agent?.deniedModes?.includes('turbo');
+	}
+
+	approveAllWaiting() {
+		for (const item of [...this.chat.waitingPermissions]) {
+			const allow = pickAllowOption(item.options);
+			if (allow) this.answer(item, allow.optionId);
+		}
+	}
 
 	request(params: any, rpcId: RpcId) {
 		const chat = this.chat;
 		chat.turns.closeThought();
 		this.expire(rpcId, 'Replaced by a newer request');
+		const options: PermissionOption[] = params.options ?? [];
+		const allow = this.isTurbo() ? pickAllowOption(options) : undefined;
+		if (allow) {
+			chat.items.push({
+				kind: 'permission',
+				id: nextId(),
+				rpcId,
+				callId: params.toolCall?.toolCallId,
+				title: params.toolCall?.title ?? chat.turns.tool(params.toolCall?.toolCallId)?.title ?? 'The agent wants to act',
+				options,
+				answer: allow.name,
+				auto: true
+			});
+			return Promise.resolve({ outcome: { outcome: 'selected', optionId: allow.optionId } });
+		}
 		return new Promise((resolve) => {
 			const id = nextId();
 			this.#answers.set(rpcId, { itemId: id, resolve });
@@ -21,7 +57,7 @@ export class Permissions extends ChatPart {
 				rpcId,
 				callId: params.toolCall?.toolCallId,
 				title: params.toolCall?.title ?? chat.turns.tool(params.toolCall?.toolCallId)?.title ?? 'The agent wants to act',
-				options: params.options
+				options
 			});
 		});
 	}

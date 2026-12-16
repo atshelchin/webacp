@@ -24,6 +24,8 @@ export type DeviceInfo = {
 	device: string;
 	name: string;
 	version: string;
+	/** Whether this origin may manage the computer (`_webacp/manage*`). */
+	manage?: boolean;
 	/** Optional capabilities advertised by the connected device. */
 	features?: string[];
 	agents: AgentInfo[];
@@ -44,10 +46,17 @@ export type FolderList = { path: string | null; parent: string | null; folders: 
 /** A message written while the agent was busy, sent when its turn ends. */
 export type Queued = { id: number; text: string; attachments: Attachment[]; recording?: Recording; heard?: string };
 export type Mode = { id: string; name: string; description?: string };
+export type ModeState = {
+	current: string;
+	available: Mode[];
+	via?: 'modes' | 'config' | 'client';
+	configId?: string;
+	turboBacking?: string;
+};
 export type PermissionOption = { optionId: string; name: string; kind: string };
 export type PlanEntry = { content: string; status: string; priority?: string };
 /** A select from the agent's session config options (model, effort, …). */
-export type ConfigChoice = { id: string; name: string; category?: string; currentValue: string; options: { value: string; name: string; description?: string }[] };
+export type ConfigChoice = { id: string; name: string; category?: string; currentValue: string; via?: 'config' | 'set_model'; options: { value: string; name: string; description?: string }[] };
 
 export type Item =
 	| { kind: 'user'; id: number; text: string; attachments?: { name: string; kind: Attachment['kind']; src?: string; pasted?: string }[]; audio?: { url: string; seconds: number; data?: string; mime?: string }; segments?: { start: number; end: number; speaker: number; text: string; main: boolean }[] }
@@ -55,7 +64,7 @@ export type Item =
 	| { kind: 'agent'; id: number; text: string; lang?: string }
 	| { kind: 'thought'; id: number; text: string; started: number; ended?: number }
 	| { kind: 'tool'; id: number; callId: string; title: string; status: string; toolKind?: string; content: any[]; rawInput?: unknown }
-	| { kind: 'permission'; id: number; rpcId: number | string; callId?: string; title: string; options: PermissionOption[]; answer?: string }
+	| { kind: 'permission'; id: number; rpcId: number | string; callId?: string; title: string; options: PermissionOption[]; answer?: string; auto?: boolean }
 	| { kind: 'plan'; id: number; entries: PlanEntry[] }
 	| { kind: 'notice'; id: number; text: string; tone: 'info' | 'error' }
 	| { kind: 'form'; id: number; rpcId?: number | string; spec: FormSpec; values?: Record<string, unknown> | null }
@@ -88,4 +97,53 @@ export interface Grant {
 	firstUsed: number;
 	lastUsed: number;
 	this: boolean;
+}
+
+export interface Checked {
+	starts: boolean;
+	needsSignIn?: boolean;
+	authMethods?: { id: string; name: string; description: string | null }[] | null;
+	error?: string;
+	reply?: string;
+	tried: boolean;
+	seconds: number;
+	at: number;
+}
+
+export interface ManagedAgent {
+	id: string;
+	name: string;
+	available: boolean;
+	install: 'npm' | 'installer' | null;
+	login: boolean;
+	keys: string[];
+	keysSet: string[];
+	signedIn: boolean | null;
+	/** Ways to work without a login of its own (goose on Claude Code's sign-in). */
+	choices: { id: string; label: string; uses: string | null }[];
+	chosen: string | null;
+	/** What the sign-in button says, when "Sign in" is not enough. */
+	loginLabel: string | null;
+	/** A few words on how it is signed in, or on its setup (never an account's address). */
+	detail: string | null;
+	/** The last check or try (`_webacp/manage/check`, `try`). */
+	checked: Checked | null;
+}
+
+export interface ManageJob {
+	job: string;
+	agent: string;
+	kind: 'install' | 'login';
+	state: 'running' | 'done' | 'failed' | 'cancelled';
+	output: string;
+	url: string | null;
+	code: string | null;
+	prompt: 'code' | null;
+	detail: string;
+}
+
+/** What a terminal on the computer sends back. */
+export interface TerminalListener {
+	output: (bytes: Uint8Array) => void;
+	exit: (code: number | null) => void;
 }

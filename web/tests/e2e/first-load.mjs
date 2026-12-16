@@ -9,13 +9,21 @@ import { chromium } from 'playwright-core';
 const assets = fileURLToPath(new URL('../../.svelte-kit/cloudflare/client/', import.meta.url));
 const site = 'http://127.0.0.1:5280';
 const headers = readFileSync(assets + '_headers', 'utf8');
-const policies = new Map([...headers.matchAll(/^(\/\S*)\n\s+Content-Security-Policy: (.+)$/gm)].map(([, route, policy]) => [route, policy]));
-for (const route of ['/', '/f/', '/console', '/demo']) {
+const policies = new Map([...headers.matchAll(/^(\/\S*)\n(?:\s+!\s+[^\n]+\n)*\s+Content-Security-Policy: (.+)$/gm)].map(([, route, policy]) => [route, policy]));
+for (const route of ['/', '/f/', '/app', '/console', '/demo']) {
 	const scripts = policies.get(route)?.match(/script-src ([^;]+)/)?.[1];
 	assert.ok(scripts, `${route} has a script policy`);
 	assert.equal(scripts.includes('https://static.cloudflareinsights.com'), route !== '/f/', `analytics policy for ${route}`);
 }
+for (const doc of ['llms.txt', 'llms-full.txt']) {
+	const text = readFileSync(assets + doc, 'utf8');
+	assert.ok(text.includes('# webacp'), `${doc} exists and starts with webacp heading`);
+	assert.ok(headers.includes(`/${doc}\n`), `_headers serves /${doc}`);
+}
+assert.ok(readFileSync(assets + 'llms-full.txt', 'utf8').includes('webacp: minimal client'), 'llms-full.txt embeds minimal example');
+const appPolicy = policies.get('/app');
 const demoPolicy = policies.get('/demo');
+const consolePolicy = policies.get('/console');
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
 	const context = await browser.newContext({ viewport: { width: 320, height: 680 }, serviceWorkers: 'block' });
@@ -26,10 +34,11 @@ try {
 		if (origin !== site) return route.abort();
 		if (pathname === '/v1/pair') return route.fulfill({ json: { code: 'K7QM-2XPD', expires: Date.now() + 90_000 } });
 		if (pathname === '/v1/pair/status') return route.fulfill({ json: { status: 'pending' } });
-		const file = pathname === '/' ? 'index.html' : pathname === '/demo' ? 'demo.html' : pathname.slice(1);
-		if (file !== 'index.html' && file !== 'demo.html' && !/^_app\/[\w./-]+$/.test(file)) return route.fulfill({ status: 404 });
+		const file = pathname === '/' ? 'index.html' : pathname === '/app' ? 'app.html' : pathname === '/demo' ? 'demo.html' : pathname === '/console' ? 'console.html' : pathname.slice(1);
+		if (file !== 'index.html' && file !== 'app.html' && file !== 'demo.html' && file !== 'console.html' && !/^_app\/[\w./-]+$/.test(file)) return route.fulfill({ status: 404 });
 		if (file.endsWith('.js')) scripts.add(file);
-		return route.fulfill({ path: assets + file, headers: file === 'demo.html' ? { 'Content-Security-Policy': demoPolicy } : {} });
+		const csp = file === 'app.html' ? appPolicy : file === 'demo.html' ? demoPolicy : file === 'console.html' ? consolePolicy : '';
+		return route.fulfill({ path: assets + file, headers: csp ? { 'Content-Security-Policy': csp } : {} });
 	});
 	await context.addInitScript(() => {
 		localStorage.setItem('webacp.relay', 'ws://' + location.host);
@@ -67,7 +76,7 @@ try {
 	page.on('pageerror', (error) => errors.push(error.message));
 	const button = (name) => page.getByRole('button', { name, exact: true });
 	const connect = button('Connect your computer');
-	await page.goto(site + '/demo');
+	await page.goto(site + '/app');
 	// Use the same silent WAV as Speaker.unlock under the shipped policy.
 	const wav = /const SILENCE =\s*'([^']+)'/.exec(readFileSync(new URL('../../src/lib/demo/voice/voice.ts', import.meta.url), 'utf8'))?.[1];
 	assert.ok(wav, 'the speaker has an unlock clip');
@@ -147,15 +156,19 @@ try {
 	assert.equal(await page.evaluate(() => localStorage.getItem('webacp.relay')), 'ws://127.0.0.1:5281');
 	assert.equal(await page.evaluate(() => window.historyChannels.size), 1);
 	await page.getByRole('link', { name: 'webacp', exact: true }).click();
-	const demo = page.getByRole('link', { name: 'Try the demo' });
+	const demo = page.getByRole('link', { name: 'Open App' });
 	await demo.waitFor();
 	assert.equal(await page.evaluate(() => window.historyChannels.size), 0);
 	await demo.click();
 	await connect.waitFor();
 	assert.equal(await page.evaluate(() => performance.timeOrigin), start);
 	assert.equal(await page.evaluate(() => window.historyChannels.size), 1);
+	await page.goto(site + '/demo?lang=zh#c=conv-1');
+	await page.waitForFunction(() => location.pathname === '/app' && location.search === '?lang=zh' && location.hash === '#c=conv-1');
+	await page.goto(site + '/console');
+	await page.waitForFunction(() => location.pathname === '/app');
 	assert.deepEqual(errors, []);
-	console.log('PASS  pairing, manual copy, camera release, settings focus, relay changes and repeated demo navigation');
+	console.log('PASS  pairing, manual copy, camera release, settings focus, relay changes, redirects and repeated app navigation');
 } finally {
 	await browser.close();
 }

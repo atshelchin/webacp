@@ -32,7 +32,7 @@ use crate::config::Config;
 use crate::device::home::{Home, now_ms};
 
 /// The pages that may manage this computer unless `config.toml` names others:
-/// webacp.dev, whose console is at /console (and the demo at /demo, the
+/// webacp.dev, whose main workspace & console live at /app (and /demo, /console redirect there).
 /// same origin: both are webacp's own).
 pub const CONSOLE: &str = "https://webacp.dev";
 /// How much of a job's output a page gets back.

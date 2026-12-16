@@ -77,7 +77,7 @@ const page = await context.newPage();
 const shot = (p, name) => p.screenshot({ path: path.join(home, `${name}.png`) }).catch(() => {});
 let up;
 try {
-	await page.goto(`${SITE}/demo`);
+	await page.goto(`${SITE}/app`);
 	await page.getByRole('button', { name: 'Connect your computer' }).click();
 	const code = (await page.locator('.waiting strong').textContent({ timeout: 15000 }))?.trim() ?? '';
 	const paired = spawnSync(bin, ['pair', code, '--relay', RELAY, '--yes'], { env, encoding: 'utf8', input: '' });
@@ -327,7 +327,7 @@ try {
 	// The demo under a policy that allows no eval (as webacp.dev serves it, scripts/headers.mjs; inline scripts
 	// allowed here for the dev server's own): graphs, diagrams, charts and widgets still draw, nothing is refused.
 	const strict = await context.newPage();
-	await strict.route(/\/demo$/, async (route) => {
+	await strict.route(/\/app$/, async (route) => {
 		const response = await route.fetch();
 		const csp = `default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/forma-3d@0.4.5/; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: wss: ws: ${RELAY.replace(/^ws/, 'http')}; frame-src 'self' blob: ${PREVIEW}; worker-src 'self'; object-src 'none'; base-uri 'self'`;
 		await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': csp } });
@@ -336,7 +336,7 @@ try {
 		window.__refused = [];
 		addEventListener('securitypolicyviolation', (e) => window.__refused.push(`${e.violatedDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`));
 	});
-	await strict.goto(`${SITE}/demo`);
+	await strict.goto(`${SITE}/app`);
 	await strict.locator('textarea').first().waitFor({ timeout: 30000 });
 	await strict.evaluate((html) => {
 		const items = window.hub.current.items;
