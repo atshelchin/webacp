@@ -1,8 +1,9 @@
 <script lang="ts">
 	import './controls.css';
+	import { untrack } from 'svelte';
 	import { lang, modeDescription, modeLabel, optionLabel, optionValueLabel, ui } from '#lib/i18n.ts';
 	import Icon from './Icon.svelte';
-	import type { Chat } from '../chat/chat.svelte.ts';
+	import type { Chat, WorkspaceFileEntry } from '../chat/chat.svelte.ts';
 	import { isLongPaste, formatSize, lineCount, pastedText, readAttachment, type Attachment } from '../files/files.ts';
 	import { MAX_SECONDS, Mic, Recorder, formatSeconds } from '../voice/voice.ts';
 	import FolderPicker from '../files/FolderPicker.svelte';
@@ -95,6 +96,80 @@
 					? '请检查并评审当前工作区的代码改动。'
 					: 'Please review the current workspace changes.';
 		chat.send(prompt, []);
+	}
+
+	// ---- Workspace @ file mentions ----------------------------------------
+	let cursorPos = $state(0);
+	let prevDraftLen = 0;
+	let atDismissed = $state(false);
+	let atIndex = $state(0);
+	let atLoading = $state(false);
+	let atFiles = $state<WorkspaceFileEntry[]>([]);
+	let atReqSeq = 0;
+
+	const atMatch = $derived.by(() => {
+		if (!ready || recorder || slashOpen || atDismissed) return null;
+		const pos = Math.max(0, Math.min(cursorPos, draft.length));
+		const before = draft.slice(0, pos);
+		const m = /(?:^|\s)@([^\s`]*)$/.exec(before);
+		if (!m) return null;
+		const query = m[1];
+		return { start: before.length - query.length - 1, end: before.length, query };
+	});
+	const atOpen = $derived(!!atMatch);
+
+	$effect(() => {
+		const m = atMatch;
+		if (!m) {
+			atFiles = [];
+			atLoading = false;
+			return;
+		}
+		const seq = ++atReqSeq;
+		const query = m.query;
+		untrack(() => {
+			if (!atFiles.length) atLoading = true;
+			void chat.listWorkspaceFiles(query).then((list) => {
+				if (seq !== atReqSeq) return;
+				atFiles = list;
+				atIndex = 0;
+				atLoading = false;
+			});
+		});
+	});
+
+	async function attachRemoteFile(file: WorkspaceFileEntry) {
+		attaching++;
+		try {
+			const att = await chat.attachWorkspaceFile(file.path || file.rel);
+			if (!attachments.some((a) => a.name === att.name && a.size === att.size && a.kind === att.kind)) {
+				attachments.push(att);
+			}
+		} catch (error) {
+			chat.notice(t.readError(file.rel, error instanceof Error ? error.message : String(error)), 'error');
+		} finally {
+			attaching = Math.max(0, attaching - 1);
+			box?.focus();
+		}
+	}
+
+	function insertAtFile(file: WorkspaceFileEntry, attachContent: boolean) {
+		const m = atMatch;
+		if (!m) return;
+		const head = draft.slice(0, m.start);
+		const tail = draft.slice(m.end);
+		const token = attachContent ? `${file.rel} ` : `@${file.rel} `;
+		draft = `${head}${token}${tail}`;
+		const nextPos = head.length + token.length;
+		cursorPos = nextPos;
+		atDismissed = false;
+		atIndex = 0;
+		queueMicrotask(() => {
+			grow();
+			box?.focus();
+			box?.setSelectionRange(nextPos, nextPos);
+		});
+		if (attachContent) void attachRemoteFile(file);
 	}
 
 	// ---- ↑ / ↓: earlier prompts; the unsent draft comes back at the end ----
@@ -328,6 +403,10 @@
 
 	export function fill(text: string) {
 		draft = text;
+		cursorPos = text.length;
+		prevDraftLen = text.length;
+		slashDismissed = false;
+		atDismissed = false;
 		queueMicrotask(() => {
 			grow();
 			box?.focus();
@@ -339,6 +418,8 @@
 		const text = draft;
 		const files = $state.snapshot(attachments) as Attachment[];
 		draft = '';
+		cursorPos = 0;
+		prevDraftLen = 0;
 		attachments = [];
 		recall = -1;
 		saved = '';
@@ -350,9 +431,18 @@
 	const touch = typeof matchMedia !== 'undefined' && matchMedia('(hover: none) and (pointer: coarse)').matches;
 	const plain = (e: KeyboardEvent) => !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
 
+	function syncCursor() {
+		cursorPos = box?.selectionStart ?? draft.length;
+	}
+
 	function onInput() {
 		slashDismissed = false;
+		atDismissed = false;
 		slashIndex = 0;
+		const val = box?.value ?? draft;
+		const sel = box?.selectionStart ?? val.length;
+		cursorPos = prevDraftLen === 0 && val.length > 0 && sel === 0 ? val.length : sel;
+		prevDraftLen = val.length;
 		grow();
 	}
 
@@ -382,6 +472,30 @@
 			if (event.key === 'Escape') {
 				event.preventDefault();
 				slashDismissed = true;
+				return;
+			}
+		}
+		if (atOpen) {
+			if (atFiles.length) {
+				if (event.key === 'ArrowDown') {
+					event.preventDefault();
+					atIndex = (atIndex + 1) % atFiles.length;
+					return;
+				}
+				if (event.key === 'ArrowUp') {
+					event.preventDefault();
+					atIndex = (atIndex - 1 + atFiles.length) % atFiles.length;
+					return;
+				}
+				if ((event.key === 'Tab' && !event.shiftKey) || (event.key === 'Enter' && !touch)) {
+					event.preventDefault();
+					insertAtFile(atFiles[atIndex] ?? atFiles[0], event.shiftKey);
+					return;
+				}
+			}
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				atDismissed = true;
 				return;
 			}
 		}
@@ -545,12 +659,60 @@
 				</button>
 			{/each}
 		</div>
+	{:else if atOpen}
+		<div class="at-menu" role="listbox" aria-label={t.atTitle}>
+			<div class="at-head">
+				<span class="slash-title">{t.atTitle}</span>
+				<span class="at-hint">{t.atHint}</span>
+			</div>
+			{#if atLoading && !atFiles.length}
+				<div class="at-empty">{t.atLoading}</div>
+			{:else if !atFiles.length}
+				<div class="at-empty">{t.atEmpty}</div>
+			{:else}
+				<div class="at-list">
+					{#each atFiles as file, idx (file.rel)}
+						<div class="at-row" class:on={idx === atIndex}>
+							<button
+								type="button"
+								role="option"
+								aria-selected={idx === atIndex}
+								class="at-pick"
+								onmouseenter={() => (atIndex = idx)}
+								onmousedown={(e) => {
+									e.preventDefault();
+									insertAtFile(file, false);
+								}}
+							>
+								<Icon name="text" size={14} />
+								<span class="at-rel demo-truncate">{file.rel}</span>
+								<span class="at-size">{formatSize(file.size)}</span>
+							</button>
+							<button
+								type="button"
+								class="at-attach"
+								title={t.atAttachTitle}
+								onmouseenter={() => (atIndex = idx)}
+								onmousedown={(e) => {
+									e.preventDefault();
+									insertAtFile(file, true);
+								}}
+							>
+								{t.atAttach}
+							</button>
+						</div>
+					{/each}
+				</div>
+			{/if}
+		</div>
 	{/if}
 	<textarea
 		onpaste={onPaste}
 		bind:this={box}
 		bind:value={draft}
 		oninput={onInput}
+		onclick={syncCursor}
+		onkeyup={syncCursor}
 		onkeydown={onKey}
 		rows="1"
 		placeholder={chat.status === 'offline' ? t.offlinePlaceholder : t.messagePlaceholder(chat.agentName || chat.agent?.name || '')}
@@ -1277,5 +1439,91 @@
 		color: var(--muted);
 		flex: 1;
 		min-width: 0;
+	}
+	.at-menu {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: calc(100% + 8px);
+		z-index: 12;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: var(--card);
+		box-shadow: var(--shadow);
+		padding: 6px;
+		display: grid;
+		gap: 4px;
+	}
+	.at-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		padding-right: 8px;
+	}
+	.at-hint {
+		font-size: 11px;
+		color: var(--muted);
+	}
+	.at-list {
+		max-height: 260px;
+		overflow-y: auto;
+		display: grid;
+		gap: 2px;
+	}
+	.at-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 3px 6px 3px 8px;
+		border-radius: 8px;
+	}
+	.at-row:hover,
+	.at-row.on {
+		background: var(--hover);
+	}
+	.at-pick {
+		all: unset;
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 4px 2px;
+		font-size: 13px;
+		cursor: pointer;
+		color: var(--text);
+	}
+	.at-rel {
+		font-family: var(--mono);
+		font-size: 12.5px;
+		flex: 1;
+		min-width: 0;
+	}
+	.at-size {
+		font-size: 11.5px;
+		color: var(--muted);
+		white-space: nowrap;
+	}
+	.at-attach {
+		all: unset;
+		cursor: pointer;
+		font-size: 11.5px;
+		font-weight: 550;
+		padding: 3px 8px;
+		border-radius: 6px;
+		border: 1px solid var(--line);
+		background: var(--bg);
+		color: var(--text);
+		white-space: nowrap;
+	}
+	.at-attach:hover {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+	.at-empty {
+		font-size: 12.5px;
+		color: var(--muted);
+		padding: 10px;
 	}
 </style>

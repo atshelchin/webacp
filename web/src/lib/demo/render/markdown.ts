@@ -167,14 +167,16 @@ export function renderBlocks(text: string, prev?: Rendered): Rendered {
 }
 
 /** Copy buttons inside rendered Markdown (one listener per container). */
-export function copyCodeButtons(node: HTMLElement) {
+export function copyCodeButtons(node: HTMLElement, labels?: () => { copy: string; copied: string }) {
+	const currentLabels = () => labels?.() ?? { copy: 'Copy', copied: 'Copied' };
 	const onClick = async (event: MouseEvent) => {
 		const button = (event.target as HTMLElement).closest('.copy-code');
 		if (!button) return;
 		const code = button.closest('.code')?.querySelector('pre')?.textContent ?? '';
 		await navigator.clipboard.writeText(code);
-		button.textContent = 'Copied';
-		setTimeout(() => (button.textContent = 'Copy'), 1500);
+		const l = currentLabels();
+		button.textContent = l.copied;
+		setTimeout(() => (button.textContent = currentLabels().copy), 1500);
 	};
 	node.addEventListener('click', onClick);
 	return { destroy: () => node.removeEventListener('click', onClick) };

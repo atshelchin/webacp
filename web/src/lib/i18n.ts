@@ -51,7 +51,23 @@ const DICT = {
 			rename: 'Rename',
 			renameLabel: 'Rename this conversation',
 			removeLabel: 'Remove from the list',
-			computerLabel: 'Computer'
+			computerLabel: 'Computer',
+			searchPlaceholder: 'Filter or ⌘K…',
+			openPalette: 'Search & commands (⌘K)',
+			noMatches: 'No matching conversations.',
+			keptInAppFolder: 'kept in the app’s folder on your computer',
+			liveWaiting: 'Waiting for you',
+			liveBusy: 'Working',
+			liveRunning: 'Running',
+			goalsLabel: "This app's goals",
+			refresh: 'Refresh',
+			refreshing: 'Refreshing…',
+			stepsVerified: 'Steps verified',
+			yourTurn: (s: string) => `Your turn: ${s}`,
+			toCheck: (s: string) => `To check: ${s}`,
+			recheck: (s: string) => `Recheck: ${s}`,
+			convTitleLabel: 'Conversation title',
+			navLabel: 'Conversations'
 		},
 		header: {
 			toggleSidebar: 'Toggle the sidebar',
@@ -381,7 +397,29 @@ const DICT = {
 				review: 'Ask the agent to review current changes',
 				new: 'Start a new conversation',
 				clear: 'Clear current conversation'
-			}
+			},
+			atTitle: 'Workspace files (@)',
+			atLoading: 'Scanning workspace files…',
+			atEmpty: 'No matching files in current folder',
+			atAttach: 'Attach',
+			atAttachTitle: 'Read file content from computer and attach',
+			atHint: 'Tab inserts path · Shift+Enter or Attach includes content'
+		},
+		palette: {
+			label: 'Command palette',
+			placeholder: 'Jump to conversation, switch mode/agent, or run an action…',
+			empty: 'No matching commands or conversations',
+			groupActions: 'Quick actions',
+			groupModes: 'Permission modes',
+			groupAgents: 'Switch agent',
+			groupConversations: 'Conversations',
+			groupFolders: 'Recent folders',
+			actNewChat: 'New conversation',
+			actVoice: 'Start real-time voice conversation',
+			actTerminal: 'Toggle remote web terminal',
+			actConsole: 'Manage agents & computer',
+			actSettings: 'Open workspace settings',
+			navHint: '↑↓ Navigate · Enter Select · Esc Close'
 		},
 		thread: {
 			thoughtFor: (s: number) => `Thought for ${s}s`,
@@ -405,7 +443,24 @@ const DICT = {
 			otherVoicesLabel: 'Other voices',
 			otherVoicesTitle: 'Only the main speaker is kept; these stretches were other voices',
 			otherVoicesText: 'Also heard other voices — left out',
-			notSynced: 'That conversation is not on this device yet (or it has not synced).'
+			notSynced: 'That conversation is not on this device yet (or it has not synced).',
+			copyUser: 'Copy message',
+			reuseUser: 'Edit in composer',
+			brokenBlock: (kind: string) => `This ${kind} could not be read (the JSON is not valid).`,
+			drawingBlock: (kind: string) => `Drawing the ${kind === 'mermaid' ? 'diagram' : kind}…`
+		},
+		notices: {
+			reopenFailedShow: 'This conversation could not be reopened on your computer.',
+			reopenFailedNew: 'The earlier session could not be reopened: this message starts a new one.',
+			nowWith: (name: string) => `Now with ${name}.`,
+			pickedUp: (name: string) => `Picked up ${name} where you left it. What it wrote meanwhile follows.`,
+			stopped: 'Stopped.',
+			stoppedReason: (r: string) => `Stopped: ${r}`,
+			offlineFile: 'Your computer is not connected, so the file cannot be opened.',
+			updateForFiles: 'Update webacp on your computer to open files.',
+			deniedMode: (agent: string, mode: string) => `This computer does not allow ${agent} in mode "${mode}".`,
+			readConvError: (err: string) => `Could not read this conversation from your computer: ${err}`,
+			agentEndedMeanwhile: (name: string) => `The agent on ${name} had ended meanwhile: your next message starts a new session.`
 		},
 		voiceBar: {
 			choosePerm: 'Choose an option on the permission card in chat.',
@@ -548,7 +603,23 @@ const DICT = {
 			rename: '重命名',
 			renameLabel: '重命名此对话',
 			removeLabel: '从列表移除',
-			computerLabel: '电脑'
+			computerLabel: '电脑',
+			searchPlaceholder: '搜索对话或按 ⌘K…',
+			openPalette: '全局搜索与指令面板 (⌘K)',
+			noMatches: '没有匹配的对话。',
+			keptInAppFolder: '保存在本机应用专属目录',
+			liveWaiting: '等待你确认',
+			liveBusy: '执行中',
+			liveRunning: '运行中',
+			goalsLabel: '当前应用目标',
+			refresh: '刷新',
+			refreshing: '刷新中…',
+			stepsVerified: '已验证步骤',
+			yourTurn: (s: string) => `待你处理：${s}`,
+			toCheck: (s: string) => `待核验：${s}`,
+			recheck: (s: string) => `复查：${s}`,
+			convTitleLabel: '对话标题',
+			navLabel: '历史对话'
 		},
 		header: {
 			toggleSidebar: '展开或收起侧边栏',
@@ -876,7 +947,29 @@ const DICT = {
 				review: '发送 /review 检查当前代码改动',
 				new: '开启一段新对话',
 				clear: '清空当前对话'
-			}
+			},
+			atTitle: '引用工作区文件 (@)',
+			atLoading: '正在扫描工作区文件…',
+			atEmpty: '当前目录下没有匹配的文件',
+			atAttach: '附带内容',
+			atAttachTitle: '从电脑读取文件内容并作为附件发送',
+			atHint: 'Tab 插入路径 · Shift+Enter 或「附带内容」直接附加源码'
+		},
+		palette: {
+			label: '快捷指令与搜索',
+			placeholder: '搜索历史对话、切换模式 / Agent 或执行操作…',
+			empty: '没有匹配的指令或对话',
+			groupActions: '快捷操作',
+			groupModes: '权限模式',
+			groupAgents: '切换 Agent',
+			groupConversations: '历史对话',
+			groupFolders: '最近目录',
+			actNewChat: '新建对话',
+			actVoice: '开启实时语音对话',
+			actTerminal: '打开 / 关闭远程终端',
+			actConsole: '管理 Agent 与电脑环境',
+			actSettings: '打开工作台设置',
+			navHint: '↑↓ 选择 · Enter 确认 · Esc 关闭'
 		},
 		thread: {
 			thoughtFor: (s: number) => `思考了 ${s} 秒`,
@@ -900,7 +993,24 @@ const DICT = {
 			otherVoicesLabel: '其他人的声音',
 			otherVoicesTitle: '仅保留主说话人；这些片段为其他人声',
 			otherVoicesText: '检测到其他人声 — 已忽略',
-			notSynced: '此电脑尚无该对话记录（或尚未同步到本地）。'
+			notSynced: '此电脑尚无该对话记录（或尚未同步到本地）。',
+			copyUser: '复制消息',
+			reuseUser: '填入输入框重新编辑',
+			brokenBlock: (kind: string) => `无法解析该 ${kind} 数据（JSON 格式无效）。`,
+			drawingBlock: (kind: string) => `正在绘制${kind === 'mermaid' ? '流程图' : kind === 'chart' ? '图表' : kind === 'graph' ? '函数图像' : kind}…`
+		},
+		notices: {
+			reopenFailedShow: '无法在电脑上重新打开该对话。',
+			reopenFailedNew: '原会话未能重连，本条消息将为你开启新会话。',
+			nowWith: (name: string) => `已切换为 ${name} 继续当前对话。`,
+			pickedUp: (name: string) => `已接管之前运行中的 ${name}，后续输出如下。`,
+			stopped: '已停止生成。',
+			stoppedReason: (r: string) => `已停止（${r}）。`,
+			offlineFile: '电脑当前离线，无法打开该文件。',
+			updateForFiles: '请先更新电脑上的 webacp 再打开文件。',
+			deniedMode: (agent: string, mode: string) => `这台电脑不允许 ${agent} 使用 “${mode}” 模式。`,
+			readConvError: (err: string) => `无法从电脑读取该对话记录：${err}`,
+			agentEndedMeanwhile: (name: string) => `${name} 上原先运行的 Agent 已结束，下一条消息将开启新会话。`
 		},
 		voiceBar: {
 			choosePerm: '请在上方对话卡片中选择是否允许该操作。',
@@ -1101,4 +1211,24 @@ export function optionValueLabel(
 		return ZH_THOUGHT_VALUES[item.value] ?? ZH_THOUGHT_VALUES[item.name] ?? item.name;
 	}
 	return item.name;
+}
+
+const ZH_PERMISSION_LABELS: Record<string, string> = {
+	allow: '允许',
+	'allow once': '允许一次',
+	'allow always': '始终允许',
+	'always allow': '始终允许',
+	yes: '允许',
+	reject: '拒绝',
+	'reject once': '拒绝一次',
+	deny: '拒绝',
+	cancel: '取消'
+};
+
+export function permissionOptionLabel(l: Lang, name: string, kind?: string): string {
+	if (l !== 'zh') return name;
+	const exact = ZH_PERMISSION_LABELS[name.trim().toLowerCase()];
+	if (exact) return exact;
+	if (kind === 'allow_always' && /^always/i.test(name.trim())) return '始终允许';
+	return name;
 }

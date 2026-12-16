@@ -2,6 +2,8 @@
 // agent works), the prompt's content blocks, stopping a turn, and the
 // agent's `session/update`s turned into the transcript's items.
 
+import { get } from 'svelte/store';
+import { lang, ui } from '../../i18n.ts';
 import { dataOf, type Attachment } from '../files/files.ts';
 import { placedInMessage } from '../render/blocks.ts';
 import type { Recording } from '../voice/voice.ts';
@@ -91,8 +93,8 @@ export class Turns extends ChatPart {
 				});
 				result = await chat.conn!.request('session/prompt', { sessionId: chat.sessionId, prompt });
 			}
-			if (result.stopReason === 'cancelled') chat.notice('Stopped.', 'info');
-			else if (result.stopReason !== 'end_turn') chat.notice(`Stopped: ${result.stopReason}`, 'info');
+			if (result.stopReason === 'cancelled') chat.notice(ui(get(lang)).notices.stopped, 'info');
+			else if (result.stopReason !== 'end_turn') chat.notice(ui(get(lang)).notices.stoppedReason(result.stopReason), 'info');
 		} catch (error) {
 			// A dropped connection is not the person's problem: it reconnects
 			// and takes the agent back, with what it wrote meanwhile.

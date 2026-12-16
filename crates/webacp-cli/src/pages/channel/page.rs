@@ -308,7 +308,10 @@ impl Channel {
             // Disk I/O may have taken long enough for the grant to change.
             if matches!(
                 method.as_str(),
-                "_webacp/file/read" | "_webacp/workspace/files" | "_webacp/conversations/read"
+                "_webacp/file/read"
+                    | "_webacp/file/list"
+                    | "_webacp/workspace/files"
+                    | "_webacp/conversations/read"
             ) && !self.revalidate()
             {
                 return;

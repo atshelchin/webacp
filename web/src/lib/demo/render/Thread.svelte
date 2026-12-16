@@ -22,7 +22,7 @@
 	import FileCard from '../files/FileCard.svelte';
 	import FileViewer from '../files/FileViewer.svelte';
 
-	let { chat, starting, checkNotice }: { chat: Chat; starting: boolean; checkNotice: Snippet } = $props();
+	let { chat, starting, checkNotice, onreuse }: { chat: Chat; starting: boolean; checkNotice: Snippet; onreuse?: (text: string) => void } = $props();
 	let scroller: HTMLElement | undefined = $state();
 	let content: HTMLElement | undefined = $state();
 	let atBottom = $state(true);
@@ -120,6 +120,14 @@
 					{#if item.text}<div class="bubble">{item.text}</div>{/if}
 					{#if item.segments && item.segments.some((s) => !s.main)}
 						<div class="speaker-segments" aria-label={t.otherVoicesLabel} title={t.otherVoicesTitle}><span class="ignored">{t.otherVoicesText}</span></div>
+					{/if}
+					{#if item.text}
+						<div class="user-actions">
+							<button class="demo-action" onclick={() => copyMessage(item.id, item.text)} aria-label={t.copyUser} title={t.copyUser}><Icon name={copiedId === item.id ? 'check' : 'copy'} size={14} /></button>
+							{#if onreuse}
+								<button class="demo-action" onclick={() => onreuse(item.text)} aria-label={t.reuseUser} title={t.reuseUser}><Icon name="pencil" size={14} /></button>
+							{/if}
+						</div>
 					{/if}
 				</div>
 			{:else if item.kind === 'agent'}
@@ -286,13 +294,22 @@
 		opacity: 0;
 		transition: opacity 0.15s;
 	}
+	.user-actions {
+		display: flex;
+		gap: 2px;
+		opacity: 0;
+		transition: opacity 0.15s;
+	}
+	.user:hover .user-actions,
+	.user:focus-within .user-actions,
 	.agent:hover .msg-actions,
 	.agent:last-child .msg-actions,
 	.msg-actions:has(.on) {
 		opacity: 1;
 	}
 	@media (hover: none) {
-		.msg-actions {
+		.msg-actions,
+		.user-actions {
 			opacity: 1;
 		}
 	}

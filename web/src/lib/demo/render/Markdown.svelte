@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { lang, ui } from '#lib/i18n.ts';
 	import { copyCodeButtons, loadMath, renderBlocks, waitsForMath, type Rendered } from './markdown.ts';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	let { text, chat }: { text: string; chat?: Chat } = $props();
@@ -41,8 +42,20 @@
 			added.push(...made);
 		}
 		drawn = next;
+		syncCopyLabels();
 		checkFiles(added);
 	}
+
+	function syncCopyLabels() {
+		if (!root) return;
+		const label = ui($lang).cards.copy;
+		for (const btn of root.querySelectorAll('.copy-code')) btn.textContent = label;
+	}
+
+	$effect(() => {
+		void $lang;
+		syncCopyLabels();
+	});
 
 	/** Inline code that may name a file (`files/report.html`) becomes a link to it, once the
 	 * computer says the file is there. Only new nodes: the others were asked about already. */
@@ -86,7 +99,7 @@
 	}
 </script>
 
-<div class="md" bind:this={root} use:copyCodeButtons use:fileLinks></div>
+<div class="md" bind:this={root} use:copyCodeButtons={() => ui($lang).cards} use:fileLinks></div>
 
 <style>
 	.md {

@@ -7,7 +7,8 @@
 	import ProposalReview from './ProposalReview.svelte';
 	import { permission as notifyPermission, supported as notifySupported } from '../chat/notifications.ts';
 	import { said, type Chat, type HistoryEntry } from '../chat/chat.svelte.ts';
-	let { chat, onpick = () => {} }: { chat: Chat; onpick?: () => void } = $props();
+	let { chat, onpick = () => {}, onopenpalette }: { chat: Chat; onpick?: () => void; onopenpalette?: () => void } = $props();
+	let filterQuery = $state('');
 	let refreshing = $state(false);
 	async function refresh() {
 		refreshing = true;
@@ -46,7 +47,15 @@
 	};
 
 	const t = $derived(ui($lang).sidebar);
-	const groups = $derived(groupHistory(chat.history, Date.now(), {
+	const filteredHistory = $derived.by(() => {
+		const q = filterQuery.trim().toLowerCase();
+		if (!q) return chat.history;
+		return chat.history.filter((h) => {
+			const hay = `${said(h.title)} ${h.agentName ?? ''} ${h.cwd ?? ''}`.toLowerCase();
+			return hay.includes(q);
+		});
+	});
+	const groups = $derived(groupHistory(filteredHistory, Date.now(), {
 		today: t.today,
 		week: t.week,
 		older: t.older
@@ -66,6 +75,26 @@
 		<button type="button" class="new" onclick={() => (chat.newChat(), onpick())} disabled={!chat.device}>
 			<Icon name="plus" size={16} /> {t.newChat}
 		</button>
+		{#if chat.device}
+			<div class="search-row">
+				<Icon name="search" size={14} />
+				<input
+					type="search"
+					bind:value={filterQuery}
+					placeholder={t.searchPlaceholder}
+					aria-label={t.searchPlaceholder}
+					onkeydown={(e) => {
+						if (e.key === 'Escape' && filterQuery) {
+							e.stopPropagation();
+							filterQuery = '';
+						}
+					}}
+				/>
+				{#if onopenpalette}
+					<button type="button" class="kbd-btn" onclick={onopenpalette} title={t.openPalette}>⌘K</button>
+				{/if}
+			</div>
+		{/if}
 	</div>
 
 	{#if chat.device && canAskNotify}
@@ -80,23 +109,23 @@
 	{/if}
 
 	{#if chat.inAppFolder && (chat.s.loopWarning || chat.goals.length || chat.proposals.some((p) => p.status === 'open'))}
-		<section class="loop" aria-label="This app's goals">
+		<section class="loop" aria-label={t.goalsLabel}>
 			{#if chat.s.loopWarning}
 				<div class="warning" role="status">
 					{chat.s.loopWarning}
-					<button type="button" class="link demo-link" disabled={refreshing || chat.status !== 'online'} onclick={refresh}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
+					<button type="button" class="link demo-link" disabled={refreshing || chat.status !== 'online'} onclick={refresh}>{refreshing ? t.refreshing : t.refresh}</button>
 				</div>
 			{/if}
 			{#each chat.goals as goal (goal.file)}
 				<div class="goal">
 					<div class="goal-head">
 						<span class="goal-title demo-truncate" title={goal.doneWhen ?? ''}>{goal.title}</span>
-						{#if goal.steps.total}<span class="count" title="Steps verified">{goal.steps.verified}/{goal.steps.total}</span>{/if}
+						{#if goal.steps.total}<span class="count" title={t.stepsVerified}>{goal.steps.verified}/{goal.steps.total}</span>{/if}
 					</div>
 					{#if goal.kind}<div class="line kind" title={goal.feedback ?? ''}>{goal.kind}</div>{/if}
-					{#each goal.waiting as step}<div class="line waiting">Your turn: {step}</div>{/each}
-					{#each goal.toVerify as step}<div class="line verify">To check: {step}</div>{/each}
-					{#if goal.recheck?.due}<div class="line due">Recheck: {goal.recheck.text.replace(/^\d{4}-\d{2}-\d{2}\s*/, '')}</div>{/if}
+					{#each goal.waiting as step}<div class="line waiting">{t.yourTurn(step)}</div>{/each}
+					{#each goal.toVerify as step}<div class="line verify">{t.toCheck(step)}</div>{/each}
+					{#if goal.recheck?.due}<div class="line due">{t.recheck(goal.recheck.text.replace(/^\d{4}-\d{2}-\d{2}\s*/, ''))}</div>{/if}
 				</div>
 			{/each}
 			{#each chat.proposals.filter((p) => p.status === 'open') as proposal (proposal.file)}
@@ -107,7 +136,7 @@
 		</section>
 	{/if}
 
-	<nav class="history" aria-label="Conversations">
+	<nav class="history" aria-label={t.navLabel}>
 		{#each groups as group (group.label)}
 			<div class="group">{group.label}</div>
 			{#each group.entries as entry (entry.sessionId)}
@@ -115,12 +144,12 @@
 				{@const ed = editing?.id === entry.sessionId ? editing : null}
 				<div class="entry" class:current={entry.sessionId === chat.conversation}>
 					{#if ed}
-						<input class="rename" bind:value={ed.draft} use:focusSelect aria-label="Conversation title" spellcheck="false"
+						<input class="rename" bind:value={ed.draft} use:focusSelect aria-label={t.convTitleLabel} spellcheck="false"
 							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitEdit(); } else if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); } }}
 							onblur={commitEdit} />
 					{:else}
-						<button type="button" class="open" onclick={() => (chat.openHistory(entry), onpick())} title="{entry.agentName} · {entry.record ? 'kept in the app’s folder on your computer' : entry.cwd}"
-							>{#if live}<span class="live {live}" title={live === 'waiting' ? 'Waiting for you' : live === 'busy' ? 'Working' : 'Running'}></span>{/if}{#if entry.record}<span class="kept"><Icon name="data" size={12} /></span>{/if}{said(entry.title)}</button
+						<button type="button" class="open" onclick={() => (chat.openHistory(entry), onpick())} ondblclick={() => startEdit(entry)} title="{entry.agentName} · {entry.record ? t.keptInAppFolder : entry.cwd}"
+							>{#if live}<span class="live {live}" title={live === 'waiting' ? t.liveWaiting : live === 'busy' ? t.liveBusy : t.liveRunning}></span>{/if}{#if entry.record}<span class="kept"><Icon name="data" size={12} /></span>{/if}<span class="entry-title demo-truncate">{said(entry.title)}</span>{#if entry.agentName}<span class="agent-tag">{entry.agentName}</span>{/if}</button
 						>
 						<button type="button" class="rename-btn" onclick={() => startEdit(entry)} aria-label={t.renameLabel} title={t.rename}><Icon name="pencil" size={13} /></button>
 					{/if}
@@ -128,7 +157,7 @@
 				</div>
 			{/each}
 		{:else}
-			{#if chat.device}<p class="empty">{t.empty}</p>{/if}
+			{#if chat.device}<p class="empty">{filterQuery.trim() ? t.noMatches : t.empty}</p>{/if}
 		{/each}
 	</nav>
 
@@ -244,6 +273,45 @@
 		background: var(--hover);
 		border-color: var(--line-strong);
 	}
+	.search-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 4px 6px 4px 9px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		background: var(--card);
+		color: var(--muted);
+	}
+	.search-row:focus-within {
+		border-color: var(--accent);
+	}
+	.search-row input {
+		all: unset;
+		flex: 1;
+		min-width: 0;
+		font-size: 12.5px;
+		color: var(--text);
+	}
+	.search-row input::placeholder {
+		color: var(--muted);
+	}
+	.kbd-btn {
+		all: unset;
+		cursor: pointer;
+		font-family: var(--mono);
+		font-size: 10.5px;
+		font-weight: 600;
+		padding: 1px 5px;
+		border-radius: 4px;
+		border: 1px solid var(--line);
+		color: var(--muted);
+		background: var(--panel);
+	}
+	.kbd-btn:hover {
+		color: var(--text);
+		border-color: var(--line-strong);
+	}
 	.history {
 		flex: 1;
 		overflow-y: auto;
@@ -275,12 +343,25 @@
 		all: unset;
 		flex: 1;
 		min-width: 0;
+		display: flex;
+		align-items: center;
 		padding: 7px 8px;
 		font-size: 13.5px;
-		white-space: nowrap;
+		cursor: pointer;
+	}
+	.entry-title {
+		flex: 1;
+		min-width: 0;
+	}
+	.agent-tag {
+		font-size: 10.5px;
+		color: var(--muted);
+		margin-left: 6px;
+		max-width: 68px;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		cursor: pointer;
+		white-space: nowrap;
+		flex: none;
 	}
 	.loop {
 		margin: 4px 4px 8px;

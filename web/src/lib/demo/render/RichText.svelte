@@ -3,6 +3,7 @@
 	// blocks it wrote (charts, graphs, diagrams) drawn where they stand.
 	// Parts are keyed by position, so a finished figure is not redrawn while
 	// the rest of the message streams in.
+	import { lang, ui } from '#lib/i18n.ts';
 	import LoadingDots from '../ui/LoadingDots.svelte';
 	import Markdown from './Markdown.svelte';
 	import GraphCard from './GraphCard.svelte';
@@ -16,6 +17,7 @@
 	// While it streams, the message is cut and drawn once a frame, not once a chunk.
 	const shown = new PerFrame(() => text);
 	const parts = $derived(splitMessage(shown.current));
+	const t = $derived(ui($lang).thread);
 </script>
 
 {#each parts as part, k (k)}
@@ -34,7 +36,7 @@
 		<div class="figure"><MermaidBlock source={part.source} /></div>
 	{:else if part.kind === 'pending'}
 		<div class="figure pending" class:broken={part.broken}>
-			{#if part.broken}This {part.lang} could not be read (the JSON is not valid).{:else}<LoadingDots /> Drawing the {part.lang === 'mermaid' ? 'diagram' : part.lang}…{/if}
+			{#if part.broken}{t.brokenBlock(part.lang)}{:else}<LoadingDots /> {t.drawingBlock(part.lang)}{/if}
 		</div>
 	{/if}
 {/each}

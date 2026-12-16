@@ -3,6 +3,8 @@
 // taken back (`_webacp/resume`), switched to another agent or conversation,
 // and stopped. One change at a time.
 
+import { get } from 'svelte/store';
+import { lang, ui } from '../../i18n.ts';
 import { RpcError } from '../../../../../clients/ts/rpc.ts';
 import type { HistoryEntry, Parked, Restored } from './types.ts';
 import { ChatPart, message, recordFile, saveJson } from './util.ts';
@@ -51,7 +53,7 @@ export class Lifecycle extends ChatPart {
 		} catch {
 			chat.phase = 'idle';
 			// A recorded conversation goes on in a new session that reads the record.
-			if (!restored.record) chat.notice(replay === 'show' ? 'This conversation could not be reopened on your computer.' : 'The earlier session could not be reopened: this message starts a new one.', 'info');
+			if (!restored.record) chat.notice(replay === 'show' ? ui(get(lang)).notices.reopenFailedShow : ui(get(lang)).notices.reopenFailedNew, 'info');
 			return false;
 		} finally {
 			chat.replay = null;
@@ -203,7 +205,7 @@ export class Lifecycle extends ChatPart {
 			chat.sessionId = '';
 			chat.modes = null;
 			chat.phase = 'idle';
-			chat.notice(`Now with ${chat.agent?.name ?? id}.`, 'info');
+			chat.notice(ui(get(lang)).notices.nowWith(chat.agent?.name ?? id), 'info');
 			chat.config.cachedOptions();
 			if (running) await this.exclusive(() => this.stopAgent());
 			return;
@@ -294,7 +296,7 @@ export class Lifecycle extends ChatPart {
 			chat.config.cachedOptions();
 			chat.phase = 'ready';
 			if (chat.info) chat.info.parked = [];
-			if (!quiet) chat.notice(`Picked up ${chat.agentName} where you left it. What it wrote meanwhile follows.`, 'info');
+			if (!quiet) chat.notice(ui(get(lang)).notices.pickedUp(chat.agentName), 'info');
 			chat.offerResume = false;
 		} catch (error) {
 			chat.phase = 'idle';

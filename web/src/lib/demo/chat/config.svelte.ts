@@ -3,6 +3,8 @@
 // person's choices kept per agent for the next sessions, and changes made
 // during a reply held until the turn ends.
 
+import { get } from 'svelte/store';
+import { lang, ui } from '../../i18n.ts';
 import type { ConfigChoice, Mode, ModeState } from './types.ts';
 import { ChatPart, loadJson, message, saveJson } from './util.ts';
 
@@ -199,7 +201,7 @@ export class Config extends ChatPart {
 		const chat = this.chat;
 		if (!chat.modes) return;
 		if (chat.agent?.deniedModes?.includes(id)) {
-			chat.notice(`This computer does not allow ${chat.agentName || chat.agentId} in mode "${id}".`, 'error');
+			chat.notice(ui(get(lang)).notices.deniedMode(chat.agentName || chat.agentId, id), 'error');
 			return;
 		}
 		const choices = chat.s.choices;

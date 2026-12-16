@@ -6,6 +6,7 @@
 	import { Hub } from '#lib/demo/chat/hub.svelte.ts';
 	import Icon from '#lib/demo/ui/Icon.svelte';
 	import Composer from '#lib/demo/ui/Composer.svelte';
+	import CommandPalette from '#lib/demo/ui/CommandPalette.svelte';
 	import Sidebar from '#lib/demo/ui/Sidebar.svelte';
 	import PairingView from '#lib/demo/devices/PairingView.svelte';
 	import VoiceBar from '#lib/demo/voice/VoiceBar.svelte';
@@ -87,7 +88,16 @@
 	const shortCwd = $derived(chat.inAppFolder ? t.workspace.thisAppFolder : chat.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join('/'));
 	let threadAttempt = $state(0);
 	let toolsOpen = $state(false);
+	let paletteOpen = $state(false);
 	let composer: ReturnType<typeof Composer> | undefined = $state();
+
+	function onGlobalKey(event: KeyboardEvent) {
+		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !event.altKey) {
+			if (!paired) return;
+			event.preventDefault();
+			paletteOpen = !paletteOpen;
+		}
+	}
 
 	const paired = $derived(!!chat.device && !chat.adding);
 	$effect(() => {
@@ -137,13 +147,14 @@
 </script>
 
 <svelte:head><title>webacp</title></svelte:head>
+<svelte:window onkeydown={onGlobalKey} />
 {#snippet checkNotice()}
 	{#if chat.checkNotice}<div class="banner"><Icon name="check" size={15} /> {chat.checkNotice} <button type="button" class="link" onclick={() => (chat.checkNotice = '')}>{t.workspace.dismiss}</button></div>{/if}
 {/snippet}
 
 {#key chat.s}
 <div class="app" class:with-sidebar={sidebarOpen} class:with-tools={toolsOpen && paired} lang={$lang}>
-	{#if sidebarOpen}<Sidebar {chat} onpick={() => narrow && (sidebarOpen = false)} />{/if}
+	{#if sidebarOpen}<Sidebar {chat} onpick={() => narrow && (sidebarOpen = false)} onopenpalette={() => (paletteOpen = true)} />{/if}
 
 	<main>
 		<header>
@@ -304,7 +315,7 @@
 				{#await import('#lib/demo/render/Thread.svelte')}
 					<div class="center" role="status">{t.workspace.loadingThread}</div>
 				{:then view}
-					<view.default {chat} {starting} {checkNotice} />
+					<view.default {chat} {starting} {checkNotice} onreuse={(text) => { if (chat.voiceMode) void chat.setVoiceMode(false); queueMicrotask(() => composer?.fill(text)); }} />
 				{:catch}
 					<div class="center" role="alert">
 						<p>{t.workspace.loadError}</p>
@@ -313,7 +324,7 @@
 				{/await}
 			{/key}
 			<div class="dock">
-				{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer {chat} />{/if}
+				{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer bind:this={composer} {chat} />{/if}
 				<p class="fine">{t.workspace.fineLine(chat.modes ? modeLabel($lang, chat.modes.available.find((m) => m.id === chat.modes?.current) ?? { id: chat.modes.current, name: chat.modes.current }) : undefined)}</p>
 			</div>
 		{/if}
@@ -355,6 +366,8 @@
 <div class="toasts" aria-live="polite">
 	{#each chat.toasts as toast (toast.id)}<div class="toast"><span class="from">{t.workspace.fromAgent}</span>{toast.text}</div>{/each}
 </div>
+
+<CommandPalette {chat} open={paletteOpen} onclose={() => (paletteOpen = false)} />
 
 <style>
 	.app {

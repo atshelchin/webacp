@@ -2,10 +2,13 @@
 // folders, sharing another one, the folder the agent works in, and opening
 // a file the agent named (in the conversation, or in the file viewer).
 
+import { get } from 'svelte/store';
+import { lang, ui } from '../../i18n.ts';
 import { RpcError } from '../../../../../clients/ts/rpc.ts';
 import { fileLink, kindOf } from '../../files/link.ts';
+import type { Attachment } from '../files/files.ts';
 import { withoutLine } from '../files/path.ts';
-import type { FolderList } from './types.ts';
+import type { FolderList, WorkspaceFileEntry } from './types.ts';
 import { ChatPart, atLeast, message, nextId, saveJson } from './util.ts';
 
 export class Files extends ChatPart {
@@ -63,11 +66,11 @@ export class Files extends ChatPart {
 		const chat = this.chat;
 		path = this.#onComputer(path);
 		if (!chat.conn || chat.status !== 'online' || !chat.device) {
-			chat.notice('Your computer is not connected, so the file cannot be opened.', 'info');
+			chat.notice(ui(get(lang)).notices.offlineFile, 'info');
 			return;
 		}
 		const failed = (error: unknown) => {
-			if (error instanceof RpcError && error.code === -32601) chat.notice('Update webacp on your computer to open files.', 'info');
+			if (error instanceof RpcError && error.code === -32601) chat.notice(ui(get(lang)).notices.updateForFiles, 'info');
 			else chat.notice(message(error), 'error');
 		};
 		// Before 0.9 a device reads whole files only.
@@ -148,4 +151,76 @@ export class Files extends ChatPart {
 			setTimeout(() => URL.revokeObjectURL(url), 10_000);
 		}
 	}
+
+	#listCache: { key: string; at: number; files: WorkspaceFileEntry[]; truncated: boolean } | null = null;
+	#remoteAttId = 1;
+
+	/** Bounded search of files inside the current workspace folder for `@` mentions. */
+	async listWorkspaceFiles(query = ''): Promise<WorkspaceFileEntry[]> {
+		const chat = this.chat;
+		if (!chat.conn || chat.status !== 'online' || !chat.cwd) return [];
+		const q = query.trim().toLowerCase();
+		const cacheKey = `${chat.device?.id ?? ''}:${chat.cwd}`;
+		const fresh = this.#listCache && this.#listCache.key === cacheKey && Date.now() - this.#listCache.at < 15_000;
+		if (fresh && (!this.#listCache!.truncated || !q)) {
+			return filterAndRankFiles(this.#listCache!.files, q, 30);
+		}
+		try {
+			const res = await chat.conn.request<{ files?: WorkspaceFileEntry[]; truncated?: boolean }>('_webacp/file/list', {
+				cwd: chat.cwd,
+				query: q && fresh && this.#listCache?.truncated ? q : '',
+				limit: q ? 30 : 60
+			});
+			const list = Array.isArray(res?.files) ? res.files : [];
+			if (!q || !fresh) {
+				this.#listCache = { key: cacheKey, at: Date.now(), files: list, truncated: !!res?.truncated };
+			}
+			return filterAndRankFiles(list, q, 30);
+		} catch {
+			return [];
+		}
+	}
+
+	/** Read a workspace file from the computer and convert it into a composer Attachment. */
+	async attachWorkspaceFile(pathOrRel: string): Promise<Attachment> {
+		const chat = this.chat;
+		if (!chat.conn || chat.status !== 'online') throw new Error(ui(get(lang)).notices.offlineFile);
+		const path = this.#onComputer(pathOrRel);
+		const file = await chat.conn.request<{ path: string; name: string; mime: string; size: number; text?: string; base64?: string }>('_webacp/file/read', {
+			path,
+			preview: true
+		});
+		const id = -(this.#remoteAttId++);
+		const name = file.name || path.split(/[\\/]/).pop() || pathOrRel;
+		const mime = file.mime || 'application/octet-stream';
+		const size = Number.isFinite(file.size) ? file.size : 0;
+		if (mime.startsWith('image/') && file.base64) {
+			return { id, name, mime, size, kind: 'image', dataUrl: `data:${mime};base64,${file.base64}` };
+		}
+		if (file.text !== undefined) {
+			return { id, name, mime, size, kind: 'text', text: file.text };
+		}
+		return { id, name, mime, size, kind: 'other' };
+	}
+}
+
+function filterAndRankFiles(files: WorkspaceFileEntry[], query: string, limit: number): WorkspaceFileEntry[] {
+	const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
+	const filtered = tokens.length
+		? files.filter((f) => {
+				const rel = f.rel.toLowerCase();
+				return tokens.every((tok) => rel.includes(tok));
+			})
+		: [...files];
+	if (query) {
+		filtered.sort((a, b) => {
+			const ar = a.rel.toLowerCase();
+			const br = b.rel.toLowerCase();
+			const af = ar.split('/').pop() ?? ar;
+			const bf = br.split('/').pop() ?? br;
+			const tier = (f: string, r: string) => (f === query ? 0 : f.startsWith(query) ? 1 : f.includes(query) ? 2 : r.startsWith(query) ? 3 : 4);
+			return tier(af, ar) - tier(bf, br) || ar.length - br.length || ar.localeCompare(br);
+		});
+	}
+	return filtered.slice(0, limit);
 }

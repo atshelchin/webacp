@@ -11,6 +11,8 @@ import { pairingStore } from './pairing-store.mjs';
 register('./svelte-hooks.mjs', import.meta.url);
 const { Hub } = await import('../../src/lib/demo/chat/hub.svelte.ts');
 const { Config, readModes, defaultModesFor } = await import('../../src/lib/demo/chat/config.svelte.ts');
+const { Files } = await import('../../src/lib/demo/chat/files.ts');
+const { permissionOptionLabel } = await import('../../src/lib/i18n.ts');
 const { said } = await import('../../src/lib/demo/chat/util.ts');
 
 test('the demo still offers Cursor and custom agents can have Object prototype names', () => {
@@ -584,4 +586,60 @@ test('defaultModesFor provides fallback modes for restored sessions and cycleMod
 	assert.equal(chat.modes?.current, 'accept-edits');
 	await config.cycleMode(1);
 	assert.equal(chat.modes?.current, 'auto');
+});
+
+test('Files.listWorkspaceFiles caches/ranks matches and attachWorkspaceFile builds attachments', async () => {
+	let listCalls = 0;
+	const chat = {
+		status: 'online',
+		cwd: '/repo',
+		device: { id: 'dev-1' },
+		conn: {
+			async request(method, params) {
+				if (method === '_webacp/file/list') {
+					listCalls++;
+					return {
+						truncated: false,
+						files: [
+							{ path: '/repo/README.md', rel: 'README.md', size: 120 },
+							{ path: '/repo/src/lib/Composer.svelte', rel: 'src/lib/Composer.svelte', size: 4200 },
+							{ path: '/repo/src/routes/+page.svelte', rel: 'src/routes/+page.svelte', size: 3100 }
+						]
+					};
+				}
+				if (method === '_webacp/file/read') {
+					if (params.path.endsWith('.png')) {
+						return { path: params.path, name: 'shot.png', mime: 'image/png', size: 16, base64: 'AAAA' };
+					}
+					return { path: params.path, name: 'Composer.svelte', mime: 'text/plain', size: 19, text: '<textarea />' };
+				}
+				throw new Error(`unexpected method: ${method}`);
+			}
+		},
+		items: [],
+		notice() {}
+	};
+	const files = new Files(chat);
+	const first = await files.listWorkspaceFiles('');
+	assert.equal(first.length, 3);
+	const ranked = await files.listWorkspaceFiles('composer');
+	assert.equal(listCalls, 1, 'non-truncated unfiltered list is reused from cache');
+	assert.equal(ranked[0]?.rel, 'src/lib/Composer.svelte');
+
+	const textAtt = await files.attachWorkspaceFile('src/lib/Composer.svelte');
+	assert.equal(textAtt.kind, 'text');
+	assert.equal(textAtt.text, '<textarea />');
+	assert.equal(textAtt.name, 'Composer.svelte');
+
+	const imgAtt = await files.attachWorkspaceFile('/repo/shot.png');
+	assert.equal(imgAtt.kind, 'image');
+	assert.equal(imgAtt.dataUrl, 'data:image/png;base64,AAAA');
+});
+
+test('permissionOptionLabel preserves English and translates Chinese option labels', () => {
+	assert.equal(permissionOptionLabel('en', 'Allow once', 'allow_once'), 'Allow once');
+	assert.equal(permissionOptionLabel('zh', 'Allow', 'allow_once'), '允许');
+	assert.equal(permissionOptionLabel('zh', 'Allow once', 'allow_once'), '允许一次');
+	assert.equal(permissionOptionLabel('zh', 'Always allow tools', 'allow_always'), '始终允许');
+	assert.equal(permissionOptionLabel('zh', 'Reject', 'reject_once'), '拒绝');
 });

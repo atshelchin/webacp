@@ -222,6 +222,228 @@ impl Channel {
             .map_err(|_| (INVALID_PARAMS, "file reader stopped".into()))?
     }
 
+    /// `_webacp/file/list {cwd?, query?, limit?}` → `{cwd, files: [{path, rel, size}], truncated}`:
+    /// bounded workspace file search for `@` mentions, inside shared folders (or this app's own).
+    /// Never follows symlinks, skips build/dependency directories, and excludes files matching [`sensitive`].
+    pub(super) async fn list_files(&mut self, params: Value) -> Result<Value, Refusal> {
+        let raw = params
+            .get("cwd")
+            .or_else(|| params.get("path"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let fallback = self.cwd.as_deref().and_then(|p| p.to_str()).unwrap_or("");
+        let target = if raw.is_empty() { fallback } else { raw };
+        let dir = self.page_dir(target)?;
+        let query = params
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let limit = params
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(30)
+            .clamp(1, 60) as usize;
+        tokio::task::spawn_blocking(move || Self::scan_workspace_files(&dir, &query, limit))
+            .await
+            .map_err(|_| (INVALID_PARAMS, "file scanner stopped".into()))?
+    }
+
+    fn page_dir(&self, raw: &str) -> Result<PathBuf, Refusal> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Err((INVALID_PARAMS, "`cwd` is empty".into()));
+        }
+        let path = match raw
+            .strip_prefix("~")
+            .filter(|r| r.is_empty() || r.starts_with(['/', '\\']))
+        {
+            Some(rest) => crate::device::home::home_dir()
+                .ok_or((
+                    INVALID_PARAMS,
+                    "this computer has no home folder".to_string(),
+                ))?
+                .join(rest.trim_start_matches(['/', '\\'])),
+            None => crate::paths::named(&self.cwd.clone().unwrap_or_default(), raw),
+        };
+        let workspace = self.workspace();
+        let folders: Vec<PathBuf> = self
+            .cfg
+            .roots()
+            .into_iter()
+            .chain(workspace.clone())
+            .collect();
+        let (dir, _) = crate::paths::inside_any(&folders, &path, SHARED).map_err(|_| {
+            let inside_shared = crate::paths::resolve(&path)
+                .is_some_and(|resolved| folders.iter().any(|f| resolved.starts_with(f)));
+            if inside_shared {
+                (
+                    INVALID_PARAMS,
+                    format!("{}: no such folder", path.display()),
+                )
+            } else {
+                (
+                    INVALID_PARAMS,
+                    format!(
+                        "{} is not inside a folder this computer shares",
+                        path.display()
+                    ),
+                )
+            }
+        })?;
+        let in_workspace = workspace.as_ref().is_some_and(|w| dir.starts_with(w));
+        let own = self
+            .cfg
+            .home
+            .dir()
+            .canonicalize()
+            .is_ok_and(|home| dir.starts_with(home));
+        if (own && !in_workspace) || sensitive(&dir) {
+            return Err((
+                POLICY_DENIED,
+                format!(
+                    "{} may hold passwords or keys: webacp does not send it to pages",
+                    dir.display()
+                ),
+            ));
+        }
+        let meta = std::fs::metadata(&dir).map_err(|e| {
+            (
+                INVALID_PARAMS,
+                format!("cannot read {}: {e}", dir.display()),
+            )
+        })?;
+        if !meta.is_dir() {
+            return Err((INVALID_PARAMS, format!("{} is not a folder", dir.display())));
+        }
+        Ok(dir)
+    }
+
+    fn scan_workspace_files(dir: &Path, query: &str, limit: usize) -> Result<Value, Refusal> {
+        const MAX_SCAN_FILES: usize = 4_000;
+        const MAX_SCAN_DEPTH: usize = 6;
+        const SKIP_DIRS: &[&str] = &[
+            "node_modules",
+            "target",
+            ".git",
+            ".svelte-kit",
+            "dist",
+            "build",
+            ".next",
+            "__pycache__",
+            ".venv",
+            "venv",
+            "coverage",
+            ".turbo",
+            "out",
+        ];
+
+        struct Match {
+            tier: u8,
+            depth: usize,
+            rel: String,
+            rel_lower: String,
+            path: PathBuf,
+            size: u64,
+        }
+
+        let tokens: Vec<&str> = query.split_whitespace().collect();
+        let mut queue = std::collections::VecDeque::from([(dir.to_path_buf(), 0usize)]);
+        let mut visited = 0usize;
+        let mut matches: Vec<Match> = Vec::new();
+
+        'walk: while let Some((folder, depth)) = queue.pop_front() {
+            let Ok(entries) = std::fs::read_dir(&folder) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() {
+                    continue;
+                }
+                let entry_path = entry.path();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if ft.is_dir() {
+                    if depth < MAX_SCAN_DEPTH
+                        && !name.starts_with('.')
+                        && !SKIP_DIRS.contains(&name.as_str())
+                    {
+                        queue.push_back((entry_path, depth + 1));
+                    }
+                    continue;
+                }
+                if !ft.is_file() {
+                    continue;
+                }
+                visited += 1;
+                if sensitive(&entry_path) {
+                    if visited >= MAX_SCAN_FILES {
+                        break 'walk;
+                    }
+                    continue;
+                }
+                let Ok(rel_path) = entry_path.strip_prefix(dir) else {
+                    continue;
+                };
+                let rel = rel_path.to_string_lossy().replace('\\', "/");
+                let rel_lower = rel.to_lowercase();
+                if !tokens.iter().all(|tok| rel_lower.contains(tok)) {
+                    if visited >= MAX_SCAN_FILES {
+                        break 'walk;
+                    }
+                    continue;
+                }
+                let file_lower = name.to_lowercase();
+                let tier = if query.is_empty() || file_lower == query {
+                    0
+                } else if file_lower.starts_with(query) {
+                    1
+                } else if file_lower.contains(query) {
+                    2
+                } else if rel_lower.starts_with(query) {
+                    3
+                } else {
+                    4
+                };
+                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                matches.push(Match {
+                    tier,
+                    depth,
+                    rel,
+                    rel_lower,
+                    path: entry_path,
+                    size,
+                });
+                if visited >= MAX_SCAN_FILES {
+                    break 'walk;
+                }
+            }
+        }
+
+        matches.sort_by(|a, b| {
+            (a.tier, a.depth, a.rel.len(), &a.rel_lower).cmp(&(
+                b.tier,
+                b.depth,
+                b.rel.len(),
+                &b.rel_lower,
+            ))
+        });
+        matches.truncate(limit);
+        let files: Vec<Value> = matches
+            .into_iter()
+            .map(|m| json!({ "path": m.path, "rel": m.rel, "size": m.size }))
+            .collect();
+        Ok(json!({
+            "cwd": dir,
+            "files": files,
+            "truncated": visited >= MAX_SCAN_FILES,
+        }))
+    }
+
     fn read_contents(
         file: PathBuf,
         meta: std::fs::Metadata,

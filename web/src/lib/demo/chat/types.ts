@@ -43,6 +43,7 @@ export type DeviceInfo = {
 export type Recorded = { sessionId: string; agent?: string; cwd?: string; title: string; started: number; updated: number; file: string; segments?: { sessionId: string; agent?: string; file?: string }[] };
 
 export type FolderList = { path: string | null; parent: string | null; folders: { name: string; path: string }[]; truncated?: boolean; home?: string };
+export type WorkspaceFileEntry = { path: string; rel: string; size: number };
 /** A message written while the agent was busy, sent when its turn ends. */
 export type Queued = { id: number; text: string; attachments: Attachment[]; recording?: Recording; heard?: string };
 export type Mode = { id: string; name: string; description?: string };

@@ -227,7 +227,7 @@ export class Connection extends ChatPart {
 				this.#lost = '';
 				const parked = loaded.parked?.find((p) => p.sessions.includes(lost));
 				if (parked) chat.resume(parked, true);
-				else if (chat.items.length) chat.notice(`The agent on ${loaded.name} had ended meanwhile: your next message starts a new session.`, 'info');
+				else if (chat.items.length) chat.notice(ui(get(lang)).notices.agentEndedMeanwhile(loaded.name), 'info');
 			}
 			chat.keeping.restoreLast(loaded);
 			// A computer getting speech (by itself after an update, or for another page): show how far it is.

@@ -4,6 +4,8 @@
 // the app's folder, titled by the first prompt, the agent or the person, and
 // a recorded conversation shown from the device's record.
 
+import { get } from 'svelte/store';
+import { lang, ui } from '../../i18n.ts';
 import type { Attachment } from '../files/files.ts';
 import { dropTranscript } from './transcripts.ts';
 import type { SyncState } from './history-sync.ts';
@@ -164,7 +166,7 @@ export class Conversations extends ChatPart {
 			}
 		} catch (error) {
 			if (!current()) return true;
-			chat.notice(`Could not read this conversation from your computer: ${message(error)}`, 'error');
+			chat.notice(ui(get(lang)).notices.readConvError(message(error)), 'error');
 			return false;
 		}
 		if (!current()) return true;

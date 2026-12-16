@@ -675,3 +675,50 @@ async fn program_keys_cannot_install_speech_or_manage_roots() {
         assert_eq!(answer["error"]["code"], POLICY_DENIED, "{method}: {answer}");
     }
 }
+
+#[tokio::test]
+async fn file_list_ranks_shared_files_and_hides_secrets_and_outside_paths() {
+    let d = Device::new("file-list");
+    let root = d.cfg.roots()[0].clone();
+    std::fs::create_dir_all(root.join("src/lib")).unwrap();
+    std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+    std::fs::write(root.join("src/Composer.svelte"), "<textarea />").unwrap();
+    std::fs::write(root.join("src/lib/config.ts"), "export const x = 1;").unwrap();
+    std::fs::write(
+        root.join("node_modules/pkg/index.js"),
+        "module.exports = {}",
+    )
+    .unwrap();
+    std::fs::write(root.join(".env"), "SECRET=123").unwrap();
+    std::fs::write(root.join("id_ed25519"), "PRIVATE KEY").unwrap();
+
+    let outside = d.base.join("outside-dir");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret.txt"), "nope").unwrap();
+
+    let mut page = d.connect(1, "k1").await;
+    let id = page.request("_webacp/file/list", json!({ "cwd": root }));
+    let (all, _) = page.answer(id).await;
+    let rels: Vec<&str> = all["result"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["rel"].as_str().unwrap())
+        .collect();
+    assert!(rels.contains(&"src/Composer.svelte"), "{rels:?}");
+    assert!(rels.contains(&"src/lib/config.ts"), "{rels:?}");
+    assert!(!rels.iter().any(|r| r.contains(".env")), "{rels:?}");
+    assert!(!rels.iter().any(|r| r.contains("id_ed25519")), "{rels:?}");
+    assert!(!rels.iter().any(|r| r.contains("node_modules")), "{rels:?}");
+
+    let id = page.request(
+        "_webacp/file/list",
+        json!({ "cwd": root, "query": "composer" }),
+    );
+    let (q, _) = page.answer(id).await;
+    assert_eq!(q["result"]["files"][0]["rel"], "src/Composer.svelte");
+
+    let id = page.request("_webacp/file/list", json!({ "cwd": outside }));
+    let (denied, _) = page.answer(id).await;
+    assert!(denied.get("error").is_some(), "{denied}");
+}

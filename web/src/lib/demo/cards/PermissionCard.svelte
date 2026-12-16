@@ -1,7 +1,7 @@
 <script lang="ts">
 	import './requests.css';
 	import '../ui/controls.css';
-	import { lang, ui } from '#lib/i18n.ts';
+	import { lang, permissionOptionLabel, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import type { Item } from '../chat/chat.svelte.ts';
 	type Permission = Extract<Item, { kind: 'permission' }>;
@@ -12,7 +12,7 @@
 
 {#if item.answer}
 	<div class="answered" title={item.title}>
-		<Icon name="shield" size={13} /><span class="what demo-truncate">{item.auto ? t.autoApproved : item.callId ? t.youChose : item.title}</span><strong>{item.answer}</strong>
+		<Icon name="shield" size={13} /><span class="what demo-truncate">{item.auto ? t.autoApproved : item.callId ? t.youChose : item.title}</span><strong>{permissionOptionLabel($lang, item.answer)}</strong>
 	</div>
 {:else}
 	<div class="card demo-request" role="group" aria-label={t.permissionRequest}>
@@ -21,7 +21,7 @@
 		<div class="options">
 			{#each item.options as option, i (option.optionId)}
 				<button class={tone(option.kind)} onclick={() => onanswer(option.optionId)}>
-					<kbd>{i + 1}</kbd>{option.name}
+					<kbd>{i + 1}</kbd>{permissionOptionLabel($lang, option.name, option.kind)}
 				</button>
 			{/each}
 		</div>
