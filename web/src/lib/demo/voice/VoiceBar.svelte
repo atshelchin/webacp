@@ -5,9 +5,10 @@
 	// send early or to interrupt the voice. The words live in the chat; this
 	// bar only says where things stand. The person answers permission
 	// requests, forms and device requests in the chat.
+	import '../ui/controls.css';
 	import LoadingDots from '../ui/LoadingDots.svelte';
 	import Icon from '../ui/Icon.svelte';
-	import type { Chat } from '../chat/chat.svelte.ts';
+	import { message, type Chat } from '../chat/chat.svelte.ts';
 	import { Mic, Recorder, Turns } from './voice.ts';
 	let { chat }: { chat: Chat } = $props();
 
@@ -23,7 +24,7 @@
 
 	const permissionPending = $derived(chat.waitingPermissions.length > 0);
 	// A form, a device request or a widget answer the person must give in the chat.
-	const needsChat = $derived(chat.items.some((i) => (i.kind === 'form' && i.values === undefined && i.rpcId !== undefined) || (i.kind === 'device' && !i.outcome && i.rpcId !== undefined)));
+	const needsChat = $derived(chat.waitingCards.some((i) => i.kind !== 'permission' && i.rpcId !== undefined));
 	// What the agent is doing, as a kind of work, never its command or files.
 	const working = $derived.by(() => {
 		const tool = chat.items.findLast((i) => i.kind === 'tool');
@@ -51,7 +52,7 @@
 		} catch (error) {
 			if (mic !== source) return;
 			releaseMic();
-			problem = error instanceof Error ? error.message : String(error);
+			problem = message(error);
 			phase = 'error';
 		}
 	}
@@ -68,18 +69,16 @@
 		if (!recorder || !mic?.stream) return;
 		const current = recorder;
 		// Keep listening right away: the person can go on, or talk over the reply.
-		recorder = new Recorder(mic.stream);
-		turns = new Turns();
-		heard = false;
-		phase = 'listening';
+		listen();
 		try {
 			const owner = chat;
 			const source = mic;
 			const recording = await current.finish();
 			if (mic !== source || chat !== owner) return URL.revokeObjectURL(recording.url);
+			problem = '';
 			owner.send('', [], recording);
 		} catch (error) {
-			problem = error instanceof Error ? error.message : String(error);
+			problem = message(error);
 		}
 	}
 
@@ -88,7 +87,7 @@
 		level = level * 0.6 + now * 0.4;
 		// Talking over the agent's voice stops it; the person keeps the floor. Not while muted: noise in the room
 		// must not cut the voice off when the person has said they are not talking.
-		if (chat.speaking && now > 0.12 && phase !== 'muted') chat.speaker.stop();
+		if (chat.speaking && now > 0.12 && phase !== 'muted') chat.speech.stopReply();
 		if (recorder) {
 			if (turns.feed(now)) send();
 			heard = turns.heard;
@@ -98,11 +97,12 @@
 	}
 
 	function tapMic() {
-		if (chat.speaking) {
-			chat.speaker.stop();
+		if (phase === 'muted') {
+			listen();
+		} else if (chat.speaking) {
+			chat.speech.stopReply();
 		} else if (chat.busy && !permissionPending) {
 			// Stop the agent, keep listening.
-			chat.speaker.stop();
 			chat.cancel();
 		} else if (recorder && heard) {
 			send();
@@ -154,7 +154,7 @@
 	</div>
 {/if}
 <div class="voice-bar" class:speaking={chat.speaking} class:waiting={phase === 'waiting'}>
-	<button class="mic {phase}" class:heard onclick={tapMic} aria-label={chat.speaking ? 'Interrupt' : chat.busy && !permissionPending ? 'Interrupt the agent' : 'Send now'} disabled={phase === 'error' || phase === 'starting'}>
+	<button class="mic {phase} demo-round" class:heard onclick={tapMic} aria-label={chat.speaking ? 'Interrupt' : chat.busy && !permissionPending ? 'Interrupt the agent' : 'Send now'} disabled={phase === 'error' || phase === 'starting'}>
 		<Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={20} />
 	</button>
 	<div class="state">
@@ -163,13 +163,13 @@
 		{:else}
 			<LoadingDots fixed />
 		{/if}
-		<span class="status" aria-live="polite">{status}</span>
-		{#if problem}<span class="problem">{problem}</span>{/if}
+		<span class="status demo-truncate" aria-live="polite">{status}</span>
+		{#if problem}<span class="problem demo-truncate">{problem}</span>{/if}
 	</div>
 	<div class="actions">
-		<button class="ctl" onclick={toggleMute} aria-label={phase === 'muted' ? 'Unmute' : 'Mute'} disabled={phase === 'error' || phase === 'starting'}><Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={18} /></button>
-		{#if chat.busy}<button class="ctl" onclick={() => (chat.speaker.stop(), chat.cancel())} aria-label="Stop the agent"><Icon name="stop" size={16} /></button>{/if}
-		<button class="end" onclick={close} aria-label="End the voice conversation"><Icon name="x" size={18} /></button>
+		<button class="ctl demo-round" onclick={toggleMute} aria-label={phase === 'muted' ? 'Unmute' : 'Mute'} disabled={phase === 'error' || phase === 'starting'}><Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={18} /></button>
+		{#if chat.busy}<button class="ctl demo-round" onclick={() => (chat.cancel())} aria-label="Stop the agent"><Icon name="stop" size={16} /></button>{/if}
+		<button class="end demo-round" onclick={close} aria-label="End the voice conversation"><Icon name="x" size={18} /></button>
 	</div>
 </div>
 
@@ -199,11 +199,6 @@
 		flex: none;
 		width: 46px;
 		height: 46px;
-		border-radius: 50%;
-		padding: 0;
-		display: grid;
-		place-items: center;
-		border: none;
 		background: var(--accent);
 		color: var(--bg);
 		transition: background 0.15s;
@@ -227,16 +222,10 @@
 	.status {
 		font-size: 14px;
 		font-weight: 550;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 	.problem {
 		color: var(--bad);
 		font-size: 13px;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 	.meter {
 		flex: none;
@@ -260,13 +249,6 @@
 	}
 	.ctl,
 	.end {
-		width: 36px;
-		height: 36px;
-		border-radius: 50%;
-		padding: 0;
-		display: grid;
-		place-items: center;
-		border: none;
 		background: var(--hover);
 		color: var(--text);
 	}

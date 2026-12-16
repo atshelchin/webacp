@@ -1,4 +1,5 @@
 <script lang="ts">
+	import './requests.css';
 	import Icon from '../ui/Icon.svelte';
 	import Markdown from '../render/Markdown.svelte';
 	import type { FormField, FormSpec } from '../tools/tools.ts';
@@ -15,7 +16,12 @@
 	let values = $state<Record<string, unknown>>(
 		Object.fromEntries((spec.fields ?? []).map((f) => [f.name, f.default ?? (f.type === 'checkbox' ? (f.options ? [] : false) : f.type === 'range' ? (f.min ?? 0) : '')]))
 	);
+	const SAFE_INPUT_TYPES = new Set(['text', 'number', 'date', 'time', 'color', 'email', 'url', 'tel', 'search', 'month', 'week', 'datetime-local']);
 	const kind = (f: FormField) => f.type ?? (f.options ? 'select' : 'text');
+	const inputType = (f: FormField) => {
+		const k = kind(f);
+		return SAFE_INPUT_TYPES.has(k) ? k : 'text';
+	};
 
 	function toggle(name: string, option: string, on: boolean) {
 		const list = new Set((values[name] as string[]) ?? []);
@@ -37,7 +43,7 @@
 	const summary = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v ?? ''));
 </script>
 
-<div class="form-card" class:done={answered !== undefined}>
+<div class="form-card demo-question" class:done={answered !== undefined}>
 	<div class="head"><Icon name="list" size={15} /> {spec.title ?? `${agent} asks`}</div>
 	{#if spec.message}<div class="message"><Markdown text={spec.message} /></div>{/if}
 
@@ -48,19 +54,19 @@
 			<p class="result">You chose <strong>{summary(answered.choice)}</strong></p>
 		{:else}
 			<dl class="result">
-				{#each fields as f (f.name)}<dt>{f.label ?? f.name}</dt><dd>{summary(answered[f.name]) || '—'}</dd>{/each}
+				{#each fields as f, fi (`${fi}:${f.name}`)}<dt>{f.label ?? f.name}</dt><dd>{summary(answered[f.name]) || '—'}</dd>{/each}
 			</dl>
 		{/if}
 	{:else if spec.options && !fields.length}
 		<div class="choices">
-			{#each spec.options as option (option)}
+			{#each spec.options as option, oi (`${oi}:${option}`)}
 				<button type="button" onclick={() => onanswer({ choice: option })}>{option}</button>
 			{/each}
 			<button type="button" class="skip" onclick={() => onanswer(null)}>Skip</button>
 		</div>
 	{:else}
 		<form onsubmit={submit}>
-			{#each fields as f (f.name)}
+			{#each fields as f, fi (`${fi}:${f.name}`)}
 				<label class="field">
 					<span>{f.label ?? f.name}{f.required ? ' *' : ''}</span>
 					{#if kind(f) === 'textarea'}
@@ -68,17 +74,17 @@
 					{:else if kind(f) === 'select'}
 						<select bind:value={values[f.name]} required={f.required}>
 							<option value="" disabled>Choose…</option>
-							{#each f.options ?? [] as o (o)}<option value={o}>{o}</option>{/each}
+							{#each f.options ?? [] as o, oi (`${oi}:${o}`)}<option value={o}>{o}</option>{/each}
 						</select>
 					{:else if kind(f) === 'radio'}
 						<div class="group">
-							{#each f.options ?? [] as o (o)}
+							{#each f.options ?? [] as o, oi (`${oi}:${o}`)}
 								<label class="inline"><input type="radio" name={f.name} value={o} bind:group={values[f.name]} required={f.required} /> {o}</label>
 							{/each}
 						</div>
 					{:else if kind(f) === 'checkbox' && f.options}
 						<div class="group">
-							{#each f.options as o (o)}
+							{#each f.options as o, oi (`${oi}:${o}`)}
 								<label class="inline"><input type="checkbox" checked={(values[f.name] as string[])?.includes(o)} onchange={(e) => toggle(f.name, o, e.currentTarget.checked)} /> {o}</label>
 							{/each}
 						</div>
@@ -87,7 +93,7 @@
 					{:else if kind(f) === 'range'}
 						<div class="range"><input type="range" min={f.min} max={f.max} step={f.step} bind:value={values[f.name]} /><output>{values[f.name]}</output></div>
 					{:else}
-						<input type={kind(f)} bind:value={values[f.name]} placeholder={f.placeholder} required={f.required} min={f.min} max={f.max} step={f.step} />
+						<input type={inputType(f)} bind:value={values[f.name]} placeholder={f.placeholder} required={f.required} min={f.min} max={f.max} step={f.step} />
 					{/if}
 				</label>
 			{/each}
@@ -100,23 +106,6 @@
 </div>
 
 <style>
-	.form-card {
-		border: 1px solid var(--accent-line);
-		background: var(--accent-soft);
-		border-radius: 14px;
-		padding: 14px 16px;
-	}
-	.form-card.done {
-		background: var(--bg);
-		border-color: var(--line);
-	}
-	.head {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		font-weight: 600;
-		font-size: 14.5px;
-	}
 	.message {
 		margin-top: 8px;
 		font-size: 14.5px;
@@ -167,19 +156,13 @@
 	}
 	.actions,
 	.choices {
-		display: flex;
 		flex-wrap: wrap;
-		gap: 8px;
-		justify-content: flex-end;
 	}
 	.choices {
+		display: flex;
+		gap: 8px;
 		justify-content: flex-start;
 		margin-top: 12px;
-	}
-	.choices button,
-	.actions button {
-		border-radius: 999px;
-		padding: 7px 16px;
 	}
 	.choices button:not(.skip) {
 		background: var(--text);

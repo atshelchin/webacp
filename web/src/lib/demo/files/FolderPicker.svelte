@@ -4,15 +4,18 @@
 	// every row, folders already seen open at once (cached), a new folder,
 	// and sharing another folder of the computer. (A device older than 0.1.2
 	// cannot list folders: then the path is typed.)
+	import '../ui/controls.css';
+	import './folders.css';
 	import { untrack } from 'svelte';
 	import Icon from '../ui/Icon.svelte';
 	import FolderNav from './FolderNav.svelte';
 	import ShareTree from './ShareTree.svelte';
-	import type { Chat, FolderList } from '../chat/chat.svelte.ts';
+	import { message, type Chat, type FolderList } from '../chat/chat.svelte.ts';
 	let { chat, onclose }: { chat: Chat; onclose: () => void } = $props();
 
 	const cache = new Map<string, FolderList>();
-	let list = $state<FolderList | null>(null);
+	let list = $state.raw<FolderList | null>(null);
+	let navigation = 0;
 	let loading = $state(false);
 	let problem = $state('');
 	let legacy = $state(false);
@@ -52,26 +55,31 @@
 		.slice(0, 5)
 		.map((path) => ({ path, name: short(path) })));
 
-	async function open(path: string | null) {
+	/** A typed path: open it if it is shared. */
+	async function open(path: string | null, typed = false) {
+		const request = ++navigation;
 		problem = '';
 		active = -1;
-		query = '';
+		if (!typed) query = '';
 		const key = path ?? '';
-		const known = cache.get(key);
+		const known = !typed && cache.get(key);
 		if (known) list = known; // at once; refreshed below
-		else loading = true;
+		loading = !known;
 		try {
 			const fresh = await chat.listFolders(path);
+			// Still looking at this folder: show the fresh listing.
+			if (request !== navigation) return;
 			cache.set(key, fresh);
 			if (fresh.path) cache.set(fresh.path, fresh);
-			// Still looking at this folder: show the fresh listing.
-			if (!known || list === known) list = fresh;
+			list = fresh;
+			if (typed && query.trim() === path) query = '';
 		} catch (error) {
-			const text = error instanceof Error ? error.message : String(error);
-			if (/Unknown webacp method/.test(text)) legacy = true;
-			else problem = text;
+			if (request !== navigation) return;
+			if (typed) problem = `${path} is not in a shared folder${chat.info?.lockRoots ? '.' : ': share it below.'}`;
+			else if (/Unknown webacp method/.test(message(error))) legacy = true;
+			else problem = message(error);
 		} finally {
-			loading = false;
+			if (request === navigation) loading = false;
 		}
 	}
 
@@ -80,7 +88,7 @@
 			await chat.useAppFolder();
 			onclose();
 		} catch (error) {
-			problem = error instanceof Error ? error.message : String(error);
+			problem = message(error);
 		}
 	}
 
@@ -89,25 +97,12 @@
 		onclose();
 	}
 
-	/** A typed path: open it if it is shared. */
-	async function goTo(typed: string) {
-		problem = '';
-		try {
-			const listed = await chat.listFolders(typed);
-			if (listed.path) cache.set(listed.path, listed);
-			list = listed;
-			query = '';
-		} catch {
-			problem = `${typed} is not in a shared folder${chat.info?.lockRoots ? '.' : ': share it below.'}`;
-		}
-	}
-
 	async function share(typed: string) {
 		try {
 			const added = await chat.addRoot(typed);
 			await open(added);
 		} catch (error) {
-			problem = error instanceof Error ? error.message : String(error);
+			problem = message(error);
 		}
 	}
 
@@ -120,7 +115,7 @@
 			newName = '';
 			await open(made);
 		} catch (error) {
-			problem = error instanceof Error ? error.message : String(error);
+			problem = message(error);
 		}
 	}
 
@@ -134,7 +129,7 @@
 			active = Math.max(-1, active - 1);
 		} else if (event.key === 'Enter') {
 			event.preventDefault();
-			if (isPath) goTo(query.trim());
+			if (isPath) open(query.trim(), true);
 			else if (active >= 0 && shown[active]) open(shown[active].path);
 			else if (shown.length === 1) open(shown[0].path);
 		} else if (event.key === 'Backspace' && !query && list?.path) {
@@ -150,7 +145,7 @@
 	});
 </script>
 
-<div class="picker" role="dialog" aria-label="Choose a folder">
+<div class="picker demo-folders" role="dialog" aria-label="Choose a folder">
 	{#if !sharingMode}
 		<FolderNav {legacy} {loading} onleave={onclose} bind:input bind:query onkeydown={onKey} places={recent} onchoose={(place) => pick(place.path)} />
 	{/if}
@@ -168,14 +163,14 @@
 	{:else if legacy}
 		<p class="hint">Type a folder inside one your computer shares (update webacp on it to browse folders here).</p>
 		<input class="plain" bind:value={query} spellcheck="false" autocapitalize="off" placeholder={chat.cwd} />
-		<button class="primary" onclick={() => pick(query.trim() || chat.cwd)}>Use this folder</button>
+		<button class="primary demo-truncate" onclick={() => pick(query.trim() || chat.cwd)}>Use this folder</button>
 	{:else}
 		{#if chat.hasAppFolder && !query}
 			<button class="app-row" class:current={chat.inAppFolder} onclick={useApp} title={chat.info?.workspace ?? ''}>
 				<Icon name="data" size={16} />
 				<span class="app-text">
-					<span class="name">This app's own folder</span>
-					<span class="sub">The agents keep this app's data there, on your computer</span>
+					<span class="name demo-truncate">This app's own folder</span>
+					<span class="sub demo-truncate">The agents keep this app's data there, on your computer</span>
 				</span>
 				<span class="app-use">{chat.inAppFolder ? 'Current' : 'Use'}</span>
 			</button>
@@ -191,14 +186,14 @@
 
 		<div class="rows" role="listbox" aria-label="Folders">
 			{#if isPath}
-				<button class="row" onclick={() => goTo(query.trim())}><Icon name="folder" size={16} /><span class="name">Open {query.trim()}</span></button>
-				{#if !chat.info?.lockRoots}<button class="row" onclick={() => share(query.trim())}><Icon name="plus" size={16} /><span class="name">Share {query.trim()} with pages</span></button>{/if}
+				<button class="row" onclick={() => open(query.trim(), true)}><Icon name="folder" size={16} /><span class="name demo-truncate">Open {query.trim()}</span></button>
+				{#if !chat.info?.lockRoots}<button class="row" onclick={() => share(query.trim())}><Icon name="plus" size={16} /><span class="name demo-truncate">Share {query.trim()} with pages</span></button>{/if}
 			{:else}
 				{#each shown as folder, i (folder.path)}
 					<div class="row-wrap" class:active={i === active} class:current={folder.path === chat.cwd}>
 						<button class="row" onclick={() => open(folder.path)} role="option" aria-selected={i === active}>
 							<Icon name="folder" size={16} />
-							<span class="name">{list?.path ? folder.name : tilde(folder.path)}</span>
+							<span class="name demo-truncate">{list?.path ? folder.name : tilde(folder.path)}</span>
 						</button>
 						<button class="use" onclick={() => pick(folder.path)} title="Work in {folder.path}">{folder.path === chat.cwd ? 'Current' : 'Use'}</button>
 					</div>
@@ -213,16 +208,16 @@
 		{#if naming}
 			<form class="inline" onsubmit={(e) => (e.preventDefault(), makeFolder())}>
 				<input class="plain" bind:value={newName} placeholder="New folder name" autocapitalize="off" spellcheck="false" />
-				<button class="primary small" type="submit">Create</button>
+				<button class="primary small demo-truncate" type="submit">Create</button>
 			</form>
 		{/if}
 
 		<div class="foot">
-			{#if list?.path}<button class="link" onclick={() => (naming = !naming)}><Icon name="plus" size={14} /> New folder</button>{/if}
-			{#if !chat.info?.lockRoots}<button class="link" onclick={() => (sharingMode = true)}><Icon name="folder" size={14} /> Share another…</button>{/if}
+			{#if list?.path}<button class="link demo-link" onclick={() => (naming = !naming)}><Icon name="plus" size={14} /> New folder</button>{/if}
+			{#if !chat.info?.lockRoots}<button class="link demo-link" onclick={() => (sharingMode = true)}><Icon name="folder" size={14} /> Share another…</button>{/if}
 			<span class="spacer"></span>
 			{#if list?.path}
-				<button class="primary" onclick={() => list?.path && pick(list.path)}>
+				<button class="primary demo-truncate" onclick={() => list?.path && pick(list.path)}>
 					{list.path === chat.cwd ? 'Keep' : 'Work in'}
 					{list.path.split('/').filter(Boolean).at(-1)}
 				</button>
@@ -281,10 +276,7 @@
 		font-weight: 600;
 	}
 	.rows {
-		overflow-y: auto;
 		min-height: 120px;
-		flex: 1;
-		margin: 0 -4px;
 	}
 	.app-row {
 		all: unset;
@@ -321,9 +313,6 @@
 	.app-text .sub {
 		font-size: 12px;
 		color: var(--muted);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.app-use {
 		font-size: 12.5px;
@@ -334,41 +323,17 @@
 	.app-row.current .app-use {
 		color: var(--muted);
 	}
-	.row-wrap {
-		display: flex;
-		align-items: center;
-		border-radius: 10px;
-	}
-	.row-wrap:hover,
 	.row-wrap.active {
 		background: var(--hover);
 	}
 	.row {
-		all: unset;
-		box-sizing: border-box;
-		cursor: pointer;
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		align-items: center;
 		gap: 10px;
 		padding: 9px 10px;
-		font-size: 14px;
-		color: var(--text);
 		width: 100%;
 		border-radius: 10px;
 	}
 	.rows > .row:hover {
 		background: var(--hover);
-	}
-	.row :global(svg) {
-		color: var(--muted);
-		flex: none;
-	}
-	.name {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.use {
 		all: unset;
@@ -398,15 +363,11 @@
 		}
 	}
 	.empty,
-	.problem,
 	.hint {
 		font-size: 12.5px;
 		color: var(--muted);
 		padding: 8px 10px;
 		margin: 0;
-	}
-	.problem {
-		color: var(--bad);
 	}
 	.inline {
 		display: flex;
@@ -416,37 +377,16 @@
 		flex: 1;
 		font-size: 14px;
 	}
-	.foot {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		border-top: 1px solid var(--line);
-		padding-top: 10px;
-		flex: none;
-	}
 	.spacer {
 		flex: 1;
 	}
 	.link {
-		all: unset;
-		cursor: pointer;
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
-		font-size: 13px;
-		color: var(--muted);
-	}
-	.link:hover {
-		color: var(--text);
 	}
 	.primary {
-		border-radius: 999px;
-		padding: 8px 16px;
-		font-size: 13.5px;
 		max-width: 60%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.primary.small {
 		padding: 6px 12px;
@@ -466,7 +406,6 @@
 		}
 		.row {
 			padding: 12px 10px;
-			font-size: 15px;
 		}
 	}
 </style>

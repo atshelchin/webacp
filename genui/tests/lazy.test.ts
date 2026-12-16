@@ -5,10 +5,30 @@ import { describe, expect, test } from 'bun:test';
 import { media as mediaFull } from '../src/components/media.ts';
 import { media as mediaSpec } from '../src/components/media-spec.ts';
 import { getGuide, guideTopics } from '../src/core/guides.ts';
+import { loadOnce } from '../src/load-once.ts';
 import { BUSY_MS, lazy } from '../src/chat-ui/lazy.ts';
 import { componentTypes, getComponent, implOf, loadImpl } from '../src/core/registry.ts';
 
 const lazyTypes = componentTypes().filter((t) => getComponent(t)!.load);
+
+test('loading starts during the tap, shares the attempt, and forgets only failures', async () => {
+	let calls = 0;
+	const load = loadOnce(async () => {
+		if (!calls++) throw new Error('offline');
+		return true;
+	});
+	const first = load();
+	expect(calls).toBe(1);
+	expect(load.started()).toBe(first);
+	expect(load()).toBe(first);
+	await expect(first).rejects.toThrow('offline');
+	expect(load.now()).toBeNull();
+	expect(load.started()).toBeUndefined();
+	const retry = load();
+	expect(await retry).toBe(true);
+	expect(load.now()).toBe(true);
+	expect(load()).toBe(retry);
+});
 
 describe('lazy components', () => {
 	test('the heavy and rare components are lazy; everyday ones are not', () => {
@@ -82,6 +102,22 @@ describe('lazy surfaces', () => {
 		l.open(ctx([]), t, (m) => used.push(m.open(3)));
 		expect(used).toEqual([1, 3]); // synchronous now
 		expect(imports).toBe(1);
+	});
+
+	test('an importer throwing before returning a promise releases the button for a retry', async () => {
+		let calls = 0;
+		const l = lazy(() => {
+			if (!calls++) throw new Error('unavailable');
+			return Promise.resolve('ready');
+		});
+		const messages: string[] = [];
+		const button = trigger();
+		l.open(ctx(messages), button, m => messages.push(m));
+		await later(0, null);
+		l.open(ctx(messages), button, m => messages.push(m));
+		await later(0, null);
+		expect(messages).toEqual(['could not load', 'ready']);
+		expect(button.attrs.size).toBe(0);
 	});
 
 	test('quick: never busy; a failure says so once and the next use retries', async () => {

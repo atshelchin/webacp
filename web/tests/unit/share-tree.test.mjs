@@ -19,11 +19,13 @@ async function demoComponents() {
 				import Composer from './ui/Composer.svelte';
 				import VoicePanel from './voice/VoicePanel.svelte';
 				import VoiceBar from './voice/VoiceBar.svelte';
+				import { Speech } from './chat/speech.ts';
+				window.Speech = Speech;
 				import Widget from './render/WidgetFrame.svelte';
 				const target = document.querySelector('main');
 				window.attach = (chat, picker = false) => mount(picker ? Picker : Tree, { target, props: { chat, onclose() {} } });
 				window.widget = (html) => mount(Widget, { target, props: { html, title: 'Plot', onreply() {} } });
-				window.call = (chat = { items: [], waitingPermissions: [], setVoiceMode() {} }) => mount(VoiceBar, { target, props: { chat } });
+				window.call = (chat = { items: [], waitingCards: [], waitingPermissions: [], setVoiceMode() {} }) => mount(VoiceBar, { target, props: { chat } });
 				window.voices = (initial) => {
 					const chat = $state(initial);
 					mount(VoicePanel, { target, props: { chat } });
@@ -37,11 +39,13 @@ async function demoComponents() {
 				};`, { filename: 'demo.svelte.js' }).js.code
 		},
 		bundle: true, write: false, conditions: ['browser'],
-		loader: { '.css': 'text' },
+		outdir: 'in-memory',
 		define: { 'import.meta.env': '{"VITE_PREVIEW_ORIGIN":"https://preview.test"}' },
 		plugins: [{
 			name: 'demo-components',
 			setup(builder) {
+				builder.onLoad({ filter: /\.css$/ }, ({ path, suffix }) =>
+					suffix === '?raw' ? { contents: readFileSync(path, 'utf8'), loader: 'text' } : undefined);
 				builder.onLoad({ filter: /(ShareTree|FolderPicker|FolderNav|Spinner|LoadingDots|Thread|Composer|ToolRow|DeviceCard|VoiceBubble|VoicePanel|VoiceBar|WidgetFrame)\.svelte$/ }, ({ path }) => ({
 					contents: compile(readFileSync(path, 'utf8'), { filename: path, css: 'injected' }).js.code
 				}));
@@ -51,7 +55,7 @@ async function demoComponents() {
 			}
 		}]
 	});
-	return outputFiles[0].text;
+	return Object.fromEntries(outputFiles.map((file) => [file.path.split('.').at(-1), file.text]));
 }
 
 let browser, script;
@@ -70,7 +74,9 @@ async function componentPage(t, html = '<main></main>') {
 	await page.route('**/*', (route) => route.abort());
 	await page.route('https://demo.test/', (route) => route.fulfill({ contentType: 'text/html', body: html }));
 	await page.goto('https://demo.test/');
-	await page.addScriptTag({ content: script ??= await demoComponents() });
+	script ??= await demoComponents();
+	await page.addStyleTag({ content: script.css });
+	await page.addScriptTag({ content: script.js });
 	return page;
 }
 
@@ -82,7 +88,10 @@ test('jumping places clears selection and scrolls the opened root into view afte
 		window.attach({
 			async browse(path) {
 				if (!path) return { folders: [{ name: 'Home', path: '/home', kind: 'home' }, { name: 'Disk', path: '/disk' }] };
-				if (path === '/disk') await new Promise((resolve) => { window.releaseDisk = resolve; });
+				if (path === '/disk') await new Promise((resolve) => {
+					window.diskLoads = (window.diskLoads ?? 0) + 1;
+					window.releaseDisk = resolve;
+				});
 				return { folders: folders(path) };
 			}
 		});
@@ -105,6 +114,9 @@ test('jumping places clears selection and scrolls the opened root into view afte
 	}));
 	await place.click();
 	await page.waitForFunction(() => !!window.releaseDisk);
+	await disk.getByRole('button', { name: 'Close' }).click();
+	await disk.getByRole('button', { name: 'Open' }).click();
+	assert.equal(await page.evaluate(() => window.diskLoads), 1);
 	await page.evaluate(() => window.releaseDisk());
 	await tree.locator('[data-path="/disk/59"]').waitFor();
 	assert.equal(await home.getAttribute('aria-expanded'), 'false');
@@ -142,6 +154,31 @@ test('the picker filters and opens folders by keyboard, then restores recents af
 	await page.getByRole('button', { name: 'Back' }).click();
 	await page.getByTitle('/code/prior').click();
 	assert.equal(await page.evaluate(() => window.chosen), '/code/prior');
+});
+
+test('folder navigation ignores late results and refreshes a cached listing', async (t) => {
+	const page = await componentPage(t);
+	if (!page) return;
+	await page.evaluate(() => {
+		window.requests = [];
+		window.attach({
+			cwd: '/code', info: { roots: ['/code'] }, recentFolders: [], items: [], phase: 'idle',
+			listFolders: (path) => new Promise((resolve) => requests.push((name) => resolve({ path, folders: [{ name, path: path + '/' + name }] })))
+		}, true);
+	});
+	const filter = page.getByRole('textbox');
+	const finish = (i, name) => page.evaluate(([i, name]) => requests[i](name), [i, name]);
+	await finish(0, 'old');
+	await page.getByRole('option', { name: 'old' }).click();
+	await filter.fill('/code/b');
+	await filter.press('Enter');
+	await finish(2, 'right');
+	await finish(1, 'late');
+	assert.equal(await page.getByRole('option').innerText(), 'right');
+	await page.getByTitle('/code', { exact: true }).click();
+	assert.equal(await page.getByRole('option').innerText(), 'old');
+	await finish(3, 'fresh');
+	assert.equal(await page.getByRole('option').innerText(), 'fresh');
 });
 
 test('camera and microphone requests stay single and release late or cancelled streams', async (t) => {
@@ -207,7 +244,7 @@ test('a voice turn keeps listening through conversion and only interrupts the re
 			async close() {}
 		};
 		const chat = {
-			items: [], waitingPermissions: [], speaking: false, setVoiceMode() {},
+			items: [], waitingCards: [], waitingPermissions: [], speaking: false, setVoiceMode() {},
 			send(_, files, recording) {
 				events.push(recording.mime);
 				URL.revokeObjectURL(recording.url);
@@ -215,6 +252,8 @@ test('a voice turn keeps listening through conversion and only interrupts the re
 			},
 			speaker: { stop() { events.push('interrupt'); chat.speaking = false; } }
 		};
+		chat.hub = { current: chat };
+		chat.speech = new window.Speech(chat);
 		window.call(chat);
 	});
 	await page.locator('.mic.heard').click();
@@ -246,7 +285,7 @@ test('a voice transcript appears once, only the final reply piece has actions, a
 				{ kind: 'agent', id: 2, text: 'Checking' },
 				{ kind: 'tool', id: 3, status: 'completed', title: 'Read file',
 					rawInput: { toJSON() { window.formatted = true; return { path: 'report.md' }; } },
-					content: [{ type: 'diff', path: 'report.md', oldText: 'before', newText: 'after' }] },
+					content: [{ get type() { window.inspected = true; return 'diff'; }, path: 'report.md', oldText: 'before', newText: 'after' }] },
 				{ kind: 'agent', id: 4, text: 'Checked' },
 				{ kind: 'user', id: 5, text: 'Next', segments: [{ main: true, text: 'Next' }],
 					attachments: [{ name: 'Build log', pasted: 'ok\n'.repeat(2000) }] },
@@ -263,6 +302,7 @@ test('a voice transcript appears once, only the final reply piece has actions, a
 	assert.equal(await users.last().getByLabel('Other voices').count(), 0);
 	assert.equal(await users.last().locator('.pasted small').innerText(), 'Pasted text · 2001 lines');
 	assert.equal(await page.evaluate(() => !!window.formatted), false, 'collapsed tools do not serialize their input');
+	assert.equal(await page.evaluate(() => !!window.inspected), false, 'input already makes the row expandable');
 	await page.getByRole('button', { name: 'Read file' }).click();
 	assert.match(await page.locator('.tool .details').innerText(), /"path": "report.md"[^]*- before\s+\+ after/);
 

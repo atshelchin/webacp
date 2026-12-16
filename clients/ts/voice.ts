@@ -67,44 +67,40 @@ export class SentenceStream {
 	}
 
 	#taken = 0;
-	/** Nothing said yet: the first piece may end at a comma, so the voice starts sooner. */
-	#first = true;
 
-	/** The new complete sentences in `full` (the whole reply so far). */
+	/** One append-only reply. Reset before changing items. Boundaries are always
+	 * outside fences, so only the unfinished suffix needs masking and scanning. */
 	take(full: string, final = false): string[] {
-		let text = full.replace(/```[\s\S]*?```/g, (block) => ' '.repeat(block.length));
-		const open = text.indexOf('```');
-		if (open >= 0) text = text.slice(0, open);
-		let end = text.length;
-		if (!final) {
-			// Up to the last sentence end (or line break) we have.
-			const re = /[。！？!?；;\n]|[.:](?=\s)/g;
-			let last = -1;
-			for (const m of text.matchAll(re)) last = m.index! + m[0].length;
-			end = last;
+		let text = full.slice(this.#taken);
+		if (text.includes('```')) {
+			text = text.replace(/```[\s\S]*?```/g, block => ' '.repeat(block.length));
+			const open = text.indexOf('```');
+			if (open >= 0) text = text.slice(0, open);
 		}
-		if (this.#first) {
-			// The first clause, as soon as it is there.
-			const comma = /[，,、：:](?=\s|[^\d])/g;
-			comma.lastIndex = this.#taken;
-			for (const m of text.matchAll(comma)) {
-				const at = m.index! + m[0].length;
-				if (m.index! < this.#taken || (end > this.#taken && at >= end)) break;
-				const first = this.#clean(text.slice(this.#taken, at));
+		let end = final ? text.length : 0;
+		if (!final) {
+			const stop = /[。！？!?；;\n]|[.:](?=\s)/g;
+			while (stop.test(text)) end = stop.lastIndex;
+		}
+		const out: string[] = [];
+		let start = 0;
+		if (!this.#taken) {
+			// Start early at a substantial opening clause, excluding decimal numbers.
+			for (const m of text.matchAll(/[，,、：:](?=\D)/g)) {
+				const at = m.index! + 1;
+				if (end && at >= end) break;
+				const first = this.#clean(text.slice(0, at));
 				if (first.length >= 8) {
-					this.#taken = at;
-					this.#first = false;
-					return [first, ...this.take(full, final)];
+					out.push(first);
+					start = at;
+					break;
 				}
 			}
 		}
-		if (end <= this.#taken) return [];
-		const chunk = text.slice(this.#taken, end);
-		this.#taken = end;
-		this.#first = false;
+		this.#taken += Math.max(start, end);
+		if (end <= start) return out;
 		// Short pieces join the next one, so the voice does not stutter.
-		const parts = chunk.split(/(?<=[。！？!?；;\n]|[.:](?=\s))/);
-		const out: string[] = [];
+		const parts = text.slice(start, end).split(/(?<=[。！？!?；;\n]|[.:](?=\s))/);
 		let carry = '';
 		let spoken = '';
 		for (const part of parts) {
@@ -121,6 +117,5 @@ export class SentenceStream {
 
 	reset() {
 		this.#taken = 0;
-		this.#first = true;
 	}
 }

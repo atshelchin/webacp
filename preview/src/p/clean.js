@@ -9,7 +9,7 @@
 self.webacpClean = (function () {
 	var SVG = 'http://www.w3.org/2000/svg';
 	var MATHML = 'http://www.w3.org/1998/Math/MathML';
-	var HINTS = /(^|\s)(dns-prefetch|preconnect|prefetch|prerender|preload|modulepreload|manifest)(\s|$)/i;
+	var ALLOWED_LINK_RELS = /^(stylesheet|icon|shortcut|apple-touch-icon)$/i;
 
 	/** The type without its parameters: "text/html; charset=utf-8" → "text/html". */
 	function essence(mime) {
@@ -30,17 +30,29 @@ self.webacpClean = (function () {
 		var name = el.localName.toLowerCase();
 		if (name !== 'set' && name !== 'animate') return false;
 		var attribute = (el.getAttribute('attributeName') || '').trim().toLowerCase();
-		return attribute === 'href' || attribute === 'xlink:href' || attribute === 'target';
+		return attribute === 'href' || attribute.slice(-5) === ':href' || attribute === 'target';
+	}
+
+	/** Remove XML processing instructions (e.g. `<?xml-stylesheet ...?>`) so XSLT cannot inject elements after cleaning. */
+	function stripProcessingInstructions(root) {
+		var node = root.firstChild;
+		while (node) {
+			var next = node.nextSibling;
+			if (node.nodeType === 7) root.removeChild(node);
+			else if (node.firstChild) stripProcessingInstructions(node);
+			node = next;
+		}
 	}
 
 	/** `text` cleaned; null when it is XML that does not parse (the browser would still show, and act on, the part
 	 * before the error: the caller serves the source as plain text instead). */
-	function clean(text, mime) {
+	function clean(text, mime, scopePrefix) {
 		var type = essence(mime);
 		var parser = new DOMParser();
 		if (type !== 'text/html') {
 			var xml = parser.parseFromString(text, type === 'image/svg+xml' || type === 'application/xhtml+xml' ? type : 'application/xml');
 			if (xml.getElementsByTagName('parsererror').length) return null;
+			stripProcessingInstructions(xml);
 			Array.prototype.forEach.call(xml.querySelectorAll('*'), function (el) {
 				var name = el.localName.toLowerCase();
 				if (name === 'meta' || name === 'link' || name === 'iframe' || retargets(el)) return el.remove();
@@ -56,7 +68,8 @@ self.webacpClean = (function () {
 			el.remove();
 		});
 		doc.querySelectorAll('link').forEach(function (el) {
-			if (HINTS.test(el.rel)) el.remove();
+			var rels = (el.rel || '').trim().split(/\s+/).filter(Boolean);
+			if (!rels.length || !rels.every(function (r) { return ALLOWED_LINK_RELS.test(r); })) el.remove();
 		});
 		doc.querySelectorAll('[srcdoc]').forEach(function (el) {
 			el.removeAttribute('srcdoc');
@@ -67,9 +80,20 @@ self.webacpClean = (function () {
 		doc.querySelectorAll('[href]').forEach(function (el) {
 			if (el.namespaceURI === MATHML) el.removeAttribute('href'); // a link in some browsers
 		});
+		doc.querySelectorAll('iframe[src]').forEach(function (el) {
+			var to;
+			try {
+				to = new URL(el.getAttribute('src'), location.href);
+			} catch (e) {
+				return el.removeAttribute('src');
+			}
+			if (to.origin !== location.origin || (scopePrefix && to.pathname.indexOf(scopePrefix) !== 0)) {
+				el.removeAttribute('src');
+			}
+		});
 		doc.querySelectorAll('a, area').forEach(function (el) {
 			// An SVG link may take its address from xlink:href (which `a[href]` does not see) or from an animation:
-			// it always opens a new window. An HTML link does when it leaves this site.
+			// it always opens a new window. An HTML link does when it leaves this site (or its preview folder).
 			if (el.namespaceURI === SVG) return el.setAttribute('target', '_blank');
 			if (!el.hasAttribute('href')) return;
 			var to;
@@ -78,7 +102,9 @@ self.webacpClean = (function () {
 			} catch (e) {
 				return el.removeAttribute('href');
 			}
-			if (to.origin !== location.origin) el.setAttribute('target', '_blank');
+			if (to.origin !== location.origin || (scopePrefix && to.pathname.indexOf(scopePrefix) !== 0)) {
+				el.setAttribute('target', '_blank');
+			}
 		});
 		var doctype = doc.doctype ? '<!DOCTYPE ' + doc.doctype.name + '>\n' : '';
 		return doctype + doc.documentElement.outerHTML;

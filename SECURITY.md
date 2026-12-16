@@ -19,7 +19,7 @@ anyone reinstalling.
 | Party | Can | Cannot |
 |---|---|---|
 | **You, at the computer** | approve each web app once, after comparing a six-digit check code with the page (the origin is shown as the page claims it; an origin that may manage the computer is flagged); revoke it at once (`webacp revoke <origin>`); choose the shared folders; forbid permission modes | — |
-| **A paired web app** | start the agents webacp lists, in the shared folders or the app's own folder; hold a conversation with them (prompts, cancel, modes, models, options); ask you to approve tool calls in the page; switch an agent to a mode that does not ask | run a command of its own choosing: stdio MCP servers and every `_meta` but webacp's are dropped, `fs/*` and `terminal/*` are not offered, prompts that start setup commands (`/plugin`, `/mcp`, `/hooks`, `/permissions`, `/config`, `/login`…) are refused; send anything but a conversation's methods (no `session/options`, `providers/*`, `logout`, listing or reading other sessions); select working directories outside the shared folders or use the file API to read known sensitive paths (`.env`, SSH/GPG and private keys, cloud and tool tokens such as `gh`, `gcloud`, Claude Code, cargo, npm, Docker, Kubernetes; keychains, browser cookies and saved logins, wallet keystores, shell histories, `.git/`, webacp's own settings); manage the computer (install agents, store keys, open a terminal): only the origins in `manage_origins` can, `https://webacp.dev` by default |
+| **A paired web app** | start the agents webacp lists, in the shared folders or the app's own folder; hold a conversation with them (prompts, cancel, modes, models, options); ask you to approve tool calls in the page; switch an agent to a mode that does not ask | run a command of its own choosing: stdio MCP servers and every `_meta` but webacp's are dropped, `fs/*` and `terminal/*` are not offered, prompts that start setup commands (`/plugin`, `/mcp`, `/hooks`, `/permissions`, `/config`, `/login`…, including with leading BOM/format characters or over voice call endpoints) are refused; send anything but a conversation's methods (no `session/options`, `providers/*`, `logout`, listing or reading other sessions, or non-object `params` on session setup/mode methods); bypass `denied_modes` with duplicate `configOptions`; access another app's local MCP slot (each slot gets its own 256-bit OS-CSPRNG token, checked with `Host`/`Origin` validation); select working directories outside the shared folders or use the file API to read known sensitive paths (`.env`, `.envrc`, SSH/GPG and private keys, cloud and tool tokens such as `gh`, `gcloud`, Claude Code, Gemini, cargo, npm, yarn, pip, Maven, Terraform, Docker, Kubernetes; keychains, browser cookies and saved logins, wallet keystores, shell histories, `.git/`, webacp's own settings); browse or add/remove shared folders (`_webacp/browse`, `_webacp/roots/*`), trigger `_webacp/update`, or manage the computer (install agents, store keys, open a terminal): only origins in `manage_origins` can (`https://webacp.dev` by default), and `lock_roots = true` locks shared folders for every page. Program keys cannot manage the computer, change shared folders, or install speech models |
 | **The relay** (`relay.webacp.dev`, or yours) | refuse or drop connections; know which keys are paired with which devices and when they are online | read or change any page's messages (every page encrypts end to end); act as a page (the device refuses plaintext, and ends a channel whose encrypted frames do not open); swap keys at pairing unnoticed, except by guessing the check code once (1 in 10⁶) |
 | **Another website** | — | use a pairing made by a different origin (the relay reads `Origin` from the browser, the device checks it again); copy a page's key to another browser (WebCrypto keys are non-extractable); run script in a GenUI app's origin through its widget frame; take ownership of a computer during `webacp login` |
 | **Another user of the same computer** | — | swap a self-update or read voice messages (both live in your private data folder, 0700) |
@@ -42,8 +42,13 @@ the digits: `webacp pair --yes` approves without comparing and is meant for scri
 - **A script injected into a paired page is as powerful as the page.** It can use the page's key from inside the
   page and drive your agents, including switching them to a mode that does not ask. Non-extractable keys stop theft
   of the key, not use of it. Apps built on webacp must treat XSS as remote code execution on their users' machines.
-  webacp.dev serves agent output and files from a separate origin (`preview.webacp.dev`) with a strict
-  Content-Security-Policy for this reason (`docs/DESIGN.md` §17).
+  webacp.dev serves agent output, HTML/SVG file previews (stripped of XSLT processing instructions and double-sandboxed),
+  widgets (HTTP CSP `sandbox allow-scripts allow-forms`, user-activation gated `reply`/`copy`), and the `forma-3d` 3D
+  WASM engine from a separate origin (`preview.webacp.dev`) with a strict Content-Security-Policy so zero third-party
+  CDN scripts run in `webacp.dev`'s paired origin (`docs/DESIGN.md` §17).
+- **Voice conversations.** During a voice call in GenUI, only explicit read-only actions (`read`, `search`, `think`)
+  are allowed once automatically while unmuted; shell commands, file edits, deletes, moves, and network fetches still
+  wait for your explicit approval.
 - **Agents that do not ask.** A paired page can switch modes and existing allow rules still apply.
   Use `denied_modes` in the agent configuration to block unwanted modes. The working directory checks and
   file API filters do not sandbox the agent process. Limit its access using the agent's own settings and OS permissions.
@@ -65,8 +70,10 @@ the digits: `webacp pair --yes` approves without comparing and is meant for scri
 
 ## Installing
 
-The installer (`curl … | sh`, `irm … | iex`) downloads the binary from this repository's GitHub releases and checks
-its SHA-256 before installing. Release archives are built by GitHub Actions from the tagged commit; from the release
-after 0.10.4 on, with build provenance attestations: `gh attestation verify <archive> --repo atshelchin/webacp` shows
-which workflow run and commit produced it. To avoid piping a script to a shell, download the archive from the
+The installer (`curl … | sh`, `irm … | iex`) downloads the binary over HTTPS (TLS 1.2+) from this repository's GitHub
+releases and checks its 64-character SHA-256 before installing. Release archives are built by GitHub Actions from the
+tagged commit (verifying the tag matches `Cargo.toml`, with write/OIDC/attestation permissions scoped strictly to the
+publishing job); from the release after 0.10.4 on, with build provenance attestations:
+`gh attestation verify <archive> --repo atshelchin/webacp` shows which workflow run and commit produced it. To avoid
+piping a script to a shell, download the archive from the
 [releases page](https://github.com/atshelchin/webacp/releases), verify it, and run `webacp pair <code>`.

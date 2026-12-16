@@ -192,8 +192,26 @@ export class Console {
 		this.version = '';
 	}
 
+	#selectGen = 0;
+	#reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+	dispose() {
+		this.#selectGen++;
+		if (this.#reconnectTimer) {
+			clearTimeout(this.#reconnectTimer);
+			this.#reconnectTimer = null;
+		}
+		this.selected = '';
+		this.#close();
+	}
+
 	/** Manage `id` ('' to go back to the list). */
 	async select(id: string) {
+		const gen = ++this.#selectGen;
+		if (this.#reconnectTimer) {
+			clearTimeout(this.#reconnectTimer);
+			this.#reconnectTimer = null;
+		}
 		this.#close();
 		this.selected = id;
 		this.computerNote = '';
@@ -202,8 +220,10 @@ export class Console {
 		if (!target || !this.account || !this.#pairing) return;
 		const pairing = $state.snapshot(this.#pairing) as Pairing;
 		const account = this.account;
+		const url = await connectUrl(pairing, target.id, account.token);
+		if (gen !== this.#selectGen) return;
 		const conn: WebAcp = new WebAcp({
-			url: await connectUrl(pairing, target.id, account.token),
+			url,
 			e2e: { signingKey: pairing.keys.privateKey, device: target.id, devicePub: target.pub, grant: account.grant, label: `${browserLabel()} (console)` },
 			onStatus: (next, detail) => {
 				if (this.#conn !== conn) return;
@@ -214,7 +234,12 @@ export class Console {
 					const reason = detail?.reason ?? '';
 					if (reason.startsWith('upgrade_required')) this.upgrade = upgradeUrl(reason) || this.checkout;
 					else if (detail?.code === REFUSED || detail?.code === 4003 || detail?.code === 4001) this.computerNote = reason;
-					else if (detail?.code !== 1000 && this.selected === target.id) setTimeout(() => this.selected === target.id && this.status === 'closed' && this.select(target.id), 3000);
+					else if (detail?.code !== 1000 && this.selected === target.id && gen === this.#selectGen) {
+						this.#reconnectTimer = setTimeout(() => {
+							this.#reconnectTimer = null;
+							if (this.selected === target.id && this.status === 'closed' && gen === this.#selectGen) this.select(target.id);
+						}, 3000);
+					}
 				}
 			},
 			onRequest: async (method) => {
@@ -269,13 +294,16 @@ export class Console {
 
 	/** Watch a job until it ends; the agents are read again then. */
 	async #follow(job: string) {
+		const gen = this.#selectGen;
 		for (;;) {
+			if (gen !== this.#selectGen) return;
 			let snap: Job;
 			try {
 				snap = await this.#request<Job>('_webacp/manage/job', { job });
 			} catch {
 				return;
 			}
+			if (gen !== this.#selectGen) return;
 			this.jobs = { ...this.jobs, [snap.agent]: snap };
 			if (snap.state !== 'running') {
 				await this.#reloadAgents();

@@ -268,7 +268,7 @@ pub mod code {
 
     /// `XXXX-XXXX` for display.
     pub fn display(code: &str) -> String {
-        if code.len() == 8 {
+        if code.len() == 8 && code.is_ascii() {
             format!("{}-{}", &code[..4], &code[4..])
         } else {
             code.to_string()

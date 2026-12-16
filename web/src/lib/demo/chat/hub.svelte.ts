@@ -91,7 +91,15 @@ export class Hub {
 	}
 
 	#show(chat: Chat) {
-		this.current = chat;
+		if (this.current !== chat) {
+			this.current.speech.stopReply();
+			// The player is shared, but speech notifications belong to a single channel.
+			const { speaker } = this.s;
+			if (speaker.device) speaker.device.onchange = () => {};
+			speaker.device = null;
+			this.s.speakingId = 0;
+			this.current = chat;
+		}
 		chat.usedAt = Date.now();
 		chat.prepare();
 	}
@@ -150,7 +158,7 @@ export class Hub {
 		next.cwd = entry.cwd;
 		next.opening = true;
 		this.chats = [...this.chats, next];
-		this.current = next;
+		this.#show(next);
 		try {
 			await next.connect();
 			await next.waitOnline().catch(() => {});

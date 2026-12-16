@@ -56,6 +56,7 @@ export class E2eSession {
 	seal(message: string): Promise<string> {
 		const n = this.#sendN++;
 		const sealed = this.#sendChain.then(async () => {
+			if (n >= 0xffff_ffff) throw new Error('encryption frame counter exhausted');
 			const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce(n), additionalData: AAD }, this.#send, enc.encode(message));
 			return JSON.stringify({ jsonrpc: '2.0', method: '_webacp/e2e', params: { n, c: b64url(cipher) } });
 		});
@@ -69,7 +70,7 @@ export class E2eSession {
 	open(params: unknown): Promise<string> {
 		const opened = this.#recvChain.then(async () => {
 			const { n, c } = (params ?? {}) as { n?: unknown; c?: unknown };
-			if (n !== this.#recvN || typeof c !== 'string') throw new Error(`frame ${String(n)} out of order (expected ${this.#recvN})`);
+			if (n !== this.#recvN || typeof c !== 'string' || n >= 0xffff_ffff) throw new Error(`frame ${String(n)} out of order (expected ${this.#recvN})`);
 			const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce(n), additionalData: AAD }, this.#recv, unb64url(c));
 			this.#recvN++;
 			return dec.decode(plain);

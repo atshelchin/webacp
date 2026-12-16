@@ -6,6 +6,8 @@
 //! `..` resolved by the file system or refused by its text, never by how the
 //! text looks alone (a link in a folder can lead anywhere).
 
+use std::fs::OpenOptions;
+use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 /// What a caller lets through besides a plain path inside the folder.
@@ -84,7 +86,23 @@ pub fn inside_any<'a>(
                 .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
         };
         let within = real.strip_prefix(folder).unwrap_or(&real);
-        if hidden(within) || path.strip_prefix(folder).is_ok_and(hidden) {
+        // Also check the uncanonicalized suffix relative to `folder` (even when a
+        // parent symlink like `/tmp` -> `/private/tmp` differs from `folder`).
+        let via_hidden_link = path
+            .strip_prefix(folder)
+            .ok()
+            .or_else(|| {
+                let mut cur = path;
+                while let Some(parent) = cur.parent() {
+                    if parent.canonicalize().ok().as_deref() == Some(folder.as_path()) {
+                        return path.strip_prefix(parent).ok();
+                    }
+                    cur = parent;
+                }
+                None
+            })
+            .is_some_and(hidden);
+        if hidden(within) || via_hidden_link {
             return Err(Refused::Hidden);
         }
     }
@@ -109,6 +127,28 @@ pub fn resolve(path: &Path) -> Option<PathBuf> {
             }
         }
     }
+}
+
+/// Replace an entry in a directory the caller has already checked.
+/// The rename replaces the entry itself, never the target of a link.
+pub fn replace(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace_with(target, bytes, OpenOptions::new())
+}
+
+/// As [`replace`], with the caller's creation mode (e.g. 0600 for private
+/// files). Two writers can share a PID. Only clean up a file we created.
+pub fn replace_with(target: &Path, bytes: &[u8], mut options: OpenOptions) -> io::Result<()> {
+    let nonce = getrandom::u64().map_err(|e| io::Error::other(e.to_string()))?;
+    let temp = target.with_file_name(format!(".webacp-{nonce:016x}.tmp"));
+    // A pre-existing file or symlink must never be opened for writing or unlinked.
+    let mut file = options.write(true).create_new(true).open(&temp)?;
+    let written = file.write_all(bytes);
+    drop(file);
+    let result = written.and_then(|()| std::fs::rename(&temp, target));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
 }
 
 #[cfg(test)]

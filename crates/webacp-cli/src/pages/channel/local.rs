@@ -203,9 +203,19 @@ impl Channel {
             }
             "_webacp/folders" => super::folders::list(&self.cfg, params),
             "_webacp/folders/create" => super::folders::create(&self.cfg, params),
-            "_webacp/roots/add" => super::folders::add_root(&self.cfg, params),
-            "_webacp/roots/remove" => super::folders::remove_root(&self.cfg, params),
-            "_webacp/browse" => super::folders::browse(&self.cfg, params),
+            "_webacp/roots/add" | "_webacp/roots/remove" | "_webacp/browse" => {
+                if !self.may_manage() {
+                    return Err((
+                        POLICY_DENIED,
+                        "Only management pages (`manage_origins`) may browse or change shared folders".into(),
+                    ));
+                }
+                match method {
+                    "_webacp/roots/add" => super::folders::add_root(&self.cfg, params),
+                    "_webacp/roots/remove" => super::folders::remove_root(&self.cfg, params),
+                    _ => super::folders::browse(&self.cfg, params),
+                }
+            }
             // The page is done with this agent (a new conversation): end it
             // now instead of parking it for a resume.
             // With other pages on it, only this page leaves.
@@ -248,7 +258,7 @@ impl Channel {
                 entry
             }).collect::<Vec<_>>(),
             "roots": self.cfg.roots(),
-            "lockRoots": self.cfg.lock_roots,
+            "lockRoots": self.cfg.lock_roots || !self.may_manage(),
             // This page may install agents, sign them in, set keys (§16).
             "manage": self.may_manage(),
             "autoUpdate": self.cfg.auto_update,
@@ -287,10 +297,20 @@ impl Channel {
     /// `_webacp/speech/install {langs}` → `{installed}`, with
     /// `_webacp/speech/progress` on the way.
     pub(super) fn speech_job(&mut self, method: &str, id: Option<Value>, params: Value) {
+        let transcribe = method == "_webacp/speech/transcribe";
+        if !transcribe && self.program.is_some() {
+            if let Some(id) = id {
+                self.reply_error(
+                    &id,
+                    POLICY_DENIED,
+                    "Program keys cannot install speech models",
+                );
+            }
+            return;
+        }
         let speech = self.cfg.speech.clone();
         let late = self.late_tx.clone();
         let push = self.push_tx.clone();
-        let transcribe = method == "_webacp/speech/transcribe";
         tokio::spawn(async move {
             let outcome = if transcribe {
                 let data = params.get("data").and_then(Value::as_str).unwrap_or("");
@@ -336,6 +356,14 @@ impl Channel {
 
     pub(super) fn update(&mut self, id: Option<Value>) {
         let Some(id) = id else { return };
+        if !self.may_manage() {
+            self.reply_error(
+                &id,
+                POLICY_DENIED,
+                "Only management pages (`manage_origins`) may update webacp",
+            );
+            return;
+        }
         let others = self
             .cfg
             .running

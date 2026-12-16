@@ -32,11 +32,15 @@
 		}
 	}
 
-	const narrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches;
+	let narrow = $state(typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches);
+	// svelte-ignore state_referenced_locally
 	let sidebarOpen = $state(!narrow);
 	// On a phone the composer sits at the bottom even before the first message.
 	let phone = $state(typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches);
 	$effect(() => {
+		const narrowQuery = window.matchMedia('(max-width: 860px)');
+		const updateNarrow = () => (narrow = narrowQuery.matches);
+		narrowQuery.addEventListener('change', updateNarrow);
 		const query = window.matchMedia('(max-width: 640px)');
 		const update = () => (phone = query.matches);
 		query.addEventListener('change', update);
@@ -51,6 +55,7 @@
 		viewport?.addEventListener('scroll', fit);
 		fit();
 		return () => {
+			narrowQuery.removeEventListener('change', updateNarrow);
 			query.removeEventListener('change', update);
 			viewport?.removeEventListener('resize', fit);
 			viewport?.removeEventListener('scroll', fit);
@@ -58,7 +63,7 @@
 		};
 	});
 	// The folder, short: its last two parts.
-	const shortCwd = $derived(chat.inAppFolder ? "this app's own folder" : chat.cwd.split('/').filter(Boolean).slice(-2).join('/'));
+	const shortCwd = $derived(chat.inAppFolder ? "this app's own folder" : chat.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join('/'));
 	let threadAttempt = $state(0);
 	let toolsOpen = $state(false);
 	let composer: ReturnType<typeof Composer> | undefined = $state();
@@ -540,6 +545,15 @@
 	.status.reconnecting i {
 		background: var(--warn);
 		animation: blink 1.2s infinite ease-in-out;
+	}
+	@keyframes blink {
+		0%,
+		100% {
+			opacity: 1;
+		}
+		50% {
+			opacity: 0.25;
+		}
 	}
 	@media (max-width: 640px) {
 		header {

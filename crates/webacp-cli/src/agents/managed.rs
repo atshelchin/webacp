@@ -129,6 +129,14 @@ pub struct Installed {
     pub dir: PathBuf,
 }
 
+fn safe_version(version: &str) -> bool {
+    !version.is_empty()
+        && version != "."
+        && version != ".."
+        && !version.contains(['/', '\\', '\0'])
+        && !version.contains(char::is_whitespace)
+}
+
 /// The version sessions use now, if one is installed.
 pub fn installed(home: &Home, npm: &NpmAgent) -> Option<Installed> {
     let base = package_dir(home, &npm.package);
@@ -136,6 +144,9 @@ pub fn installed(home: &Home, npm: &NpmAgent) -> Option<Installed> {
         .ok()?
         .trim()
         .to_string();
+    if !safe_version(&version) {
+        return None;
+    }
     let dir = base.join(&version);
     let command = bin_path(&dir, &npm.bin);
     command.is_file().then_some(Installed {
@@ -211,7 +222,7 @@ async fn latest(cfg: &Config, package: &str) -> anyhow::Result<String> {
         );
     }
     let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if version.is_empty() || version.contains(char::is_whitespace) {
+    if !safe_version(&version) {
         bail!("npm view {package} gave {version:?}");
     }
     Ok(version)
@@ -262,9 +273,7 @@ async fn install(cfg: &Config, npm_agent: &NpmAgent, version: &str) -> anyhow::R
     } else {
         let _ = std::fs::remove_dir_all(&temp);
     }
-    let pointer = base.join(".current.tmp");
-    std::fs::write(&pointer, version)?;
-    std::fs::rename(&pointer, base.join("current"))?;
+    crate::paths::replace(&base.join("current"), version.as_bytes())?;
     Ok(())
 }
 

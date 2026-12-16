@@ -1,6 +1,6 @@
 # Minimal client
 
-`index.html` is a complete web app that uses the agents on a person's computer through webacp, in one file, with no build step and no dependencies. There is no SDK on purpose: the protocol is small enough to implement, and this file is the proof. Read it next to [`docs/PROTOCOL.md`](../../docs/PROTOCOL.md): every step names the section it implements.
+`index.html` is a complete web app that uses the agents on a person's computer through webacp, in one file, with no build step and no dependencies. There is no SDK on purpose: the protocol is small enough to implement, and this file is the proof. Read it next to [`docs/PROTOCOL.en.md`](../../docs/PROTOCOL.en.md) ([中文](../../docs/PROTOCOL.md)): every step names the section it implements.
 
 ## Open it
 

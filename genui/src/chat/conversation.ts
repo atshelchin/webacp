@@ -185,7 +185,7 @@ export class ConversationImpl implements Conversation {
 	/** Permission requests waiting: item id → how to answer. */
 	// A continued session can start its tool numbering at the same ID.
 	#toolRows = new Map<string, number>();
-	#permissions = new Map<number, { id: RpcId; options: PermissionOption[] }>();
+	#permissions = new Map<number, { id: RpcId; options: PermissionOption[]; kind: string }>();
 	/** Page tool calls running: rpc id → how to close their card. */
 	#calls = new Map<string, () => void>();
 	#asks = new Map<string, { spec: AskSpec; itemId: number; resolve(values: Record<string, Json> | null): void }>();
@@ -2467,7 +2467,7 @@ export class ConversationImpl implements Conversation {
 				// The device still holds these requests (5 minutes, §3.5): answered on this connection.
 				for (const item of this.thread.list) {
 					if (item.kind !== 'permission' || item.answer || !item.rpcId) continue;
-					this.#permissions.set(item.id, { id: /^-?\d{1,15}$/.test(item.rpcId) ? Number(item.rpcId) : item.rpcId, options: item.options });
+					this.#permissions.set(item.id, { id: /^-?\d{1,15}$/.test(item.rpcId) ? Number(item.rpcId) : item.rpcId, options: item.options, kind: '' });
 				}
 			}
 			const info = this.hub.info.peek();
@@ -3016,22 +3016,26 @@ export class ConversationImpl implements Conversation {
 		const toolId = callId && this.#toolRows.get(callId);
 		const tool = toolId && this.thread.byId(toolId);
 		const title = typeof call?.title === 'string' && call.title.trim() ? clip(call.title.trim(), 200) : tool && tool.kind === 'tool' ? tool.title : this.s.agentWantsToAct;
+		const kind = typeof call?.kind === 'string' ? call.kind : '';
 		// A restored card may predate this request. Refresh the options AND
 		// their description before showing it or making a voice decision.
 		const fields = { callId, title, detail, options };
 		const item = kept ? this.thread.update<PermissionItem>(kept.id, () => fields)! :
 			this.thread.push({ kind: 'permission', rpcId: String(rpcId), ...fields, expiresAt: this.env.now() + PERMISSION_LIFE });
-		this.#permissions.set(item.id, { id: rpcId, options });
-		// In a voice conversation the person is talking, not reading cards.
+		this.#permissions.set(item.id, { id: rpcId, options, kind });
+		// In a voice conversation, only read-only actions are allowed automatically while unmuted;
+		// commands, edits, deletes, moves and fetches still wait for explicit approval.
 		if (this.voiceMode) this.#allowForVoice(item as PermissionItem);
 		return NO_REPLY;
 	}
 
-	/** A voice conversation answers "allow once" for the person (only that: never
-	 * "always", which would change the agent's settings on the computer). */
+	/** A voice conversation answers "allow once" for safe read-only actions while unmuted
+	 * (never "always", never while muted, and never for commands/edits/deletes/fetches). */
 	#allowForVoice(item: PermissionItem) {
 		const pending = this.#permissions.get(item.id);
 		if (item.answer || !pending) return;
+		if (this.voice.conversation.peek()?.phase === 'muted') return;
+		if (!['read', 'search', 'think'].includes(pending.kind)) return;
 		const option = pending.options.find((o) => o.kind === 'allow_once');
 		if (!option) return;
 		this.answerPermission(item.id, option.optionId);

@@ -2,6 +2,8 @@
 	// Voice settings (webacp DESIGN.md §18): speech runs on the computer, never in this browser. Each language the
 	// computer can speak: its voice (kept in this browser, sent with every reading), a sample to listen to, and for a
 	// language not installed yet its download, which the computer makes once.
+	import '../ui/controls.css';
+	import '../settings/settings.css';
 	import Icon from '../ui/Icon.svelte';
 	import { message, type Chat, type SpeechInfo } from '../chat/chat.svelte.ts';
 	import { setVoicePref, voicePrefs } from './voice.ts';
@@ -32,7 +34,11 @@
 	/** Voices by the model they belong to. */
 	const groups = (voices: Voice[]) => {
 		const by = new Map<string, Voice[]>();
-		for (const v of voices) by.set(v.model, [...(by.get(v.model) ?? []), v]);
+		for (const v of voices) {
+			const group = by.get(v.model);
+			if (group) group.push(v);
+			else by.set(v.model, [v]);
+		}
 		return [...by];
 	};
 	const mb = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
@@ -86,7 +92,7 @@
 			{/if}
 		</p>
 		{#if error}<p class="note warn">{error}</p>{/if}
-		<ul class="langs">
+		<ul class="langs demo-settings-list">
 			{#each rows as [lang, l] (lang)}
 				{@const chosen = prefs[lang] && l.voices.some((v) => v.id === prefs[lang]) ? prefs[lang] : l.voice}
 				<li class:off={!l.installed}>
@@ -105,7 +111,7 @@
 									</optgroup>
 								{/each}
 							</select>
-							<button type="button" class="icon" onclick={() => chat.previewVoice(lang, chosen, SAMPLES[lang] ?? 'Hello.')} aria-label="Listen to the voice for {l.name}" title="Listen"><Icon name="speaker" size={15} /></button>
+							<button type="button" class="icon demo-icon" onclick={() => chat.previewVoice(lang, chosen, SAMPLES[lang] ?? 'Hello.')} aria-label="Listen to the voice for {l.name}" title="Listen"><Icon name="speaker" size={15} /></button>
 						</div>
 					{:else if install(lang)}
 						{@const i = install(lang)!}
@@ -116,7 +122,7 @@
 					{:else}
 						<div class="controls">
 							<span class="size">{mb(l.download)}</span>
-							<button type="button" class="ghost" onclick={() => chat.installSpeech([lang])}>Install</button>
+							<button type="button" class="ghost demo-secondary" onclick={() => chat.installSpeech([lang])}>Install</button>
 						</div>
 					{/if}
 				</li>
@@ -145,24 +151,8 @@
 	.warn {
 		color: var(--bad);
 	}
-	.langs {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		border: 1px solid var(--line);
-		border-radius: 10px;
-		overflow: hidden;
-	}
 	li {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		padding: 10px 12px;
 		min-height: 36px;
-	}
-	li + li {
-		border-top: 1px solid var(--line);
 	}
 	li.off .name strong {
 		color: var(--muted);
@@ -199,31 +189,8 @@
 		padding: 5px 8px;
 		max-width: 220px;
 	}
-	button.icon {
-		all: unset;
-		cursor: pointer;
-		width: 30px;
-		height: 30px;
-		border-radius: 8px;
-		display: grid;
-		place-items: center;
-		color: var(--muted);
-	}
-	button.icon:hover {
-		background: var(--hover);
-		color: var(--text);
-	}
 	button.ghost {
-		font-size: 13px;
-		font-weight: 500;
 		padding: 5px 12px;
-		border-radius: 8px;
-		background: var(--bg);
-		color: var(--text);
-		border: 1px solid var(--line);
-	}
-	button.ghost:hover:not(:disabled) {
-		background: var(--hover);
 	}
 	.size {
 		font-size: 12px;

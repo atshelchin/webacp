@@ -925,18 +925,32 @@ pub async fn handle(
                     spec.name
                 ),
             ))?;
+            // Validate prerequisites before reserving a running job slot so a
+            // failure cannot leave an orphaned "running" job behind.
+            enum Ready {
+                Npm(crate::agents::managed::NpmAgent),
+                Shell(std::path::PathBuf, String),
+            }
+            let ready = match install {
+                Install::Npm => Ready::Npm(
+                    spec.npm
+                        .clone()
+                        .ok_or((DENIED, "No npm package".to_string()))?,
+                ),
+                Install::Shell(script) => Ready::Shell(
+                    find_command("sh", &cfg.env.path)
+                        .ok_or((DENIED, "No `sh` on this computer".to_string()))?,
+                    script,
+                ),
+            };
             let job = cfg
                 .jobs
                 .start(&spec.id, "install")
                 .map_err(|e| (DENIED, e))?;
             record(cfg, origin, "install", &spec.id);
             let id = job.lock().unwrap().id.clone();
-            match install {
-                Install::Npm => {
-                    let npm_agent = spec
-                        .npm
-                        .clone()
-                        .ok_or((DENIED, "No npm package".to_string()))?;
+            match ready {
+                Ready::Npm(npm_agent) => {
                     let cfg = cfg.clone();
                     tokio::spawn(async move {
                         job.lock().unwrap().feed(
@@ -956,18 +970,19 @@ pub async fn handle(
                         }
                     });
                 }
-                Install::Shell(script) => {
-                    let shell = find_command("sh", &cfg.env.path)
-                        .ok_or((DENIED, "No `sh` on this computer".to_string()))?;
-                    run_in_terminal(
+                Ready::Shell(shell, script) => {
+                    if let Err(e) = run_in_terminal(
                         cfg,
                         job.clone(),
                         shell,
                         vec!["-c".into(), script],
                         Vec::new(),
                         INSTALL_LIMIT,
-                    )
-                    .map_err(|e| (DENIED, format!("{e:#}")))?;
+                    ) {
+                        let msg = format!("{e:#}");
+                        job.lock().unwrap().finish(false, &msg);
+                        return Err((DENIED, msg));
+                    }
                 }
             }
             Ok(json!({ "job": id }))
@@ -980,15 +995,18 @@ pub async fn handle(
             let job = cfg.jobs.start(&spec.id, "login").map_err(|e| (DENIED, e))?;
             record(cfg, origin, "sign in", &spec.id);
             let id = job.lock().unwrap().id.clone();
-            run_in_terminal(
+            if let Err(e) = run_in_terminal(
                 cfg,
-                job,
+                job.clone(),
                 program,
                 args,
                 r.login_env,
                 Duration::from_secs(20 * 60),
-            )
-            .map_err(|e| (DENIED, format!("{e:#}")))?;
+            ) {
+                let msg = format!("{e:#}");
+                job.lock().unwrap().finish(false, &msg);
+                return Err((DENIED, msg));
+            }
             Ok(json!({ "job": id }))
         }
         "_webacp/manage/job" => {

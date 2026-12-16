@@ -174,8 +174,8 @@ export class Lifecycle extends ChatPart {
 		chat.continues = '';
 		sessionStorage.removeItem(`webacp.current.${chat.device?.id ?? ''}`);
 		localStorage.removeItem(`webacp.last.${chat.device?.id ?? ''}`);
-		chat.speaker.stop();
 		if (chat.busy) chat.cancel();
+		else chat.speech.stopReply();
 		chat.offerResume = false;
 		const running = chat.phase !== 'idle' || !!chat.sessionId;
 		// The screen changes at once; the agent is ended behind it.
@@ -231,12 +231,12 @@ export class Lifecycle extends ChatPart {
 		await this.unprepare();
 		const generation = ++chat.generation;
 		if (chat.busy) chat.cancel();
+		else chat.speech.stopReply();
 		chat.offerResume = false;
 		const kept = await chat.keeping.transcript(entry.sessionId);
 		if (generation !== chat.generation) return; // another click came first
 		const running = chat.phase !== 'idle' || !!chat.sessionId;
 		chat.queued = [];
-		chat.speaker.stop();
 		chat.permissions.drop();
 		chat.items = kept?.items ?? [];
 		chat.figures = kept?.figures ?? 0;

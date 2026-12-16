@@ -11,6 +11,7 @@
 	var asked = new Map();
 	var nextId = 1;
 	var pages = new Map(); // path → cleaned page: { name, mime, size, modified, bytes }
+	var MAX_PAGES = 32;
 	var MAX_PAGE = 8 << 20;
 	var PART = 1 << 20;
 
@@ -46,11 +47,14 @@
 			at += part.bytes.byteLength;
 		}
 		var text = await new Blob(parts).text();
-		var cleaned = cleaner.clean(text, first.mime);
+		var cleaned = cleaner.clean(text, first.mime, '/p/raw/' + tok + '/');
 		// XML that does not parse: its source, as text (the browser would act on the part before the error).
 		var mime = cleaned === null ? 'text/plain' : first.mime;
 		var bytes = new TextEncoder().encode(cleaned === null ? text : cleaned);
 		have = { name: first.name, mime: mime, size: bytes.length, modified: first.modified, bytes: bytes };
+		if (pages.size >= MAX_PAGES) {
+			pages.delete(pages.keys().next().value);
+		}
 		pages.set(path, have);
 		return have;
 	}
@@ -88,10 +92,27 @@
 	navigator.serviceWorker.startMessages();
 
 	function ready() {
-		return navigator.serviceWorker.register('/p/sw.js', { scope: '/p/' }).then(function () {
+		return navigator.serviceWorker.register('/p/sw.js', { scope: '/p/' }).then(function (reg) {
 			if (navigator.serviceWorker.controller) return;
-			return new Promise(function (resolve) {
-				navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
+			// On a hard reload (Shift+Reload), controller stays null even when active;
+			// bound the wait so the frame fails cleanly instead of hanging forever.
+			return new Promise(function (resolve, reject) {
+				var done = false;
+				var onChange = function () {
+					if (done) return;
+					done = true;
+					clearTimeout(timer);
+					resolve();
+				};
+				var timer = setTimeout(function () {
+					if (done) return;
+					done = true;
+					navigator.serviceWorker.removeEventListener('controllerchange', onChange);
+					if (navigator.serviceWorker.controller) resolve();
+					else if (reg.active) resolve();
+					else reject(new Error('preview service worker did not activate; try a normal reload'));
+				}, 5000);
+				navigator.serviceWorker.addEventListener('controllerchange', onChange, { once: true });
 			});
 		});
 	}
@@ -114,6 +135,7 @@
 				say('');
 				var frame = document.createElement('iframe');
 				frame.title = data.name;
+				frame.setAttribute('sandbox', 'allow-same-origin');
 				frame.src = '/p/raw/' + tok + '/' + encodeURIComponent(data.name);
 				document.body.appendChild(frame);
 			},

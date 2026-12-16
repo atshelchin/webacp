@@ -19,7 +19,9 @@ jobs:
         run: ./tests/install/windows.ps1
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
+      - if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       # The speech program (not a default member: it links ONNX Runtime).
@@ -95,6 +97,8 @@ jobs:
           CHROME: google-chrome
         run: |
           bun run test:browser chat-ui
+          bun run test:browser csp
+          bun run test:browser widget
           bun tests/voice-run.ts
 
   # The browser client web/ and genui/ share. Its compiler and Bun's types are

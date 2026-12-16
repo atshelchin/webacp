@@ -1,4 +1,5 @@
 <script lang="ts" generics="Place extends { path: string; name: string; kind?: string; open?: boolean }">
+	import '../ui/controls.css';
 	import Icon from '../ui/Icon.svelte';
 	import Spinner from '../ui/Spinner.svelte';
 
@@ -20,7 +21,7 @@
 
 {#if sharing}
 	<div class="head back">
-		<button class="icon-btn" onclick={onleave} aria-label="Back"><Icon name="chevron-right" size={16} /></button>
+		<button class="icon-btn demo-icon" onclick={onleave} aria-label="Back"><Icon name="chevron-right" size={16} /></button>
 		<strong>Share a folder</strong>
 		<span class="spacer"></span>
 	</div>
@@ -31,7 +32,7 @@
 {:else}
 	<div class="head">
 		<strong>Work in</strong>
-		<button class="icon-btn" onclick={onleave} aria-label="Close"><Icon name="x" size={16} /></button>
+		<button class="icon-btn demo-icon" onclick={onleave} aria-label="Close"><Icon name="x" size={16} /></button>
 	</div>
 {/if}
 
@@ -77,21 +78,11 @@
 	.spacer {
 		flex: 1;
 	}
-	.icon-btn {
-		all: unset;
-		cursor: pointer;
-		display: grid;
-		place-items: center;
-		width: 30px;
-		height: 30px;
-		border-radius: 8px;
+	.icon-btn:hover {
 		color: var(--muted);
 	}
 	.back .icon-btn :global(svg) {
 		transform: rotate(180deg);
-	}
-	.icon-btn:hover {
-		background: var(--hover);
 	}
 	.about {
 		margin: 0;

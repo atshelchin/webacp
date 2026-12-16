@@ -61,7 +61,7 @@ function typeOf(mime, path) {
 		var ext = path.split('.').pop().toLowerCase();
 		if (BY_EXTENSION[ext]) return BY_EXTENSION[ext];
 	}
-	return mime.indexOf('text/') === 0 ? mime + '; charset=utf-8' : mime;
+	return mime.indexOf('text/') === 0 && mime.indexOf(';') < 0 ? mime + '; charset=utf-8' : mime;
 }
 
 async function serve(request, url) {

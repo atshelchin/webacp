@@ -61,7 +61,7 @@ export class WebAcpConnection {
 	/** Resolves when messages may be sent (keys agreed, if encrypting). */
 	#ready: Promise<void> = Promise.resolve();
 	#release: (() => void) | null = null;
-	#accept: ((params: unknown) => void) | null = null;
+	#accept: ((params: unknown) => Promise<void>) | null = null;
 	#handshakes = 0;
 	/** The current offer carries the owner's grant; a refused offer without it is retried once with it. */
 	#offeredGrant = false;
@@ -175,11 +175,13 @@ export class WebAcpConnection {
 	async #handshake() {
 		const e2e = this.#opts.e2e!;
 		const attempt = ++this.#handshakes;
+		this.#accept = null;
 		this.#hold();
 		this.#session = null;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let done = () => {};
-		this.#handshaking = new Promise<void>((resolve) => (done = resolve));
+		const handshaking = new Promise<void>((resolve) => (done = resolve));
+		this.#handshaking = handshaking;
 		const account = e2e.account;
 		const withGrant = !!account?.grant && (account.send || this.#grantRetry);
 		this.#offeredGrant = withGrant;
@@ -190,6 +192,7 @@ export class WebAcpConnection {
 				this.#accept = (params) => {
 					this.#accept = null;
 					resolve(params);
+					return handshaking;
 				};
 				timer = setTimeout(() => reject(new Error('the device did not answer the encryption offer')), this.#opts.handshakeTimeout ?? 10_000);
 			});
@@ -248,16 +251,18 @@ export class WebAcpConnection {
 				} else if (params?.device === 'offline') {
 					// Sends wait for the next handshake: the device may come back with new keys.
 					this.#handshakes++;
+					this.#accept = null;
 					this.#session = null;
 					this.#hold();
 					this.#opts.onStatus('offline');
 				}
 				return;
-			case '_webacp/e2e/accept':
+			case '_webacp/e2e/accept': {
 				if (!this.#accept) return;
-				this.#accept(params);
-				await this.#handshaking;
+				const finishing = this.#accept(params);
+				await finishing;
 				return;
+			}
 			case '_webacp/e2e/refused': {
 				const reason = typeof params?.reason === 'string' ? params.reason.slice(0, 300) : '';
 				const account = this.#opts.e2e.account;

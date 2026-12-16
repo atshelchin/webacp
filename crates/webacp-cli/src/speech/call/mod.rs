@@ -201,7 +201,11 @@ impl Call {
 
     /// `_webacp/voice/hear {data, playing?}`: audio from the page.
     pub fn hear(&mut self, params: &Value) -> Result<Vec<Effect>, String> {
+        const MAX_HEAR_B64: usize = 512 * 1024; // ~12 s of 16 kHz mono s16le per frame
         let data = params.get("data").and_then(Value::as_str).unwrap_or("");
+        if data.len() > MAX_HEAR_B64 {
+            return Err("audio chunk is too large".to_string());
+        }
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(data)
             .map_err(|_| "data: 16-bit PCM as base64".to_string())?;

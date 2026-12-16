@@ -402,10 +402,18 @@ pub async fn route(mut req: Request, env: &Env, url: &Url) -> Result<Response> {
                 Some(_) => return json_error("Malformed invitation", 400),
             };
             if let Some(invite) = &invite {
-                let open = invite
+                let mut open = invite
                     .fetch_with_request(internal("/invite/status", &())?)
                     .await?;
-                if open.status_code() != 200 {
+                let unused = if open.status_code() == 200 {
+                    open.json::<serde_json::Value>()
+                        .await
+                        .ok()
+                        .is_some_and(|v| v["code"].is_null())
+                } else {
+                    false
+                };
+                if !unused {
                     return json_error(
                         "This QR code has expired or was already used: show a new one with `webacp link`",
                         404,
@@ -707,6 +715,17 @@ impl DurableObject for Pairing {
                     }
                     return refused(refusal);
                 }
+                // Persist the approval claim before the cross-DO await so a concurrent
+                // `/approve` or `/reject` cannot interleave while `device_stub` runs.
+                let previous = record.clone();
+                record.device = Some(device.clone());
+                record.device_pub = body["pub"].as_str().map(str::to_owned);
+                record.device_name = body["name"]
+                    .as_str()
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_owned);
+                record.expires = now_ms() + ANSWERED_MS;
+                self.state.storage().put("record", &record).await?;
                 let grant = Grant {
                     key: record.key.clone(),
                     origin: record.origin.clone(),
@@ -715,18 +734,11 @@ impl DurableObject for Pairing {
                 };
                 let stored = device_stub(&self.env, &device)?
                     .fetch_with_request(internal("/internal/grant", &grant)?)
-                    .await?;
-                if stored.status_code() != 200 {
+                    .await;
+                if !matches!(stored, Ok(ref r) if r.status_code() == 200) {
+                    let _ = self.state.storage().put("record", &previous).await;
                     return json_error("Could not store the pairing", 500);
                 }
-                record.device = Some(device);
-                record.device_pub = body["pub"].as_str().map(str::to_owned);
-                record.device_name = body["name"]
-                    .as_str()
-                    .filter(|n| !n.is_empty())
-                    .map(str::to_owned);
-                record.expires = now_ms() + ANSWERED_MS;
-                self.state.storage().put("record", &record).await?;
                 self.state.storage().set_alarm(ANSWERED_MS as i64).await?;
                 Response::from_json(&grant)
             }

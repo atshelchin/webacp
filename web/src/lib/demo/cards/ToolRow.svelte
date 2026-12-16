@@ -1,4 +1,5 @@
 <script lang="ts">
+	import '../ui/controls.css';
 	import Icon from '../ui/Icon.svelte';
 	import Spinner from '../ui/Spinner.svelte';
 	type Tool = { title: string; status: string; toolKind?: string; content: any[]; rawInput?: unknown };
@@ -13,12 +14,13 @@
 	const details = $derived.by(() => {
 		// Collapsed rows only need to know whether there is anything to show.
 		const parts: { label: string; text: () => string; diff?: boolean }[] = [];
+		if (tool.rawInput && Object.keys(tool.rawInput as object).length) parts.push({ label: 'Input', text: () => JSON.stringify(tool.rawInput, null, 2) });
 		for (const c of tool.content ?? []) {
+			if (!open && parts.length) break;
 			if (c.type === 'diff') parts.push({ label: c.path ?? 'diff', text: () => diffText(c.oldText ?? '', c.newText ?? ''), diff: true });
 			else if (c.type === 'content' && c.content?.type === 'text') parts.push({ label: 'Output', text: () => c.content.text });
 			else if (c.type === 'terminal') parts.push({ label: 'Terminal', text: () => `(terminal ${c.terminalId})` });
 		}
-		if (tool.rawInput && Object.keys(tool.rawInput as object).length) parts.unshift({ label: 'Input', text: () => JSON.stringify(tool.rawInput, null, 2) });
 		return parts;
 	});
 
@@ -32,7 +34,7 @@
 <div class="tool" class:open>
 	<button class="row" onclick={() => (open = !open)} disabled={!details.length} aria-expanded={open}>
 		<span class="icon"><Icon name={icon} size={15} /></span>
-		<span class="title">{tool.title}</span>
+		<span class="title demo-truncate">{tool.title}</span>
 		<span class="state {tool.status}">
 			{#if tool.status === 'completed'}<Icon name="check" size={14} />
 			{:else if tool.status === 'failed'}<Icon name="x" size={14} />
@@ -74,7 +76,9 @@
 	.row:not(:disabled):hover {
 		background: var(--hover);
 	}
-	.icon {
+	.icon,
+	.chev,
+	.state {
 		color: var(--muted);
 		display: flex;
 	}
@@ -83,23 +87,12 @@
 		min-width: 0;
 		font-family: var(--mono);
 		font-size: 12.5px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.state {
-		display: flex;
-		color: var(--muted);
 	}
 	.state.completed {
 		color: var(--ok);
 	}
 	.state.failed {
 		color: var(--bad);
-	}
-	.chev {
-		color: var(--muted);
-		display: flex;
 	}
 	.details {
 		border-top: 1px solid var(--line);

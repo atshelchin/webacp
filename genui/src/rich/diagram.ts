@@ -1,6 +1,7 @@
 // A Mermaid diagram's view, made at once: its <figure> with the loading dots, filled by
 // ./mermaid.ts (a chunk of its own, loaded with the first diagram) into the same element,
 // so the rich renderer and the `diagram` component keep the node they were given.
+import { loadOnce } from '../load-once.ts';
 import type { DiagramView } from './mermaid.ts';
 
 export type { DiagramView };
@@ -8,12 +9,7 @@ export type { DiagramView };
 /** Longest Mermaid source drawn. */
 export const MAX_DIAGRAM = 50_000;
 
-let loading: Promise<typeof import('./mermaid.ts')> | null = null;
-const load = () =>
-	(loading ??= import('./mermaid.ts').catch((e) => {
-		loading = null;
-		throw e;
-	}));
+const load = loadOnce(() => import('./mermaid.ts'));
 
 export function diagramBlock(source: string, caption?: string): DiagramView {
 	const el = document.createElement('figure');

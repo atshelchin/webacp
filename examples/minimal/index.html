@@ -31,7 +31,7 @@
 </head>
 <body>
 <h1>webacp: minimal client</h1>
-<p class="muted">One file, no build, no dependencies. Read it next to <code>docs/PROTOCOL.md</code>: every step names its section.</p>
+<p class="muted">One file, no build, no dependencies. Read it next to <code>docs/PROTOCOL.en.md</code>: every step names its section.</p>
 
 <section>
   <h2>1 · Pair (§2.1–2.2)</h2>
@@ -200,14 +200,26 @@ irm "${site}/install.ps1?${query}" | iex             # Windows
 webacp pair ${code}${other}                       # already installed`;
   $("pairing").append(commands);
   let check = null; // the computer's key and nonce, fixed before our nonce goes out
+  let pollFails = 0;
   for (;;) {
     await new Promise((r) => setTimeout(r, 2000));
     signal.throwIfAborted();
     if (Date.now() >= expires) throw new Error("The code expired. Pair again.");
-    const poll = await ask(`${httpBase(relay)}/v1/pair/status?code=${encodeURIComponent(code)}&key=${pairing.key}`);
+    let poll;
+    try {
+      poll = await ask(`${httpBase(relay)}/v1/pair/status?code=${encodeURIComponent(code)}&key=${pairing.key}`);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (++pollFails > 2) throw error;
+      continue;
+    }
     signal.throwIfAborted();
     if (poll.status === 404) return ($("pairing").textContent = "The code expired. Pair again.");
-    if (!poll.ok) throw new Error(`The relay answered ${poll.status}`);
+    if (!poll.ok) {
+      if (++pollFails > 2) throw new Error(`The relay answered ${poll.status}`);
+      continue;
+    }
+    pollFails = 0;
     const status = await poll.json();
     signal.throwIfAborted();
     if (Date.now() >= expires) throw new Error("The code expired. Pair again.");
@@ -318,6 +330,7 @@ function ended(code, reason) {
   ws = pairing = null;
   recvChain = Promise.resolve();
   clearSession();
+  if (code === 4003) forgetPairing(address()).catch(() => {});
   $("connect").disabled = code === 4003;
   $("status").textContent = `closed (${code}${reason ? `: ${reason}` : ""})${code === 4003 ? ": pair again" : ""}`;
 }
@@ -349,11 +362,13 @@ async function handshake(run, pairing) {
   const derive = (info, usage) => crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info: enc.encode(info) },
     hkdf, { name: "AES-GCM", length: 256 }, false, [usage]);
   const keys = { send: await derive("webacp/e2e/v1 page>device", "encrypt"), recv: await derive("webacp/e2e/v1 device>page", "decrypt"),
-          sendN: 0, recvN: 0, chain: Promise.resolve() };
+          sendN: 0, recvN: 0 };
   if (epoch !== run) return;
   e2e = keys;
   $("status").textContent = `online, end-to-end encrypted · ${pairing.deviceName ?? pairing.device}`;
-  await showInfo();
+  showInfo().catch((error) => {
+    if (epoch === run) say(`\n[could not read device info: ${error.message}]`);
+  });
 }
 
 // Nonce: 4 zero bytes ‖ n as 8 bytes big-endian. AAD: "webacp/e2e/v1".
@@ -420,35 +435,36 @@ function receive(data) {
 }
 
 function dispatch(message) {
+  if (!message || typeof message !== "object") return;
   const { id, method, params } = message;
   switch (method) {
     // §2.3 The relay reports the device: always plaintext. Handshake again on
     // every "online" (the device may have restarted).
     case "_webacp/status":
       clearSession();
-      if (params.device === "online") {
+      if (params?.device === "online") {
         const run = epoch;
         handshake(run, pairing).catch((error) => { if (run === epoch) ended(4095, error.message); });
       } else $("status").textContent = "computer offline: run webacp up there";
       return;
-    case "_webacp/closed": return ended(params.code, params.reason);
+    case "_webacp/closed": return ended(params?.code ?? 1006, params?.reason ?? "");
     case "_webacp/e2e/accept": return accept?.(params);
-    case "_webacp/e2e/refused": return ended(4096, params.reason);
+    case "_webacp/e2e/refused": return ended(4096, params?.reason ?? "");
     case "_webacp/message_dropped":
-      pending.get(params.id)?.reject(new Error("Reply too large"));
-      pending.delete(params.id);
+      pending.get(params?.id)?.reject(new Error("Reply too large"));
+      pending.delete(params?.id);
       return;
     case "_webacp/agent_exited": // §4: no open request will be answered now
-      for (const { reject } of pending.values()) reject(new Error(`the agent exited (${params.code}): ${(params.stderr ?? []).slice(-3).join(" ")}`));
+      for (const { reject } of pending.values()) reject(new Error(`the agent exited (${params?.code}): ${(params?.stderr ?? []).slice(-3).join(" ")}`));
       pending.clear();
       sessionId = null;
       permissions.clear();
       $("permission").hidden = true;
       $("start").disabled = false; $("prompt").disabled = $("send").disabled = $("cancel").disabled = true;
-      return say(`\n[the agent exited (${params.code}); Start runs it again]`);
-    case "_webacp/permission_expired": return closePermission(params.id);
-    case "session/update": return update(params.update);
-    case "session/request_permission": return askPermission(id, params);
+      return say(`\n[the agent exited (${params?.code}); Start runs it again]`);
+    case "_webacp/permission_expired": return closePermission(params?.id);
+    case "session/update": return params?.update && update(params.update);
+    case "session/request_permission": return params && askPermission(id, params);
   }
   if (method === undefined) { // an answer to one of our requests
     const waiting = pending.get(id);
@@ -517,9 +533,10 @@ $("ask").onsubmit = async (event) => {
 };
 
 function update(u) {
-  if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") say(u.content.text);
-  else if (u.sessionUpdate === "tool_call") say(`\n[tool: ${u.title}]\n`);
-  else if (u.sessionUpdate === "current_mode_update") say("\n[mode: " + u.currentModeId + "]\n");
+  if (!u || typeof u !== "object") return;
+  if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text" && typeof u.content.text === "string") say(u.content.text);
+  else if (u.sessionUpdate === "tool_call") say(`\n[tool: ${u.title ?? "tool"}]\n`);
+  else if (u.sessionUpdate === "current_mode_update") say("\n[mode: " + (u.currentModeId ?? "?") + "]\n");
   // Thoughts, plans and tool progress are omitted here.
 }
 function say(text) { $("chat").classList.remove("muted"); $("chat").append(text); }
@@ -537,7 +554,7 @@ function showPermission() {
   box.hidden = false;
   box.dataset.id = String(id);
   box.innerHTML = `<b>The agent asks:</b> ${esc(params.toolCall?.title ?? "permission")}<div class="row" style="margin-top:.4rem"></div>`;
-  for (const option of params.options) {
+  for (const option of Array.isArray(params.options) ? params.options : []) {
     const button = document.createElement("button");
     button.textContent = option.name;
     button.onclick = () => answerPermission(id, { outcome: "selected", optionId: option.optionId });

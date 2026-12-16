@@ -5,35 +5,25 @@
 // the gate's panels.
 import { describe, expect, test } from 'bun:test';
 import { createAccount, firstGate } from '../src/account/account.ts';
-import type { ConversationImpl } from '../src/chat/conversation.ts';
-import { memoryTranscripts } from '../src/chat/transcripts.ts';
-import type { AgentItem, Item, LoadState, PrefStore } from '../src/chat/types.ts';
-import { memoryPrefs } from '../src/chat/util.ts';
+import type { AgentItem, Item, LoadState } from '../src/chat/types.ts';
 import type { AccountConfig } from '../src/app/config.ts';
 import { pickStrings } from '../src/i18n/i18n.ts';
 import { effect } from '../src/signal.ts';
-import { memoryBackend } from '../src/storage.ts';
-import { b64url } from '../../clients/ts/base64url.ts';
-import { page, until } from './chat-kit.ts';
+import { until } from './chat-kit.ts';
 import { World, chatAgent } from './fake-relay.ts';
-import { accountFixture, fakeDom } from './chat-fixture.ts';
+import { accountFixture, fakeDom, pairedBrowser, tab, tokenIssuer } from './chat-fixture.ts';
 
 // Last made, first undone (see chat-accounts.test.ts).
 const stops = accountFixture();
 
-/** One browser tab that can reload (the same storage each time), and a computer that can be slow. */
-async function tab(o: { park?: boolean } = {}) {
-	const world = await new World({ park: o.park ?? true }).local();
-	const state = chatAgent(world);
-	const kv = memoryBackend();
-	await world.paired(kv);
-	const store = { prefs: memoryPrefs(), session: memoryPrefs(), transcripts: memoryTranscripts() };
-	const load = (session: PrefStore = store.session) => {
-		const p = page(world, kv, { ...store, session });
-		stops.push(() => p.hub.stop());
-		return p;
-	};
-	return { world, state, kv, store, load };
+// The browser keeps the same storage while the computer can be slow.
+async function parkedTab(words: string) {
+	const t = await tab(stops);
+	await t.c.send(words);
+	await t.c.flush();
+	t.first.hub.stop();
+	await until(() => t.world.parked.length === 1, 'parked');
+	return t;
 }
 
 /** Holds every connection the page opens until `release()` (the relay is slow). */
@@ -47,11 +37,8 @@ function slowRelay(world: World) {
 
 describe('after a reload, this browser first', () => {
 	test('the tail of a long local transcript survives reload, a follow-up and another save', async () => {
-		const t = await tab();
-		const first = t.load();
-		await first.hub.start();
-		const c = first.hub.current.peek() as ConversationImpl;
-		await until(() => c.phase.peek() === 'ready');
+		const t = await tab(stops);
+		const { c, first } = t;
 		c.thread.set(Array.from({ length: 10_000 }, (_, id) => ({ kind: id % 2 ? 'agent' : 'user', id, text: String(id) } as Item)));
 		await c.send('past both boundaries');
 		await c.flush();
@@ -60,7 +47,7 @@ describe('after a reload, this browser first', () => {
 		await until(() => t.world.parked.length === 1);
 		const next = t.load();
 		await next.hub.start();
-		const d = next.hub.current.peek() as ConversationImpl;
+		const d = next.c();
 		await until(() => d.phase.peek() === 'ready');
 		const restored = d.items.peek();
 		await d.send('follow up');
@@ -74,20 +61,12 @@ describe('after a reload, this browser first', () => {
 	});
 
 	test('the transcript is on screen before the connection exists; the computer answering keeps the same items (no flicker) and takes the agent back', async () => {
-		const t = await tab();
-		const first = t.load();
-		await first.hub.start();
-		const c = first.hub.current.peek() as ConversationImpl;
-		await until(() => c.phase.peek() === 'ready');
-		await c.send('remember me');
-		await c.flush();
-		first.hub.stop();
-		await until(() => t.world.parked.length === 1, 'parked');
+		const t = await parkedTab('remember me');
 
 		const relay = slowRelay(t.world);
 		const next = t.load();
 		const started = next.hub.start();
-		const d = next.hub.current.peek() as ConversationImpl;
+		const d = next.c();
 		await until(() => next.hub.ready.peek(), 'ready from this browser');
 		expect(d.status.peek()).not.toBe('online');
 		expect(d.items.peek().map((i) => i.kind)).toEqual(['user', 'agent']);
@@ -115,20 +94,12 @@ describe('after a reload, this browser first', () => {
 	});
 
 	test('a message written before the computer answers waits in the queue (visible), is sent once when it can be, and `send` settles then', async () => {
-		const t = await tab();
-		const first = t.load();
-		await first.hub.start();
-		const c = first.hub.current.peek() as ConversationImpl;
-		await until(() => c.phase.peek() === 'ready');
-		await c.send('hello');
-		await c.flush();
-		first.hub.stop();
-		await until(() => t.world.parked.length === 1, 'parked');
+		const t = await parkedTab('hello');
 
 		const relay = slowRelay(t.world);
 		const next = t.load();
 		const started = next.hub.start();
-		const d = next.hub.current.peek() as ConversationImpl;
+		const d = next.c();
 		await until(() => d.items.peek().length === 2, 'shown');
 		let settled = false;
 		const sending = d.send('written early').then(() => (settled = true));
@@ -150,19 +121,11 @@ describe('after a reload, this browser first', () => {
 	});
 
 	test('the computer offline: this browser\'s copy, the indicator says so; the message waits and goes once it is back', async () => {
-		const t = await tab();
-		const first = t.load();
-		await first.hub.start();
-		const c = first.hub.current.peek() as ConversationImpl;
-		await until(() => c.phase.peek() === 'ready');
-		await c.send('hi');
-		await c.flush();
-		first.hub.stop();
-		await until(() => t.world.parked.length === 1, 'parked');
+		const t = await parkedTab('hi');
 		t.world.online = false;
 		const next = t.load();
 		await next.hub.start();
-		const d = next.hub.current.peek() as ConversationImpl;
+		const d = next.c();
 		await until(() => d.indicator.peek() === 'offline', 'offline');
 		expect(d.items.peek().length).toBe(2);
 		const sending = d.send('while away');
@@ -179,23 +142,17 @@ describe('opening a conversation this browser has no copy of', () => {
 	async function twoBrowsers() {
 		const world = await new World().local();
 		chatAgent(world);
-		const kvA = memoryBackend();
-		await world.paired(kvA);
-		const a = page(world, kvA, { prefs: memoryPrefs(), session: memoryPrefs(), transcripts: memoryTranscripts() });
-		stops.push(() => a.hub.stop());
+		const a = await pairedBrowser(stops, world);
 		await a.hub.start();
-		const c = a.hub.current.peek() as ConversationImpl;
+		const c = a.c();
 		await until(() => c.phase.peek() === 'ready');
 		for (const words of ['one', 'two', 'three']) await c.send(words);
 		const id = c.sessionId.peek();
-		const kvB = memoryBackend();
-		await world.paired(kvB);
-		const b = page(world, kvB, { prefs: memoryPrefs(), session: memoryPrefs(), transcripts: memoryTranscripts() });
-		stops.push(() => b.hub.stop());
+		const b = await pairedBrowser(stops, world);
 		await b.hub.start();
 		await until(() => b.hub.history.peek().some((h) => h.sessionId === id), 'B lists it');
 		expect(b.hub.listed.peek()).toBe(true);
-		const d = b.hub.current.peek() as ConversationImpl;
+		const d = b.c();
 		await until(() => d.phase.peek() === 'ready');
 		return { world, id, b, d };
 	}
@@ -268,23 +225,13 @@ describe('opening a conversation this browser has no copy of', () => {
 const ORIGIN = 'https://app.example';
 const SITE = 'https://sub3.dev/sandbox';
 const USER = '0xabcdef0123456789abcdef0123456789abcdef01';
-const enc = new TextEncoder();
-const json = (v: unknown) => b64url(enc.encode(JSON.stringify(v)));
-const keys = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+const { jwk, token: issue } = await tokenIssuer(1);
 const otherKeys = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;
-const jwk = { ...(await crypto.subtle.exportKey('jwk', keys.publicKey)), kid: 'k1', alg: 'EdDSA', use: 'sig' };
-
-async function token(o: { exp?: number; key?: CryptoKey } = {}) {
-	const now = Math.floor(Date.now() / 1000);
-	const h = json({ alg: 'EdDSA', typ: 'JWT', kid: 'k1' });
-	const p = json({ sub: USER, iss: SITE, aud: ORIGIN, iat: now, exp: o.exp ?? now + 86400 });
-	return `${h}.${p}.${b64url(await crypto.subtle.sign({ name: 'Ed25519' }, o.key ?? keys.privateKey, enc.encode(`${h}.${p}`)))}`;
-}
+const token = (options?: { exp?: number; key?: CryptoKey }) => issue(USER, SITE, ORIGIN, options);
 
 /** The account with a stored session (or none) and a sub3 that answers `access` (null: unreachable). */
-function account(o: { gate: AccountConfig['gate']; stored?: string | null; remembered?: boolean; access?: 'active' | 'inactive' | null; jwks?: boolean }) {
-	const restore = fakeDom();
-	stops.push(restore);
+function startAccount(o: { gate: AccountConfig['gate']; stored?: string | null; remembered?: boolean; access?: 'active' | 'inactive' | null; jwks?: boolean }) {
+	stops.push(fakeDom());
 	const store = new Map<string, string>();
 	if (o.stored) store.set(`genui:sub3:${SITE}|acme/app:session`, JSON.stringify({ address: USER, token: o.stored, expiresAt: 0 }));
 	const prefs = new Map<string, string>();
@@ -314,6 +261,7 @@ function account(o: { gate: AccountConfig['gate']; stored?: string | null; remem
 		{ s, lang: 'en', storage: { getPref: (k) => prefs.get(k) ?? null, setPref: (k, v) => void (v === null ? prefs.delete(k) : prefs.set(k, v)) }, toast() {}, publish() {}, onGate: (panel) => void gates.push(panel) },
 		{ fetch, prefs: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) }, location: { href: `${ORIGIN}/app/` } },
 	);
+	void acc.start();
 	const open = () => gates.at(-1) === null;
 	return { acc, gates, calls, release: () => release(), open };
 }
@@ -332,8 +280,7 @@ describe('the first screen, from this browser alone', () => {
 	});
 
 	test('a stored session whose token is not expired: the app opens before any answer from sub3', async () => {
-		const a = account({ gate: 'login', stored: await token(), access: 'active' });
-		void a.acc.start();
+		const a = startAccount({ gate: 'login', stored: await token(), access: 'active' });
 		expect(a.open()).toBe(true);
 		expect(a.acc.address()).toBe(USER); // the account's local data is known at once
 		a.release();
@@ -343,8 +290,7 @@ describe('the first screen, from this browser alone', () => {
 	});
 
 	test('an expired token (by its own claims): the sign-in screen at once, no network needed to decide', async () => {
-		const a = account({ gate: 'login', stored: await token({ exp: Math.floor(Date.now() / 1000) - 3600 }), access: 'active' });
-		void a.acc.start();
+		const a = startAccount({ gate: 'login', stored: await token({ exp: Math.floor(Date.now() / 1000) - 3600 }), access: 'active' });
 		expect(a.open()).toBe(false);
 		expect(a.gates.at(-1)).not.toBeNull();
 		expect(a.acc.address()).toBeNull();
@@ -352,16 +298,14 @@ describe('the first screen, from this browser alone', () => {
 	});
 
 	test('no stored session: the sign-in screen at once', async () => {
-		const a = account({ gate: 'subscription', stored: null, access: 'active' });
-		void a.acc.start();
+		const a = startAccount({ gate: 'subscription', stored: null, access: 'active' });
 		expect(a.open()).toBe(false);
 		expect(a.acc.address()).toBeNull();
 		a.release();
 	});
 
 	test('verification fails (a forged token): the app locks back to the sign-in screen', async () => {
-		const a = account({ gate: 'login', stored: await token({ key: otherKeys.privateKey }), access: 'active' });
-		void a.acc.start();
+		const a = startAccount({ gate: 'login', stored: await token({ key: otherKeys.privateKey }), access: 'active' });
 		expect(a.open()).toBe(true);
 		a.release();
 		await until(() => !a.open(), 'locked');
@@ -369,8 +313,7 @@ describe('the first screen, from this browser alone', () => {
 	});
 
 	test('"subscription": the membership last seen active opens at once; lapsed meanwhile, it locks to the paywall', async () => {
-		const a = account({ gate: 'subscription', stored: await token(), remembered: true, access: 'inactive' });
-		void a.acc.start();
+		const a = startAccount({ gate: 'subscription', stored: await token(), remembered: true, access: 'inactive' });
 		expect(a.open()).toBe(true);
 		a.release();
 		await until(() => !a.open(), 'locked to the plans');
@@ -378,16 +321,14 @@ describe('the first screen, from this browser alone', () => {
 	});
 
 	test('"subscription" never seen active here: "Checking…" (neither screen can be chosen yet), then the app', async () => {
-		const a = account({ gate: 'subscription', stored: await token(), remembered: false, access: 'active' });
-		void a.acc.start();
+		const a = startAccount({ gate: 'subscription', stored: await token(), remembered: false, access: 'active' });
 		expect(a.open()).toBe(false);
 		a.release();
 		await until(() => a.open(), 'opened once sub3 answered');
 	});
 
 	test('sub3 unreachable ("unknown"): an optimistic app stays open', async () => {
-		const a = account({ gate: 'subscription', stored: await token(), remembered: true, access: null });
-		void a.acc.start();
+		const a = startAccount({ gate: 'subscription', stored: await token(), remembered: true, access: null });
 		expect(a.open()).toBe(true);
 		a.release();
 		await until(() => a.acc.summary.peek() !== null, 'an answer');
@@ -399,14 +340,15 @@ describe('the first screen, from this browser alone', () => {
 
 describe('the hub with a locked account', () => {
 	test('stopping the hub (what the page does when the gate locks again) closes its connections', async () => {
-		const t = await tab({ park: false });
-		const p = t.load();
+		const world = await new World({ park: false }).local();
+		chatAgent(world);
+		const p = await pairedBrowser(stops, world);
 		await p.hub.start();
-		const c = p.hub.current.peek() as ConversationImpl;
+		const c = p.c();
 		await until(() => c.status.peek() === 'online');
-		const before = t.world.conns.filter((x) => !x.gone).length;
+		const before = world.conns.filter((x) => !x.gone).length;
 		expect(before).toBeGreaterThan(0);
 		p.hub.stop();
-		await until(() => t.world.conns.every((x) => x.gone), 'every connection closed');
+		await until(() => world.conns.every((x) => x.gone), 'every connection closed');
 	});
 });

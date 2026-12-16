@@ -1,3 +1,4 @@
+import { loadOnce } from '../load-once.ts';
 import { registerGuide } from '../core/guides.ts';
 import { P } from '../core/protocol.ts';
 import type { ComponentDef } from '../core/registry.ts';
@@ -7,9 +8,7 @@ import { h, tokens } from './layout.ts';
 // ~85 KB sprite). The SVG is shown through <img src="data:image/svg+xml;base64,…">:
 // an image document runs no scripts and its ids cannot clash with the page.
 
-type Lib = typeof import('../algo/identicon.ts');
-let lib: Promise<Lib> | undefined;
-const load = () => (lib ??= import('../algo/identicon.ts'));
+const load = loadOnce(() => import('../algo/identicon.ts'));
 
 // The sandbox libraries' reference (src/algo/guide.ts), loaded when the agent asks for it.
 registerGuide('libs', 'Sandbox libraries: Ethereum/ABI, crypto, post-quantum, WebAuthn, zip, identicons', async () => (await import('../algo/guide.ts')).libsGuide());

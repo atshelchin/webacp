@@ -1,6 +1,7 @@
 // Built-in component definitions. Internal: business apps cannot add components.
 // The same prop specs drive validation (protocol.ts), rendering and the agent
 // reference text (`describeComponents`).
+import { loadOnce } from '../load-once.ts';
 import { registerGuide, registerGuideFamily } from './guides.ts';
 import { COMMON_PROPS, type ComponentSpec, type Json, type PropSpec } from './protocol.ts';
 import { codes } from '../components/codes.ts';
@@ -79,30 +80,22 @@ export function getComponent(type: string): ComponentDef | undefined {
 	return registry.get(type);
 }
 
-const loaded = new WeakMap<ComponentDef, ComponentImpl>();
-const loading = new WeakMap<ComponentDef, Promise<ComponentImpl>>();
+const loaders = new WeakMap<ComponentDef, ReturnType<typeof loadOnce<ComponentImpl>>>();
 
 /** The DOM side when it is available now (always, for components that are not lazy). */
 export function implOf(def: ComponentDef): ComponentImpl | undefined {
-	return def.load ? loaded.get(def) : (def as ComponentImpl);
+	return def.load ? loaders.get(def)?.now() ?? undefined : (def as ComponentImpl);
 }
 
 /** Loads the DOM side once; a failed load is retried by the next call. */
 export function loadImpl(def: ComponentDef): Promise<ComponentImpl> {
-	const ready = implOf(def);
-	if (ready) return Promise.resolve(ready);
-	let p = loading.get(def);
-	if (!p) {
-		p = def.load!().then(
-			(impl) => (loaded.set(def, impl), impl),
-			(e: unknown) => {
-				loading.delete(def);
-				throw e;
-			},
-		);
-		loading.set(def, p);
+	if (!def.load) return Promise.resolve(def as ComponentImpl);
+	let load = loaders.get(def);
+	if (!load) {
+		load = loadOnce(() => def.load!());
+		loaders.set(def, load);
 	}
-	return p;
+	return load();
 }
 
 /** Loads the DOM side of these (default: all) components ahead of use; afterwards they

@@ -13,8 +13,8 @@ Questions and ideas are welcome in [Discussions](https://github.com/atshelchin/w
 | `crates/webacp-proto` | frame format, signed texts and pairing codes shared by the CLI and the relay |
 | `crates/webacp-speech` | the speech program (recognition and voices on ONNX Runtime), its model catalog and the models' licenses |
 | `clients/ts/` | the browser side of the protocol (keys, pairing, QR invitations, encryption, the connection, the sub3 wallet sign-in), shared by `web/` and `genui/` by path: one copy, no package |
-| `web/` | the webacp.dev site (SvelteKit): the demo, console and file viewer; it also serves `/install.sh` and `/install.ps1` |
-| `preview/` | preview.webacp.dev, the other origin for what agents and files make: widgets (`/w/`) and the person's web pages, script-free (`/p/`); its service worker shares its core with the file viewer's (`web/src/lib/files/sw-core.ts`) |
+| `web/` | the webacp.dev site (SvelteKit): the demo, console and file viewer; it also serves `/install.sh` and `/install.ps1` (and imports a few pure helpers from `genui/src/`: `jsqr-patch.ts`, `qr-detect.ts`, `markdown-text.ts`, `widget-base.css`) |
+| `preview/` | preview.webacp.dev, the other origin for what agents, files and 3D models make: widgets (`/w/`), the person's web pages script-free (`/p/`, sharing `web/src/lib/files/sw-core.ts`), and the sandboxed Forma-3D runner (`/forma/`) |
 | `genui/` | GenUI, a page runtime built on the protocol (TypeScript, Bun), with its own toolchain and tests |
 | `examples/minimal/` | the smallest runnable page that uses the protocol |
 | `scripts/` | the installers that the site and the relay serve (`install.sh`, `install.ps1`) |
@@ -48,16 +48,19 @@ If the relay build cannot run a downloaded wasm-bindgen binary, set `WASM_BINDGE
 
 ## Checks
 
+A root `Makefile` wraps the common developer commands: run `make check` for the full local verification suite, `make fmt` to check Rust formatting, or `make help` to list individual targets (`check-rust`, `check-speech`, `check-relay`, `check-clients`, `check-web`, `check-genui`, `check-installers`, `build-preview`, `dev-relay`, `dev-web`, `dev-preview`).
+
 CI runs these on every pull request. Run the ones for the parts you changed before you open one:
 
 ```sh
+cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings && cargo test --locked     # CLI and protocol (Linux, macOS, Windows in CI)
 cargo clippy -p webacp-speech --all-targets --locked -- -D warnings && cargo test -p webacp-speech --locked
 cargo clippy -p webacp-relay --target wasm32-unknown-unknown --locked -- -D warnings
 (cd crates/webacp-relay && worker-build --release)
 (cd web && npm ci && npm run check && npm test && npm run build)
 (cd genui && bun install --frozen-lockfile && bun run typecheck && bun test)
-(cd genui && bun run test:browser chat-ui && bun tests/voice-run.ts)           # system Chrome, simulated microphone
+(cd genui && bun run test:browser chat-ui && bun run test:browser csp && bun run test:browser widget && bun tests/voice-run.ts)  # system Chrome
 node preview/build.mjs                                                          # preview.webacp.dev (bundled with web's esbuild: after web's install)
 genui/node_modules/.bin/tsc -p clients/ts && bun test clients/ts                # the shared browser client (after genui's install)
 shellcheck -s sh scripts/install.sh tests/install/unix.sh tests/bench-history.sh

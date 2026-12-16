@@ -4,22 +4,13 @@
 // references or CSS url()s) and imported, never assigned through innerHTML. Rendered
 // SVG is cached per (color scheme, source); diagrams redraw when the scheme changes.
 // This module is a chunk itself: ./diagram.ts makes the view's element and loads it.
+import { loadOnce } from '../load-once.ts';
 import { icon } from '../icons/icons.ts';
 import { MAX_DIAGRAM } from './diagram.ts';
 import { labels } from './labels.ts';
 import { whenNear } from './near.ts';
 
-type Mermaid = (typeof import('mermaid'))['default'];
-
-let mermaidLib: Promise<Mermaid> | null = null;
-const loadMermaid = () =>
-	(mermaidLib ??= import('mermaid').then(
-		(m) => m.default,
-		(e) => {
-			mermaidLib = null;
-			throw e;
-		},
-	));
+const loadMermaid = loadOnce(async () => (await import('mermaid')).default);
 
 // ---- Theme from our tokens ------------------------------------------------------------
 
@@ -144,6 +135,8 @@ function render(source: string, theme: Theme): Promise<string> {
 			mermaid.initialize({
 				startOnLoad: false,
 				securityLevel: 'strict',
+				// Lock security-critical options against `%%{init: ...}%%` diagram directives.
+				secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'dompurifyConfig', 'themeCSS', 'flowchart', 'htmlLabels'],
 				theme: 'base',
 				fontFamily: theme.font,
 				themeVariables: theme.vars,
@@ -198,14 +191,28 @@ function stylesThroughCssom(): () => void {
 
 const DROP = new Set(['img', 'image', 'picture', 'source', 'script', 'iframe', 'frame', 'object', 'embed', 'link', 'meta', 'base', 'form', 'input', 'textarea', 'button', 'select', 'audio', 'video', 'animate', 'set', 'animatemotion', 'animatetransform', 'discard', 'template', 'noscript']);
 const URL_ATTRS = new Set(['href', 'xlink:href', 'src', 'action', 'formaction', 'srcset', 'background', 'ping']);
-/** CSS: only url(#fragment) references survive; imports go. */
-export const cleanCss = (css: string) => css.replace(/@import[^;]*;?/gi, '').replace(/url\(\s*(?!['"]?#)[^)]*\)/gi, 'none').replace(/expression\(/gi, '(');
+/** CSS: only url(#fragment) references survive; imports, image-set, comments and escapes go. */
+export const cleanCss = (css: string) =>
+	css
+		.replace(/\/\*[\s\S]*?\*\//g, '')
+		.replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex: string) => {
+			const cp = parseInt(hex, 16);
+			return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+		})
+		.replace(/\\([\s\S])/g, '$1')
+		.replace(/@\s*import[^;]*;?/gi, '')
+		.replace(/url\s*\(\s*(?!['"]?#)[^)]*\)/gi, 'none')
+		.replace(/image-set\s*\([^)]*\)/gi, 'none')
+		.replace(/expression\s*\(/gi, '(');
 
 /** Removes anything active or external from a parsed SVG (in its inert document). */
 export function scrubSvg(root: Element): void {
 	const walk = (el: Element) => {
 		for (const child of [...el.children]) {
-			if (DROP.has(child.localName.toLowerCase())) child.remove();
+			const tag = child.localName.toLowerCase();
+			// Only direct-child <style> of the root <svg> (Mermaid's own scoped stylesheet) is kept;
+			// any nested <style> (e.g. inside <foreignObject>) could inject unscoped global CSS.
+			if (DROP.has(tag) || (tag === 'style' && el !== root)) child.remove();
 			else walk(child);
 		}
 		for (const a of [...el.attributes]) {

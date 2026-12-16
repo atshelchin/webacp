@@ -294,6 +294,7 @@ describe('rich blocks and components', () => {
 
 	test('mermaid CSS: only url(#fragment) survives', () => {
 		expect(cleanCss('fill:url(#grad);background:url(https://evil/x.png);@import "https://evil/a.css";x:url( "javascript:1" )')).toBe('fill:url(#grad);background:none;x:none');
+		expect(cleanCss('background:image-set("https://evil/a.png" 1x);x:url/**/(https://evil/b.png);@\\69mport "https://evil/c.css";')).not.toMatch(/evil|image-set|@import/i);
 	});
 
 	test('reference lines: markdown, code, diagram, icon and icon props', async () => {

@@ -25,7 +25,9 @@ pub fn session_file(id: &str) -> String {
             }
         })
         .collect();
-    format!("{}.jsonl", safe.trim_start_matches('.'))
+    let stem = safe.trim_start_matches('.');
+    let stem = if stem.is_empty() { "session" } else { stem };
+    format!("{stem}.jsonl")
 }
 
 /// Index writers in this process (several runs may share an app folder).
@@ -54,12 +56,8 @@ fn update_index(conversations: &Path, session: &str, change: impl FnOnce(&mut Va
         }
     };
     change(&mut entries[at]);
-    let text = serde_json::to_string_pretty(&entries).unwrap_or_default();
-    let temp = conversations.join(".index.json.tmp");
-    if std::fs::write(&temp, text)
-        .and_then(|()| std::fs::rename(&temp, index_path(conversations)))
-        .is_err()
-    {
+    let bytes = serde_json::to_vec_pretty(&entries).unwrap_or_default();
+    if crate::paths::replace(&index_path(conversations), &bytes).is_err() {
         tracing::warn!(folder = %conversations.display(), "could not write the conversation index");
     }
 }

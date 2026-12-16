@@ -72,7 +72,7 @@ export const TASK_TOOLS: PageTool[] = [
 			if (!known && tasks.list.peek().length >= tasks.limits.peek().tasks) return toolError(`Not scheduled: this app already has ${tasks.limits.peek().tasks} tasks on this computer. Change or remove one first.`);
 			const answer = await host.ask({
 				title: fill(known ? host.s.taskAskChange : host.s.taskAskTitle, { title: draft.title }),
-				message: fill(host.s.taskAskMessage, { when: tasks.describe(draft.schedule), computer: host.computer, prompt: clip(draft.prompt.replace(/\s+/g, ' '), 600) }),
+				message: fill(host.s.taskAskMessage, { when: tasks.describe(draft.schedule), computer: host.computer, prompt: draft.prompt.trim() }),
 				options: [host.s.taskAskYes, host.s.taskAskNo],
 				fields: [],
 			});

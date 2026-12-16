@@ -21,12 +21,23 @@
 		copied = true;
 		setTimeout(() => (copied = false), 1500);
 	}
+	function safeUrl(raw: string | null | undefined): { href: string; host: string } | null {
+		if (!raw) return null;
+		try {
+			const u = new URL(raw);
+			if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+			return { href: u.href, host: u.host };
+		} catch {
+			return null;
+		}
+	}
+	const loginLink = $derived(safeUrl(job.url));
 </script>
 
 <div class="job" class:failed={job.state === 'failed'}>
 	{#if job.kind === 'login' && job.state === 'running'}
-		{#if job.url}
-			<p><strong>1.</strong> Open this page and sign in: <a href={job.url} target="_blank" rel="noopener noreferrer">{new URL(job.url).host}</a></p>
+		{#if loginLink}
+			<p><strong>1.</strong> Open this page and sign in: <a href={loginLink.href} target="_blank" rel="noopener noreferrer">{loginLink.host}</a></p>
 		{:else}
 			<p>Starting the sign-in on the computer…</p>
 		{/if}

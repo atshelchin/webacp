@@ -70,7 +70,7 @@ export async function bundleVendor(name: string): Promise<string> {
 
 export async function buildVendor(out: string): Promise<string[]> {
 	const names = vendorNames();
-	for (const name of names) await Bun.write(join(out, 'vendor', `${name}.js`), await bundleVendor(name));
+	await Promise.all(names.map(async (name) => Bun.write(join(out, 'vendor', `${name}.js`), await bundleVendor(name))));
 	return names;
 }
 

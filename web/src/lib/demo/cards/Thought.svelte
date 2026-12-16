@@ -1,19 +1,14 @@
 <script lang="ts">
+	import '../ui/controls.css';
 	import Icon from '../ui/Icon.svelte';
 	import Markdown from '../render/Markdown.svelte';
 	let { text, started, ended }: { text: string; started: number; ended?: number } = $props();
 	let open = $state(false);
-	let now = $state(Date.now());
-	$effect(() => {
-		if (ended) return;
-		const timer = setInterval(() => (now = Date.now()), 500);
-		return () => clearInterval(timer);
-	});
-	const seconds = $derived(Math.max(1, Math.round(((ended ?? now) - started) / 1000)));
+	const seconds = $derived(ended && Math.max(1, Math.round((ended - started) / 1000)));
 </script>
 
 <div class="thought">
-	<button class="toggle" onclick={() => (open = !open)} aria-expanded={open}>
+	<button class="toggle demo-link" onclick={() => (open = !open)} aria-expanded={open}>
 		<span class:live={!ended}>{ended ? `Thought for ${seconds}s` : 'Thinking…'}</span>
 		<Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} />
 	</button>
@@ -22,16 +17,10 @@
 
 <style>
 	.toggle {
-		all: unset;
-		cursor: pointer;
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
-		color: var(--muted);
 		font-size: 14px;
-	}
-	.toggle:hover {
-		color: var(--text);
 	}
 	.live {
 		background: linear-gradient(90deg, var(--muted) 30%, var(--text) 50%, var(--muted) 70%);

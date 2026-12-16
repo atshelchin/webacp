@@ -366,12 +366,19 @@ impl Channel {
         let Some(options) = options.as_array_mut() else {
             return Err((INVALID_PARAMS, "`configOptions` must be an array".into()));
         };
-        let asked = options
+        let modes: Vec<Option<&str>> = options
             .iter()
-            .find(|o| o.get("configId").and_then(Value::as_str) == Some(MODE_CONFIG_ID))
-            .map(|o| o.get("value").and_then(Value::as_str).map(str::to_owned));
-        match asked {
-            Some(mode) => mode_allowed(&run.spec, mode.as_deref())?,
+            .filter(|o| o.get("configId").and_then(Value::as_str) == Some(MODE_CONFIG_ID))
+            .map(|o| o.get("value").and_then(Value::as_str))
+            .collect();
+        if modes.len() > 1 {
+            return Err((
+                INVALID_PARAMS,
+                "duplicate `mode` entries in `configOptions`".into(),
+            ));
+        }
+        match modes.first().copied() {
+            Some(mode) => mode_allowed(&run.spec, mode)?,
             None => {
                 if let (Some(ask), true) = (&run.spec.ask_mode, run.takes_options) {
                     options.push(json!({ "configId": MODE_CONFIG_ID, "value": ask }));

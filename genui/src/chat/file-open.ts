@@ -140,6 +140,7 @@ async function readParts(host: FileHost, request: Request, path: string): Promis
 			const base64 = typeof part?.base64 === 'string' ? part.base64 : '';
 			if (part?.offset !== offset || part?.size !== size || part?.modified !== modified || !base64) throw new Changed(fill(f.changed, { name }));
 			const bytes = unbase64(base64);
+			if (!bytes.length) throw new Changed(fill(f.changed, { name }));
 			blob = new Blob([blob!, bytes], { type: mime });
 			offset += bytes.length;
 			host.thread.update<TransferItem>(item.id, () => ({ read: offset }));

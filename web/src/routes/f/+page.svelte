@@ -6,7 +6,7 @@
 	// through the demo's connection. Nothing in a file runs on this site (link.ts, service-worker.ts).
 	import { onMount } from 'svelte';
 	import { formatSize } from '#lib/demo/files/files.ts';
-	import { fileLink, kindOf, parseLink, PART, PUBLIC_RELAY, Served, useWorker, type FileLink, type Kind, type Reader } from '#lib/files/link.ts';
+	import { fileLink, kindOf, parseLink, PART, PUBLIC_RELAY, Served, servedType, useWorker, type FileLink, type Kind, type Reader } from '#lib/files/link.ts';
 	import { open, reach, signInHere } from '#lib/files/connect.ts';
 	import PreviewFrame from '#lib/files/PreviewFrame.svelte';
 	import { loadPairing } from '#lib/pairing.ts';
@@ -26,6 +26,7 @@
 	let signedIn = $state(false);
 	let source = $state(false);
 	let reader: Reader | null = null;
+	let closeOpened: (() => void) | null = null;
 	let shownReader = $state<Reader | null>(null);
 	const served = new Served(() => reader);
 	const fallbackRelay = localStorage.getItem('webacp.relay') ?? (import.meta.env.DEV ? 'ws://127.0.0.1:8787' : PUBLIC_RELAY);
@@ -74,6 +75,8 @@
 						if (phase === 'shown' && kind !== 'text') error = why;
 					}
 				});
+				closeOpened?.();
+				closeOpened = opened.close;
 				reader = opened.reader;
 			}
 			note = 'Reading the file…';
@@ -100,7 +103,7 @@
 					at += part.bytes.length;
 					note = `Reading the file… ${Math.round((100 * at) / first.size)}%`;
 				}
-				raw = download = URL.createObjectURL(new Blob(parts as BlobPart[], { type: first.mime }));
+				raw = download = URL.createObjectURL(new Blob(parts as BlobPart[], { type: servedType(first.mime) }));
 			} else if (kind !== 'text' && kind !== 'page') {
 				kind = 'other';
 				error = 'This browser cannot play or download large files from here (no service worker, as in some private windows).';
@@ -136,7 +139,11 @@
 		load();
 		const again = () => location.reload();
 		addEventListener('hashchange', again);
-		return () => removeEventListener('hashchange', again);
+		return () => {
+			removeEventListener('hashchange', again);
+			if (raw.startsWith('blob:')) URL.revokeObjectURL(raw);
+			closeOpened?.();
+		};
 	});
 </script>
 

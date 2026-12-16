@@ -102,7 +102,14 @@ async fn keys(env: &Env, refresh: bool) -> Result<Vec<(String, String)>> {
         return Ok(keys);
     }
     let url = format!("{}/.well-known/jwks.json", sub3_base(env));
-    let body: Value = Fetch::Url(Url::parse(&url)?).send().await?.json().await?;
+    let mut response = Fetch::Url(Url::parse(&url)?).send().await?;
+    if response.status_code() != 200 {
+        return Err(Error::RustError(format!(
+            "jwks fetch failed with status {}",
+            response.status_code()
+        )));
+    }
+    let body: Value = response.json().await?;
     let keys: Vec<(String, String)> = body["keys"]
         .as_array()
         .into_iter()
@@ -110,7 +117,10 @@ async fn keys(env: &Env, refresh: bool) -> Result<Vec<(String, String)>> {
         .filter(|k| k["kty"] == "OKP" && k["crv"] == "Ed25519")
         .filter_map(|k| Some((k["kid"].as_str()?.to_string(), k["x"].as_str()?.to_string())))
         .collect();
-    JWKS.with(|c| *c.borrow_mut() = Some((now, keys.clone())));
+    // Never negative-cache an empty key list (e.g. transient sub3 outage).
+    if !keys.is_empty() {
+        JWKS.with(|c| *c.borrow_mut() = Some((now, keys.clone())));
+    }
     Ok(keys)
 }
 
@@ -424,6 +434,7 @@ impl DurableObject for Account {
         let storage = self.state.storage();
         match req.path().as_str() {
             "/internal/add-device" => {
+                const MAX_DEVICES: usize = 64;
                 let now = now_ms();
                 if storage.get::<u64>("first").await?.is_none() {
                     storage.put("first", now).await?;
@@ -432,6 +443,9 @@ impl DurableObject for Account {
                 let mut devices = self.devices().await?;
                 let since = devices.iter().find(|d| d.id == id).map_or(now, |d| d.since);
                 devices.retain(|d| d.id != id);
+                if devices.len() >= MAX_DEVICES {
+                    return json_error("Too many devices on this account", 400);
+                }
                 let entry = DeviceEntry {
                     id,
                     public: body["pub"].as_str().unwrap_or_default().to_string(),
@@ -482,20 +496,28 @@ impl DurableObject for Account {
             }
             "/internal/revoke" => {
                 let devices = self.devices().await?;
-                let kick = if let Some(key) = body["key"].as_str() {
+                let now = now_ms();
+                let key = body["key"].as_str();
+                let before = body["before"].as_u64();
+                if let Some(key) = key {
                     storage
-                        .put(&format!("revoked:{key}"), now_ms() + REVOKED_KEEP_MS)
+                        .put(&format!("revoked:{key}"), now + REVOKED_KEEP_MS)
                         .await?;
-                    json!({ "key": key })
-                } else {
-                    let before = body["before"].as_u64().unwrap_or(0).min(now_ms());
-                    storage.put("before", before).await?;
-                    json!({ "accounts": true })
-                };
+                }
+                if let Some(before) = before {
+                    // Never allow the revocation watermark to move backwards.
+                    let existing = storage.get::<u64>("before").await?.unwrap_or(0);
+                    let next = before.min(now).max(existing);
+                    storage.put("before", next).await?;
+                }
+                let kick = json!({ "key": key, "accounts": before.is_some() });
                 for d in &devices {
-                    device_stub(&self.env, &d.id)?
-                        .fetch_with_request(internal("/internal/kick", &kick)?)
-                        .await?;
+                    // Tolerate individual device DO failures so remaining devices still get kicked.
+                    if let Ok(stub) = device_stub(&self.env, &d.id)
+                        && let Ok(req) = internal("/internal/kick", &kick)
+                    {
+                        let _ = stub.fetch_with_request(req).await;
+                    }
                 }
                 Response::from_json(&json!({ "revoked": true, "devices": devices.len() }))
             }
@@ -547,28 +569,32 @@ impl Account {
             .ok()
             .and_then(|v| v.to_string().parse().ok())
             .unwrap_or(ACCESS_TTL_MS);
-        if cached.as_ref().is_some_and(|a| now_ms() - a.checked < ttl) {
+        let now = now_ms();
+        if cached.as_ref().is_some_and(|a| {
+            now.saturating_sub(a.checked) < ttl
+                && a.until
+                    .is_none_or(|until_s| until_s.saturating_mul(1000) > now)
+        }) {
             return cached;
         }
         let owner = self.state.id().name().unwrap_or_default();
-        let url = format!(
-            "{}/v1/access?product={product}&user={owner}",
-            sub3_base(&self.env)
-        );
+        let mut url = Url::parse(&format!("{}/v1/access", sub3_base(&self.env))).ok()?;
+        url.query_pairs_mut()
+            .append_pair("product", product)
+            .append_pair("user", &owner);
         let fetched: Option<Value> = async {
-            Fetch::Url(Url::parse(&url).ok()?)
-                .send()
-                .await
-                .ok()?
-                .json()
-                .await
-                .ok()
+            let mut res = Fetch::Url(url).send().await.ok()?;
+            if res.status_code() != 200 {
+                return None;
+            }
+            res.json().await.ok()
         }
         .await;
         let Some(body) =
             fetched.filter(|b| b.get("membership").is_some() || b.get("lifetime").is_some())
         else {
-            return cached;
+            // Fail open on sub3 outage so users are not locked out by a stale `member: false`.
+            return cached.filter(|a| a.member);
         };
         let active = body["membership"]["active"] == true;
         let lifetime = body["lifetime"].as_array().is_some_and(|l| !l.is_empty());

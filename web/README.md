@@ -16,7 +16,7 @@ that use it; restart webacp; become a member or renew on sub3 (product `webacp/p
 ## The demo (`/demo`)
 
 
-A ChatGPT-style web app that uses the agents on your computers through webacp, written against `../docs/PROTOCOL.md`:
+A ChatGPT-style web app that uses the agents on your computers through webacp, written against `../docs/PROTOCOL.en.md`:
 
 - pairing (one page key for any number of devices) with the six-digit check code, or by scanning the QR code `webacp link` shows on a computer that is already set up;
 - signed connections, end-to-end encrypted;
@@ -28,7 +28,7 @@ A ChatGPT-style web app that uses the agents on your computers through webacp, w
 - reconnects by itself (backoff, network back, tab visible) and takes the agent back, so a dropped connection does not end the conversation;
 - scan the QR code of `webacp link` with the camera (or a photo of it) to use a computer that is already set up;
 - keep writing while the agent works: messages queue up (or "Send now" stops the turn); ↑ / ↓ bring back earlier prompts, and the unsent draft;
-- voice: record a voice message (16 kHz WAV; the device hands it to the agent to transcribe locally), "Read aloud" on every reply, and a voice conversation that listens, sends when you pause, and speaks the reply as it streams, with the computer's own voice (`_webacp/speak`) or the browser's;
+- voice: record a voice message (16 kHz WAV; transcribed locally by `webacp-speech` or handed to the agent), "Read aloud" on every reply, and a voice conversation that listens, sends when you pause, and speaks the reply as it streams, with the computer's own local voices (`_webacp/speech/say`) or the browser's;
 - made for phones first: the composer at the bottom, one row of chips, no zoom on focus, the keyboard taken into account, drawers with a backdrop;
 - model and thinking-effort pickers (ACP session config options) and the permission mode;
 - picking up the agent left running after a reload (`_webacp/resume`), and past sessions reopened through `session/load`;
@@ -54,7 +54,7 @@ Anything that needs the person (camera, files, opening a link, a form) shows a c
 - The agent writes them right in its message as ```chart / ```graph (JSON) and ```mermaid blocks (`blocks.ts` cuts the message; `RichText.svelte` renders each part, keyed so a finished figure is not redrawn while the rest streams), or with the tools `show_graph` / `show_chart`.
 - `show_widget` is for the rest: it sits in one soft card the page provides, with a design kit inside (`widgetKit.ts`: `.app`, `.section`, `.field`, `.hero`, `.copyable` with `data-copy`, `.list`, `.segmented`, `.status`, `details.advanced`, buttons `primary` / `ghost` / `danger`, plus `.flow`, `.stats`, `.tex`), and its description carries eight UX rules and an example to adapt, with a self-review before showing it.
 - 3D and physics in one house style: `webacp.three(el)` (three.js, loaded on demand: studio light, environment reflections, soft ground shadow, palette materials `v.mat(1…6)`, orbit controls, `v.fit()`, `v.model(glb)` for models made e.g. with forma) and `webacp.physics(el)` (matter.js: palette bodies with rounded corners, floor and walls, dragging); both pause off screen and respect reduced motion.
-- `show_model`: a 3D model in the same 3D style. Agents write it in the forma engine's Forma-Pipe language and the page builds it in the browser (`forma.ts`: forma's WASM from jsDelivr, loaded on demand; GPL-3.0, not bundled), answering with forma's report or its error to fix; `forma_spec` gives the language. An existing .glb on the computer comes by path (`x-webacp-file`). In widgets, `v.forma(code)` rebuilds a model live (parametric shapes with sliders).
+- `show_model`: a 3D model in the same 3D style. Agents write it in the forma engine's Forma-Pipe language and the page builds it inside a sandboxed opaque-origin frame on `preview.webacp.dev/forma/` (`forma.ts`: forma's WASM from jsDelivr, loaded on demand in the preview origin so zero CDN script runs on `webacp.dev`; GPL-3.0, not bundled), answering with forma's report or its error to fix; `forma_spec` gives the language. An existing .glb on the computer comes by path (`x-webacp-file`). In widgets, `v.forma(code)` rebuilds a model live (parametric shapes with sliders).
 - One palette for everything: the page's tokens (`--accent`, and `--c1` … `--c6` for data, light and dark) are passed into widgets and used by graphs; the agent picks a slot (`c2`), never its own colors.
 - Every figure gets an id (`fig-1`, …). An agent that works quietly and answers at the end (as Claude Code does) writes one article and puts `{{fig-1}}` on a line where each figure belongs; the page moves the figure there.
 
@@ -78,12 +78,12 @@ npm run check
 npm run deploy        # preview.webacp.dev, then webacp.dev
 ```
 
-Widgets and web pages from the computer are shown on another origin, `preview.webacp.dev` (`../preview/`, static
-files), never on webacp.dev, so every page here runs only its own scripts (`scripts/headers.mjs`, `../docs/DESIGN.md`
-§17). A build names that origin with `VITE_PREVIEW_ORIGIN` (default `https://preview.webacp.dev`; the dev server uses
-`http://localhost:5282`).
+Widgets, web pages from the computer, and the Forma-3D runner are isolated on another origin, `preview.webacp.dev`
+(`../preview/`, static files), never on webacp.dev, so every page here runs only its own scripts
+(`scripts/headers.mjs`, `../docs/DESIGN.md` §17). A build names that origin with `VITE_PREVIEW_ORIGIN` (default
+`https://preview.webacp.dev`; the dev server uses `http://localhost:5282`).
 
-Run the relay first (see the repository README), then click "Connect your agent".
+Run the relay first (see `../CONTRIBUTING.md`, or `make dev-relay`), then click "Connect your computer".
 
 ## Tests
 

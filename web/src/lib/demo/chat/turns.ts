@@ -3,8 +3,9 @@
 // agent's `session/update`s turned into the transcript's items.
 
 import { dataOf, type Attachment } from '../files/files.ts';
+import { placedInMessage } from '../render/blocks.ts';
 import type { Recording } from '../voice/voice.ts';
-import type { Item, Queued } from './types.ts';
+import type { Item, Queued, WaitingItem } from './types.ts';
 import { ChatPart, message, nextId, sleep, saveJson } from './util.ts';
 
 export class Turns extends ChatPart {
@@ -43,7 +44,6 @@ export class Turns extends ChatPart {
 		}
 		chat.busy = true;
 		chat.offerResume = false;
-		chat.speech.resetSentences();
 		try {
 			// Voice messages heard in this browser go as words; the rest as audio, for the computer to hear.
 			for (const m of messages) {
@@ -139,13 +139,13 @@ export class Turns extends ChatPart {
 	#prompt(text: string, attachments: Attachment[], recording?: Recording, heard?: string) {
 		const chat = this.chat;
 		const blocks: any[] = [];
+		if (recording && chat.voiceMode) {
+			blocks.push({
+				type: 'text',
+				text: '(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask, and offer to put details in the chat instead.)'
+			});
+		}
 		if (recording && heard !== undefined) {
-			if (chat.voiceMode) {
-				blocks.push({
-					type: 'text',
-					text: '(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask, and offer to put details in the chat instead.)'
-				});
-			}
 			blocks.push({
 				type: 'text',
 				text: heard
@@ -153,12 +153,6 @@ export class Turns extends ChatPart {
 					: '(The person sent a voice message, but no words could be made out of it.)'
 			});
 		} else if (recording) {
-			if (chat.voiceMode) {
-				blocks.push({
-					type: 'text',
-					text: '(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask, and offer to put details in the chat instead.)'
-				});
-			}
 			// The device saves it as a file for an agent that does not take audio.
 			blocks.push({ type: 'audio', mimeType: recording.mime, data: recording.data });
 		}
@@ -182,6 +176,7 @@ export class Turns extends ChatPart {
 	}
 
 	cancel() {
+		this.chat.speech.stopReply();
 		if (this.chat.sessionId) this.chat.conn?.notify('session/cancel', { sessionId: this.chat.sessionId });
 		this.chat.permissions.drop();
 	}
@@ -268,6 +263,9 @@ export class Turns extends ChatPart {
 		size: number;
 		tools: Map<string, Extract<Item, { kind: 'tool' }>>;
 		figures: Map<string, Extract<Item, { kind: 'widget' | 'graph' | 'chart' }>>;
+		placed: Set<string>;
+		tail?: Extract<Item, { kind: 'agent' }>;
+		cards: WaitingItem[];
 		thought?: Extract<Item, { kind: 'thought' }>;
 	}>();
 
@@ -275,14 +273,18 @@ export class Turns extends ChatPart {
 		const items = this.chat.items;
 		let index = this.#indexes.get(items);
 		if (!index || index.size > items.length) {
-			index = { size: 0, tools: new Map(), figures: new Map() };
+			index = { size: 0, tools: new Map(), figures: new Map(), placed: new Set(), cards: [] };
 			this.#indexes.set(items, index);
 		}
 		while (index.size < items.length) {
 			const row = items[index.size++];
 			const { kind } = row;
+			// Only the last reply can still grow. Once another row arrives its figure ids are final.
+			if (index.tail) for (const id of placedInMessage(index.tail)) index.placed.add(id);
+			index.tail = kind === 'agent' ? row : undefined;
 			if (kind === 'tool') index.tools.set(row.callId, row);
 			else if (kind === 'thought') index.thought = row;
+			else if (kind === 'permission' || kind === 'device' || kind === 'form') index.cards.push(row);
 			else if (kind === 'widget' || kind === 'graph' || kind === 'chart') {
 				// Preserve the first figure for an id, even in an old transcript with duplicates.
 				if (row.figure !== undefined && !index.figures.has(row.figure)) index.figures.set(row.figure, row);
@@ -302,6 +304,17 @@ export class Turns extends ChatPart {
 
 	figure(id: string) {
 		return this.#index().figures.get(id);
+	}
+
+	get placedFigures() {
+		const { placed, tail } = this.#index();
+		const ids = new Set(placed);
+		if (tail) for (const id of placedInMessage(tail)) ids.add(id);
+		return ids;
+	}
+
+	get waitingCards() {
+		return this.#index().cards.filter((i) => i.kind === 'permission' ? !i.answer : i.kind === 'form' ? i.values === undefined : !i.outcome);
 	}
 
 	#append(kind: 'user' | 'agent' | 'thought', text: string) {

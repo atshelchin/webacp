@@ -41,7 +41,7 @@ pub async fn revoke(home: Home, app: String, relay: Option<String>) -> anyhow::R
                 "Revoked the program key {:?} of {} (key {}…, made {}).",
                 account::clean_label(&g.name),
                 g.origin,
-                &g.key[..8],
+                g.key.get(..8).unwrap_or(&g.key),
                 ui::date(g.issued)
             );
             programs.push(g.key.clone());
@@ -49,7 +49,7 @@ pub async fn revoke(home: Home, app: String, relay: Option<String>) -> anyhow::R
             eprintln!(
                 "Revoked {} (key {}…, signed in {}).",
                 g.origin,
-                &g.key[..8],
+                g.key.get(..8).unwrap_or(&g.key),
                 ui::date(g.issued)
             );
         }
@@ -117,7 +117,7 @@ fn list_grants(home: &Home) -> anyhow::Result<()> {
             g.origin,
             p.dim(&format!(
                 "{label}key {}… · last used {} · until {}",
-                &g.key[..8],
+                g.key.get(..8).unwrap_or(&g.key),
                 ui::date(g.last_used),
                 ui::date(g.expires)
             ))
@@ -141,7 +141,7 @@ fn list_grants(home: &Home) -> anyhow::Result<()> {
             p.dim(&format!(
                 "program {:?} · key {}… · {used} · until {}",
                 account::clean_label(&g.name),
-                &g.key[..8],
+                g.key.get(..8).unwrap_or(&g.key),
                 ui::date(g.expires)
             ))
         );

@@ -424,12 +424,15 @@ export function createSub3(config: Sub3Config, deps: Sub3Deps = {}): Sub3 {
 		return { key, message, signature: siwe.signature as string, expiresAt: expiresAt as number };
 	}
 
-	/** Adopts a login result or a stored session if its token checks out. */
-	async function accept(candidate: unknown): Promise<'valid' | 'invalid' | 'unknown'> {
+	/** Adopts a login result or a stored session if its token checks out.
+	 * Fresh logins require a cryptographically verified signature (`requireVerified`),
+	 * whereas restoring an already-stored session tolerates a transient JWKS outage. */
+	async function accept(candidate: unknown, requireVerified = false): Promise<'valid' | 'invalid' | 'unknown'> {
 		if (!isObj(candidate) || !addr(candidate.address)) return 'invalid';
 		const checked = await verify(candidate.token);
 		const address = candidate.address.toLowerCase();
 		if (checked.verdict === 'invalid' || checked.sub !== address) return 'invalid';
+		if (requireVerified && checked.verdict !== 'valid') return 'invalid';
 		if (current?.address !== address) access = null;
 		const grant = grantOf(candidate, address);
 		current = { address, token: candidate.token as string, expiresAt: checked.exp, verified: checked.verdict === 'valid', ...(grant ? { grant } : {}) };
@@ -720,7 +723,7 @@ export function createSub3(config: Sub3Config, deps: Sub3Deps = {}): Sub3 {
 		const value = fragment.kind === 'result' ? fragment.value : null;
 		let out: InitResult = {};
 		if (isObj(value) && 'token' in value) {
-			out = (await accept(value)) === 'invalid' ? { returned: 'error', flow: 'login', error: 'invalid_result' } : { returned: 'login' };
+			out = (await accept(value, true)) === 'invalid' ? { returned: 'error', flow: 'login', error: 'invalid_result' } : { returned: 'login' };
 			if (out.returned === 'error') await restore();
 		} else {
 			await restore();

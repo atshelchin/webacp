@@ -27,9 +27,7 @@
 //!   says whether this run's was.
 
 use std::collections::HashSet;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -468,61 +466,50 @@ fn definition(params: &Value) -> Result<Task, String> {
     Ok(task)
 }
 
+/// Check both before making the app's folder and under the writer lock.
+/// A new task needs a free slot. An edit keeps its place in the list.
+fn placement(tasks: &[Task], wanted: &Task, now: u64) -> Result<Option<usize>, Refusal> {
+    let existing = tasks.iter().position(|task| task.id == wanted.id);
+    if existing.is_none() && tasks.len() >= MAX_TASKS {
+        return Err((
+            POLICY_DENIED,
+            format!("An app has at most {MAX_TASKS} tasks: remove one first"),
+        ));
+    }
+    // The same `once` again (a new title, say) stays as it was, run or not.
+    if let Schedule::Once { at } = wanted.schedule
+        && at <= now
+        && existing.is_none_or(|index| tasks[index].schedule != wanted.schedule)
+    {
+        return Err((INVALID_PARAMS, "`schedule.at` must be in the future".into()));
+    }
+    Ok(existing)
+}
+
 /// Put `wanted` among `tasks` at `now`: a new task, or the new definition
 /// of the one with its id, which keeps `created` and `last`.
 fn place(tasks: &mut Vec<Task>, wanted: &Task, now: u64) -> Result<Task, Refusal> {
-    let passed = |at: &u64| *at <= now;
-    let late = || {
-        (
-            INVALID_PARAMS,
-            "`schedule.at` must be in the future".to_string(),
-        )
+    let existing = placement(tasks, wanted, now)?;
+    let mut task = Task {
+        created: now,
+        since: now,
+        ..wanted.clone()
     };
-    match tasks.iter_mut().find(|task| task.id == wanted.id) {
-        Some(task) => {
-            let same = task.schedule == wanted.schedule;
-            // The same `once` again (a new title, say) stays as it was, run or not.
-            if let Schedule::Once { at } = &wanted.schedule
-                && passed(at)
-                && !same
-            {
-                return Err(late());
-            }
-            // The schedule counts on from where it was, unless it changed or
-            // the task was switched on again (what it missed while off is
-            // not made up for).
-            let since = if same && (task.enabled || !wanted.enabled) {
-                task.since
-            } else {
-                now
-            };
-            *task = Task {
-                created: task.created,
-                since,
-                last: task.last.take(),
-                ..wanted.clone()
-            };
-            Ok(task.clone())
+    if let Some(index) = existing {
+        let previous = &mut tasks[index];
+        // The schedule counts on from where it was, unless it changed or
+        // the task was switched on again (what it missed while off is
+        // not made up for).
+        if previous.schedule == task.schedule && (previous.enabled || !task.enabled) {
+            task.since = previous.since;
         }
-        None => {
-            if tasks.len() >= MAX_TASKS {
-                return Err((
-                    POLICY_DENIED,
-                    format!("An app has at most {MAX_TASKS} tasks: remove one first"),
-                ));
-            }
-            if matches!(&wanted.schedule, Schedule::Once { at } if passed(at)) {
-                return Err(late());
-            }
-            let task = Task {
-                created: now,
-                since: now,
-                ..wanted.clone()
-            };
-            tasks.push(task.clone());
-            Ok(task)
-        }
+        task.created = previous.created;
+        task.last = previous.last.take();
+        *previous = task.clone();
+    } else {
+        tasks.push(task.clone());
     }
+    Ok(task)
 }
 
 /// Writers of the tasks files in this process.
@@ -583,7 +570,6 @@ fn read(dir: &Path) -> Option<Vec<Task>> {
 /// Write the tasks of `dir`, whole or not at all, and never through a link:
 /// beside the file under a new name, then moved into its place.
 fn save(dir: &Path, tasks: &[Task]) -> std::io::Result<()> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let own = dir.join(".webacp");
     if !std::fs::symlink_metadata(&own)?.is_dir() {
         return Err(std::io::Error::other(".webacp is not a folder"));
@@ -595,40 +581,17 @@ fn save(dir: &Path, tasks: &[Task]) -> std::io::Result<()> {
         }
         _ => {}
     }
-    let part = own.join(format!(
-        ".tasks.json.{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let text = serde_json::to_string_pretty(&json!({ "tasks": tasks }))?;
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&part)
-        .and_then(|mut file| file.write_all(text.as_bytes()))
-        .and_then(|()| std::fs::rename(&part, &target));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    written
+    let bytes = serde_json::to_vec_pretty(&json!({ "tasks": tasks }))?;
+    super::app::replace(&target, &bytes)
 }
 
 /// Move a tasks file that is there but could not be read out of the way
 /// (`.webacp/tasks.json.unreadable`). Only a plain file in a real `.webacp`:
 /// nothing is moved through a link.
 fn set_aside(dir: &Path) {
-    let plain = |path: &Path, folder: bool| {
-        std::fs::symlink_metadata(path).is_ok_and(|meta| {
-            if folder {
-                meta.is_dir()
-            } else {
-                meta.is_file()
-            }
-        })
-    };
     let (own, target) = (dir.join(".webacp"), dir.join(FILE));
-    if plain(&own, true)
-        && plain(&target, false)
+    if std::fs::symlink_metadata(&own).is_ok_and(|meta| meta.is_dir())
+        && std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_file())
         && let Err(error) = std::fs::rename(&target, own.join("tasks.json.unreadable"))
     {
         tracing::warn!(file = %target.display(), "an unreadable tasks file is replaced: {error}");
@@ -641,14 +604,13 @@ fn change<R>(
     change: impl FnOnce(&mut Vec<Task>) -> Result<R, Refusal>,
 ) -> Result<R, Refusal> {
     let _guard = WRITING.lock().unwrap();
-    let kept = read(dir);
-    let mut tasks = kept.clone().unwrap_or_default();
-    let before = tasks.clone();
+    let before = read(dir);
+    let mut tasks = before.clone().unwrap_or_default();
     let result = change(&mut tasks)?;
-    if tasks != before {
+    if tasks != before.as_deref().unwrap_or_default() {
         // A file that could not be read is not written over: it is kept
         // beside the new one, for whoever wants to look.
-        if kept.is_none() {
+        if before.is_none() {
             set_aside(dir);
         }
         save(dir, &tasks).map_err(|e| {
@@ -738,9 +700,9 @@ impl Tasks {
         {
             return false;
         }
-        state.queue.push(job);
-        // In due order; a stable sort keeps the order asked in.
-        state.queue.sort_by_key(|job| job.due);
+        // Due order, with earlier requests first when the times match.
+        let index = state.queue.partition_point(|queued| queued.due <= job.due);
+        state.queue.insert(index, job);
         true
     }
 
@@ -799,17 +761,17 @@ pub fn handle(
     method: &str,
     params: &Value,
 ) -> Result<Value, Refusal> {
-    let off = || {
-        (
+    if !cfg.tasks.enabled && matches!(method, "_webacp/tasks/put" | "_webacp/tasks/run") {
+        return Err((
             POLICY_DENIED,
             "Scheduled tasks are turned off on this computer (`[tasks] enabled = false` in its config.toml)".to_string(),
-        )
-    };
+        ));
+    }
     let id_of = |params: &Value| {
         params["id"]
             .as_str()
             .map(str::to_owned)
-            .ok_or((INVALID_PARAMS, "`id` is required (a string)".to_string()))
+            .ok_or_else(|| (INVALID_PARAMS, "`id` is required (a string)".to_string()))
     };
     let now = now_ms();
     match method {
@@ -830,13 +792,10 @@ pub fn handle(
             }))
         }
         "_webacp/tasks/put" => {
-            if !cfg.tasks.enabled {
-                return Err(off());
-            }
             let wanted = definition(params).map_err(|e| (INVALID_PARAMS, e))?;
             // Everything is checked before anything is written, the folder included.
-            let mut as_is = folder(cfg, app).map(|dir| load(&dir)).unwrap_or_default();
-            place(&mut as_is, &wanted, now)?;
+            let as_is = folder(cfg, app).map(|dir| load(&dir)).unwrap_or_default();
+            placement(&as_is, &wanted, now)?;
             let (dir, _) =
                 super::ensure(&cfg.apps_dir, &app.name, app.origin.as_deref(), &app.label)
                     .map_err(|e| {
@@ -868,13 +827,10 @@ pub fn handle(
             Ok(json!({ "removed": removed }))
         }
         "_webacp/tasks/run" => {
-            if !cfg.tasks.enabled {
-                return Err(off());
-            }
             let id = id_of(params)?;
             let dir = folder(cfg, app)
                 .filter(|dir| load(dir).iter().any(|task| task.id == id))
-                .ok_or((INVALID_PARAMS, format!("This app has no task {id:?}")))?;
+                .ok_or_else(|| (INVALID_PARAMS, format!("This app has no task {id:?}")))?;
             let job = Job {
                 app: app.clone(),
                 dir,
@@ -892,20 +848,15 @@ pub fn handle(
             Ok(json!({ "started": true }))
         }
         "_webacp/tasks/seen" => {
-            let ids: Option<Vec<String>> = match &params["ids"] {
+            let ids = match &params["ids"] {
                 Value::Null => None,
-                Value::Array(ids) => Some(
-                    ids.iter()
-                        .map(|id| id.as_str().map(str::to_owned))
-                        .collect::<Option<_>>()
-                        .ok_or((INVALID_PARAMS, "`ids`: a list of task ids".to_string()))?,
-                ),
+                Value::Array(ids) if ids.iter().all(Value::is_string) => Some(ids),
                 _ => return Err((INVALID_PARAMS, "`ids`: a list of task ids".into())),
             };
             if let Some(dir) = folder(cfg, app) {
                 change(&dir, |tasks| {
                     for task in tasks.iter_mut() {
-                        if ids.as_ref().is_none_or(|ids| ids.contains(&task.id))
+                        if ids.is_none_or(|ids| ids.iter().any(|id| id == &task.id))
                             && let Some(last) = &mut task.last
                         {
                             last.seen = true;

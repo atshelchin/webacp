@@ -277,7 +277,7 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 		if (pairing && !pairingView.now()) whenLoaded(pairingView);
 		const key = !ready || (pairing && !pairingView.now()) ? 'blank' : pairing ? 'pairing' : items === 0 && !starting && !loading ? `empty:${c.key}` : `thread:${c.key}`;
 		if (shown?.key !== key) {
-			const had = document.activeElement === composer.input;
+			const focused = document.activeElement;
 			shown?.view.dispose();
 			shown?.view.el.remove();
 			const view: View & { slot?: HTMLElement } =
@@ -285,11 +285,10 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 			body.replaceChildren(view.el);
 			shown = { key, view };
 			root.dataset.view = key.split(':')[0];
-			placeComposer();
-			if (had) composer.focus();
+			placeComposer(focused);
 		}
 	});
-	function placeComposer() {
+	function placeComposer(focused = document.activeElement) {
 		const view = shown?.view;
 		const inSlot = !!view?.slot && (!phone.peek() || hub.current.peek().voice.conversing.peek());
 		const target = inSlot ? view!.slot! : dock;
@@ -297,6 +296,11 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 		const kind = root.dataset.view;
 		dock.hidden = kind === 'pairing' || kind === 'blank' || inSlot;
 		fine.hidden = kind !== 'thread';
+		// Moving the composer between the welcome slot and the dock blurs its
+		// children, including the call controls that own M and Escape.
+		if (focused instanceof HTMLElement && document.activeElement !== focused && composer.el.contains(focused)) {
+			focused.focus({ preventScroll: true });
+		}
 	}
 	scope.effect(() => {
 		phone.get();
@@ -317,9 +321,8 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 		if (waiting?.kind !== 'permission' || waiting.answer !== undefined) return;
 		const target = e.target as HTMLElement;
 		const field = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable;
-		if (field && ((target as HTMLInputElement).value ?? target.textContent ?? '') !== '') return;
-		// Not inside a GenUI block's own fields either.
-		if (field && target.closest('.c-ui-body')) return;
+		// Never hijack digits while focus is inside any editable field (even an empty composer).
+		if (field) return;
 		const option = waiting.options[n - 1];
 		if (!option) return;
 		e.preventDefault();

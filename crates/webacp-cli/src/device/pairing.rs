@@ -50,12 +50,15 @@ struct ErrorBody {
     error: String,
 }
 
-fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .user_agent(concat!("webacp/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .expect("an HTTP client")
+fn client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .user_agent(concat!("webacp/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .expect("an HTTP client")
+    })
 }
 
 async fn failure(response: reqwest::Response) -> anyhow::Error {
@@ -113,7 +116,7 @@ async fn pair_asking(
     let identity = home.identity()?;
     let http = client();
 
-    let info = pairing_info(&http, &base, &code)
+    let info = pairing_info(http, &base, &code)
         .await
         .with_context(|| format!("cannot reach the relay at {base}"))??;
     // What is kept is what the person saw: an origin that cannot be shown
@@ -193,7 +196,7 @@ async fn pair_asking(
         "  {}",
         p.dim(&format!("Waiting for the {what} to show its check code…"))
     );
-    let page_nonce = revealed(&http, &base, &code).await?;
+    let page_nonce = revealed(http, &base, &code).await?;
     if !check::opens(&commit, &key, &page_nonce) {
         reject(None).await;
         bail!(

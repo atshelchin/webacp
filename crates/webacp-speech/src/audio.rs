@@ -18,11 +18,13 @@ pub fn read_wav(bytes: &[u8]) -> Result<Pcm, String> {
     }
     let (mut format, mut channels, mut rate, mut bits) = (0u16, 0u16, 0u32, 0u16);
     let mut data: Option<&[u8]> = None;
-    let mut at = 12;
-    while at + 8 <= bytes.len() {
+    let mut at = 12usize;
+    while at.saturating_add(8) <= bytes.len() {
         let id = &bytes[at..at + 4];
         let len = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
-        let body = &bytes[at + 8..(at + 8 + len).min(bytes.len())];
+        let body_start = at + 8;
+        let body_end = body_start.saturating_add(len).min(bytes.len());
+        let body = &bytes[body_start..body_end];
         match id {
             b"fmt " if body.len() >= 16 => {
                 format = u16::from_le_bytes([body[0], body[1]]);
@@ -36,10 +38,16 @@ pub fn read_wav(bytes: &[u8]) -> Result<Pcm, String> {
             b"data" => data = Some(body),
             _ => {}
         }
-        at += 8 + len + (len & 1);
+        let Some(next) = body_start
+            .checked_add(len)
+            .and_then(|n| n.checked_add(len & 1))
+        else {
+            break;
+        };
+        at = next;
     }
     let data = data.ok_or_else(bad)?;
-    if channels == 0 || rate == 0 {
+    if channels == 0 || !(4_000..=192_000).contains(&rate) {
         return Err(bad());
     }
     let width = (bits as usize).div_ceil(8);
@@ -140,7 +148,7 @@ impl Resampler {
 
 struct Sinc {
     step: f64,
-    table: Vec<f32>,
+    table: std::sync::Arc<Vec<f32>>,
     buf: Vec<f32>,
     /// Position of the next output sample, in input samples from `buf[0]`.
     t: f64,
@@ -149,35 +157,55 @@ struct Sinc {
     emitted: u64,
 }
 
+type SincTableCache =
+    std::sync::Mutex<std::collections::HashMap<(u32, u32), std::sync::Arc<Vec<f32>>>>;
+
+fn sinc_table(from: u32, to: u32) -> std::sync::Arc<Vec<f32>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static TABLES: OnceLock<SincTableCache> = OnceLock::new();
+    let cache = TABLES.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(existing) = cache.lock().unwrap().get(&(from, to)).cloned() {
+        return existing;
+    }
+    let step = from as f64 / to as f64;
+    let cutoff = (1.0 / step).min(1.0) * 0.94;
+    let mut table = vec![0f32; (PHASES + 1) * 2 * HALF];
+    for p in 0..=PHASES {
+        let frac = p as f64 / PHASES as f64;
+        for k in 0..2 * HALF {
+            // tap k sits at input offset (k - HALF + 1) from floor(t)
+            let x = (k as f64 - HALF as f64 + 1.0) - frac;
+            let sinc = if x.abs() < 1e-9 {
+                cutoff
+            } else {
+                (std::f64::consts::PI * cutoff * x).sin() / (std::f64::consts::PI * x)
+            };
+            let w = x / HALF as f64; // −1..1 over the taps
+            let blackman = if w.abs() >= 1.0 {
+                0.0
+            } else {
+                0.42 + 0.5 * (std::f64::consts::PI * w).cos()
+                    + 0.08 * (2.0 * std::f64::consts::PI * w).cos()
+            };
+            table[p * 2 * HALF + k] = (sinc * blackman) as f32;
+        }
+    }
+    let arc = Arc::new(table);
+    let mut map = cache.lock().unwrap();
+    if map.len() < 32 {
+        map.insert((from, to), arc.clone());
+    }
+    arc
+}
+
 impl Sinc {
     fn new(from: u32, to: u32) -> Self {
         let step = from as f64 / to as f64;
-        let cutoff = (1.0 / step).min(1.0) * 0.94;
-        let mut table = vec![0f32; (PHASES + 1) * 2 * HALF];
-        for p in 0..=PHASES {
-            let frac = p as f64 / PHASES as f64;
-            for k in 0..2 * HALF {
-                // tap k sits at input offset (k - HALF + 1) from floor(t)
-                let x = (k as f64 - HALF as f64 + 1.0) - frac;
-                let sinc = if x.abs() < 1e-9 {
-                    cutoff
-                } else {
-                    (std::f64::consts::PI * cutoff * x).sin() / (std::f64::consts::PI * x)
-                };
-                let w = x / HALF as f64; // −1..1 over the taps
-                let blackman = if w.abs() >= 1.0 {
-                    0.0
-                } else {
-                    0.42 + 0.5 * (std::f64::consts::PI * w).cos()
-                        + 0.08 * (2.0 * std::f64::consts::PI * w).cos()
-                };
-                table[p * 2 * HALF + k] = (sinc * blackman) as f32;
-            }
-        }
         // Start with HALF−1 zeros of history so the first output sits on the first input.
         Self {
             step,
-            table,
+            table: sinc_table(from, to),
             buf: vec![0.0; HALF - 1],
             t: (HALF - 1) as f64,
             received: 0,

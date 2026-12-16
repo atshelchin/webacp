@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
+pub(super) use crate::paths::replace;
+
 const FILE: &str = ".webacp/setup.json";
 const MAX_RULES: usize = 16_000;
 const MAX_PROMPT: usize = 8_000;
@@ -392,24 +394,6 @@ fn check_file(target: &Path, expected: Option<&str>) -> io::Result<bool> {
     let mut hash = Sha256::new();
     let bytes = io::copy(&mut file.take(MAX_FILE_BYTES as u64 + 1), &mut hash)?;
     Ok(bytes <= MAX_FILE_BYTES as u64 && format!("{:x}", hash.finalize()) == expected)
-}
-
-/// Only clean up a file we created. A pre-existing file or symlink at
-/// the temporary name must never be opened for writing or unlinked.
-fn replace(target: &Path, bytes: &[u8]) -> io::Result<()> {
-    let nonce = getrandom::u64().map_err(|e| io::Error::other(e.to_string()))?;
-    let temp = target.with_file_name(format!(".webacp-{nonce:016x}.tmp"));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
-    let written = file.write_all(bytes);
-    drop(file);
-    let result = written.and_then(|()| std::fs::rename(&temp, target));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    result
 }
 
 /// Keep the setup, whole or not at all (two tabs may set up at once).

@@ -37,6 +37,7 @@
 		term.open(screen);
 		fit.fit();
 		let id = '';
+		let disposed = false;
 		app
 			.openTerminal(term.cols, term.rows, {
 				output: (bytes) => term.write(bytes),
@@ -47,11 +48,17 @@
 			})
 			.then(
 				(opened) => {
+					if (disposed) {
+						app.closeTerminal(opened);
+						return;
+					}
 					id = opened;
 					status = '';
 					term.focus();
 				},
-				(e) => (status = message(e))
+				(e) => {
+					if (!disposed) status = message(e);
+				}
 			);
 		const typed = term.onData((data) => id && app.terminalInput(id, data));
 		const resized = new ResizeObserver(() => {
@@ -60,6 +67,7 @@
 		});
 		resized.observe(screen);
 		return () => {
+			disposed = true;
 			resized.disconnect();
 			typed.dispose();
 			if (id) app.closeTerminal(id);

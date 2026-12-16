@@ -1,4 +1,5 @@
 <script lang="ts">
+	import './requests.css';
 	import { cutText, jpeg } from '../../../../../clients/ts/attachments.ts';
 	import Icon from '../ui/Icon.svelte';
 	import type { DeviceAction, ToolResult } from '../tools/tools.ts';
@@ -86,7 +87,7 @@
 	const titles = { camera: 'wants to take a photo', files: 'asks you to choose files', open_url: 'wants to open a link' };
 </script>
 
-<div class="device" class:done={!!outcome}>
+<div class="device demo-question" class:done={!!outcome}>
 	<div class="head"><Icon name={request.action === 'open_url' ? 'globe' : request.action === 'files' ? 'file' : 'computer'} size={15} /> {agent} {titles[request.action]}</div>
 
 	{#if outcome}
@@ -124,23 +125,8 @@
 
 <style>
 	.device {
-		border: 1px solid var(--accent-line);
-		background: var(--accent-soft);
-		border-radius: 14px;
-		padding: 14px 16px;
 		display: grid;
 		gap: 10px;
-	}
-	.device.done {
-		background: var(--bg);
-		border-color: var(--line);
-	}
-	.head {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		font-weight: 600;
-		font-size: 14.5px;
 	}
 	p {
 		margin: 0;
@@ -164,14 +150,5 @@
 		max-height: 360px;
 		border-radius: 10px;
 		background: #000;
-	}
-	.actions {
-		display: flex;
-		justify-content: flex-end;
-		gap: 8px;
-	}
-	.actions button {
-		border-radius: 999px;
-		padding: 7px 16px;
 	}
 </style>

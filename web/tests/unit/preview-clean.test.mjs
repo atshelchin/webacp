@@ -90,3 +90,11 @@ test('HTML: hints, srcdoc and leaving links as before; links within the site sta
 	assert.match(out, /stylesheet/);
 	assert.match(out, /<a href="https:\/\/evil.example\/" target="_blank">out<\/a><a href="b.html">in<\/a>/);
 });
+
+test('XML/SVG processing instructions (XSLT) and custom-prefix :href animations are stripped', async (t) => {
+	if (!page) return t.skip('no Chrome');
+	const xslt = `<?xml version="1.0"?><?xml-stylesheet type="text/xsl" href="evil.xsl"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/1999/xlink"><a x:href="https://evil.example/"><set attributeName="x:href" to="https://evil.example/"/><text>hi</text></a></svg>`;
+	const out = await served(xslt, 'image/svg+xml');
+	assert.ok(out !== null);
+	assert.doesNotMatch(out, /xml-stylesheet|<set/);
+});

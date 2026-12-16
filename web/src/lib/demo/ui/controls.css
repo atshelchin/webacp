@@ -1,0 +1,63 @@
+/* Shared controls stay on the native elements, including their keyboard behavior. */
+.demo-icon,
+.demo-action,
+.demo-link {
+	all: unset;
+	cursor: pointer;
+	color: var(--muted);
+}
+.demo-icon:focus-visible,
+.demo-action:focus-visible,
+.demo-link:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.demo-icon {
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	border-radius: 8px;
+}
+.demo-action {
+	display: flex;
+	padding: 5px;
+	border-radius: 6px;
+}
+.demo-icon:hover,
+.demo-action:hover {
+	background: var(--hover);
+	color: var(--text);
+}
+.demo-link {
+	font-size: 13px;
+}
+.demo-link:hover {
+	color: var(--text);
+}
+.demo-round {
+	width: 36px;
+	height: 36px;
+	border-radius: 50%;
+	padding: 0;
+	display: grid;
+	place-items: center;
+	border: none;
+}
+
+.demo-truncate {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.demo-presence {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--faint);
+	flex: none;
+}
+.demo-presence.on {
+	background: var(--ok);
+}

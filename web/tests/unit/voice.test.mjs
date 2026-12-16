@@ -77,14 +77,104 @@ test('speech skips demo figures and incomplete code fences without repeating a s
 	assert.deepEqual(sentences.take(first), ['The first clause,']);
 });
 
+function voiceReply() {
+	const spoken = [];
+	const speaker = { say: text => spoken.push(text), stop() { spoken.push('stop'); } };
+	const items = [];
+	const chat = { items, voiceMode: true, speaker, hub: {} };
+	chat.hub.current = chat;
+	return { speech: new Speech(chat), chat, items, spoken, speaker };
+}
+
+test('a tool splits the speech cursor, keeps the tail, and shares the turn budget', () => {
+	const { speech, items, spoken } = voiceReply();
+	items.push({ kind: 'agent', id: 1, text: 'One sentence. Pending words' });
+	speech.speakStream();
+	items.push({ kind: 'tool' }, { kind: 'agent', id: 2, text: 'Done!' });
+	speech.speakStream();
+	assert.deepEqual(spoken, ['One sentence.', 'Pending words', 'Done!']);
+	items.at(-1).text += 'x'.repeat(320) + '!';
+	speech.speakStream();
+	items.push({ kind: 'tool' }, { kind: 'agent', id: 3, get text() { throw Error('past budget'); } });
+	speech.speakStream();
+	items.push({ kind: 'tool' });
+	speech.speakStream(true);
+	items.push({ kind: 'agent', id: 4, text: 'Next turn' });
+	speech.speakStream(true);
+	assert.deepEqual(spoken.slice(3), ['x'.repeat(320) + '!', 'Next turn']);
+});
+
+test('a final tool closes the device stream once, even if the last words have no punctuation', () => {
+	const { speech, items, speaker } = voiceReply();
+	const parts = [];
+	speaker.device = {};
+	speaker.stream = (id, text, end) => parts.push([id, text, end]);
+	items.push({ kind: 'agent', id: 1, text: 'Pending words' });
+	speech.speakStream();
+	items.push({ kind: 'tool' });
+	speech.speakStream(true);
+	speech.speakStream(true);
+	assert.deepEqual(parts, [['reply-1', 'Pending words', false], ['reply-1', '', true]]);
+});
+
+test('interrupting voice silences late tokens and the final callback until the next turn', () => {
+	const { speech, items, spoken } = voiceReply();
+	items.push({ kind: 'agent', id: 1, text: 'Hello! Pending' });
+	speech.speakStream();
+	speech.stopReply();
+	items.at(-1).text += ' words!';
+	speech.speakStream();
+	speech.speakStream(true);
+	speech.beginTurn([]);
+	items.push({ kind: 'agent', id: 2, text: 'Back.' });
+	speech.speakStream(true);
+	assert.deepEqual(spoken, ['Hello!', 'stop', 'Back.']);
+});
+
+test('history playback and background voice turns cannot borrow the active speaker', () => {
+	const { chat, speech, items, speaker, spoken } = voiceReply();
+	items.push({ kind: 'agent', id: 1, text: 'An old reply!' });
+	chat.replay = 'show';
+	speech.speakStream();
+	assert.deepEqual(spoken, []);
+	chat.replay = null;
+	chat.voiceMode = false;
+	chat.hub.current = {};
+	const active = speaker.device = {};
+	speech.beginTurn([{ recording: {} }]);
+	chat.hub.current = chat;
+	speech.speakStream(true);
+	assert.deepEqual(spoken, []);
+	assert.equal(speaker.device, active);
+	chat.voiceMode = true;
+	speech.beginTurn([]);
+	assert.equal(speaker.device, null);
+});
+
+test('a new voice turn never inherits the language of a previous recording', async () => {
+	const { chat, speech, speaker, items } = voiceReply();
+	chat.status = 'online';
+	chat.info = { speech: { languages: ['fr'] } };
+	chat.conn = { request: async () => ({ text: 'Bonjour', lang: 'fr' }) };
+	const languages = [];
+	speaker.device = speech.deviceVoice();
+	speaker.stream = (_id, _text, _end, opts) => languages.push(opts.lang);
+	speech.beginTurn([{ recording: {} }]);
+	await speech.hear({ data: '' });
+	items.push({ kind: 'agent', id: 1, text: 'Salut' });
+	speech.speakStream(true);
+	speech.beginTurn([]);
+	items.push({ kind: 'agent', id: 2, text: 'Welcome' });
+	speech.speakStream(true);
+	assert.deepEqual(languages, ['fr', undefined]);
+});
+
 test('a long voice reply reads the gist once and the next reply gets its own budget', () => {
 	// 7fdb79d: four sentences use 316 characters. The browser finishes the fifth before stopping.
 	const lines = Array.from({ length: 10 }, (_, i) => `Part ${i} ${'x'.repeat(71)}.`);
 	const item = { id: 1, kind: 'agent', text: '' };
-	const spoken = [];
-	const chat = { items: [item], voiceMode: true, speaker: { say: (text) => spoken.push(text) }, hub: {} };
-	chat.hub.current = chat;
-	const speech = new Speech(chat);
+	const { chat, speech, spoken } = voiceReply();
+	chat.items.push(item);
 	for (const line of lines) {
 		item.text += line + ' ';
 		speech.speakStream();

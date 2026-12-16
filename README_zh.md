@@ -43,7 +43,7 @@
 - **任何 [ACP](https://agentclientprotocol.com) agent。** Claude Code、Codex、goose、OpenCode、Grok Build、Antigravity、CodeBuddy Code、DeepSeek Harness 自动发现；其他的写进 `config.toml` 即可。
 - **在浏览器里确认。** 页面会显示 agent 发出的授权请求。已配对页面可以切换权限模式，部分模式和已有放行规则允许操作直接执行。请只配对可信页面。
 - **多台电脑、多个 agent 同时跑**；刷新页面或断网后对话接着来（agent 默认等你两小时）。
-- **文件。** agent 做出来的图片、PDF、音视频、网页，在对话里直接打开。文件接口会过滤 `.env`、SSH 密钥等敏感路径。
+- **文件与隔离预览。** agent 做出来的图片、PDF、音视频、网页、3D 模型，在对话里直接打开。文件接口会过滤 `.env`、SSH 密钥等敏感路径；HTML、SVG、组件和 3D 模型运行在独立的 `preview.webacp.dev` 源下。agent 自身仍使用本机权限。
 - **语音在本机。** 十种语言的语音识别和流式朗读都在你的电脑上跑，不经过任何在线服务。
 - **后台服务、自动更新。** `webacp service install` 之后就不用管了。
 - **自己的 relay 或公共 relay。** 公共的是 `wss://relay.webacp.dev`；也可以在自己的 Cloudflare 账号上[自建一个](docs/SELF-HOSTING.md)。
@@ -62,7 +62,7 @@ webacp 也让**你的网页应用使用用户自己的 agent**：用户带来 ag
 
 ## 安全
 
-能驱动 agent 的网页可以借助它在你电脑上执行命令。批准前请核对校验码、页面来源和共享目录。文件接口限制了可访问的路径，agent 自身的执行权限可能更广。页面与设备之间的消息端到端加密。完整的模型和已知界限见 [SECURITY.md](SECURITY.md)，漏洞也请在那里私下报告。
+能驱动 agent 的网页可以借助它在你电脑上执行命令。批准前请核对校验码、页面来源和共享目录。文件接口限制了可访问的路径并过滤密钥文件，只有受信任的管理源（默认 `webacp.dev`）才能扩展共享目录、管理电脑或触发更新；agent 自身的执行权限可能更广。页面与设备之间的消息端到端加密。完整的模型和已知界限见 [SECURITY.md](SECURITY.md)，漏洞也请在那里私下报告。
 
 ## 文档
 

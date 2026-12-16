@@ -1,0 +1,53 @@
+/* The working-folder list and the computer's share tree. */
+.demo-folders :is(.rows, .tree) {
+	overflow-y: auto;
+	flex: 1;
+	margin: 0 -4px;
+}
+.demo-folders .row-wrap {
+	display: flex;
+	align-items: center;
+	border-radius: 10px;
+}
+:where(.demo-folders) .row-wrap:hover {
+	background: var(--hover);
+}
+.demo-folders :where(.row) {
+	all: unset;
+	box-sizing: border-box;
+	cursor: pointer;
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	font-size: 14px;
+	color: var(--text);
+}
+.demo-folders .row svg {
+	color: var(--muted);
+	flex: none;
+}
+.demo-folders .problem {
+	font-size: 12.5px;
+	color: var(--bad);
+	padding: 8px 10px;
+	margin: 0;
+}
+.demo-folders .foot {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	border-top: 1px solid var(--line);
+	padding-top: 10px;
+	flex: none;
+}
+.demo-folders :where(.primary) {
+	border-radius: 999px;
+	padding: 8px 16px;
+	font-size: 13.5px;
+}
+@media (max-width: 640px) {
+	.demo-folders .row {
+		font-size: 15px;
+	}
+}

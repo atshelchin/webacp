@@ -402,7 +402,7 @@ export class World {
 	}
 	/** The first device's record. */
 	get recorder(): FakeRecorder | undefined {
-		return this.recording ? (this.recorders.get(this.device.id) ?? (this.recorders.set(this.device.id, this.newRecorder()), this.recorders.get(this.device.id))) : undefined;
+		return this.recording ? this.recorderFor(this.device.id) : undefined;
 	}
 	constructor(public options: WorldOptions = {}) {}
 
@@ -1140,12 +1140,6 @@ export async function claudeTool(conn: Conn, sessionId: string, update: (u: any)
 //   later messages              a short rich reply
 // Lines starting with "!" go to chatAgent's test commands instead.
 
-/** What the agent received, as it replays it on `session/load`: every text block (the device's
- * context in front of a session's first prompt, the page's guide too). */
-function logPrompt(_conn: Conn, p: any, log: any[]) {
-	for (const b of p.prompt ?? []) if (b?.type === 'text') log.push({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: String(b.text) } });
-}
-
 /** The device's context block in front of a session's first prompt (World.toAgent). */
 const isDeviceContext = (b: any) => b?.type === 'text' && String(b.text).startsWith('<webacp-context>');
 
@@ -1153,10 +1147,33 @@ const isDeviceContext = (b: any) => b?.type === 'text' && String(b.text).startsW
 const PAGE_PROMPT = Symbol('page prompt');
 
 /** A prompt the agent got: `prompts` keeps what the page sent (its context marks too), `seen` what the agent got. */
-function heard(state: ChatAgentState, p: any) {
+function beginPrompt(state: ChatAgentState, conn: Conn, p: any, cancelled: Set<Conn>, delay?: number) {
 	const prompt = Array.isArray(p.prompt) ? p.prompt : [];
 	state.prompts.push({ sessionId: p.sessionId, prompt: Array.isArray(p[PAGE_PROMPT]) ? p[PAGE_PROMPT] : prompt.filter((b: any) => !isDeviceContext(b)) });
 	state.seen.push({ sessionId: p.sessionId, prompt });
+	cancelled.delete(conn);
+	const log = state.log.get(p.sessionId) ?? [];
+	state.log.set(p.sessionId, log);
+	// Replay every text block on session/load, including the device's context
+	// in front of a session's first prompt and the page's guide.
+	for (const b of p.prompt ?? []) if (b?.type === 'text') log.push({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: String(b.text) } });
+	return async (update: any) => {
+		log.push(update);
+		await conn.emit({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: p.sessionId, update } });
+		if (delay !== undefined) await Bun.sleep(delay);
+	};
+}
+
+function promptText(p: any): string[] {
+	return (p.prompt ?? []).filter((b: any) => b.type === 'text' && !String(b.text).startsWith('<genui-guide>') && !isDeviceContext(b)).map((b: any) => String(b.text));
+}
+
+function writeOptions() {
+	return [
+		{ optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+		{ optionId: 'once', name: 'Allow', kind: 'allow_once' },
+		{ optionId: 'no', name: 'Reject', kind: 'reject_once' },
+	];
 }
 
 const QUESTIONS = [
@@ -1282,18 +1299,10 @@ export function scriptAgent(world: World, delay = 120, o: { tasks?: boolean; pus
 		notified?.(message, conn);
 	};
 	world.handlers['session/prompt'] = async (p, conn, message) => {
-		const texts: string[] = (p.prompt ?? []).filter((b: any) => b.type === 'text' && !String(b.text).startsWith('<genui-guide>') && !isDeviceContext(b)).map((b: any) => String(b.text));
+		const texts = promptText(p);
 		if (texts.join('\n').split('\n').some((l) => l.startsWith('!'))) return commands(p, conn, message);
 		if (!conn.run) throw { code: -32002, message: 'No agent is running' };
-		heard(state, p);
-		stopped.delete(conn);
-		const log = state.log.get(p.sessionId) ?? [];
-		state.log.set(p.sessionId, log);
-		logPrompt(conn, p, log);
-		const update = async (u: any) => {
-			log.push(u);
-			await conn.emit({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: p.sessionId, update: u } });
-		};
+		const update = beginPrompt(state, conn, p, stopped);
 		const say = async (words: string, pace = delay / 6) => {
 			for (const part of words.match(/[\s\S]{1,24}/g) ?? []) {
 				if (stopped.has(conn)) return;
@@ -1387,11 +1396,7 @@ export function scriptAgent(world: World, delay = 120, o: { tasks?: boolean; pus
 			const answer = await conn.request('session/request_permission', {
 				sessionId: p.sessionId,
 				toolCall: { toolCallId: 'w1', title: 'Write data/progress.json', kind: 'edit', rawInput: { file_path: 'data/progress.json', content: after } },
-				options: [
-					{ optionId: 'always', name: 'Always allow', kind: 'allow_always' },
-					{ optionId: 'once', name: 'Allow', kind: 'allow_once' },
-					{ optionId: 'no', name: 'Reject', kind: 'reject_once' },
-				],
+				options: writeOptions(),
 			});
 			const allowed = answer.result?.outcome?.optionId === 'once' || answer.result?.outcome?.optionId === 'always';
 			if (allowed) {
@@ -1938,17 +1943,8 @@ export function chatAgent(world: World, o: { loadSession?: boolean; promptCaps?:
 			conn.run = false;
 			throw fail(-32002, 'No agent is running');
 		}
-		heard(state, p);
-		cancelled.delete(conn);
-		const log = state.log.get(p.sessionId) ?? [];
-		state.log.set(p.sessionId, log);
-		const texts: string[] = (p.prompt ?? []).filter((b: any) => b.type === 'text' && !String(b.text).startsWith('<genui-guide>') && !isDeviceContext(b)).map((b: any) => String(b.text));
-		logPrompt(conn, p, log);
-		const update = async (u: any) => {
-			log.push(u);
-			await conn.emit({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: p.sessionId, update: u } });
-			await Bun.sleep(delay);
-		};
+		const texts = promptText(p);
+		const update = beginPrompt(state, conn, p, cancelled, delay);
 		const say = (text: string) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
 		let stopReason = 'end_turn';
 		// A UI event: answered by `state.onEvent`'s commands when a test set them.
@@ -1990,11 +1986,7 @@ export function chatAgent(world: World, o: { loadSession?: boolean; promptCaps?:
 				const answer = conn.request('session/request_permission', {
 					sessionId: p.sessionId,
 					toolCall: { toolCallId: 'w1', title: 'Write notes.md', kind: arg || 'edit', rawInput: { file_path: 'notes.md' } },
-					options: [
-						{ optionId: 'always', name: 'Always allow', kind: 'allow_always' },
-						{ optionId: 'once', name: 'Allow', kind: 'allow_once' },
-						{ optionId: 'no', name: 'Reject', kind: 'reject_once' },
-					],
+					options: writeOptions(),
 				});
 				if (cmd === 'expire') {
 					await Bun.sleep(30);
@@ -2475,8 +2467,9 @@ export async function checkGrant(world: World, conn: Conn, params: any): Promise
 	return null;
 }
 
-/** A test wallet signs the sub3 sign-in "with a key" (sub3 spec §2.8): the owner's permission for `key` at `origin`. */
-export async function signGrant(o: { privateKey: `0x${string}`; origin: string; key: string; sub3: string; chainId: number; issued?: number; days?: number }) {
+type GrantOptions = { privateKey: `0x${string}`; origin: string; key: string; sub3: string; chainId: number; issued?: number; days?: number };
+
+async function signedKey(o: GrantOptions, use?: string) {
 	const account = privateKeyToAccount(o.privateKey);
 	const iso = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000Z', 'Z');
 	const issued = o.issued ?? Date.now();
@@ -2485,7 +2478,9 @@ export async function signGrant(o: { privateKey: `0x${string}`; origin: string; 
 		`${new URL(o.sub3).host} wants you to sign in with your Ethereum account:`,
 		account.address,
 		'',
-		`Sign in to ${o.origin} with sub3, and let the key it keeps in this browser act for you there until ${until}.`,
+		use === undefined
+			? `Sign in to ${o.origin} with sub3, and let the key it keeps in this browser act for you there until ${until}.`
+			: `Sign in to ${o.origin} with sub3, and let its "${use}" key, which may be used outside this browser, act for you there until ${until}.`,
 		'',
 		`URI: ${o.sub3}/login`,
 		'Version: 1',
@@ -2496,35 +2491,20 @@ export async function signGrant(o: { privateKey: `0x${string}`; origin: string; 
 		'Resources:',
 		`- ${o.origin}`,
 		`- urn:sub3:key:ed25519:${o.key}`,
+		...(use === undefined ? [] : [`- urn:sub3:key-use:${use}`]),
 	].join('\n');
 	return { address: account.address.toLowerCase(), message, signature: await account.signMessage({ message }), keyExpiresAt: Math.floor(Date.parse(until) / 1000) };
 }
 
+/** A test wallet signs the sub3 sign-in "with a key" (sub3 spec §2.8): the owner's permission for `key` at `origin`. */
+export function signGrant(o: GrantOptions) {
+	return signedKey(o);
+}
+
 /** sub3's general "key with a use label" sign-in (the program-keys contract §2): the owner lets the key
  * `key`, labelled `use` (WebACP program keys: "program"), act for them at `origin` for `days` days. */
-export async function signKeyGrant(o: { privateKey: `0x${string}`; origin: string; key: string; sub3: string; chainId: number; use: string; issued?: number; days?: number }) {
-	const account = privateKeyToAccount(o.privateKey);
-	const iso = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000Z', 'Z');
-	const issued = o.issued ?? Date.now();
-	const until = iso(issued + (o.days ?? 30) * 86_400_000);
-	const message = [
-		`${new URL(o.sub3).host} wants you to sign in with your Ethereum account:`,
-		account.address,
-		'',
-		`Sign in to ${o.origin} with sub3, and let its "${o.use}" key, which may be used outside this browser, act for you there until ${until}.`,
-		'',
-		`URI: ${o.sub3}/login`,
-		'Version: 1',
-		`Chain ID: ${o.chainId}`,
-		`Nonce: ${Math.random().toString(36).slice(2, 12)}`,
-		`Issued At: ${iso(issued)}`,
-		`Expiration Time: ${until}`,
-		'Resources:',
-		`- ${o.origin}`,
-		`- urn:sub3:key:ed25519:${o.key}`,
-		`- urn:sub3:key-use:${o.use}`,
-	].join('\n');
-	return { address: account.address.toLowerCase(), message, signature: await account.signMessage({ message }), keyExpiresAt: Math.floor(Date.parse(until) / 1000), keyUse: o.use };
+export async function signKeyGrant(o: GrantOptions & { use: string }) {
+	return { ...await signedKey(o, o.use), keyUse: o.use };
 }
 
 const LABEL = '[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?';

@@ -2,6 +2,7 @@
 	// A text file the agent named, opened by the person: the name, size, and a
 	// short preview that expands to the whole file; `link`: the same file in the
 	// file viewer (/f/), to open in a tab or share.
+	import '../ui/controls.css';
 	let { name, mime, size, text, link }: { name: string; mime: string; size: number; text: string; link?: string } = $props();
 	let open = $state(false);
 	const lines = $derived(text.split('\n'));
@@ -18,11 +19,11 @@
 
 <div class="file-card">
 	<div class="file-head">
-		<span class="file-name" title={name}>{name}</span>
+		<span class="file-name demo-truncate" title={name}>{name}</span>
 		<span class="file-meta">{mime} · {kb} KB</span>
-		{#if lines.length > 14}<button class="link" onclick={() => (open = !open)}>{open ? 'Collapse' : 'Show all ' + lines.length + ' lines'}</button>{/if}
-		<button class="link" onclick={copy}>Copy</button>
-		{#if link}<a class="link" href={link} target="_blank" rel="noopener">Open</a>{/if}
+		{#if lines.length > 14}<button class="link demo-link" onclick={() => (open = !open)}>{open ? 'Collapse' : 'Show all ' + lines.length + ' lines'}</button>{/if}
+		<button class="link demo-link" onclick={copy}>Copy</button>
+		{#if link}<a class="link demo-link" href={link} target="_blank" rel="noopener">Open</a>{/if}
 	</div>
 	<pre>{shown}</pre>
 </div>
@@ -48,21 +49,13 @@
 	.file-name {
 		font-weight: 600;
 		color: var(--text);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 		max-width: 60%;
 	}
 	.file-meta {
 		flex: 1;
 	}
 	.link {
-		all: unset;
-		cursor: pointer;
-		color: var(--muted);
-	}
-	.link:hover {
-		color: var(--text);
+		font-size: inherit;
 	}
 	pre {
 		margin: 0;

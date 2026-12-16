@@ -719,15 +719,24 @@ const CHECK_ICON =
 /** The kit's copy buttons: <button data-copy="#id"> copies that element's value or text
  * through genui.copy; an empty one gets a copy icon. */
 function installCopyButtons(copy: (text: string) => Promise<boolean>): void {
-	const fill = () => {
-		for (const b of document.querySelectorAll<HTMLButtonElement>('button[data-copy]')) {
-			if (b.innerHTML.trim()) continue;
-			b.innerHTML = COPY_ICON;
-			if (!b.getAttribute('aria-label')) b.setAttribute('aria-label', 'Copy');
-		}
+	const fillButton = (b: HTMLButtonElement) => {
+		if (b.innerHTML.trim()) return;
+		b.innerHTML = COPY_ICON;
+		if (!b.getAttribute('aria-label')) b.setAttribute('aria-label', 'Copy');
 	};
-	fill();
-	new MutationObserver(fill).observe(document.documentElement, { childList: true, subtree: true });
+	const fillIn = (root: ParentNode) => {
+		for (const b of root.querySelectorAll<HTMLButtonElement>('button[data-copy]')) fillButton(b);
+	};
+	fillIn(document);
+	new MutationObserver((records) => {
+		for (const r of records) {
+			for (const node of r.addedNodes) {
+				if (!(node instanceof Element)) continue;
+				if (node.matches('button[data-copy]')) fillButton(node as HTMLButtonElement);
+				if (node.childElementCount) fillIn(node);
+			}
+		}
+	}).observe(document.documentElement, { childList: true, subtree: true });
 	addEventListener('click', (e) => {
 		const b = (e.target as Element | null)?.closest?.('button[data-copy]') as HTMLButtonElement | null;
 		if (!b) return;

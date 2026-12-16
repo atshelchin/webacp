@@ -96,7 +96,12 @@ export class Recorder {
 /** Any recording the browser can decode → 16 kHz mono 16-bit WAV. */
 export async function toWav(blob: Blob): Promise<Recording> {
 	const decoder = new AudioContext();
-	const decoded = await decoder.decodeAudioData(await blob.arrayBuffer()).finally(() => decoder.close());
+	let decoded: AudioBuffer;
+	try {
+		decoded = await decoder.decodeAudioData(await blob.arrayBuffer());
+	} finally {
+		await decoder.close().catch(() => {});
+	}
 	const length = Math.max(1, Math.ceil(decoded.duration * RATE));
 	const offline = new OfflineAudioContext(1, length, RATE);
 	const source = offline.createBufferSource();
@@ -253,10 +258,12 @@ export class DeviceVoice {
 
 	#play(stream: string, data: string, rate: number) {
 		if (!this.#open.has(stream)) return; // stopped
+		if (typeof data !== 'string' || !Number.isFinite(rate) || rate < 3000 || rate > 192_000) return;
 		this.unlock();
 		const context = this.#context!;
 		const bytes = unb64(data);
-		const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+		const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 1);
+		if (pcm.length === 0) return;
 		const buffer = context.createBuffer(1, pcm.length, rate);
 		const channel = buffer.getChannelData(0);
 		for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 32768;

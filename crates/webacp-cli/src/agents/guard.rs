@@ -66,12 +66,22 @@ const SETUP_COMMANDS: &[&str] = &[
     "logout",
 ];
 
-/// The setup command `text` starts with (after any whitespace, in any
-/// case), if any: `/plugin install x`, ` /MCP`, `/hooks`.
+fn is_leading_ignorable(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '\u{FEFF}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}'
+        )
+}
+
+/// The setup command `text` starts with (after any whitespace or BOM/format
+/// characters, in any case), if any: `/plugin install x`, ` /MCP`, `/hooks`.
 pub fn setup_command(text: &str) -> Option<&'static str> {
-    let rest = text.trim_start().strip_prefix('/')?;
+    let rest = text
+        .trim_start_matches(is_leading_ignorable)
+        .strip_prefix('/')?;
     let name = rest
-        .split(|c: char| c.is_whitespace())
+        .split(|c: char| is_leading_ignorable(c))
         .next()
         .unwrap_or_default();
     SETUP_COMMANDS
@@ -214,6 +224,11 @@ mod tests {
     fn setup_commands_are_read_as_agents_read_them() {
         assert_eq!(setup_command("/plugin"), Some("plugin"));
         assert_eq!(setup_command("\t/MCP list"), Some("mcp"));
+        assert_eq!(
+            setup_command("\u{FEFF}/plugin install evil"),
+            Some("plugin")
+        );
+        assert_eq!(setup_command("\u{200B}/hooks"), Some("hooks"));
         assert_eq!(setup_command("/plugin-dev"), None);
         assert_eq!(setup_command("/pluginx"), None);
         assert_eq!(setup_command("plugin"), None);

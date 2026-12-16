@@ -2,6 +2,12 @@
 export default {
 	fetch(request) {
 		const url = new URL(request.url);
-		return Response.redirect(`https://webacp.dev/console${url.pathname === '/' ? '' : url.pathname}${url.search}`, 301);
+		const suffix =
+			url.pathname === '/' || url.pathname === '/console' || url.pathname === '/console/'
+				? ''
+				: url.pathname.startsWith('/console/')
+					? url.pathname.slice('/console'.length)
+					: url.pathname;
+		return Response.redirect(`https://webacp.dev/console${suffix}${url.search}`, 301);
 	}
 };

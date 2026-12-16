@@ -34,6 +34,37 @@ await runChatPage({
 		await page.waitFor('window.T && T.ready()', 'online with options', 15_000);
 	};
 
+	for (const trigger of ['.c-talk', '.c-mic']) {
+		await check(trigger + ' releases the microphone if the controls fail to load', async () => {
+			await page.send('Network.enable');
+			await page.send('Network.setBlockedURLs', { urls: ['*composer-voice-*.js'] });
+			try {
+				await open();
+				await press(page, trigger);
+				await page.waitFor('T.toasts.includes(T.s.lazyFailed)', 'voice controls failed visibly', 1600);
+				await page.waitFor('T.liveTracks() === 0 && T.visible(".c-talk") && T.visible(".c-mic")', 'ready to retry');
+				assert(await T('T.prompts() === 0 && !T.c().voice.conversing.peek() && !T.c().voice.message.peek()'), 'capture still active');
+			} finally {
+				await page.send('Network.setBlockedURLs', { urls: [] });
+			}
+		});
+	}
+	for (const width of [1024, 390]) {
+		await check('call shortcuts survive the first reply at ' + width + 'px', async () => {
+			await open('', width);
+			await press(page, '.c-talk');
+			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening');
+			await T('void T.c().send("!slow")');
+			await page.waitFor('T.visible(".c-vb-stop")', 'interrupt available');
+			assert(await T('!!document.activeElement.closest(".c-voicebar")'), 'lost call focus to ' + await T('T.active()'));
+			await key('keyDown', 'm');
+			await key('keyUp', 'm');
+			await page.waitFor('T.c().voice.conversation.peek()?.phase === "muted"', 'M mutes');
+			await page.key('Escape');
+			await page.waitFor('!T.c().voice.conversing.peek() && T.liveTracks() === 0', 'Escape releases the microphone');
+		});
+	}
+
 	// ---- the composer bar and its options --------------------------------------------
 	await open();
 	// The microphone's code is in the voice chunk (src/chat/voice-kit.ts). Served 400 ms late, it

@@ -1,6 +1,8 @@
 <script lang="ts">
 	// Settings, in a window of their own: the computer, its voices, the wallet sign-in, the connection and
 	// notifications, each a section with a title. Actions that cannot be undone are red text, and ask first.
+	import '../ui/controls.css';
+	import './settings.css';
 	import { commandRelay } from '../../../../../clients/ts/install.ts';
 	import { onMount, untrack } from 'svelte';
 	import AccountPanel from './AccountPanel.svelte';
@@ -44,7 +46,8 @@
 		if (event.key !== 'Tab' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
 		// Native dialogs can still tab to the browser toolbar. The last control
 		// changes with notification permission and whether the relay was edited.
-		const controls = dialog.querySelectorAll<HTMLElement>('button:enabled, input:enabled, select:enabled, a[href]');
+		const controls = dialog.querySelectorAll<HTMLElement>('button:enabled, input:enabled, select:enabled, textarea:enabled, a[href]');
+		if (!controls.length) return;
 		const first = controls[0];
 		const last = controls[controls.length - 1];
 		if (event.target === dialog || event.target === (event.shiftKey ? first : last)) {
@@ -64,14 +67,14 @@
 >
 	<header>
 		<h2 id="settings-title">Settings</h2>
-		<button type="button" class="close" onclick={() => dialog.close()} aria-label="Close the settings"><Icon name="x" size={18} /></button>
+		<button type="button" class="close demo-icon" onclick={() => dialog.close()} aria-label="Close the settings"><Icon name="x" size={18} /></button>
 	</header>
 	<div class="body">
 		{#if chat.device}
 			<section>
 				<h3>Computer</h3>
 				<div class="computer">
-					<span class="dot" class:on={chat.status === 'online'}></span>
+					<span class="dot demo-presence" class:on={chat.status === 'online'}></span>
 					<div>
 						<strong>{computer}</strong>
 						<div class="sub">
@@ -80,8 +83,8 @@
 					</div>
 				</div>
 				<div class="actions">
-					<button type="button" class="ghost" onclick={() => (dialog.close(), chat.beginPairing(true))}>Add a computer</button>
-					<button type="button" class="text danger" onclick={forget}>Forget this computer</button>
+					<button type="button" class="ghost demo-secondary" onclick={() => (dialog.close(), chat.beginPairing(true))}>Add a computer</button>
+					<button type="button" class="text danger demo-link" onclick={forget}>Forget this computer</button>
 				</div>
 			</section>
 
@@ -104,7 +107,7 @@
 				<label for="relay">Relay</label>
 				<div class="field">
 					<input id="relay" bind:value={relay} spellcheck="false" />
-					<button type="submit" class="ghost" disabled={relay.trim() === chat.relay}>Use</button>
+					<button type="submit" class="ghost demo-secondary" disabled={relay.trim() === chat.relay}>Use</button>
 				</div>
 				{#if relayError}<p role="alert">{relayError}</p>{/if}
 			</form>
@@ -120,7 +123,7 @@
 				{:else if notifyState === 'unsupported' || !notifySupported()}
 					<span class="state">Not available here</span>
 				{:else}
-					<button type="button" class="ghost" onclick={turnOn}>Turn on</button>
+					<button type="button" class="ghost demo-secondary" onclick={turnOn}>Turn on</button>
 				{/if}
 			</div>
 		</section>
@@ -162,18 +165,8 @@
 		font-weight: 650;
 	}
 	.close {
-		all: unset;
-		cursor: pointer;
 		width: 32px;
 		height: 32px;
-		border-radius: 8px;
-		display: grid;
-		place-items: center;
-		color: var(--muted);
-	}
-	.close:hover {
-		background: var(--hover);
-		color: var(--text);
 	}
 	.body {
 		overflow-y: auto;
@@ -202,16 +195,6 @@
 		gap: 10px;
 		font-size: 14px;
 	}
-	.dot {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--faint);
-		flex: none;
-	}
-	.dot.on {
-		background: var(--ok);
-	}
 	.sub {
 		font-size: 12.5px;
 		color: var(--muted);
@@ -222,24 +205,6 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-	}
-	button.ghost {
-		font-size: 13px;
-		font-weight: 500;
-		padding: 6px 12px;
-		border-radius: 8px;
-		background: var(--bg);
-		color: var(--text);
-		border: 1px solid var(--line);
-	}
-	button.ghost:hover:not(:disabled) {
-		background: var(--hover);
-	}
-	button.text {
-		all: unset;
-		cursor: pointer;
-		font-size: 13px;
-		color: var(--muted);
 	}
 	button.text.danger {
 		color: var(--bad);

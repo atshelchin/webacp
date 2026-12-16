@@ -30,33 +30,60 @@ export interface PageClients {
 export const plain = (status: number, text: string, headers: Record<string, string> = {}) =>
 	new Response(text, { status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...headers } });
 
-/** Ask one window; it answers once, or not at all (`unknown` after `wait`). */
-export function ask(client: PageClient, question: unknown, wait: number): Promise<ServedAnswer> {
-	return new Promise((resolve) => {
+/** Ask one window; it answers once, or not at all (`unknown` after `wait`). Returns a cancel handle so
+ * sibling probes can close their MessageChannel ports and timers immediately when another window answers. */
+function askCancellable(client: PageClient, question: unknown, wait: number): { promise: Promise<ServedAnswer>; cancel(): void } {
+	let done: (answer: ServedAnswer) => void = () => {};
+	const promise = new Promise<ServedAnswer>((resolve) => {
 		const channel = new MessageChannel();
-		const done = (answer: ServedAnswer) => {
+		let settled = false;
+		done = (answer: ServedAnswer) => {
+			if (settled) return;
+			settled = true;
 			clearTimeout(timer);
+			channel.port1.onmessage = null;
 			channel.port1.close();
-			resolve(answer);
+			resolve(answer && typeof answer === 'object' ? answer : { unknown: true });
 		};
 		const timer = setTimeout(() => done({ unknown: true }), wait);
 		channel.port1.onmessage = (event) => done(event.data as ServedAnswer);
-		client.postMessage(question, [channel.port2]);
+		try {
+			client.postMessage(question, [channel.port2]);
+		} catch {
+			done({ unknown: true });
+		}
 	});
+	return { promise, cancel: () => done({ unknown: true }) };
+}
+
+/** Ask one window; it answers once, or not at all (`unknown` after `wait`). */
+export function ask(client: PageClient, question: unknown, wait: number): Promise<ServedAnswer> {
+	return askCancellable(client, question, wait).promise;
 }
 
 /** The window that made the token: every window of this site is asked at once (controlled or not: a page that
- * has just registered the worker is not yet), the first that knows it wins. Null when none does. */
+ * has just registered the worker is not yet), the first that knows it wins and cancels the rest. Null when none does. */
 export async function owner(clients: PageClients, question: unknown): Promise<{ client: PageClient; answer: Exclude<ServedAnswer, { unknown: true }> } | null> {
 	const all = await clients.matchAll({ type: 'window', includeUncontrolled: true });
 	return new Promise((resolve) => {
 		let left = all.length;
 		if (!left) return resolve(null);
-		for (const client of all)
-			ask(client, question, OWNER_WAIT_MS).then((answer) => {
-				if (!('unknown' in answer)) resolve({ client, answer });
-				else if (--left === 0) resolve(null);
+		let won = false;
+		const probes = all.map((client) => ({ client, probe: askCancellable(client, question, OWNER_WAIT_MS) }));
+		for (const { client, probe } of probes) {
+			probe.promise.then((answer) => {
+				if (won) return;
+				if (!('unknown' in answer)) {
+					won = true;
+					for (const other of probes) {
+						if (other.probe !== probe) other.probe.cancel();
+					}
+					resolve({ client, answer });
+				} else if (--left === 0) {
+					resolve(null);
+				}
 			});
+		}
 	});
 }
 

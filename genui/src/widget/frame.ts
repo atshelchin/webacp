@@ -99,7 +99,6 @@ export function createFrame(o: FrameOptions): WidgetFrame {
 	iframe.setAttribute('sandbox', 'allow-scripts');
 	iframe.setAttribute('allow', FRAME_ALLOW);
 	iframe.setAttribute('referrerpolicy', 'no-referrer');
-	iframe.setAttribute('loading', 'lazy');
 	iframe.setAttribute('credentialless', '');
 	iframe.title = o.title || 'Widget';
 	iframe.src = `${o.hostUrl ?? HOST_URL}#${id}`;

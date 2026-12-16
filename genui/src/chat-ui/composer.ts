@@ -36,14 +36,8 @@ export interface ComposerView extends View {
 const MAX_HEIGHT = 240;
 
 /** The recording row and the voice-conversation bar (./composer-voice.ts): a chunk, loaded
- * with the voice code (the mic and talk buttons warm it); `rowsReady` ticks when it came. */
+ * with the voice code (the mic and talk buttons warm it). */
 const voiceRows = lazy(() => import('./composer-voice.ts'));
-const rowsReady = signal(0);
-const loadRows = () =>
-	voiceRows.load().then(
-		() => rowsReady.update((n) => n + 1),
-		() => {}, // Cancel stays available. The next update retries the import.
-	);
 
 export function createComposer(ctx: Ctx): ComposerView {
 	const { s, hub } = ctx;
@@ -399,6 +393,22 @@ export function createComposer(ctx: Ctx): ComposerView {
 		});
 		const pending = h('span', 'c-rec-opening', s.openingMic);
 		pending.setAttribute('role', 'status');
+		// Observe the import once per composer, even while the level meter is ticking.
+		const controls = signal(voiceRows.now());
+		let loading = false;
+		function loadRows() {
+			if (loading) return;
+			loading = true;
+			voiceRows.load().then(rows => {
+				if (!sc.disposed) controls.set(rows);
+			}, () => {
+				loading = false;
+				if (sc.disposed || !pending.isConnected) return;
+				// Never leave an unseen microphone running behind a failed control bar.
+				cancel.click();
+				ctx.toast(s.lazyFailed, 'error');
+			});
+		}
 		sc.add(() => {
 			talking?.dispose();
 			recording = talking = null;
@@ -417,12 +427,11 @@ export function createComposer(ctx: Ctx): ComposerView {
 				if (recordingRow.firstChild) recordingRow.replaceChildren();
 				return;
 			}
-			rowsReady.get(); // runs again when the rows' code has come
-			const rows = voiceRows.now();
+			const rows = controls.get();
 			if (!rows || !rec) {
 				cancel.setAttribute('aria-label', cancel.title = s.cancel);
 				setChildren(recordingRow, [cancel, pending]);
-				if (!rows) void loadRows();
+				if (!rows) loadRows();
 				return;
 			}
 			if (!recording) {
@@ -442,11 +451,10 @@ export function createComposer(ctx: Ctx): ComposerView {
 				if (voiceRow.firstChild) voiceRow.replaceChildren();
 				return;
 			}
-			rowsReady.get(); // runs again when the rows' code has come
-			const rows = voiceRows.now();
+			const rows = controls.get();
 			if (!rows) {
 				setChildren(voiceRow, [cancel, pending]);
-				return void loadRows();
+				return loadRows();
 			}
 			talking ??= rows.voiceBarFor(rowsCtx, cv);
 			talking.update();

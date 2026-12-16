@@ -24,7 +24,7 @@ pub fn serve(url: &Url, env: &Env) -> Result<Response> {
         .filter(|r| valid_repo(r))
         .unwrap_or_default();
     let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
-    let host = match (url.host_str(), url.port()) {
+    let host = match (url.host_str().filter(|h| valid_host(h)), url.port()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
         (Some(host), None) => host.to_string(),
         (None, _) => String::new(),
@@ -45,7 +45,21 @@ pub fn serve(url: &Url, env: &Env) -> Result<Response> {
     let mut response = Response::ok(body)?;
     response.headers_mut().set("Content-Type", content_type)?;
     response.headers_mut().set("Cache-Control", "no-store")?;
+    response
+        .headers_mut()
+        .set("X-Content-Type-Options", "nosniff")?;
     Ok(response)
+}
+
+fn valid_host(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    if let Some(v6) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return !v6.is_empty() && v6.bytes().all(|b| b.is_ascii_hexdigit() || b == b':');
+    }
+    host.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
 }
 
 fn valid_repo(repo: &str) -> bool {

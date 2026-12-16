@@ -181,7 +181,7 @@ export const zh: Strings = {
 	talk: '语音对话',
 	openingMic: '正在打开麦克风…',
 	queuePrompt: '排队发送',
-	voicePermission: '通话期间，遇到含“允许一次”的权限请求，应用会自动选择该项。',
+	voicePermission: '通话期间，只读操作会自动选择“允许一次”；命令执行与文件修改仍会询问你。',
 	voiceOn: '语音通话 · {computer}',
 	voiceConversation: '语音对话',
 	discardRecording: '丢弃这段录音',

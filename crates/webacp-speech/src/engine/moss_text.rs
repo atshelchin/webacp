@@ -130,10 +130,28 @@ pub fn normalize(text: &str) -> String {
             .to_string()
         })
         .into_owned();
-    let mut text = spaces(&text);
-    for (i, original) in protected.iter().enumerate() {
-        text = text.replace(&format!("___PROT{i}___"), original);
-    }
+    let text = spaces(&text);
+    // Restore placeholders in a single pass so literal `___PROT0___` inside a
+    // protected span cannot recursively re-expand later indices.
+    let text = if protected.is_empty() {
+        text
+    } else {
+        let mut restored = String::with_capacity(text.len());
+        let mut last = 0;
+        for m in r.prot.find_iter(&text).flatten() {
+            restored.push_str(&text[last..m.start()]);
+            let idx = m
+                .as_str()
+                .strip_prefix("___PROT")
+                .and_then(|s| s.strip_suffix("___"))
+                .and_then(|s| s.parse::<usize>().ok())
+                .and_then(|i| protected.get(i));
+            restored.push_str(idx.map_or(m.as_str(), String::as_str));
+            last = m.end();
+        }
+        restored.push_str(&text[last..]);
+        restored
+    };
     text.trim()
         .split('\n')
         .map(|l| terminal_punctuation(l.trim()))

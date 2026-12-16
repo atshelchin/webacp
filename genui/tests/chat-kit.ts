@@ -3,11 +3,11 @@
 // ports, no DOM). GenUI blocks run on a DOM-free stand-in for surfaces.ts built
 // from the same validation and document model.
 import { buildModel, patchModel, toDocument, type Model } from '../src/core/document.ts';
-import { type Json, type UIEvent, isPlainObject, validateDocument, validatePatch } from '../src/core/protocol.ts';
+import { type Json, type JsonObject, type UIEvent, isPlainObject, validateDocument, validatePatch } from '../src/core/protocol.ts';
 import { getComponent } from '../src/core/registry.ts';
 import { Store } from '../src/core/store.ts';
 import type { Surfaces, SurfacesOptions } from '../src/core/surfaces.ts';
-import type { TransportStatus } from '../src/core/transport.ts';
+import type { DocumentSnapshot, TransportStatus } from '../src/core/transport.ts';
 import { memoryBackend, type KvBackend } from '../src/storage.ts';
 import { readAttachment, type ImageCodec } from '../src/chat/attachments.ts';
 import { createHub, type HubImpl } from '../src/chat/hub.ts';
@@ -27,6 +27,7 @@ export async function until(check: () => unknown, what = 'condition', ms = 3000)
 // ---- Surfaces without a DOM ------------------------------------------------------------
 
 export interface FakeSurfaces extends Surfaces {
+	snapshotOf(id: string): (DocumentSnapshot & { state: JsonObject }) | null;
 	statuses: TransportStatus[];
 	runtimeState: Map<string, Json>;
 	mounted: string[];

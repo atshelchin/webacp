@@ -59,6 +59,40 @@ test('conversation links preserve the query and the last change before the route
 
 const entry = { sessionId: 'previous', cwd: '/project', agent: 'test', agentName: 'Test', title: 'Earlier', updated: 1 };
 
+test('streamed figures and pending cards follow the tail without rescanning old replies', (t) => {
+	const chat = fixture(t).current;
+	let reads = 0;
+	chat.items = Array.from({ length: 200 }, (_, id) => ({
+		id, get kind() { reads++; return 'agent'; }, text: '{{fig-1}}'
+	}));
+	const original = chat.items;
+	chat.items.push({ id: 201, kind: 'form' }, { id: 202, kind: 'permission' }, { id: 203, kind: 'agent', text: '{{fig-2}}' });
+	assert.deepEqual([...chat.placedFigures], ['fig-1', 'fig-2']);
+	assert.equal(chat.waitingItem.id, 201);
+	assert.equal(chat.waitingPermissions[0].id, 202);
+	chat.items[200].values = null;
+	assert.equal(chat.waitingItem.id, 202);
+	chat.items[201].answer = 'No';
+	reads = 0;
+	for (let i = 0; i < 10; i++) {
+		chat.items.at(-1).text += 'x'; // no longer a figure reference on its own line
+		assert.deepEqual([...chat.placedFigures], ['fig-1']);
+		assert.equal(chat.waitingItem, undefined);
+		assert.deepEqual(chat.waitingPermissions, []);
+	}
+	assert.equal(reads, 0, 'the streaming tail is the only mutable reply');
+	chat.items.at(-1).text += '\n{{fig-3}}';
+	chat.items.push({ kind: 'device', id: 204 });
+	assert.deepEqual([...chat.placedFigures], ['fig-1', 'fig-3']);
+	assert.equal(chat.waitingItem.id, 204);
+	chat.items = [];
+	assert.deepEqual([...chat.placedFigures], []);
+	assert.equal(chat.waitingItem, undefined);
+	chat.items = original;
+	assert.deepEqual([...chat.placedFigures], ['fig-1', 'fig-3']);
+	assert.equal(chat.waitingItem.id, 204);
+});
+
 test('a transcript write warns when the transaction aborts after request success', async (t) => {
 	const failure = new Error('quota exceeded');
 	fixture(t, pairingStore(new Map(), failure));
@@ -272,6 +306,58 @@ test('Chat forwards shared fields across conversations but keeps page tools with
 	assert.equal(first.history[0].sessionId, entry.sessionId);
 	assert.equal(first.figure(figure).title, 'Chart');
 	assert.equal(second.figure(figure), undefined);
+});
+
+test('only a change of foreground chat releases its device voice, and late audio cannot stop the next chat', async (t) => {
+	const { chat, calls } = onlineChat(t, () => ({}));
+	const { hub, speaker } = chat;
+	chat.sessionId = 'first';
+	chat.voiceMode = true;
+	chat.info.speech = { engine: 'webacp-speech', languages: ['en'] };
+	chat.items.push({ kind: 'agent', id: 1, text: 'First!' });
+	speaker.device = chat.speech.deviceVoice();
+	chat.speech.speakStream();
+	hub.reveal('first');
+	assert.equal(chat.speaking, true);
+	const second = await hub.newChat();
+	assert.equal(speaker.busy, false);
+	assert.equal(speaker.device, null);
+	assert.deepEqual(calls.map((c) => c.method), ['_webacp/speech/say', '_webacp/speech/stop']);
+	second.status = 'online';
+	second.conn = { close() {}, async request() {} };
+	second.sessionId = 'second';
+	speaker.device = second.speech.deviceVoice();
+	speaker.stream('next', 'Second!', false);
+	chat.speech.notify('_webacp/speech/done', { stream: 'reply-1' });
+	assert.equal(second.speaking, true);
+	await hub.openHistory({ ...entry, sessionId: 'first' });
+	chat.items[0].text += ' More!';
+	chat.speech.speakStream(true);
+	assert.equal(speaker.busy, false, 'returning does not resume the interrupted turn');
+});
+
+test('returning to a manually stopped reply stays silent and late history cannot interrupt the foreground', async (t) => {
+	const hub = fixture(t);
+	const first = hub.current;
+	first.sessionId = 'first';
+	first.voiceMode = true;
+	first.items.push({ kind: 'agent', id: 1, text: 'Stopped!' });
+	first.speech.stopReply();
+	const second = await hub.newChat();
+	const reading = Promise.withResolvers();
+	t.mock.method(second.keeping, 'transcript', () => reading.promise);
+	const opening = hub.openHistory(entry);
+	await new Promise(setImmediate);
+	hub.reveal('first');
+	const say = t.mock.method(first.speaker, 'say', () => {});
+	first.items[0].text += ' Late!';
+	first.speech.speakStream(true);
+	assert.equal(say.mock.callCount(), 0);
+	const stop = t.mock.method(first.speaker, 'stop', () => {});
+	reading.resolve({ items: [], figures: 0 });
+	await opening;
+	assert.equal(second.restoredSession, entry.sessionId);
+	assert.equal(stop.mock.callCount(), 0);
 });
 
 test('a full history store does not prevent sending the next prompt or choosing a model', async (t) => {

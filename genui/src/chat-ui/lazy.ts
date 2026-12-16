@@ -8,6 +8,7 @@
 // `warm(el)` starts loading on hover / pointerdown / focus of a trigger, so a click
 // usually finds the module there.
 
+import { loadOnce } from '../load-once.ts';
 /** How long a load may take before the trigger shows it is busy. */
 export const BUSY_MS = 150;
 
@@ -28,22 +29,14 @@ export interface LazyCtx {
 }
 
 export function lazy<M>(importer: () => Promise<M>): Lazy<M> {
-	let mod: M | null = null;
-	let loading: Promise<M> | null = null;
+	const load = loadOnce(importer);
 	let pending = false;
-	const load = () =>
-		(loading ??= importer().then(
-			(m) => (mod = m),
-			(e) => {
-				loading = null;
-				throw e;
-			},
-		));
 	return {
-		now: () => mod,
+		now: load.now,
 		load,
 		open(ctx, trigger, use) {
-			if (mod) return use(mod);
+			const mod = load.now();
+			if (mod !== null) return use(mod);
 			if (pending) return;
 			pending = true;
 			const busy = setTimeout(() => trigger?.setAttribute('aria-busy', 'true'), BUSY_MS);

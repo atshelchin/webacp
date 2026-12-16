@@ -3,6 +3,7 @@
 // one extra jsQR attempt on the frame with its glyph seams closed (a code on a terminal, see
 // qr-still.ts), whichever detector reads the frames. Photos: the native detector, then the still-picture ladder of qr-still.ts.
 // Every result is validated (non-empty text, a plausible outline) before it counts.
+import { loadOnce } from '../load-once.ts';
 import { type JsQr, LIVE_CLOSED_SIDE, closedFrame, jsqrText, nativeText, readStill } from './qr-still.ts';
 
 export type QrSource = HTMLVideoElement | HTMLCanvasElement | ImageBitmap;
@@ -42,8 +43,7 @@ const PHOTO_SIDE = 1600;
 
 const pause = () => new Promise<void>((r) => setTimeout(r, 0));
 
-let jsqrModule: Promise<JsQr> | null = null;
-const loadJsqr = () => (jsqrModule ??= import('jsqr').then((m) => m.default as unknown as JsQr));
+const loadJsqr = loadOnce(async () => (await import('jsqr')).default as unknown as JsQr);
 
 function pixelsOf(source: CanvasImageSource, w: number, h: number, maxSide: number, reuse?: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }) {
 	const k = Math.min(1, maxSide / Math.max(w, h));

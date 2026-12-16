@@ -103,14 +103,12 @@ impl Sub3 {
 
     pub fn from_config(config: &AccountConfig) -> Sub3 {
         let production = Sub3::production();
-        match &config.sub3 {
-            None => production,
-            Some(base) => Sub3::at(
-                base,
-                config.chain_id.unwrap_or(production.chain_id),
-                config.rpc.as_deref().unwrap_or(&production.rpc),
-            ),
-        }
+        let base = config.sub3.as_deref().unwrap_or(&production.base);
+        Sub3::at(
+            base,
+            config.chain_id.unwrap_or(production.chain_id),
+            config.rpc.as_deref().unwrap_or(&production.rpc),
+        )
     }
 }
 
@@ -433,12 +431,23 @@ fn abi_bytes(bytes: &[u8]) -> Vec<u8> {
 /// Whether `address` (lowercase) signed `message`: an ordinary wallet's
 /// signature is checked here; a smart account's (ERC-1271, or ERC-6492 for
 /// one not deployed yet) with one read-only call to the chain.
+fn http_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(reqwest::Client::new)
+}
+
+const MAX_MESSAGE_BYTES: usize = 8 * 1024;
+const MAX_SIGNATURE_HEX: usize = 128 * 1024;
+
 pub async fn signature_ok(
     sub3: &Sub3,
     address: &str,
     message: &str,
     signature: &str,
 ) -> anyhow::Result<bool> {
+    if message.len() > MAX_MESSAGE_BYTES || signature.len() > MAX_SIGNATURE_HEX {
+        return Ok(false);
+    }
     let hash = signed_hash(message);
     let Some(sig) = unhex(signature) else {
         return Ok(false);
@@ -470,7 +479,7 @@ pub async fn signature_ok(
     }
     let request =
         json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [call, "latest"] });
-    let answer: Value = reqwest::Client::new()
+    let answer: Value = http_client()
         .post(&sub3.rpc)
         .json(&request)
         .timeout(Duration::from_secs(15))
@@ -1314,12 +1323,12 @@ async fn login_with(
         super::query_escape(&format!("{origin}/{secret}/callback"))
     );
     show(&url);
-    let body = tokio::time::timeout(Duration::from_secs(15 * 60), rx)
-        .await
+    let received = tokio::time::timeout(Duration::from_secs(15 * 60), rx).await;
+    // One result (or timeout): nothing more is listened to.
+    server.abort();
+    let body = received
         .context("no sign-in within 15 minutes")?
         .context("the sign-in page went away")?;
-    // One result: nothing more is listened to.
-    server.abort();
 
     let bytes =
         webacp_proto::auth::unb64(body.trim()).context("the sign-in result is not base64url")?;
@@ -1379,11 +1388,18 @@ fn open_in_browser(url: &str) {
     } else {
         ("xdg-open", vec![url])
     };
-    let _ = std::process::Command::new(program)
+    if let Ok(mut child) = std::process::Command::new(program)
         .args(args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .spawn();
+        .spawn()
+    {
+        let _ = std::thread::Builder::new()
+            .name("browser-reap".into())
+            .spawn(move || {
+                let _ = child.wait();
+            });
+    }
 }
 
 /// Tell the relay whose this device is (`owner` with the token of its
@@ -1402,7 +1418,7 @@ pub async fn tell_relay(
         ts,
     ));
     let body = json!({ "device": identity.device, "pub": identity.public, "token": owner.map(|(_, t)| t), "name": name, "ts": ts, "sig": sig });
-    let response = reqwest::Client::new()
+    let response = http_client()
         .post(format!(
             "{}/v1/owner",
             crate::device::home::http_base(relay)
@@ -1436,7 +1452,7 @@ pub async fn relay_status(
         identity.device,
         identity.public
     );
-    Ok(reqwest::Client::new()
+    Ok(http_client()
         .get(url)
         .timeout(Duration::from_secs(15))
         .send()

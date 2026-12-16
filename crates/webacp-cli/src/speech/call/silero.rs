@@ -71,20 +71,18 @@ fn sigmoid(x: f32) -> f32 {
 }
 
 /// One stream of audio through the model (it carries state from chunk to chunk).
-pub struct Silero {
+struct Shared {
     w: Vec<Vec<f32>>,
     w3mid: Vec<f32>,
-    context: [f32; CONTEXT],
-    h: [f32; HIDDEN],
-    c: [f32; HIDDEN],
     window: [f32; N],
     cos: [f32; N / 2],
     sin: [f32; N / 2],
     rev: [usize; N],
 }
 
-impl Silero {
-    pub fn new() -> Silero {
+fn shared() -> &'static Shared {
+    static SHARED: std::sync::OnceLock<Shared> = std::sync::OnceLock::new();
+    SHARED.get_or_init(|| {
         let w = weights();
         // enc3 sees one frame with zero padding around it: only its middle tap counts.
         let mut w3mid = vec![0.0; 128 * 64];
@@ -108,16 +106,31 @@ impl Silero {
         for (i, r) in rev.iter_mut().enumerate() {
             *r = (i as u8).reverse_bits() as usize;
         }
-        Silero {
+        Shared {
             w,
             w3mid,
-            context: [0.0; CONTEXT],
-            h: [0.0; HIDDEN],
-            c: [0.0; HIDDEN],
             window,
             cos,
             sin,
             rev,
+        }
+    })
+}
+
+pub struct Silero {
+    s: &'static Shared,
+    context: [f32; CONTEXT],
+    h: [f32; HIDDEN],
+    c: [f32; HIDDEN],
+}
+
+impl Silero {
+    pub fn new() -> Silero {
+        Silero {
+            s: shared(),
+            context: [0.0; CONTEXT],
+            h: [0.0; HIDDEN],
+            c: [0.0; HIDDEN],
         }
     }
 
@@ -133,7 +146,7 @@ impl Silero {
         }
         self.context.copy_from_slice(&chunk[CHUNK - CONTEXT..]);
         let mag = self.stft(&x);
-        let w = &self.w;
+        let w = &self.s.w;
         let mut e0 = [0.0; 128 * FRAMES];
         conv(&mag, BINS, FRAMES, &w[0], &w[1], 128, 1, &mut e0, FRAMES);
         let mut e1 = [0.0; 64 * 2];
@@ -142,7 +155,7 @@ impl Silero {
         conv(&e1, 64, 2, &w[4], &w[5], 64, 2, &mut e2, 1);
         let mut e3 = [0.0f32; 128];
         for (o, out) in e3.iter_mut().enumerate() {
-            let row = &self.w3mid[o * 64..o * 64 + 64];
+            let row = &self.s.w3mid[o * 64..o * 64 + 64];
             let s = w[7][o] + row.iter().zip(&e2).map(|(a, b)| a * b).sum::<f32>();
             *out = s.max(0.0);
         }
@@ -151,14 +164,15 @@ impl Silero {
 
     /// 4 frames of |FFT| of the Hann-windowed signal: [bin][frame].
     fn stft(&self, x: &[f32]) -> [f32; BINS * FRAMES] {
+        let s = self.s;
         let mut mag = [0.0; BINS * FRAMES];
         let mut re = [0.0f32; N];
         let mut im = [0.0f32; N];
         for t in 0..FRAMES {
             let start = t * 128;
             for i in 0..N {
-                re[self.rev[i]] = x[start + i] * self.window[i];
-                im[self.rev[i]] = 0.0;
+                re[s.rev[i]] = x[start + i] * s.window[i];
+                im[s.rev[i]] = 0.0;
             }
             let mut size = 2;
             while size <= N {
@@ -168,8 +182,8 @@ impl Silero {
                     for k in 0..half {
                         let tw = k * step;
                         let (a, b) = (i + k, i + k + half);
-                        let tr = re[b] * self.cos[tw] - im[b] * self.sin[tw];
-                        let ti = re[b] * self.sin[tw] + im[b] * self.cos[tw];
+                        let tr = re[b] * s.cos[tw] - im[b] * s.sin[tw];
+                        let ti = re[b] * s.sin[tw] + im[b] * s.cos[tw];
                         re[b] = re[a] - tr;
                         im[b] = im[a] - ti;
                         re[a] += tr;
@@ -186,7 +200,7 @@ impl Silero {
     }
 
     fn lstm(&mut self, x: &[f32; HIDDEN]) -> f32 {
-        let (wih, whh, bias) = (&self.w[8], &self.w[9], &self.w[10]);
+        let (wih, whh, bias) = (&self.s.w[8], &self.s.w[9], &self.s.w[10]);
         let mut g = [0.0f32; 4 * HIDDEN];
         for (r, gate) in g.iter_mut().enumerate() {
             let row = r * HIDDEN;
@@ -196,7 +210,7 @@ impl Silero {
             }
             *gate = s;
         }
-        let mut out = self.w[12][0];
+        let mut out = self.s.w[12][0];
         for j in 0..HIDDEN {
             let i = sigmoid(g[j]);
             let f = sigmoid(g[HIDDEN + j]);
@@ -207,7 +221,7 @@ impl Silero {
             let h = o * cell.tanh();
             self.h[j] = h;
             if h > 0.0 {
-                out += self.w[11][j] * h;
+                out += self.s.w[11][j] * h;
             }
         }
         sigmoid(out)

@@ -88,10 +88,10 @@ pub fn spawn_writer(cfg: Arc<Config>) {
         loop {
             tick.tick().await;
             let text = cfg.status.snapshot(&cfg).to_string();
-            let temp = path.with_extension("json.tmp");
-            if std::fs::write(&temp, text).is_ok() {
-                let _ = std::fs::rename(&temp, &path);
-            }
+            let path = path.clone();
+            let _ =
+                tokio::task::spawn_blocking(move || crate::paths::replace(&path, text.as_bytes()))
+                    .await;
         }
     });
 }
@@ -106,6 +106,32 @@ pub fn read(home: &Home) -> Option<Value> {
     let state: Value = serde_json::from_str(&text).ok()?;
     let updated = state["updated"].as_u64()?;
     (now_ms().saturating_sub(updated) < STALE_AFTER_MS).then_some(state)
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn state_replacement_leaves_existing_temporary_links_alone() {
+    let device = crate::pages::channel::harness::Device::new("state-temp");
+    let home = &device.cfg.home;
+    let old = home.dir().join("state.json.tmp");
+    let other = device.base.join("other");
+    std::fs::write(&other, "kept").unwrap();
+    std::os::unix::fs::symlink(&other, &old).unwrap();
+    spawn_writer(device.cfg.clone());
+    let state = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(state) = read(home) {
+                break state;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(state["device"], device.cfg.device);
+    assert!(std::fs::read_to_string(other).unwrap() == "kept");
+    assert!(old.is_symlink());
+    assert!(!home.dir().join("state.json").is_symlink());
 }
 
 /// A notification on this computer's desktop, best effort (macOS, Linux
@@ -125,15 +151,25 @@ pub fn notify_desktop(title: &str, body: &str) {
             ],
         ))
     } else if cfg!(target_os = "linux") {
-        Some(("notify-send", vec![title.to_string(), body.to_string()]))
+        Some((
+            "notify-send",
+            vec!["--".to_string(), title.to_string(), body.to_string()],
+        ))
     } else {
         None
     };
-    if let Some((program, args)) = command {
-        let _ = std::process::Command::new(program)
+    if let Some((program, args)) = command
+        && let Ok(mut child) = std::process::Command::new(program)
             .args(args)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .spawn();
+            .spawn()
+    {
+        // Reap the child in the background so long-running `webacp up` never leaks zombies.
+        let _ = std::thread::Builder::new()
+            .name("notify-reap".into())
+            .spawn(move || {
+                let _ = child.wait();
+            });
     }
 }

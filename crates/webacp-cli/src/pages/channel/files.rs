@@ -68,10 +68,16 @@ fn sensitive(path: &Path) -> bool {
         &[".config", "gh"],
         &[".config", "gcloud"],
         &[".config", "solana"],
+        &[".m2"],
+        &[".pip"],
         &["library", "keychains"],
         &[".local", "share", "keyrings"],
     ];
     const NAMES: &[&str] = &[
+        ".envrc",
+        ".claude.json",
+        "oauth_creds.json",
+        ".yarnrc.yml",
         ".netrc",
         ".npmrc",
         ".pypirc",
@@ -88,6 +94,8 @@ fn sensitive(path: &Path) -> bool {
         "secrets.yml",
         "service-account.json",
         "auth.json",
+        "terraform.tfstate",
+        "terraform.tfstate.backup",
         // Browsers' stores: Chrome, Chromium, Brave, Edge; Firefox.
         "cookies",
         "login data",
@@ -107,6 +115,7 @@ fn sensitive(path: &Path) -> bool {
     const ENDINGS: &[&str] = &[
         ".pem",
         ".key",
+        ".ppk",
         ".p12",
         ".pfx",
         ".jks",
@@ -337,7 +346,13 @@ impl Channel {
             .chain(workspace.clone())
             .collect();
         let (file, _) = crate::paths::inside_any(&folders, &path, SHARED).map_err(|_| {
-            if path.is_absolute() && path.exists() {
+            // Only distinguish "no such file" inside a shared folder; never probe
+            // `path.exists()` outside shared folders (prevents a filesystem oracle).
+            let inside_shared = crate::paths::resolve(&path)
+                .is_some_and(|resolved| folders.iter().any(|f| resolved.starts_with(f)));
+            if inside_shared {
+                (INVALID_PARAMS, format!("{}: no such file", path.display()))
+            } else {
                 (
                     INVALID_PARAMS,
                     format!(
@@ -345,8 +360,6 @@ impl Channel {
                         path.display()
                     ),
                 )
-            } else {
-                (INVALID_PARAMS, format!("{}: no such file", path.display()))
             }
         })?;
         let in_workspace = workspace.as_ref().is_some_and(|w| file.starts_with(w));

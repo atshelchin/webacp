@@ -2,7 +2,7 @@
 // frame queue: the meters publish at a calm rate while the turn detector still
 // sees every frame's level; finish / discard / a conversation switch release the
 // microphone; failures end the recording with a notice.
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { resolveObjectURL } from 'node:buffer';
 import { Thread } from '../src/chat/thread.ts';
 import { LEVEL_STEP, METER_MS, VoiceController } from '../src/chat/voice-controller.ts';
@@ -32,8 +32,8 @@ import {
 	patienceFor,
 	voicing,
 } from '../src/chat/voice.ts';
-import type { MicLike, Recording } from '../src/chat/types.ts';
-import { effect, signal } from '../src/signal.ts';
+import type { ChatEnv, MicLike, Recording } from '../src/chat/types.ts';
+import { type Signal, effect, signal } from '../src/signal.ts';
 
 const FRAME = 16;
 
@@ -65,7 +65,13 @@ function fakeMic(levels: (i: number) => number, o: { finish?: () => Promise<Reco
 	return mic;
 }
 
-function setup(openMic: () => Promise<MicLike>) {
+// Every controller runs on the same manual clock, including calls and VAD beats.
+const controllers: VoiceController[] = [];
+afterEach(() => {
+	for (const voice of controllers.splice(0)) voice.stop();
+});
+
+function setup(mic: MicLike | ChatEnv['openMic'], mode: 'pause' | 'auto' = 'pause') {
 	let now = 1000;
 	const frames = new Set<() => void>();
 	const env = {
@@ -74,12 +80,32 @@ function setup(openMic: () => Promise<MicLike>) {
 			frames.add(fn);
 			return () => void frames.delete(fn);
 		},
-		openMic,
+		openMic: typeof mic === 'function' ? mic : async () => mic,
 	};
 	const notices: string[] = [];
-	const sent: { text: string; recording?: Recording; micClosed?: boolean; message?: unknown }[] = [];
+	const sent: { text: string; recording?: Recording; message?: unknown }[] = [];
 	const other = {};
-	const hub = { current: signal<unknown>(null), voiceActive: signal<unknown>(null), speaking: signal(false), voiceSend: signal<'tap' | 'pause'>('pause'), speaker: { busy: false, state: { status: 'idle' }, stop() {}, duck() {} }, speechLoaded: () => true, speech: async () => {} };
+	const ducks: number[] = [];
+	const speaker = {
+		busy: false,
+		state: { status: 'idle' },
+		stop() {
+			speaker.busy = false;
+			speaker.state = { status: 'idle' };
+		},
+		duck: (level: number) => void ducks.push(level),
+	};
+	const interrupts: number[] = [];
+	const hub = {
+		current: signal<unknown>(null),
+		voiceActive: signal<unknown>(null),
+		speaking: signal(false),
+		voiceSend: signal<'auto' | 'pause' | 'tap'>(mode),
+		voicePause: undefined as Signal<number> | undefined,
+		speaker,
+		speechLoaded: () => true,
+		speech: async () => {},
+	};
 	const c: any = {
 		env,
 		hub,
@@ -90,12 +116,20 @@ function setup(openMic: () => Promise<MicLike>) {
 		status: signal('online'),
 		voiceReady() {},
 		onVoiceMode() {},
+		continued: [] as boolean[],
+		voiceInterrupted(continued = false) {
+			interrupts.push(now);
+			c.continued.push(continued);
+			speaker.stop();
+		},
 		async send(text: string, o: { recording?: Recording }) {
 			sent.push({ text, recording: o.recording, message: voice.message.peek() });
+			if (c.busyOnSend) c.busy.set(true);
 		},
 	};
 	hub.current.set(c);
 	const voice = new VoiceController(c);
+	controllers.push(voice);
 	/** Runs `n` animation frames, FRAME ms apart. */
 	const run = (n: number) => {
 		for (let k = 0; k < n; k++) {
@@ -105,7 +139,7 @@ function setup(openMic: () => Promise<MicLike>) {
 			for (const fn of due) fn();
 		}
 	};
-	return { voice, run, frames, notices, sent, hub, other, advance: (ms: number) => (now += ms) };
+	return { voice, c, run, frames, notices, sent, hub, other, ducks, interrupts, now: env.now, advance: (ms: number) => (now += ms) };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -113,7 +147,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 describe('voice controller: publish rate', () => {
 	test('a voice message: one bar per ~70 ms (the loudest frame since the last), not one per frame', async () => {
 		const mic = fakeMic((i) => (i % 10) / 10);
-		const t = setup(async () => mic as unknown as MicLike);
+		const t = setup(mic);
 		let published = 0;
 		const stop = effect(() => void (t.voice.message.get() && published++));
 		await t.voice.record();
@@ -146,7 +180,7 @@ describe('voice controller: publish rate', () => {
 			const mic = fakeMic((i) => (i < 20 ? 0.5 : 0), {
 				finish: async () => ((finishedAt = mic.reads.length), { data: 'UklGRg==', mime: 'audio/wav', seconds: 2, url: 'blob:x' }),
 			});
-			const t = setup(async () => mic as unknown as MicLike);
+			const t = setup(mic);
 			let published = 0;
 			const stop = effect(() => void (t.voice.conversation.get() && published++));
 			await t.voice.converse(true);
@@ -173,7 +207,7 @@ describe('voice controller: publish rate', () => {
 	test('a steady level publishes nothing; a change beyond the step does, at most every METER_MS', async () => {
 		let level = 0.3;
 		const mic = fakeMic(() => level);
-		const t = setup(async () => mic as unknown as MicLike);
+		const t = setup(mic);
 		await t.voice.converse(true);
 		t.run(60); // settles on 0.3
 		let published = 0;
@@ -188,14 +222,13 @@ describe('voice controller: publish rate', () => {
 		stop();
 		t.voice.toggleMute();
 		expect(t.voice.conversation.peek()!.phase).toBe('muted');
-		t.voice.stop();
 	});
 });
 
 describe('voice controller: finish and discard', () => {
 	test('discard while asking for the microphone closes a late grant', async () => {
 		const mic = fakeMic(() => 0);
-		const t = setup(async () => mic);
+		const t = setup(mic);
 		const opening = t.voice.record();
 		t.voice.discard();
 		await opening;
@@ -257,7 +290,7 @@ describe('voice controller: finish and discard', () => {
 
 	test('finish: the row goes and the mic is released before the (long) send; the recording and text go out', async () => {
 		const mic = fakeMic(() => 0.5);
-		const t = setup(async () => mic as unknown as MicLike);
+		const t = setup(mic);
 		let micAtSend: boolean | null = null;
 		await t.voice.record();
 		t.run(10);
@@ -276,7 +309,7 @@ describe('voice controller: finish and discard', () => {
 
 	test('discard: nothing sent, the mic closed, no frame left', async () => {
 		const mic = fakeMic(() => 0.5);
-		const t = setup(async () => mic as unknown as MicLike);
+		const t = setup(mic);
 		await t.voice.record();
 		t.run(5);
 		t.voice.discard();
@@ -295,7 +328,7 @@ describe('voice controller: finish and discard', () => {
 		const mic = fakeMic(() => 0.5, {
 			finish: async () => ({ data: 'UklGRg==', mime: 'audio/wav', seconds: kind === 'discarded message' ? 1 : 0.4, url }),
 		});
-		const t = setup(async () => mic);
+		const t = setup(mic);
 		if (kind === 'short turn') {
 			await t.voice.converse(true);
 			t.run(25);
@@ -314,7 +347,7 @@ describe('voice controller: finish and discard', () => {
 
 	test('a failed conversion ends the recording with a notice and releases the mic', async () => {
 		const mic = fakeMic(() => 0.5, { finish: async () => Promise.reject(new Error('Unable to decode audio data')) });
-		const t = setup(async () => mic as unknown as MicLike);
+		const t = setup(mic);
 		await t.voice.record();
 		t.run(3);
 		await t.voice.finish();
@@ -341,7 +374,7 @@ describe('voice controller: finish and discard', () => {
 
 	test('another conversation shown: the recording is dropped and the mic released, also while the mic is still opening', async () => {
 		const mic = fakeMic(() => 0.5);
-		const t = setup(async () => mic as unknown as MicLike);
+		const t = setup(mic);
 		await t.voice.record();
 		t.hub.current.set(t.other);
 		await settle();
@@ -354,7 +387,7 @@ describe('voice controller: finish and discard', () => {
 		const opening = u.voice.record();
 		u.hub.current.set(u.other);
 		await settle();
-		release(late as unknown as MicLike);
+		release(late);
 		await opening;
 		expect(late.closed).toBe(true);
 		expect(u.voice.message.peek()).toBeNull();
@@ -366,9 +399,7 @@ describe('voice controller: finish and discard', () => {
 
 /** A voice conversation on a hand-driven clock: frame k (from 0) reads levels(k) at 1000 + 16k ms. */
 function talkSetup(levels: (i: number) => number, voicings?: (i: number) => number) {
-	let now = 1000;
 	let i = 0;
-	const frames = new Set<() => void>();
 	const finishes: number[] = [];
 	const ends: number[] = [];
 	const cutsSeen: [number, number][][] = [];
@@ -378,80 +409,50 @@ function talkSetup(levels: (i: number) => number, voicings?: (i: number) => numb
 		voicing: () => (voicings ? voicings(i - 1) : 1),
 		record() {
 			mic.recordings++;
-			const started = now;
+			const started = now();
 			return {
 				get seconds() {
-					return (now - started) / 1000;
+					return (now() - started) / 1000;
 				},
 				async finish(from = 0, to = Infinity, cuts: readonly (readonly [number, number])[] = []): Promise<Recording> {
 					finishes.push(from);
 					ends.push(to);
 					cutsSeen.push(cuts.map(([a, b]) => [a, b]));
-					return { data: 'UklGRg==', mime: 'audio/wav', seconds: (now - started) / 1000 - from, url: 'blob:x' };
+					return { data: 'UklGRg==', mime: 'audio/wav', seconds: (now() - started) / 1000 - from, url: 'blob:x' };
 				},
 				cancel() {},
 			};
 		},
 		close() {},
 	};
-	const ducks: number[] = [];
-	const speaker = {
-		busy: false,
-		state: { status: 'idle' },
-		stop() {
-			speaker.busy = false;
-			speaker.state = { status: 'idle' };
-		},
-		duck: (level: number) => void ducks.push(level),
-	};
-	const hub = { current: signal<unknown>(null), voiceActive: signal<unknown>(null), speaking: signal(false), voiceSend: signal<'tap' | 'pause'>('pause'), speaker, speechLoaded: () => true, speech: async () => {} };
-	const interrupts: number[] = [];
-	const sent: Recording[] = [];
-	const c: any = {
-		env: {
-			now: () => now,
-			frame(fn: () => void) {
-				frames.add(fn);
-				return () => void frames.delete(fn);
-			},
-			openMic: async () => mic,
-		},
-		hub,
-		thread: new Thread(Date.now),
-		busy: signal(false),
-		s: { microphone: 'Microphone: {error}', recordingFailed: 'Recording failed: {error}' },
-		notice() {},
-		status: signal('online'),
-		voiceReady() {},
-		onVoiceMode() {},
-		continued: [] as boolean[],
-		voiceInterrupted(continued = false) {
-			interrupts.push(now);
-			c.continued.push(continued);
-			speaker.stop();
-		},
-		async send(_text: string, o: { recording: Recording }) {
-			sent.push(o.recording);
-			if (c.busyOnSend) c.busy.set(true);
-		},
-	};
-	hub.current.set(c);
-	const voice = new VoiceController(c);
-	const run = (n: number) => {
-		for (let k = 0; k < n; k++) {
-			now += FRAME;
-			const due = [...frames];
-			frames.clear();
-			for (const fn of due) fn();
-		}
-	};
+	const t = setup(mic);
+	const { now, hub } = t;
+	const { speaker } = hub;
 	/** The agent's voice on / off. */
 	const speak = (on: boolean) => {
 		speaker.busy = on;
 		speaker.state = { status: on ? 'playing' : 'idle' };
 		hub.speaking.set(on);
 	};
-	return { voice, run, speak, ducks, interrupts, sent, finishes, ends, cutsSeen, mic, c, hub, now: () => now };
+	async function runAndSettle(frames: number) {
+		t.run(frames);
+		await settle();
+	}
+	return { ...t, runAndSettle, speak, finishes, ends, cutsSeen, mic };
+}
+
+async function listening(levels: (frame: number) => number, { speaking = false, tap = false, pause, voicing }: {
+	speaking?: boolean;
+	tap?: boolean;
+	pause?: number;
+	voicing?: (frame: number) => number;
+} = {}) {
+	const t = talkSetup(levels, voicing);
+	if (tap) t.hub.voiceSend.set('tap');
+	if (pause !== undefined) t.hub.voicePause = signal(pause);
+	if (speaking) t.speak(true);
+	await t.voice.converse(true);
+	return t;
 }
 
 describe('natural interruption: the detector', () => {
@@ -511,9 +512,7 @@ describe('natural interruption: the detector', () => {
 describe('natural interruption: the conversation', () => {
 	test('each new reply gets its own echo grace period, then a louder person can interrupt', async () => {
 		let level = 0.02;
-		const t = talkSetup(() => level);
-		t.speak(true);
-		await t.voice.converse(true);
+		const t = await listening(() => level, { speaking: true });
 		t.run(40);
 		t.speak(false);
 		t.run(50);
@@ -525,13 +524,10 @@ describe('natural interruption: the conversation', () => {
 		level = 0.6;
 		t.run(20);
 		expect(t.interrupts).toHaveLength(1);
-		t.voice.stop();
 	});
 
 	test('muting releases a ducked reply and keeps the meter still until unmuted', async () => {
-		const t = talkSetup((i) => i >= 40 ? 0.5 : 0.02);
-		t.speak(true);
-		await t.voice.converse(true);
+		const t = await listening((i) => i >= 40 ? 0.5 : 0.02, { speaking: true });
 		t.run(40);
 		t.voice.toggleMute();
 		t.run(60);
@@ -541,7 +537,6 @@ describe('natural interruption: the conversation', () => {
 		t.voice.toggleMute();
 		t.run(20);
 		expect(t.interrupts).toHaveLength(1);
-		t.voice.stop();
 	});
 
 	test('a turn still being converted when the connection drops never reaches a fresh conversation', async () => {
@@ -562,13 +557,10 @@ describe('natural interruption: the conversation', () => {
 		await settle();
 		expect(t.sent).toEqual([]);
 		expect(t.voice.conversation.peek()?.phase).toBe('listening');
-		t.voice.stop();
 	});
 
 	test('talking over the agent: ducked at once, interrupted at ~200 ms, their words sent from just before they began', async () => {
-		const t = talkSetup((i) => (i >= 40 && i < 60 ? 0.5 : 0.02));
-		t.speak(true);
-		await t.voice.converse(true);
+		const t = await listening((i) => (i >= 40 && i < 60 ? 0.5 : 0.02), { speaking: true });
 		t.run(39);
 		expect(t.ducks).toEqual([]);
 		t.run(1); // frame 40: the first word
@@ -579,39 +571,29 @@ describe('natural interruption: the conversation', () => {
 		expect(t.interrupts[0]! - onset).toBeLessThanOrEqual(BARGE_CONFIRM_MS + FRAME);
 		expect(t.ducks.at(-1)).toBe(1);
 		expect(t.voice.conversation.peek()?.heard).toBe(true);
-		t.run(Math.ceil(END_SILENCE_MS / FRAME) + 10); // the quiet that ends their turn
-		await settle();
+		await t.runAndSettle(Math.ceil(END_SILENCE_MS / FRAME) + 10); // the quiet that ends their turn
 		expect(t.sent.length).toBe(1);
 		// The recording starts 0.4 s before the first loud frame's start (§4.4).
 		expect(t.finishes[0]).toBeCloseTo((onset - FRAME - 1000) / 1000 - PREFIX_SECONDS, 2);
 		expect(t.interrupts.length).toBe(1);
-		t.voice.stop();
 	});
 
 	test('a knock while the agent speaks: the voice dips and comes back; nothing stops, nothing is sent', async () => {
-		const t = talkSetup((i) => (i >= 40 && i < 43 ? 0.7 : 0.02));
-		t.speak(true);
-		await t.voice.converse(true);
-		t.run(150);
-		await settle();
+		const t = await listening((i) => (i >= 40 && i < 43 ? 0.7 : 0.02), { speaking: true });
+		await t.runAndSettle(150);
 		expect(t.ducks).toEqual([DUCK, 1]);
 		expect(t.interrupts).toEqual([]);
 		expect(t.sent).toEqual([]);
-		t.voice.stop();
 	});
 
 	test('the agent’s echo (louder than the turn detector’s threshold) is never sent as the person’s words', async () => {
 		// 2 s of the agent's voice coming back at 0.1–0.2, then quiet.
-		const t = talkSetup((i) => (i < 125 ? 0.1 + 0.1 * Math.abs(Math.sin(i / 3)) : 0));
-		t.speak(true);
-		await t.voice.converse(true);
+		const t = await listening((i) => (i < 125 ? 0.1 + 0.1 * Math.abs(Math.sin(i / 3)) : 0), { speaking: true });
 		t.run(124);
 		t.speak(false);
-		t.run(150);
-		await settle();
+		await t.runAndSettle(150);
 		expect(t.interrupts).toEqual([]);
 		expect(t.sent).toEqual([]);
-		t.voice.stop();
 	});
 
 	test('the agent working with a tool (silent): talking does not stop it, the words go out to wait for the turn', async () => {
@@ -619,43 +601,33 @@ describe('natural interruption: the conversation', () => {
 		t.c.busy.set(true);
 		t.c.thread.push({ kind: 'tool', status: 'in_progress', toolKind: 'execute', callId: 'a', title: 'Run', content: [] });
 		await t.voice.converse(true);
-		t.run(40 + Math.ceil(END_SILENCE_MS / FRAME) + 25);
-		await settle();
+		await t.runAndSettle(40 + Math.ceil(END_SILENCE_MS / FRAME) + 25);
 		expect(t.interrupts).toEqual([]);
 		expect(t.sent.length).toBe(1);
 		// From 0.4 s before the voice; it began 0.32 s in, so from the start.
 		expect(t.finishes[0]).toBe(0);
-		t.voice.stop();
 	});
 
 	test('the agent preparing its reply (no voice yet, no tool): the person going on takes the floor', async () => {
 		const t = talkSetup((i) => (i >= 20 && i < 40 ? 0.5 : 0));
 		t.c.busy.set(true);
 		await t.voice.converse(true);
-		t.run(40 + Math.ceil(END_SILENCE_MS / FRAME) + 25);
-		await settle();
+		await t.runAndSettle(40 + Math.ceil(END_SILENCE_MS / FRAME) + 25);
 		expect(t.interrupts.length).toBe(1);
 		expect(t.sent.length).toBe(1);
-		t.voice.stop();
 	});
 
 	test('a tap while it speaks is the same interruption', async () => {
-		const t = talkSetup(() => 0);
-		t.speak(true);
-		await t.voice.converse(true);
+		const t = await listening(() => 0, { speaking: true });
 		t.voice.tap();
 		expect(t.interrupts.length).toBe(1);
-		t.voice.stop();
 	});
 
 	test('minutes of silence: the recording starts again, nothing is sent', async () => {
-		const t = talkSetup(() => 0);
-		await t.voice.converse(true);
-		t.run(Math.ceil((FORCE_SEND_SECONDS * 1000) / FRAME) + 20);
-		await settle();
+		const t = await listening(() => 0);
+		await t.runAndSettle(Math.ceil((FORCE_SEND_SECONDS * 1000) / FRAME) + 20);
 		expect(t.sent).toEqual([]);
 		expect(t.mic.recordings).toBe(2);
-		t.voice.stop();
 	});
 });
 
@@ -682,23 +654,18 @@ describe('not cutting the person off (R9)', () => {
 		const t = talkSetup((i) => (voiced(i) ? 0.5 : 0));
 		t.c.busyOnSend = true;
 		await t.voice.converse(true);
-		t.run(130); // the first part, then END_SILENCE_MS of quiet: sent
-		await settle();
+		await t.runAndSettle(130); // the first part, then END_SILENCE_MS of quiet: sent
 		expect(t.sent.length).toBe(1);
-		t.run(40); // going on soon after, the agent still preparing
-		await settle();
+		await t.runAndSettle(40); // going on soon after, the agent still preparing
 		expect(t.interrupts.length).toBe(1);
 		expect(t.c.continued).toEqual([true]);
 		// Their second part ends only after the longer pause.
 		t.c.busy.set(false);
 		const sentBefore = t.sent.length;
-		t.run(Math.floor((END_SILENCE_MS + 100) / FRAME));
-		await settle();
+		await t.runAndSettle(Math.floor((END_SILENCE_MS + 100) / FRAME));
 		expect(t.sent.length).toBe(sentBefore);
-		t.run(Math.ceil(patienceFor().cutOffStepMs / FRAME) + 2);
-		await settle();
+		await t.runAndSettle(Math.ceil(patienceFor().cutOffStepMs / FRAME) + 2);
 		expect(t.sent.length).toBe(2);
-		t.voice.stop();
 	});
 
 	test('the note for a continuation asks for both parts together', () => {
@@ -711,47 +678,33 @@ describe('not cutting the person off (R9)', () => {
 describe('sent when the person taps (the default)', () => {
 	test('long pauses never send; the tap does', async () => {
 		// Talk, think 30 s, talk again; then tap.
-		const t = talkSetup((i) => (i < 20 || (i >= 1900 && i < 1940) ? 0.5 : 0));
-		t.hub.voiceSend.set('tap');
-		await t.voice.converse(true);
-		t.run(2100);
-		await settle();
+		const t = await listening((i) => (i < 20 || (i >= 1900 && i < 1940) ? 0.5 : 0), { tap: true });
+		await t.runAndSettle(2100);
 		expect(t.sent).toEqual([]);
 		expect(t.voice.conversation.peek()?.heard).toBe(true);
 		t.voice.tap();
 		await settle();
 		expect(t.sent.length).toBe(1);
 		expect(t.interrupts).toEqual([]);
-		t.voice.stop();
 	});
 
 	test('talking over the agent still stops it; the tap then sends their words (not a second interruption)', async () => {
-		const t = talkSetup((i) => (i >= 40 && i < 70 ? 0.5 : 0));
-		t.hub.voiceSend.set('tap');
-		t.speak(true);
-		await t.voice.converse(true);
-		t.run(300);
-		await settle();
+		const t = await listening((i) => (i >= 40 && i < 70 ? 0.5 : 0), { tap: true, speaking: true });
+		await t.runAndSettle(300);
 		expect(t.interrupts.length).toBe(1);
 		expect(t.sent).toEqual([]);
 		t.voice.tap();
 		await settle();
 		expect(t.sent.length).toBe(1);
 		expect(t.interrupts.length).toBe(1);
-		t.voice.stop();
 	});
 
 	test('one long telling: sent at 5 minutes, not at 2', async () => {
-		const t = talkSetup((i) => (i % 100 < 60 ? 0.5 : 0));
-		t.hub.voiceSend.set('tap');
-		await t.voice.converse(true);
-		t.run(Math.ceil((FORCE_SEND_SECONDS * 1000) / FRAME) + 100);
-		await settle();
+		const t = await listening((i) => (i % 100 < 60 ? 0.5 : 0), { tap: true });
+		await t.runAndSettle(Math.ceil((FORCE_SEND_SECONDS * 1000) / FRAME) + 100);
 		expect(t.sent).toEqual([]);
-		t.run(Math.ceil(((MAX_SECONDS - FORCE_SEND_SECONDS) * 1000) / FRAME) + 100);
-		await settle();
+		await t.runAndSettle(Math.ceil(((MAX_SECONDS - FORCE_SEND_SECONDS) * 1000) / FRAME) + 100);
 		expect(t.sent.length).toBe(1);
-		t.voice.stop();
 	});
 });
 
@@ -779,37 +732,28 @@ describe('only a person’s voice counts (keys, clicks, hum and the room are nev
 
 	test('typing for 10 s, loud: never heard, never sent; while the agent speaks it is never even ducked', async () => {
 		const typing = (i: number) => (i % 6 < 5 ? 0.4 : 0.01);
-		const t = talkSetup(typing, () => 0.3);
-		await t.voice.converse(true);
-		t.run(625);
-		await settle();
+		const t = await listening(typing, { voicing: () => 0.3 });
+		await t.runAndSettle(625);
 		expect(t.voice.conversation.peek()?.heard).toBe(false);
 		expect(t.sent).toEqual([]);
 		t.speak(true);
 		t.run(300);
 		expect(t.ducks).toEqual([]);
 		expect(t.interrupts).toEqual([]);
-		t.voice.stop();
 	});
 
 	test('a cough (voice-like, but a moment): nothing is sent', async () => {
-		const t = talkSetup((i) => (i >= 20 && i < 28 ? 0.5 : 0));
-		await t.voice.converse(true);
-		t.run(200);
-		await settle();
+		const t = await listening((i) => (i >= 20 && i < 28 ? 0.5 : 0));
+		await t.runAndSettle(200);
 		expect(t.sent).toEqual([]);
-		t.voice.stop();
 	});
 
 	test('the recording ends a moment after the last word, not after the pause that ended the turn', async () => {
-		const t = talkSetup((i) => (i >= 50 && i < 80 ? 0.5 : 0));
-		await t.voice.converse(true);
-		t.run(80 + Math.ceil(END_SILENCE_MS / FRAME) + 10);
-		await settle();
+		const t = await listening((i) => (i >= 50 && i < 80 ? 0.5 : 0));
+		await t.runAndSettle(80 + Math.ceil(END_SILENCE_MS / FRAME) + 10);
 		expect(t.sent.length).toBe(1);
 		// The last voiced frame is 79: 79 frames after the recording began.
 		expect(t.ends[0]).toBeCloseTo((79 * FRAME) / 1000 + SUFFIX_SECONDS, 2);
-		t.voice.stop();
 	});
 
 	test('telling something long: the longer they have talked, the longer a pause it takes to end the turn', () => {
@@ -829,27 +773,19 @@ describe('the pause the person chose: some think slowly (a foreign language, a n
 	const thinking = (i: number) => (i < 30 || (i >= 186 && i < 216) ? 0.5 : 0);
 
 	test('the same pause to think: with the default it ends the turn; with 3 s chosen it does not', async () => {
-		const quick = talkSetup(thinking);
-		await quick.voice.converse(true);
-		quick.run(186);
-		await settle();
+		const quick = await listening(thinking);
+		await quick.runAndSettle(186);
 		expect(quick.sent.length).toBe(1); // cut off while thinking
 		quick.voice.stop();
 
-		const t = talkSetup(thinking);
-		t.hub.voicePause = signal(3);
-		await t.voice.converse(true);
-		t.run(186);
-		await settle();
+		const t = await listening(thinking, { pause: 3 });
+		await t.runAndSettle(186);
 		expect(t.sent).toEqual([]);
 		const p = patienceFor(3000);
-		t.run(30 + Math.floor(p.endSilenceMs / FRAME));
-		await settle();
+		await t.runAndSettle(30 + Math.floor(p.endSilenceMs / FRAME));
 		expect(t.sent).toEqual([]); // going on after a long pause: this turn waits longer still
-		t.run(Math.ceil(p.hesitationStepMs / FRAME) + 2);
-		await settle();
+		await t.runAndSettle(Math.ceil(p.hesitationStepMs / FRAME) + 2);
 		expect(t.sent.length).toBe(1);
-		t.voice.stop();
 	});
 
 	test('it only ever waits longer than the chosen pause, never shorter', () => {
@@ -864,45 +800,33 @@ describe('the pause the person chose: some think slowly (a foreign language, a n
 	});
 
 	test('chosen during a turn: that turn already waits as long', async () => {
-		const t = talkSetup(thinking);
-		t.hub.voicePause = signal(1.5);
-		await t.voice.converse(true);
+		const t = await listening(thinking, { pause: 1.5 });
 		t.run(40);
-		t.hub.voicePause.set(5);
-		t.run(146);
-		await settle();
+		t.hub.voicePause!.set(5);
+		await t.runAndSettle(146);
 		expect(t.sent).toEqual([]);
-		t.voice.stop();
 	});
 });
 
 describe('one telling stays under one message’s size (5 minutes)', () => {
 	test('talking on and on: sent at a short pause past 4½ minutes, the next part goes on recording', async () => {
 		// Syllables (dipping between them, as speech does), with a 0.6 s breath every ~10 s.
-		const t = talkSetup((i) => (i % 625 < 588 && i % 12 < 9 ? 0.5 : 0.02));
-		await t.voice.converse(true);
-		t.run(Math.floor((SOFT_SECONDS * 1000) / FRAME) - 10);
-		await settle();
+		const t = await listening((i) => (i % 625 < 588 && i % 12 < 9 ? 0.5 : 0.02));
+		await t.runAndSettle(Math.floor((SOFT_SECONDS * 1000) / FRAME) - 10);
 		expect(t.sent).toEqual([]);
-		t.run(Math.ceil(12_000 / FRAME));
-		await settle();
+		await t.runAndSettle(Math.ceil(12_000 / FRAME));
 		expect(t.sent.length).toBe(1);
-		expect(t.sent[0]!.seconds).toBeLessThanOrEqual(MAX_SECONDS);
+		expect(t.sent[0]!.recording!.seconds).toBeLessThanOrEqual(MAX_SECONDS);
 		expect(t.mic.recordings).toBe(2);
-		t.voice.stop();
 	});
 
 	test('no pause at all: cut at 5 minutes', async () => {
 		// Syllables without a breath.
-		const t = talkSetup((i) => (i % 12 < 9 ? 0.5 : 0.02));
-		await t.voice.converse(true);
-		t.run(Math.floor((MAX_SECONDS * 1000) / FRAME) - 5);
-		await settle();
+		const t = await listening((i) => (i % 12 < 9 ? 0.5 : 0.02));
+		await t.runAndSettle(Math.floor((MAX_SECONDS * 1000) / FRAME) - 5);
 		expect(t.sent).toEqual([]);
-		t.run(20);
-		await settle();
+		await t.runAndSettle(20);
 		expect(t.sent.length).toBe(1);
-		t.voice.stop();
 	});
 });
 
@@ -935,13 +859,11 @@ describe('Silero VAD decides when it runs (docs/voice-interruption.md §4.1)', (
 	});
 
 	test('the VAD’s beat drives the conversation once it comes: animation frames stop (a background tab has none)', async () => {
-		let now = 1000;
 		let beat: (() => void) | null = null;
 		let k = 0;
-		const frames = new Set<() => void>();
 		// Speech for ~0.6 s, then quiet; Silero agrees with the level.
 		const level = () => (k >= 5 && k < 25 ? 0.5 : 0);
-		const mic = {
+		const mic: MicLike = {
 			level,
 			voicing: () => 0,
 			speech: () => (level() ? 0.9 : 0.02),
@@ -950,40 +872,21 @@ describe('Silero VAD decides when it runs (docs/voice-interruption.md §4.1)', (
 				return () => void (beat = null);
 			},
 			record() {
-				const started = now;
-				return { get seconds() { return (now - started) / 1000; }, finish: async () => ({ data: 'UklGRg==', mime: 'audio/wav', seconds: 1, url: 'blob:x' }), cancel() {} };
+				const started = now();
+				return { get seconds() { return (now() - started) / 1000; }, finish: async () => ({ data: 'UklGRg==', mime: 'audio/wav', seconds: 1, url: 'blob:x' }), cancel() {} };
 			},
 			close() {},
 		};
-		const sent: unknown[] = [];
-		const speaker = { busy: false, state: { status: 'idle' }, stop() {}, duck() {} };
-		const hub = { current: signal<unknown>(null), voiceActive: signal<unknown>(null), speaking: signal(false), voiceSend: signal<'auto' | 'tap'>('auto'), speaker, speechLoaded: () => true, speech: async () => {} };
-		const c: any = {
-			env: { now: () => now, frame: (fn: () => void) => (frames.add(fn), () => void frames.delete(fn)), openMic: async () => mic },
-			hub,
-			thread: new Thread(Date.now),
-			busy: signal(false),
-			s: {},
-			notice() {},
-			status: signal('online'),
-			voiceReady() {},
-			onVoiceMode() {},
-			voiceInterrupted() {},
-			async send(_t: string, o: unknown) {
-				sent.push(o);
-			},
-		};
-		hub.current.set(c);
-		const voice = new VoiceController(c);
+		const { now, advance, voice, frames, sent } = setup(mic, 'auto');
 		await voice.converse(true);
 		expect(frames.size).toBe(1); // animation frames until the VAD runs
-		now += 32;
+		advance(32);
 		k++;
 		beat!();
 		expect(frames.size).toBe(0); // then its beat only
 		// Only beats from here (no animation frame ever runs): the turn still ends and goes out.
 		for (; k < 25 + Math.ceil(END_SILENCE_MS / 32) + 5; k++) {
-			now += 32;
+			advance(32);
 			beat!();
 		}
 		await settle();
@@ -1017,9 +920,7 @@ describe('long pauses are sent short (less to send and transcribe)', () => {
 
 	test('a 3 s silent pause mid-telling is sent as 0.5 s: the cut spans the middle of it', async () => {
 		// 0.5 s speech, 3 s quiet, 0.5 s speech; then the tap sends it.
-		const t = talkSetup((i) => ((i >= 10 && i < 41) || (i >= 228 && i < 259) ? 0.5 : 0));
-		t.hub.voiceSend.set('tap');
-		await t.voice.converse(true);
+		const t = await listening((i) => ((i >= 10 && i < 41) || (i >= 228 && i < 259) ? 0.5 : 0), { tap: true });
 		t.run(300);
 		t.voice.tap();
 		await settle();
@@ -1029,19 +930,15 @@ describe('long pauses are sent short (less to send and transcribe)', () => {
 		expect(a).toBeCloseTo((40 * FRAME) / 1000 + PAUSE_KEPT_SECONDS / 2, 2);
 		expect(b).toBeCloseTo((228 * FRAME) / 1000 - PAUSE_KEPT_SECONDS / 2, 2);
 		expect(b - a).toBeGreaterThan(3 - PAUSE_KEPT_SECONDS - 0.1);
-		t.voice.stop();
 	});
 
 	test('pauses up to 0.8 s (between phrases) are left as they are', async () => {
 		const gap = Math.floor((PAUSE_OVER_SECONDS * 1000) / FRAME) - 2;
-		const t = talkSetup((i) => ((i >= 10 && i < 41) || (i >= 41 + gap && i < 72 + gap) ? 0.5 : 0));
-		t.hub.voiceSend.set('tap');
-		await t.voice.converse(true);
+		const t = await listening((i) => ((i >= 10 && i < 41) || (i >= 41 + gap && i < 72 + gap) ? 0.5 : 0), { tap: true });
 		t.run(200);
 		t.voice.tap();
 		await settle();
 		expect(t.cutsSeen[0]).toEqual([]);
-		t.voice.stop();
 	});
 });
 
@@ -1049,8 +946,6 @@ describe('long pauses are sent short (less to send and transcribe)', () => {
 
 /** The page as only microphone and speaker: the computer takes calls. */
 function callSetup() {
-	let now = 1000;
-	const frames = new Set<() => void>();
 	let pcm: ((s: Int16Array) => void) | undefined;
 	const mic = { closed: false, level: () => 0.2, record: () => ({}) as any, close: () => void (mic.closed = true) };
 	const player = {
@@ -1070,41 +965,23 @@ function callSetup() {
 	};
 	const notes: [string, any][] = [];
 	const calls: any[] = [];
-	const hub = { current: signal<unknown>(null), voiceActive: signal<unknown>(null), voicePause: signal(1.5), voiceSend: signal<'auto' | 'tap'>('auto'), speaker: { busy: false, state: { status: 'idle' }, stop() {}, duck() {} }, speechLoaded: () => true, speech: async () => {} };
-	const c: any = {
-		env: {
-			now: () => now,
-			frame(fn: () => void) {
-				frames.add(fn);
-				return () => void frames.delete(fn);
-			},
-			openMic: async (o: { pcm?: (s: Int16Array) => void }) => ((pcm = o.pcm), mic),
-			callPlayer: async () => player,
-		},
-		hub,
-		thread: new Thread(Date.now),
-		busy: signal(false),
-		s: {},
-		callsOnDevice: true,
-		notice() {},
-		status: signal('online'),
-		voiceReady() {},
-		onVoiceMode() {},
-		async startCall(settings: unknown) {
-			calls.push(settings);
-		},
-		callNotify: (method: string, params: unknown = {}) => void notes.push([method, params]),
-	};
-	hub.current.set(c);
-	const voice = new VoiceController(c);
+	const t = setup(async (options) => {
+		pcm = options?.pcm;
+		return mic;
+	}, 'auto');
+	t.hub.voicePause = signal(1.5);
+	t.c.callsOnDevice = true;
+	t.c.env.callPlayer = async () => player;
+	t.c.startCall = async (settings: unknown) => { calls.push(settings); };
+	t.c.callNotify = (method: string, params: unknown = {}) => void notes.push([method, params]);
 	const samples = (v: number) => new Int16Array(512).fill(v);
-	const tick = () => {
-		now += FRAME;
-		const due = [...frames];
-		frames.clear();
-		for (const frame of due) frame();
-	};
-	return { voice, c, hub, mic, player, notes, calls, feed: (s: Int16Array) => pcm?.(s), samples, frames, tick };
+	return { ...t, mic, player, notes, calls, feed: (s: Int16Array) => pcm?.(s), samples, tick: () => t.run(1) };
+}
+
+async function activeCall() {
+	const u = callSetup();
+	await u.voice.converse(true);
+	return u;
 }
 
 describe('a voice call on the computer: the page only sends the microphone and plays the voice', () => {
@@ -1140,8 +1017,7 @@ describe('a voice call on the computer: the page only sends the microphone and p
 	});
 
 	test('muting drops the unsent half-frame, silences the meter and ignores stale hearing', async () => {
-		const u = callSetup();
-		await u.voice.converse(true);
+		const u = await activeCall();
 		u.feed(u.samples(123));
 		u.voice.toggleMute();
 		u.voice.callNote('_webacp/voice/hearing', { on: true });
@@ -1155,8 +1031,7 @@ describe('a voice call on the computer: the page only sends the microphone and p
 	});
 
 	test('speaking tracks audible PCM, not arrival or synthesis end; interruption clears it immediately', async () => {
-		const u = callSetup();
-		await u.voice.converse(true);
+		const u = await activeCall();
 		const part = { stream: 'call-1', seq: 0 };
 		u.voice.callNote('_webacp/speech/audio', { ...part, rate: 24000, data: 'AAA=' });
 		u.player.busy = true;
@@ -1178,8 +1053,7 @@ describe('a voice call on the computer: the page only sends the microphone and p
 	});
 
 	test('the call starts with the pause they chose; every 64 ms of the microphone goes out, with the piece playing', async () => {
-		const u = callSetup();
-		await u.voice.converse(true);
+		const u = await activeCall();
 		expect(u.calls).toEqual([{ pause: 1.5, endOn: 'pause' }]);
 		expect(u.voice.onDevice).toBe(true);
 		expect(u.voice.conversation.peek()?.phase).toBe('listening');
@@ -1220,8 +1094,7 @@ describe('a voice call on the computer: the page only sends the microphone and p
 	});
 
 	test('its voice plays as it comes; talking over it lowers it, a sound lets it back up, the person taking the floor stops it', async () => {
-		const u = callSetup();
-		await u.voice.converse(true);
+		const u = await activeCall();
 		u.voice.callNote('_webacp/speech/audio', { stream: 'call-1', seq: 0, rate: 24000, data: 'AAA=' });
 		u.voice.callNote('_webacp/speech/audio', { stream: 'other', seq: 0, rate: 24000, data: 'AAA=' });
 		expect(u.player.played).toEqual([['call-1', 0]]);
@@ -1237,16 +1110,14 @@ describe('a voice call on the computer: the page only sends the microphone and p
 	});
 
 	test('a tap goes to the computer (it decides: their words go out, or the agent stops)', async () => {
-		const u = callSetup();
-		await u.voice.converse(true);
+		const u = await activeCall();
 		u.voice.tap();
 		expect(u.notes).toEqual([['_webacp/voice/tap', {}]]);
 	});
 
 	test('a pause chosen during the call: the computer is told', async () => {
-		const u = callSetup();
-		await u.voice.converse(true);
-		u.hub.voicePause.set(3);
+		const u = await activeCall();
+		u.hub.voicePause!.set(3);
 		u.hub.voiceSend.set('tap');
 		expect(u.calls.slice(1)).toEqual([
 			{ pause: 3, endOn: 'pause' },
@@ -1255,8 +1126,7 @@ describe('a voice call on the computer: the page only sends the microphone and p
 	});
 
 	test('hanging up: the computer is told, the microphone and the player are released; its voice no longer plays', async () => {
-		const u = callSetup();
-		await u.voice.converse(true);
+		const u = await activeCall();
 		u.voice.stop();
 		expect(u.notes).toEqual([['_webacp/voice/hangup', {}]]);
 		expect(u.mic.closed).toBe(true);
@@ -1270,8 +1140,7 @@ describe('a voice call on the computer: the page only sends the microphone and p
 	});
 
 	test('the computer ending the call (the agent exited) ends it here', async () => {
-		const u = callSetup();
-		await u.voice.converse(true);
+		const u = await activeCall();
 		u.voice.callNote('_webacp/voice/ended', { reason: 'the agent exited' });
 		expect(u.voice.conversation.peek()).toBeNull();
 		expect(u.mic.closed).toBe(true);

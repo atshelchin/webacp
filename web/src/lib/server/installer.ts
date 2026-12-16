@@ -24,22 +24,30 @@ export function pairingCode(typed: string | null): string {
 	return `${code.slice(0, 4)}-${code.slice(4)}`;
 }
 
-/** A relay address safe to put into the scripts, or the public relay. */
+/** A relay address safe to put into the scripts, or the public relay.
+ * Plaintext `ws://` is allowed only for loopback addresses. */
 export function relayAddress(given: string | null): string {
-	if (!given) return RELAY;
-	const ok = /^wss?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~/-]*)?$/.test(given) && given.length <= 200;
+	if (!given || given.length > 200) return RELAY;
+	const ok =
+		/^(wss:\/\/[A-Za-z0-9.-]+|ws:\/\/(127\.0\.0\.1|localhost|\[::1\]))(:\d{1,5})?(\/[A-Za-z0-9.~/-]*)?$/.test(given);
 	return ok ? given.replace(/\/$/, '') : RELAY;
 }
 
 export function installer(kind: 'sh' | 'ps1', url: URL): Response {
-	const body = (kind === 'sh' ? sh : ps1)
-		.replaceAll('__WEBACP_REPO__', REPO)
-		.replaceAll('__WEBACP_RELAY__', relayAddress(url.searchParams.get('relay')))
-		.replaceAll('__WEBACP_PAIR__', pairingCode(url.searchParams.get('pair')));
+	const values: Record<string, string> = {
+		__WEBACP_REPO__: REPO,
+		__WEBACP_RELAY__: relayAddress(url.searchParams.get('relay')),
+		__WEBACP_PAIR__: pairingCode(url.searchParams.get('pair'))
+	};
+	const body = (kind === 'sh' ? sh : ps1).replace(
+		/__WEBACP_(?:REPO|RELAY|PAIR)__/g,
+		(token) => values[token] ?? ''
+	);
 	return new Response(body, {
 		headers: {
 			'content-type': kind === 'sh' ? 'text/x-shellscript; charset=utf-8' : 'text/plain; charset=utf-8',
-			'cache-control': 'no-store'
+			'cache-control': 'no-store',
+			'x-content-type-options': 'nosniff'
 		}
 	});
 }

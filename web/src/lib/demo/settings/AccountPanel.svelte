@@ -2,6 +2,9 @@
 	// The wallet sign-in in Settings (webacp PROTOCOL.md §2.8): who is signed
 	// in, the free week or membership, and the browsers this computer lets in
 	// through it, each revocable.
+	import '../ui/controls.css';
+	import './settings.css';
+	import { short } from '../chat/util.ts';
 	import Icon from '../ui/Icon.svelte';
 	import { message, type Chat, type Grant } from '../chat/chat.svelte.ts';
 	let { chat }: { chat: Chat } = $props();
@@ -11,7 +14,6 @@
 	let busy = $state('');
 
 	const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-	const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 	const computer = $derived(chat.info?.name ?? 'this computer');
 
 	async function load() {
@@ -69,12 +71,14 @@
 			<Icon name="key" size={14} />
 			<code title={chat.account.address}>{short(chat.account.address)}</code>
 			<span class="grow"></span>
-			<button type="button" class="link" onclick={() => chat.signOutWallet()}>Sign out</button>
+			<button type="button" class="link demo-link" onclick={() => chat.signOutWallet()}>Sign out</button>
 		</div>
 		{#if acct?.member}
 			<span class="hint">Member{acct.memberEnds ? ` until ${day(acct.memberEnds)}` : ''}</span>
 		{:else if acct?.allowed === false}
-			<span class="hint warn">The free week is over · <a href={acct.upgrade} target="_blank" rel="noopener noreferrer">Become a member</a></span>
+			<span class="hint warn">
+				The free week is over{#if acct.upgrade} · <a href={acct.upgrade} target="_blank" rel="noopener noreferrer">Become a member</a>{/if}
+			</span>
 		{:else if acct?.trialEnds}
 			<span class="hint">Free until {day(acct.trialEnds)}</span>
 		{/if}
@@ -84,7 +88,7 @@
 			<span class="hint">{computer} has not signed in with a wallet (<code>webacp login</code> on it).</span>
 		{:else if list}
 			<div class="label">Browsers using {computer} through your wallet</div>
-			<ul>
+			<ul class="demo-settings-list">
 				{#each list.grants as g (g.key)}
 					<li>
 						<div>
@@ -93,14 +97,14 @@
 							<div class="hint">{g.origin} · last used {day(g.lastUsed)} · until {day(g.expires)}</div>
 						</div>
 						{#if !g.this}
-							<button type="button" class="link danger" onclick={() => revoke(g)} disabled={busy === g.key}>Revoke</button>
+							<button type="button" class="link danger demo-link" onclick={() => revoke(g)} disabled={busy === g.key}>Revoke</button>
 						{/if}
 					</li>
 				{:else}
 					<li class="hint">None yet.</li>
 				{/each}
 			</ul>
-			<div><button type="button" class="link danger" onclick={revokeAll} disabled={busy === 'all'}>Shut out every browser…</button></div>
+			<div><button type="button" class="link danger demo-link" onclick={revokeAll} disabled={busy === 'all'}>Shut out every browser…</button></div>
 		{/if}
 	{/if}
 	{#if chat.accountNote}<span class="hint warn">{chat.accountNote}</span>{/if}
@@ -127,24 +131,8 @@
 		color: var(--muted);
 		margin-top: 4px;
 	}
-	ul {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		border: 1px solid var(--line);
-		border-radius: 10px;
-		overflow: hidden;
-	}
 	li {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		gap: 12px;
 		font-size: 13.5px;
-		padding: 10px 12px;
-	}
-	li + li {
-		border-top: 1px solid var(--line);
 	}
 	.tag {
 		font-size: 11px;
@@ -160,9 +148,6 @@
 		line-height: 1.5;
 	}
 	button.link {
-		all: unset;
-		cursor: pointer;
-		font-size: 13px;
 		color: var(--accent);
 		white-space: nowrap;
 	}

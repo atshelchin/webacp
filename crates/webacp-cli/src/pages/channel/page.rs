@@ -193,7 +193,7 @@ impl Channel {
                     } else {
                         &grant.label
                     },
-                    &grant.key[..8]
+                    grant.key.get(..8).unwrap_or(&grant.key)
                 ),
             );
         }
@@ -407,6 +407,18 @@ impl Channel {
                 (method, Some(params)) if CONFIGURES.contains(&method) => {
                     self.page_meta(method, params);
                     Ok(None)
+                }
+                (
+                    "session/new"
+                    | "session/load"
+                    | "session/resume"
+                    | "session/fork"
+                    | "session/set_mode"
+                    | "session/set_config_option",
+                    None,
+                ) => Err((INVALID_PARAMS, "`params` must be an object".into())),
+                (method, None) if CONFIGURES.contains(&method) => {
+                    Err((INVALID_PARAMS, "`params` must be an object".into()))
                 }
                 _ => Ok(None),
             }

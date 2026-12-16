@@ -1,4 +1,5 @@
 <script lang="ts">
+	import './controls.css';
 	import Icon from './Icon.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	import { isLongPaste, formatSize, lineCount, pastedText, readAttachment, type Attachment } from '../files/files.ts';
@@ -20,7 +21,7 @@
 	/** The long model list stays folded until asked for. */
 	let modelsOpen = $state(false);
 	const sheetOptions = $derived([...chat.configOptions].sort((a, b) => Number(a.category === 'model') - Number(b.category === 'model')));
-	const modeName = $derived(chat.modes?.available.find((m) => m.id === chat.modes?.current)?.name ?? '');
+	const modeName = $derived(chat.modes?.available.find((m) => m.id === chat.modes?.current)?.name);
 
 	const ready = $derived(chat.status === 'online' && !!chat.agentId && !!chat.cwd);
 	// While the agent works, a message waits for its turn to end (chat.queued).
@@ -238,11 +239,11 @@
 			<div class="tiles">
 				<button class="tile" onclick={() => ((sheetOpen = false), picker?.click())} disabled={!ready}><Icon name="paperclip" size={22} /><span>Files</span></button>
 				<button class="tile" onclick={() => ((sheetOpen = false), camera?.click())} disabled={!ready}><Icon name="camera" size={22} /><span>Camera</span></button>
-				<button class="tile" onclick={() => ((sheetOpen = false), (folderOpen = true))}><Icon name="folder" size={22} /><span class="tile-name">{shortCwd || 'Folder'}</span></button>
+				<button class="tile" onclick={() => ((sheetOpen = false), (folderOpen = true))}><Icon name="folder" size={22} /><span class="tile-name demo-truncate">{shortCwd || 'Folder'}</span></button>
 			</div>
 			{#if chat.modes}
 				<div class="group">
-					<div class="group-title"><Icon name="shield" size={14} />Permissions · {modeName}</div>
+					<div class="group-title"><Icon name="shield" size={14} />Permissions · {modeName ?? ''}</div>
 					<div class="choices compact">
 						{#each chat.modes.available as mode (mode.id)}
 							<button class="choice" class:on={mode.id === chat.modes.current} disabled={chat.agent?.deniedModes.includes(mode.id)} onclick={() => chat.setMode(mode.id)}>
@@ -284,7 +285,7 @@
 			{#each chat.queued as q (q.id)}
 				<div class="q">
 					<Icon name="clock" size={14} />
-					<span class="q-text">{q.text || (q.recording ? `Voice message · ${formatSeconds(q.recording.seconds)}` : q.attachments.map((a) => a.name).join(', '))}</span>
+					<span class="q-text demo-truncate">{q.text || (q.recording ? `Voice message · ${formatSeconds(q.recording.seconds)}` : q.attachments.map((a) => a.name).join(', '))}</span>
 					<button class="q-now" onclick={() => chat.sendNow(q.id)} title="Stop the agent's turn and send this now">Send now</button>
 					<button class="q-x" onclick={() => chat.unqueue(q.id)} aria-label="Remove"><Icon name="x" size={13} /></button>
 				</div>
@@ -300,10 +301,10 @@
 						<button class="thumb" onclick={() => (viewing = { src: a.dataUrl!, alt: a.name })} aria-label="View {a.name}"><img src={a.dataUrl} alt={a.name} /></button>
 					{:else if a.pasted}
 						<span class="file-icon pasted"><Icon name="pasted" size={16} /></span>
-						<span class="meta"><span class="name">{a.name}</span><span class="size">Pasted text · {lineCount(a.text)} lines</span></span>
+						<span class="meta"><span class="name demo-truncate">{a.name}</span><span class="size">Pasted text · {lineCount(a.text)} lines</span></span>
 					{:else}
 						<span class="file-icon"><Icon name="text" size={16} /></span>
-						<span class="meta"><span class="name">{a.name}</span><span class="size">{a.kind === 'text' ? 'Text' : 'File'} · {formatSize(a.size)}</span></span>
+						<span class="meta"><span class="name demo-truncate">{a.name}</span><span class="size">{a.kind === 'text' ? 'Text' : 'File'} · {formatSize(a.size)}</span></span>
 					{/if}
 					<button class="remove" onclick={() => (attachments = attachments.filter((x) => x.id !== a.id))} aria-label="Remove {a.name}"><Icon name="x" size={12} /></button>
 				</div>
@@ -312,12 +313,12 @@
 	{/if}
 	{#if recorder}
 		<div class="recording" aria-live="polite">
-			<button class="round ghost" onclick={cancelRecording} aria-label="Discard the recording" disabled={preparing}><Icon name="x" size={18} /></button>
+			<button class="round ghost demo-round" onclick={cancelRecording} aria-label="Discard the recording" disabled={preparing}><Icon name="x" size={18} /></button>
 			<div class="wave" aria-hidden="true">
 				{#each levels as level, i (i)}<i style:height="{Math.max(3, level * 30)}px"></i>{/each}
 			</div>
 			<span class="time"><b class="rec-dot"></b>{formatSeconds(elapsed)}</span>
-			<button class="send" onclick={finishRecording} aria-label="Send the voice message" disabled={preparing}><Icon name="arrow-up" size={18} /></button>
+			<button class="send demo-round" onclick={finishRecording} aria-label="Send the voice message" disabled={preparing}><Icon name="arrow-up" size={18} /></button>
 		</div>
 	{:else}
 	<textarea
@@ -331,7 +332,7 @@
 		disabled={!ready}
 	></textarea>
 	<div class="bar">
-		<button class="round more" onclick={() => (sheetOpen = true)} disabled={chat.status !== 'online'} aria-label="Attach, folder, model and more"><Icon name="plus" size={20} /></button>
+		<button class="round more demo-round" onclick={() => (sheetOpen = true)} disabled={chat.status !== 'online'} aria-label="Attach, folder, model and more"><Icon name="plus" size={20} /></button>
 		<div class="chips">
 			<input bind:this={picker} type="file" multiple hidden onchange={(e) => (attach(e.currentTarget.files ?? []), (e.currentTarget.value = ''))} />
 			<input bind:this={camera} type="file" accept="image/*" capture="environment" hidden onchange={(e) => (attach(e.currentTarget.files ?? []), (e.currentTarget.value = ''))} />
@@ -346,7 +347,7 @@
 			{#each chat.configOptions as option (option.id)}
 				<label class="chip select" title={option.name}>
 					<Icon name={option.category === 'model' ? 'model' : 'effort'} size={14} />
-					<span class="shown">{(option.category === 'thought_level' ? `${option.name}: ` : '') + (option.options.find((o) => o.value === option.currentValue)?.name ?? option.currentValue)}</span>
+					<span class="shown demo-truncate">{(option.category === 'thought_level' ? `${option.name}: ` : '') + (option.options.find((o) => o.value === option.currentValue)?.name ?? option.currentValue)}</span>
 					<select value={option.currentValue} onchange={(e) => chat.setOption(option.id, e.currentTarget.value)} aria-label={option.name}>
 						{#each option.options as o (o.value)}<option value={o.value} title={o.description}>{option.category === 'thought_level' ? `${option.name}: ${o.name}` : o.name}</option>{/each}
 					</select>
@@ -355,7 +356,7 @@
 			{#if chat.modes}
 				<label class="chip select">
 					<Icon name="shield" size={14} />
-					<span class="shown">{chat.modes.available.find((m) => m.id === chat.modes?.current)?.name ?? chat.modes.current}</span>
+					<span class="shown demo-truncate">{modeName ?? chat.modes.current}</span>
 					<select value={chat.modes.current} onchange={(e) => chat.setMode(e.currentTarget.value)} aria-label="Permission mode">
 						{#each chat.modes.available as mode (mode.id)}
 							<option value={mode.id} disabled={chat.agent?.deniedModes.includes(mode.id)}>{mode.name}</option>
@@ -366,12 +367,12 @@
 		</div>
 		<div class="actions">
 			{#if hasDraft}
-				<button class="send" onclick={submit} disabled={!canSend} aria-label={chat.busy ? 'Send when the agent is done' : 'Send'}><Icon name="arrow-up" size={18} /></button>
+				<button class="send demo-round" onclick={submit} disabled={!canSend} aria-label={chat.busy ? 'Send when the agent is done' : 'Send'}><Icon name="arrow-up" size={18} /></button>
 			{:else if chat.busy}
-				<button class="send stop" onclick={() => chat.cancel()} aria-label="Stop"><Icon name="stop" size={14} /></button>
+				<button class="send stop demo-round" onclick={() => chat.cancel()} aria-label="Stop"><Icon name="stop" size={14} /></button>
 			{:else}
-				<button class="round ghost" onclick={record} disabled={!ready} aria-label="Record a voice message" title="Record a voice message"><Icon name="mic" size={18} /></button>
-				<button class="send" onclick={() => chat.setVoiceMode(true)} disabled={!ready} aria-label="Voice conversation" title="Voice conversation: talk, and hear the replies"><Icon name="voice" size={18} /></button>
+				<button class="round ghost demo-round" onclick={record} disabled={!ready} aria-label="Record a voice message" title="Record a voice message"><Icon name="mic" size={18} /></button>
+				<button class="send demo-round" onclick={() => chat.setVoiceMode(true)} disabled={!ready} aria-label="Voice conversation" title="Voice conversation: talk, and hear the replies"><Icon name="voice" size={18} /></button>
 			{/if}
 		</div>
 	</div>
@@ -382,14 +383,12 @@
 
 <style>
 	.composer {
+		position: relative;
 		border: 1px solid var(--line);
 		border-radius: 26px;
 		background: var(--bg);
 		box-shadow: var(--shadow);
 		padding: 12px 12px 10px 18px;
-	}
-	.composer {
-		position: relative;
 	}
 	.composer:focus-within {
 		border-color: var(--faint);
@@ -461,9 +460,6 @@
 	.name {
 		font-size: 13px;
 		font-weight: 550;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 	.size {
 		font-size: 11.5px;
@@ -550,9 +546,6 @@
 	}
 	.chip.select .shown {
 		max-width: 160px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.chip.select select {
 		position: absolute;
@@ -638,9 +631,6 @@
 	}
 	.tile-name {
 		max-width: 100%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.group {
 		display: grid;
@@ -729,13 +719,6 @@
 	}
 	.round {
 		flex: none;
-		width: 36px;
-		height: 36px;
-		border-radius: 50%;
-		padding: 0;
-		display: grid;
-		place-items: center;
-		border: none;
 	}
 	.round.ghost {
 		background: transparent;
@@ -762,9 +745,6 @@
 		flex: 1;
 		min-width: 0;
 		color: var(--text);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 	.q-now {
 		all: unset;
@@ -884,15 +864,8 @@
 	}
 	.send {
 		flex: none;
-		width: 36px;
-		height: 36px;
-		border-radius: 50%;
-		padding: 0;
-		display: grid;
-		place-items: center;
 		background: var(--text);
 		color: var(--bg);
-		border: none;
 	}
 	.send:disabled {
 		background: var(--faint);

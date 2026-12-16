@@ -10,7 +10,10 @@
 	onMount(() => {
 		app.init();
 		const timer = setInterval(() => !app.selected && app.refresh(), 20_000);
-		return () => clearInterval(timer);
+		return () => {
+			clearInterval(timer);
+			app.dispose();
+		};
 	});
 
 	const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });

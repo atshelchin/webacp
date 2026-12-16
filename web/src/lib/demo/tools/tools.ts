@@ -5,6 +5,7 @@
 // - the browser's device capabilities: location, clipboard, camera, files…
 // Each is a JSON schema plus a function that runs here, in the page.
 
+import { askSchema, deviceSchemas, object } from '../../../../../clients/ts/tool-schemas.ts';
 import { cleanTitle } from '../../../../../clients/ts/history.ts';
 import type { Notes } from './notes.svelte.ts';
 import * as notifications from '../chat/notifications.ts';
@@ -68,7 +69,9 @@ export const json = (value: unknown): ToolResult => ({
 	...(value && typeof value === 'object' && !Array.isArray(value) ? { structuredContent: value } : {})
 });
 
-const object = (properties: Record<string, unknown> = {}, required: string[] = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}) });
+const device = (name: keyof typeof deviceSchemas, label: string) => ({
+	name, group: 'device' as const, label, ...deviceSchemas[name]()
+});
 
 /** A conversation title the agent gave: one line, no control characters, ≤ 80 chars. */
 export { cleanTitle };
@@ -313,30 +316,7 @@ export const TOOLS: PageTool[] = [
 		label: 'Forms and choices in the conversation',
 		description:
 			'Ask the person in a form shown in the conversation and wait for their answer. Give `options` for a single choice among buttons, or `fields` for a form (types: text, textarea, number, select, radio, checkbox, date, time, color, range, email, url). Returns the values, or says the person dismissed it.',
-		inputSchema: object({
-			title: { type: 'string' },
-			message: { type: 'string', description: 'Markdown shown above the fields.' },
-			options: { type: 'array', items: { type: 'string' }, description: 'Choices as buttons (instead of fields).' },
-			fields: {
-				type: 'array',
-				items: object(
-					{
-						name: { type: 'string' },
-						label: { type: 'string' },
-						type: { type: 'string' },
-						options: { type: 'array', items: { type: 'string' } },
-						required: { type: 'boolean' },
-						placeholder: { type: 'string' },
-						default: {},
-						min: { type: 'number' },
-						max: { type: 'number' },
-						step: { type: 'number' }
-					},
-					['name']
-				)
-			},
-			submitLabel: { type: 'string' }
-		}),
+		inputSchema: askSchema(),
 		async run(args, host) {
 			const values = await host.ask(args as FormSpec);
 			return values ? json(values) : text('The person dismissed the form without answering.');
@@ -401,11 +381,7 @@ export const TOOLS: PageTool[] = [
 
 	// ---- the browser's device capabilities --------------------------------------
 	{
-		name: 'device_info',
-		group: 'device',
-		label: 'Device and browser info',
-		description: "The person's browser and device: language, time zone and local time, screen and window size, color scheme, platform, online state, battery if known.",
-		inputSchema: object(),
+		...device('device_info', 'Device and browser info'),
 		async run() {
 			const nav = navigator as any;
 			const battery = nav.getBattery ? await nav.getBattery().catch(() => null) : null;
@@ -427,11 +403,7 @@ export const TOOLS: PageTool[] = [
 		}
 	},
 	{
-		name: 'get_location',
-		group: 'device',
-		label: 'Location',
-		description: "The person's current location from the browser (the browser asks them first).",
-		inputSchema: object({ precise: { type: 'boolean', description: 'Ask for high accuracy (GPS).' } }),
+		...device('get_location', 'Location'),
 		async run(args) {
 			if (!navigator.geolocation) return text('This browser has no location access.', true);
 			try {
@@ -446,11 +418,7 @@ export const TOOLS: PageTool[] = [
 		}
 	},
 	{
-		name: 'clipboard_read',
-		group: 'device',
-		label: 'Read the clipboard',
-		description: "Read the text on the person's clipboard (the browser may ask them).",
-		inputSchema: object(),
+		...device('clipboard_read', 'Read the clipboard'),
 		async run() {
 			try {
 				return text(await navigator.clipboard.readText());
@@ -460,11 +428,7 @@ export const TOOLS: PageTool[] = [
 		}
 	},
 	{
-		name: 'clipboard_write',
-		group: 'device',
-		label: 'Write the clipboard',
-		description: "Put text on the person's clipboard, ready to paste.",
-		inputSchema: object({ text: { type: 'string' } }, ['text']),
+		...device('clipboard_write', 'Write the clipboard'),
 		async run(args, host) {
 			try {
 				await navigator.clipboard.writeText(String(args.text));
@@ -476,11 +440,7 @@ export const TOOLS: PageTool[] = [
 		}
 	},
 	{
-		name: 'notify',
-		group: 'device',
-		label: 'System notifications',
-		description: 'Show a system notification (useful when a long task finishes); falls back to a toast if notifications are off.',
-		inputSchema: object({ title: { type: 'string' }, body: { type: 'string' } }, ['title']),
+		...device('notify', 'System notifications'),
 		async run(args, host) {
 			const note = notifications.show({ title: String(args.title), body: args.body ? String(args.body) : undefined });
 			if (note) return text('Notified.');
@@ -489,31 +449,19 @@ export const TOOLS: PageTool[] = [
 		}
 	},
 	{
-		name: 'take_photo',
-		group: 'device',
-		label: 'Camera',
-		description: "Take a photo with the person's camera: they see a preview in the conversation and press the shutter. Returns the image.",
-		inputSchema: object({ facing: { type: 'string', enum: ['user', 'environment'], description: 'Front (user) or back camera.' } }),
+		...device('take_photo', 'Camera'),
 		async run(args, host) {
 			return host.deviceAction({ action: 'camera', facing: args.facing });
 		}
 	},
 	{
-		name: 'pick_files',
-		group: 'device',
-		label: 'Files from the browser',
-		description: 'Ask the person to choose files in the browser (from any device they use, e.g. a phone). Returns text files as text and images as images; other files by name and size.',
-		inputSchema: object({ accept: { type: 'string', description: 'e.g. "image/*" or ".csv,.txt"' }, multiple: { type: 'boolean' } }),
+		...device('pick_files', 'Files from the browser'),
 		async run(args, host) {
 			return host.deviceAction({ action: 'files', accept: args.accept, multiple: args.multiple });
 		}
 	},
 	{
-		name: 'speak',
-		group: 'device',
-		label: 'Speak aloud',
-		description: 'Read text aloud with the browser\'s speech synthesis.',
-		inputSchema: object({ text: { type: 'string' }, lang: { type: 'string', description: 'BCP 47, e.g. "en-US", "zh-CN".' } }, ['text']),
+		...device('speak', 'Speak aloud'),
 		async run(args) {
 			if (!('speechSynthesis' in window)) return text('This browser cannot speak.', true);
 			const utterance = new SpeechSynthesisUtterance(String(args.text));
@@ -523,11 +471,7 @@ export const TOOLS: PageTool[] = [
 		}
 	},
 	{
-		name: 'open_url',
-		group: 'device',
-		label: 'Open links',
-		description: 'Offer to open a link in a new browser tab; the person clicks to open it.',
-		inputSchema: object({ url: { type: 'string' } }, ['url']),
+		...device('open_url', 'Open links'),
 		async run(args, host) {
 			const url = String(args.url);
 			if (!/^https?:\/\//i.test(url)) return text('Only http(s) links can be opened.', true);

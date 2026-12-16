@@ -14,21 +14,17 @@ export class Reminders extends ChatPart {
 	/** In the conversation's effect root (its constructor). */
 	watch() {
 		const chat = this.chat;
+		const shouldNotify = () => chat.s.notifyOn && (chat.hub.current !== chat || !chat.s.visible || !chat.s.focused);
 		// A conversation waiting for the person while they are elsewhere: a
 		// system notification, after a short grace (clicking the address bar
 		// or Alt-Tabbing should not ring).
 		$effect(() => {
-			const item = chat.waitingItem;
-			const on = chat.s.notifyOn;
-			const away = chat.hub.current !== chat || !chat.s.visible || !chat.s.focused;
-			if (!item || !on || !away) {
-				this.close();
-				return;
-			}
+			const item = shouldNotify() && chat.waitingItem;
+			if (!item) return this.close();
 			if (this.#noteItem === item.id) return;
 			const id = item.id;
 			const timer = setTimeout(() => {
-				if (chat.waitingItem?.id === id && chat.s.notifyOn && (chat.hub.current !== chat || !chat.s.visible || !chat.s.focused)) this.#show(item);
+				if (shouldNotify() && chat.waitingItem?.id === id) this.#show(item);
 			}, 1200);
 			return () => clearTimeout(timer);
 		});

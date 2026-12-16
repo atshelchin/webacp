@@ -6,6 +6,7 @@
 	// `webacp.reply(text)` and `webacp.resize()` (postMessage), checked by source.
 	// The frame is preview.webacp.dev/w/ (DESIGN.md §17.4), which writes the widget over itself: its policy, not
 	// this page's (a srcdoc frame would get this page's, which runs no script but its own).
+	import '../ui/controls.css';
 	import { PREVIEW_ORIGIN } from '../../files/preview.ts';
 	import Icon from '../ui/Icon.svelte';
 	import { KIT_CSS, KIT_IMPORTMAP, KIT_JS, KIT_SCENES } from './widgetKit.ts';
@@ -82,20 +83,41 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 		};
 	});
 
+	let lastReplyAt = 0;
+	let replyCount = 0;
+
 	$effect(() => {
 		const onMessage = (event: MessageEvent) => {
-			if (!frame || event.source !== frame.contentWindow || typeof event.data !== 'object') return;
+			if (!frame || event.source !== frame.contentWindow || event.origin !== 'null' || !event.data || typeof event.data !== 'object') return;
 			// The host is ready (a new frame: the first time, or run again): the widget, for it to write.
 			if (event.data.webacp === 'host-ready') frame.contentWindow?.postMessage({ webacp: 'load', html: document_() }, '*');
 			if (event.data.webacp === 'loaded') tell();
 			if (event.data.webacp === 'resize') height = Math.min(Math.max(Number(event.data.height) || 0, 60), 1400);
-			if (event.data.webacp === 'reply' && typeof event.data.text === 'string') onreply(event.data.text.slice(0, 20_000));
-			if (event.data.webacp === 'copy' && typeof event.data.text === 'string') navigator.clipboard?.writeText(event.data.text.slice(0, 100_000)).catch(() => {});
+			if (event.data.webacp === 'reply' && typeof event.data.text === 'string') {
+				// Require recent user interaction and rate-limit replies so an autonomous widget cannot drive the agent on load.
+				const active = typeof navigator.userActivation?.isActive === 'boolean' ? navigator.userActivation.isActive : true;
+				const now = Date.now();
+				if (!active || now - lastReplyAt < 1000 || replyCount >= 20) return;
+				lastReplyAt = now;
+				replyCount++;
+				onreply(event.data.text.slice(0, 20_000));
+			}
+			if (event.data.webacp === 'copy' && typeof event.data.text === 'string') {
+				const active = typeof navigator.userActivation?.isActive === 'boolean' ? navigator.userActivation.isActive : true;
+				if (!active) return;
+				navigator.clipboard?.writeText(event.data.text.slice(0, 100_000)).catch(() => {});
+			}
 		};
 		window.addEventListener('message', onMessage);
 		return () => window.removeEventListener('message', onMessage);
 	});
 </script>
+
+{#snippet controls(size: number)}
+	<button class="act demo-action" onclick={enterFullscreen} aria-label="Full screen" title="Full screen"><Icon name="fullscreen" {size} /></button>
+	<button class="act demo-action" onclick={() => nonce++} aria-label="Run it again" title="Run it again"><Icon name="reload" {size} /></button>
+	<button class="act demo-action" class:on={showCode} onclick={() => (showCode = !showCode)} aria-label="Show the code" title={showCode ? 'Show the widget' : 'Show the code'}><Icon name="code" {size} /></button>
+{/snippet}
 
 <!-- The frame never moves or re-renders when expanding or showing the
      code: a sandboxed app keeps its state. -->
@@ -108,12 +130,10 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 	<div class="panel" role={expanded ? 'dialog' : undefined} aria-modal={expanded ? 'true' : undefined} aria-label={expanded ? title : undefined}>
 		{#if expanded}
 			<div class="bar">
-				<span class="title">{title}</span>
+				<span class="title demo-truncate">{title}</span>
 				<div class="bar-actions">
-					<button class="act" onclick={enterFullscreen} aria-label="Full screen" title="Full screen"><Icon name="fullscreen" size={16} /></button>
-					<button class="act" onclick={() => nonce++} aria-label="Run it again" title="Run it again"><Icon name="reload" size={16} /></button>
-					<button class="act" class:on={showCode} onclick={() => (showCode = !showCode)} aria-label="Show the code" title={showCode ? 'Show the widget' : 'Show the code'}><Icon name="code" size={16} /></button>
-					<button class="act" onclick={() => (expanded = false)} aria-label="Back into the conversation" title="Close (Esc)"><Icon name="x" size={18} /></button>
+					{@render controls(16)}
+					<button class="act demo-action" onclick={() => (expanded = false)} aria-label="Back into the conversation" title="Close (Esc)"><Icon name="x" size={18} /></button>
 				</div>
 			</div>
 		{/if}
@@ -135,10 +155,8 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 	</div>
 	{#if !expanded}
 		<div class="actions">
-			<button class="act" onclick={() => (expanded = true)} aria-label="Larger" title="Larger"><Icon name="expand" size={15} /></button>
-			<button class="act" onclick={enterFullscreen} aria-label="Full screen" title="Full screen"><Icon name="fullscreen" size={15} /></button>
-			<button class="act" onclick={() => nonce++} aria-label="Run it again" title="Run it again"><Icon name="reload" size={15} /></button>
-			<button class="act" class:on={showCode} onclick={() => (showCode = !showCode)} aria-label="Show the code" title={showCode ? 'Show the widget' : 'Show the code'}><Icon name="code" size={15} /></button>
+			<button class="act demo-action" onclick={() => (expanded = true)} aria-label="Larger" title="Larger"><Icon name="expand" size={15} /></button>
+			{@render controls(15)}
 		</div>
 	{/if}
 </div>
@@ -202,14 +220,9 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 		margin-top: 4px;
 	}
 	.act {
-		all: unset;
-		cursor: pointer;
-		color: var(--muted);
 		padding: 6px;
 		border-radius: 8px;
-		display: flex;
 	}
-	.act:hover,
 	.act.on {
 		background: var(--hover);
 		color: var(--text);
@@ -265,9 +278,6 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 		font-size: 15px;
 		font-weight: 600;
 		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.bar-actions {
 		display: flex;

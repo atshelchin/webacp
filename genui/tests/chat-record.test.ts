@@ -4,26 +4,24 @@
 // (@agentclientprotocol/claude-agent-acp), blocks rebuilt to the revision the other
 // browser had, the agent's replay read the same way. Synthetic records only.
 import { describe, expect, test } from 'bun:test';
-import { memoryBackend } from '../src/storage.ts';
-import type { ConversationImpl } from '../src/chat/conversation.ts';
+import type { JsonObject } from '../src/core/protocol.ts';
 import { foldThread } from '../src/chat/fold.ts';
 import { EVENT_NOTE, formatEvent } from '../src/chat/format.ts';
 import { firstPromptGuide } from '../src/chat/instructions.ts';
 import { recordSteps, recordTitle, replayEntries } from '../src/chat/record-read.ts';
-import { isInjectedTitle, outline, readPrompt, stripInjected } from '../src/chat/record.ts';
+import { isInjectedTitle, readPrompt, stripInjected } from '../src/chat/record.ts';
 import { chatStrings } from '../src/chat/strings.ts';
 import { ALL_TOOLS } from '../src/chat/tools.ts';
-import { memoryTranscripts } from '../src/chat/transcripts.ts';
-import type { FormItem, Item } from '../src/chat/types.ts';
+import type { FormItem } from '../src/chat/types.ts';
 import { memoryPrefs } from '../src/chat/util.ts';
 import { VOICE_PREAMBLE } from '../src/chat/voice.ts';
 import { World, chatAgent, promptTitle } from './fake-relay.ts';
-import { page, until } from './chat-kit.ts';
+import { until } from './chat-kit.ts';
+import { chatFixture, normal, pairedBrowser, quizDoc as quiz, tool, trackedPage } from './chat-fixture.ts';
 
 const s = chatStrings('en');
 const names = new Set(ALL_TOOLS.map((t) => t.name));
 const GUIDE = firstPromptGuide('GenUI Protocol v1. You build the user\'s UI by sending JSON documents and patches.', [{ topic: 'icons', title: 'Icons' }], 'Teach kindly.');
-import { chatFixture } from './chat-fixture.ts';
 
 const { stops } = chatFixture();
 
@@ -59,26 +57,9 @@ function writeCall(id: string, path: string, done: boolean) {
 	];
 }
 
-const quizDoc = (id: string, icon = 'book-open') => ({
-	version: 1,
-	id,
-	revision: 1,
-	title: 'Quiz',
-	state: { answer: '', feedback: '', step: 'intro' },
-	root: {
-		id: 'root',
-		type: 'card',
-		title: 'Translate',
-		children: [
-			{ id: 'icon', type: 'icon', name: icon },
-			{ id: 'answer', type: 'input', bind: 'answer', label: 'Your answer' },
-			{ id: 'check', type: 'button', text: 'Check', action: { type: 'dispatch', name: 'check_answer', label: 'Checked', payload: { answer: { bind: 'answer' } } } },
-			{ id: 'feedback', type: 'text', text: { bind: 'feedback' } },
-		],
-	},
-});
+const quizDoc = (id: string, icon = 'book-open') => quiz(id, { icon });
 const applied = (doc: string, revision: number) => JSON.stringify({ document: doc, ok: true, revision });
-const eventPrompt = (name: string, document: string, revision: number, label: string, state: Record<string, unknown>) => prompt([text(formatEvent({ type: 'event', name, document, revision, label, payload: {}, state }))]);
+const eventPrompt = (name: string, document: string, revision: number, label: string, state: JsonObject) => prompt([text(formatEvent({ type: 'event', name, document, revision, label, payload: {}, state }))]);
 
 /** The lesson as it happened on the person's real computer, in synthetic words. */
 function lessonRecord() {
@@ -303,22 +284,11 @@ describe('a record → the thread and its blocks', () => {
 
 // ---- Two browsers, one computer ------------------------------------------------------------------
 
-const tool = (name: string, args: unknown) => `!claude ${name} ${JSON.stringify(args)}`;
-
-/** A browser paired with `world`'s computer (its own key, storage and transcripts). */
-async function browser(world: World, o: Parameters<typeof page>[2] = {}) {
-	const kv = memoryBackend();
-	await world.paired(kv);
-	const p = page(world, kv, { prefs: memoryPrefs(), session: memoryPrefs(), transcripts: memoryTranscripts(), ...o });
-	stops.push(() => p.hub.stop());
-	return { ...p, kv };
-}
-
 /** Conversation in browser A: a rich reply, a block, a submit and a patch, a question answered, a title. */
 async function converse(world: World) {
-	const a = await browser(world);
+	const a = await pairedBrowser(stops, world);
 	await a.hub.start();
-	const c = a.hub.current.peek() as ConversationImpl;
+	const c = a.c();
 	await until(() => c.phase.peek() === 'ready', 'A ready');
 	await c.send(['Teach me German please', '!think The person wants a lesson.', `!say # Lesson\n\n| a | b |\n| --- | --- |\n| 1 | 2 |`, tool('set_conversation_title', { title: 'German drill' }), tool('ui_render', { document: quizDoc('quiz') }), '!say Translate it.'].join('\n'));
 	a.surfaces().set('quiz', 'answer', 'I learn every day');
@@ -334,7 +304,6 @@ async function converse(world: World) {
 }
 
 const titles = (h: { hub: { history: { peek(): { title: string }[] } } }) => h.hub.history.peek().map((e) => e.title);
-const normal = (items: readonly Item[]) => JSON.parse(JSON.stringify(outline(items)).replace(/"ask-\d+"/g, '"ask"'));
 
 describe('another browser, the same computer', () => {
 	test('the same list and the same conversation, rebuilt from the record; going on there patches the same block', async () => {
@@ -352,12 +321,12 @@ describe('another browser, the same computer', () => {
 		const keptA = normal(c.items.peek());
 		const docA = a.surfaces().snapshotOf('quiz');
 		// Browser B: another key, nothing kept.
-		const b = await browser(world);
+		const b = await pairedBrowser(stops, world);
 		await b.hub.start();
 		await until(() => b.hub.history.peek()[0]?.title === 'German drill', 'B titled by the record');
 		expect(titles(b)).toEqual(titles(a));
 		expect(b.hub.history.peek()[0]).toMatchObject({ titleBy: 'agent' });
-		const d = b.hub.current.peek() as ConversationImpl;
+		const d = b.c();
 		await until(() => d.phase.peek() === 'ready');
 		const loads = state.loads.length;
 		await b.hub.openHistory(id);
@@ -390,17 +359,16 @@ describe('another browser, the same computer', () => {
 		const entries = world.recorder!.list();
 		const prefs = memoryPrefs();
 		// The list as an earlier visit of this browser left it.
-		const b = await browser(world, { prefs });
+		const b = await pairedBrowser(stops, world, { prefs });
 		await b.hub.start();
 		await until(() => b.hub.history.peek().length === 1);
 		b.hub.stop();
 		// A slow connection: the list is on screen before the computer answers.
 		const verify = world.verify.bind(world);
 		world.verify = async (...args) => (await Bun.sleep(150), verify(...args));
-		const again = page(world, b.kv, { prefs, session: memoryPrefs(), transcripts: memoryTranscripts() });
-		stops.push(() => again.hub.stop());
+		const again = trackedPage(stops, world, b.kv, { prefs });
 		const started = again.hub.start();
-		const d = again.hub.current.peek() as ConversationImpl;
+		const d = again.c();
 		await until(() => again.hub.history.peek().length === 1, 'the list kept here');
 		expect(d.status.peek()).not.toBe('online'); // the person clicks before the connection is up
 		// When the agent is asked to reopen it (behind the conversation), it is already on screen.
@@ -436,7 +404,7 @@ describe('another browser, the same computer', () => {
 			['quiet', ''],
 		]);
 		const prefs = memoryPrefs();
-		const b = await browser(world, { prefs });
+		const b = await pairedBrowser(stops, world, { prefs });
 		let reads = 0;
 		const read = world.handlers['_webacp/conversations/read']!;
 		world.handlers['_webacp/conversations/read'] = (p, conn, m) => (reads++, read(p, conn, m));
@@ -445,11 +413,11 @@ describe('another browser, the same computer', () => {
 		await Bun.sleep(30);
 		expect(titles(b)).toEqual(['按我的水平上一节课']); // "quiet" read and found empty: not listed
 		expect(reads).toBe(2);
-		await b.hub.loadRecorded(b.hub.current.peek() as ConversationImpl);
+		await b.hub.loadRecorded(b.c());
 		await Bun.sleep(30);
 		expect(reads).toBe(2); // cached per conversation and change
 		rec.pageSaid({ id: 2, method: 'session/prompt', params: { sessionId: 'old1', prompt: [text('more')] } });
-		await b.hub.loadRecorded(b.hub.current.peek() as ConversationImpl);
+		await b.hub.loadRecorded(b.c());
 		await until(() => reads === 3, 'read again after a change');
 		expect(titles(b)).toEqual(['按我的水平上一节课']);
 	});
@@ -457,15 +425,15 @@ describe('another browser, the same computer', () => {
 	test('no record (a device without app folders): the agent\'s replay is shown through the same reading', async () => {
 		const world = await new World().local();
 		const state = chatAgent(world, { workspace: false });
-		const a = await browser(world);
+		const a = await pairedBrowser(stops, world);
 		await a.hub.start();
-		const c = a.hub.current.peek() as ConversationImpl;
+		const c = a.c();
 		await until(() => c.phase.peek() === 'ready');
 		await c.send(`hello there\n${tool('ui_render', { document: quizDoc('quiz') })}`);
 		const entry = a.hub.history.peek()[0]!;
-		const b = await browser(world);
+		const b = await pairedBrowser(stops, world);
 		await b.hub.start();
-		const d = b.hub.current.peek() as ConversationImpl;
+		const d = b.c();
 		await until(() => d.phase.peek() === 'ready');
 		b.hub.commitHistory([entry]);
 		await b.hub.openHistory(entry.sessionId);

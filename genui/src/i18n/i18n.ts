@@ -4,6 +4,7 @@
 // strings only lazily loaded views read are in ./i18n-more.ts.
 // `{name}` placeholders are filled by `t()`; results go into textContent only;
 // `backticks` mark inline code where a view renders them (withCode).
+import { loadOnce } from '../load-once.ts';
 import { fill } from '../chat/strings.ts';
 import type { MoreStrings } from './i18n-more.ts';
 
@@ -175,7 +176,7 @@ const en = {
 	talk: 'Talk',
 	openingMic: 'Opening microphone…',
 	queuePrompt: 'Queue',
-	voicePermission: 'During a call, the app automatically selects “Allow once” when available.',
+	voicePermission: 'During a call, read-only actions are allowed once automatically; commands and edits still ask.',
 	voiceOn: 'Voice call · {computer}',
 	voiceConversation: 'Voice conversation',
 	recording: 'Recording',
@@ -313,18 +314,13 @@ export function langOf(locale: 'auto' | 'zh' | 'en', language = globalThis.navig
 	return locale === 'auto' ? (/^zh\b/i.test(language) ? 'zh' : 'en') : locale;
 }
 
-let zhLoading: Promise<typeof import('./i18n-zh.ts')> | null = null;
+const loadZh = loadOnce(() => import('./i18n-zh.ts'));
 
 /** Loads the strings of `lang` (the entry carries English only; Chinese is a chunk that
  * src/app/boot.ts preloads when this browser showed Chinese last time). Chinese: its module,
  * for the labels it carries besides the tables. */
 export function loadLanguage(lang: 'zh' | 'en'): Promise<typeof import('./i18n-zh.ts') | null> {
-	if (lang !== 'zh') return Promise.resolve(null);
-	zhLoading ??= import('./i18n-zh.ts').catch((e) => {
-		zhLoading = null;
-		throw e;
-	});
-	return zhLoading;
+	return lang === 'zh' ? loadZh() : Promise.resolve(null);
 }
 
 /** The page's strings for a locale: Chinese once loaded (loadLanguage), else English. */

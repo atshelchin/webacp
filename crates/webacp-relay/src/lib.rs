@@ -203,6 +203,13 @@ async fn connect_device(req: Request, env: &Env, url: &Url) -> Result<Response> 
 /// `GET /v1/connect?device&key&ts&sig`: a browser, signed with its key. The
 /// device's object then checks the pairing and the origin.
 async fn connect_browser(req: Request, env: &Env, url: &Url) -> Result<Response> {
+    if !req
+        .headers()
+        .get("Upgrade")?
+        .is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
+    {
+        return Response::error("Expected a WebSocket upgrade", 426);
+    }
     let (Some(device), Some(key), Some(ts), Some(sig)) = (
         query(url, "device"),
         query(url, "key"),
@@ -463,9 +470,17 @@ impl DurableObject for Device {
         match ws.deserialize_attachment::<Peer>()? {
             Some(Peer::Device) => self.on_device_frame(&text),
             Some(Peer::Browser(info)) => {
+                if text.len() > proto::MAX_PAYLOAD {
+                    close_browser(&ws, 1009, "Message exceeds the relay's size limit");
+                    return Ok(());
+                }
                 match self.device(None) {
-                    Some(device) => device.send_with_str(proto::encode(info.channel, &text))?,
-                    None => ws.send_with_str(proto::status_notification(false))?,
+                    Some(device) => {
+                        let _ = device.send_with_str(proto::encode(info.channel, &text));
+                    }
+                    None => {
+                        let _ = ws.send_with_str(proto::status_notification(false));
+                    }
                 }
                 Ok(())
             }
@@ -576,6 +591,14 @@ impl Device {
             }
         }
 
+        const MAX_BROWSERS_PER_DEVICE: usize = 128;
+        if open_websockets(&self.state, BROWSER_TAG).len() >= MAX_BROWSERS_PER_DEVICE {
+            return refuse_socket(
+                close::BAD_REQUEST,
+                "Too many open connections to this device",
+            );
+        }
+
         let pair = WebSocketPair::new()?;
         let server = &pair.server;
         let channel = self.free_channel();
@@ -591,10 +614,12 @@ impl Device {
         );
         server.serialize_attachment(Peer::Browser(info.clone()))?;
         let device = self.device(None);
-        if let Some(device) = &device {
-            device.send_with_str(Control::Open(info).frame())?;
-        }
-        server.send_with_str(proto::status_notification(device.is_some()))?;
+        let online = if let Some(device) = &device {
+            device.send_with_str(Control::Open(info).frame()).is_ok()
+        } else {
+            false
+        };
+        let _ = server.send_with_str(proto::status_notification(online));
         Response::from_websocket(pair.client)
     }
 
@@ -641,7 +666,7 @@ impl Device {
         }
         // A channel whose browser is gone: drop the frame.
         for browser in open_websockets(&self.state, &channel_tag(channel)) {
-            browser.send_with_str(payload)?;
+            let _ = browser.send_with_str(payload);
         }
         Ok(())
     }

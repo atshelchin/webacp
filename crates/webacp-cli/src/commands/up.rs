@@ -159,8 +159,13 @@ pub async fn up(
     let roots = roots
         .iter()
         .map(|r| {
-            r.canonicalize()
-                .with_context(|| format!("folder {}", r.display()))
+            let real = r
+                .canonicalize()
+                .with_context(|| format!("folder {}", r.display()))?;
+            if !real.is_dir() {
+                anyhow::bail!("{} is not a folder", r.display());
+            }
+            Ok(real)
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     let identity = home.identity()?;
@@ -194,11 +199,15 @@ pub async fn up(
             Ok(())
         }
     };
+    if restarting {
+        tracing::info!("restarting into the new version");
+        // Keep polling the relay connection briefly so final replies (such as
+        // `_webacp/update`'s `{ "updated": true }`) flush over the WebSocket.
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(300), &mut connection).await;
+    }
     cfg.running.end_all();
     status::remove(&cfg.home);
     if restarting {
-        tracing::info!("restarting into the new version");
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await; // let the last replies out
         update::restart()?;
         return Ok(()); // Windows: the new process runs on its own
     }

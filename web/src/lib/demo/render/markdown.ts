@@ -31,9 +31,16 @@ const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;
  * file://, or a relative one, from the conversation's folder). Opened on the device by the page, not navigated to. */
 function localPath(href: string): string {
 	if (!href.startsWith('file://')) return withoutLine(safeDecode(href));
-	const path = decodeURIComponent(href.slice('file://'.length));
+	const path = safeDecodeComponent(href.slice('file://'.length));
 	return withoutLine(/^\/[A-Za-z]:[\\/]/.test(path) ? path.slice(1) : path); // file:///C:/… is C:/…
 }
+const safeDecodeComponent = (s: string) => {
+	try {
+		return decodeURIComponent(s);
+	} catch {
+		return s;
+	}
+};
 const safeDecode = (s: string) => {
 	try {
 		return decodeURI(s);

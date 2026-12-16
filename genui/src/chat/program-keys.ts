@@ -68,17 +68,22 @@ export function createProgramKeys(hub: HubImpl): ProgramKeys {
 		return { can: true };
 	});
 
+	let prepareGen = 0;
+
 	async function prepare(): Promise<void> {
 		if (pending) return;
+		const gen = prepareGen;
 		preparing ??= (async () => {
 			// Extractable: its seed goes into the secret string once, and nowhere else.
 			const keys = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;
-			pending = { keys, pub: b64url(await crypto.subtle.exportKey('raw', keys.publicKey)) };
+			const pub = b64url(await crypto.subtle.exportKey('raw', keys.publicKey));
+			if (gen === prepareGen) pending = { keys, pub };
 		})().finally(() => (preparing = null));
 		return preparing;
 	}
 
 	function discard() {
+		prepareGen++;
 		pending = null;
 	}
 
@@ -94,9 +99,17 @@ export function createProgramKeys(hub: HubImpl): ProgramKeys {
 		// key cannot be added to the owner's other computers.
 		const computer = hub.deviceNow();
 		if (!computer?.pub) throw new ProgramKeyError('offline');
-		if (!pending) await prepare(); // not ready yet: the popup may then be blocked (said so below)
-		const pair = pending!;
+		let pair = pending;
 		pending = null; // one key per attempt, used or not
+		if (!pair) {
+			await prepare(); // not ready yet: the popup may then be blocked (said so below)
+			pair = pending;
+			pending = null;
+		}
+		if (!pair) {
+			const keys = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+			pair = { keys, pub: b64url(await crypto.subtle.exportKey('raw', keys.publicKey)) };
+		}
 		let grant: Awaited<ReturnType<NonNullable<typeof link.programGrant>>>;
 		try {
 			grant = await link.programGrant!(pair.pub, days, computer.id);

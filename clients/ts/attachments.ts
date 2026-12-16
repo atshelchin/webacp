@@ -115,11 +115,16 @@ export const browserCodec: ImageCodec = {
 		return { width: bitmap.width, height: bitmap.height, source: bitmap };
 	},
 	async shrink(source, maxSide, quality) {
-		const image = source instanceof Blob ? await createImageBitmap(source) : source;
-		const any = image as any;
-		const width = any.videoWidth || any.naturalWidth || any.width;
-		const height = any.videoHeight || any.naturalHeight || any.height;
-		return jpeg(image, width, height, maxSide, quality, 1);
+		const created = source instanceof Blob ? await createImageBitmap(source) : null;
+		const image = created ?? (source as CanvasImageSource);
+		try {
+			const any = image as any;
+			const width = any.videoWidth || any.naturalWidth || any.width;
+			const height = any.videoHeight || any.naturalHeight || any.height;
+			return jpeg(image, width, height, maxSide, quality, 1);
+		} finally {
+			created?.close();
+		}
 	},
 	dataUrl: readDataUrl,
 };

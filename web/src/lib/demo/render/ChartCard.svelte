@@ -16,6 +16,7 @@
 	// A data chart the page draws (a semantic component): the agent gives
 	// the numbers, the page decides how it looks, in the page's palette.
 	// Hover (or tap) shows the values.
+	import '../ui/controls.css';
 	import { onSchemeChange, palette, slotColor } from './palette.ts';
 	let { spec }: { spec: ChartSpec } = $props();
 
@@ -37,15 +38,23 @@
 		return unit ? `${text}${unit === '%' ? '%' : ` ${unit}`}` : text;
 	};
 	function ticks(min: number, max: number, count = 5): number[] {
+		if (!Number.isFinite(min) || !Number.isFinite(max)) [min, max] = [0, 1];
+		if (min > max) [min, max] = [max, min];
 		if (min === max) [min, max] = [min - 1, max + 1];
 		const step0 = (max - min) / count;
 		const mag = 10 ** Math.floor(Math.log10(step0));
 		const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= step0) ?? 10 * mag;
+		if (!Number.isFinite(step) || step <= 0) return [min, max];
 		// From a step at or below the lowest value to one at or above the highest.
 		const out: number[] = [];
 		const top = Math.ceil(max / step - 1e-9) * step;
-		for (let v = Math.floor(min / step + 1e-9) * step; v <= top + step * 1e-9; v += step) out.push(+v.toFixed(10));
-		return out;
+		for (let v = Math.floor(min / step + 1e-9) * step; v <= top + step * 1e-9 && out.length < 64; ) {
+			out.push(+v.toFixed(10));
+			const next = v + step;
+			if (next <= v) break;
+			v = next;
+		}
+		return out.length ? out : [min, max];
 	}
 	const value = (d: number | null | [number, number]) => (Array.isArray(d) ? d[1] : d);
 	const pairs = $derived(series.some((s) => s.data.some((d) => Array.isArray(d))));
@@ -237,7 +246,7 @@
 		{#if tipRows}
 			<div class="tip" style:left="{Math.min(tip.x + 14, width - 170)}px" style:top="{Math.max(tip.y - 10, 0)}px">
 				<div class="tip-title">{tipRows.title}</div>
-				{#each tipRows.rows as r, i (i)}<div class="tip-row"><i style:background={r.color}></i><span>{r.name}</span><b>{r.text}</b></div>{/each}
+				{#each tipRows.rows as r, i (i)}<div class="tip-row"><i style:background={r.color}></i><span class="demo-truncate">{r.name}</span><b>{r.text}</b></div>{/each}
 			</div>
 		{/if}
 	</div>
@@ -338,9 +347,6 @@
 	.tip-row span {
 		flex: 1;
 		color: var(--muted);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	figcaption {
 		display: flex;

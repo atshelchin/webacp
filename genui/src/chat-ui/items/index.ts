@@ -2,6 +2,7 @@
 // ./types.ts) in its own file and add it here; the thread does the rest.
 // Kinds that rarely show (permission and device cards, opened files, update
 // cards) are chunks of their own: their view comes the first time one shows.
+import { loadOnce } from '../../load-once.ts';
 import type { Conversation, Item, ItemKind } from '../../chat/types.ts';
 import type { Ctx } from '../context.ts';
 import { h } from '../dom.ts';
@@ -17,24 +18,17 @@ type Factory<K extends ItemKind> = ItemFactory<Extract<Item, { kind: K }>>;
 
 /** A view whose code is a chunk: an empty row until it comes, then the real view in its place
  * (`el` is whichever is shown now; the thread places it at its next paint). */
-function lazyView<K extends ItemKind>(load: () => Promise<Factory<K>>): Factory<K> {
-	let real: Factory<K> | null = null;
-	let loading: Promise<Factory<K>> | null = null;
+function lazyView<K extends ItemKind>(importer: () => Promise<Factory<K>>): Factory<K> {
+	const load = loadOnce(importer);
 	return (item, place, ctx: Ctx, c: Conversation) => {
+		const real = load.now();
 		if (real) return real(item, place, ctx, c);
 		// Holds about the card's height until its code comes (chat.css `[data-lazy]`): what follows does not jump.
 		const shell = h('div', 'c-item c-lazy');
 		shell.dataset.lazy = item.kind;
 		let view: ItemView<typeof item> | null = null;
 		let gone = false;
-		loading ??= load().then(
-			(f) => (real = f),
-			(e) => {
-				loading = null;
-				throw e;
-			},
-		);
-		loading.then(
+		load().then(
 			(f) => {
 				if (gone) return;
 				view = f(item, place, ctx, c);

@@ -83,8 +83,31 @@ impl Home {
         self.ensure_dir()?;
         let mut seed = [0u8; 32];
         getrandom::fill(&mut seed).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
-        write_private(&path, &auth::b64(&seed))?;
-        Ok(Identity::new(SigningKey::from_bytes(&seed)))
+        // Use create_new so concurrent first runs never overwrite each other's device key.
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        match opts.open(&path) {
+            Ok(mut file) => {
+                use std::io::Write as _;
+                file.write_all(auth::b64(&seed).as_bytes())
+                    .with_context(|| format!("writing {}", path.display()))?;
+                Ok(Identity::new(SigningKey::from_bytes(&seed)))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let text = std::fs::read_to_string(&path)
+                    .with_context(|| format!("reading {}", path.display()))?;
+                let seed = auth::unb64(text.trim())
+                    .and_then(|b| <[u8; 32]>::try_from(b).ok())
+                    .with_context(|| format!("{} is not a webacp device key", path.display()))?;
+                Ok(Identity::new(SigningKey::from_bytes(&seed)))
+            }
+            Err(e) => Err(e).with_context(|| format!("creating {}", path.display())),
+        }
     }
 
     pub fn config(&self) -> anyhow::Result<Config> {
@@ -104,7 +127,7 @@ impl Home {
             "# webacp settings. `webacp pair` and `webacp up --root` update this file.\n{}",
             toml::to_string(config)?
         );
-        std::fs::write(self.dir.join("config.toml"), text)?;
+        crate::paths::replace(&self.dir.join("config.toml"), text.as_bytes())?;
         Ok(())
     }
 
@@ -128,19 +151,10 @@ impl Home {
     /// As [`Home::write_private_file`], whole or not at all: written beside
     /// it, then moved into its place.
     pub fn replace_private_file(&self, name: &str, text: &str) -> anyhow::Result<()> {
-        use std::io::Write as _;
         self.ensure_dir()?;
-        // Two writers can share a PID. Never unlink another writer's staging file.
-        let nonce = getrandom::u64().map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
-        let part = self.dir.join(format!(".{name}.{nonce:016x}"));
-        let mut file = private_options().create_new(true).open(&part)?;
-        let written = file.write_all(text.as_bytes());
-        drop(file);
-        let result = written.and_then(|()| std::fs::rename(&part, self.dir.join(name)));
-        if result.is_err() {
-            let _ = std::fs::remove_file(&part);
-        }
-        result.with_context(|| format!("writing {}", self.dir.join(name).display()))
+        let target = self.dir.join(name);
+        crate::paths::replace_with(&target, text.as_bytes(), private_options())
+            .with_context(|| format!("writing {}", target.display()))
     }
 
     /// A stable lock file beside the files replaced during an edit. The
@@ -472,6 +486,30 @@ mod tests {
                 .unwrap()
                 .contains("allow_unencrypted_pages = true")
         );
+    }
+
+    #[test]
+    fn concurrent_private_replacements_leave_one_complete_private_file() {
+        let home = temp_home("private-replace");
+        let start = std::sync::Barrier::new(2);
+        let versions = ["a".repeat(128_000), "b".repeat(65_000)];
+        std::thread::scope(|scope| {
+            for text in &versions {
+                scope.spawn(|| {
+                    start.wait();
+                    home.replace_private_file("shared", text).unwrap();
+                });
+            }
+        });
+        let path = home.dir().join("shared");
+        assert!(versions.contains(&std::fs::read_to_string(&path).unwrap()));
+        assert_eq!(home.dir().read_dir().unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        std::fs::remove_dir_all(home.dir()).unwrap();
     }
 
     #[test]

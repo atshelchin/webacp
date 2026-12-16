@@ -160,10 +160,29 @@ impl Channel {
     /// pages on the agent see it. `hidden`: the device's own words, for the
     /// agent only.
     pub(super) fn call_prompt(&mut self, id: String, mut message: Value, hidden: Vec<Value>) {
+        // Check page-supplied voice prompt blocks with the same setup-command guard
+        // and strip any client-supplied `_meta.webacp` before appending device `hidden`.
+        if let Some(text) = crate::agents::guard::refusal(
+            "session/prompt",
+            message.get("params"),
+            self.may_manage(),
+        ) {
+            tracing::warn!(channel = self.channel(), "refused voice prompt: {text}");
+            let effects = self
+                .call
+                .as_mut()
+                .map(|call| call.agent_said(&json!({ "id": id, "error": { "message": text } })))
+                .unwrap_or_default();
+            self.call_effects(effects);
+            return;
+        }
         if let Some(prompt) = message
             .pointer_mut("/params/prompt")
             .and_then(Value::as_array_mut)
         {
+            prompt
+                .iter_mut()
+                .for_each(crate::workspace::record::recorded_mark);
             prompt.extend(hidden);
         }
         self.own_prompts.insert(id.clone());

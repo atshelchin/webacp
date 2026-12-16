@@ -45,6 +45,21 @@ fn temp(name: &str) -> PathBuf {
 }
 
 #[test]
+fn index_replacement_leaves_existing_temporary_files_alone() {
+    let dir = temp("index-temp");
+    std::fs::create_dir(&dir).unwrap();
+    let old = dir.join(".index.json.tmp");
+    std::fs::write(&old, "kept").unwrap();
+    for title in ["first", "second"] {
+        update_index(&dir, "s", |entry| entry["title"] = json!(title));
+        assert_eq!(entry(&dir, "s").unwrap()["title"], title);
+    }
+    assert_eq!(std::fs::read_to_string(old).unwrap(), "kept");
+    assert_eq!(dir.read_dir().unwrap().count(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn concurrent_appends_keep_one_complete_message_per_line() {
     let dir = temp("concurrent-appends");
     std::fs::create_dir(&dir).unwrap();

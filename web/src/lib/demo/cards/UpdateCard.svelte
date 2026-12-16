@@ -1,6 +1,8 @@
 <script lang="ts">
 	// A computer whose webacp is too old to update itself (before 0.1.2):
 	// the one command that updates it. From then on it keeps itself current.
+	import './requests.css';
+	import '../ui/controls.css';
 	import Icon from '../ui/Icon.svelte';
 	import { updateCommands } from '../../../../../clients/ts/install.ts';
 	import { atLeast, type Chat } from '../chat/chat.svelte.ts';
@@ -15,7 +17,7 @@
 	}
 </script>
 
-<div class="card" class:done>
+<div class="card demo-request" class:done>
 	{#if done}
 		<div class="head"><Icon name="check" size={16} /> webacp on {device} is now {chat.info?.version}, and keeps itself up to date. Send it again.</div>
 	{:else}
@@ -25,7 +27,7 @@
 			<div class="cmd">
 				<span class="os">{i ? 'Windows' : 'macOS / Linux'}</span>
 				<code>{command}</code>
-				<button onclick={() => copy(command)} aria-label="Copy"><Icon name={copied === command ? 'check' : 'copy'} size={14} /></button>
+				<button class="demo-icon" onclick={() => copy(command)} aria-label="Copy"><Icon name={copied === command ? 'check' : 'copy'} size={14} /></button>
 			</div>
 		{/each}
 		<p class="small">This page notices when it is done.</p>
@@ -34,10 +36,6 @@
 
 <style>
 	.card {
-		border: 1px solid var(--accent-line);
-		background: var(--accent-soft);
-		border-radius: 12px;
-		padding: 14px 16px;
 		display: grid;
 		gap: 8px;
 		font-size: 14px;
@@ -48,8 +46,6 @@
 		color: var(--ok);
 	}
 	.head {
-		display: flex;
-		align-items: center;
 		gap: 8px;
 		font-weight: 550;
 	}
@@ -84,17 +80,8 @@
 		white-space: nowrap;
 	}
 	button {
-		all: unset;
-		cursor: pointer;
-		display: grid;
-		place-items: center;
 		width: 28px;
 		height: 28px;
 		border-radius: 6px;
-		color: var(--muted);
-	}
-	button:hover {
-		background: var(--hover);
-		color: var(--text);
 	}
 </style>

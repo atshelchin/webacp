@@ -3,6 +3,7 @@
 // toasts. A port of the webacp demo's `Hub` + `Shared`. Several conversations
 // run at once, each with its own connection and agent; past the device's
 // agent limit the least recently used idle background one ends its agent.
+import { loadOnce } from '../load-once.ts';
 import type { Json } from '../core/protocol.ts';
 import { runtimeGuide } from '../core/runtime.ts';
 import { batch, computed, effect, signal, type ReadonlySignal, type Signal } from '../signal.ts';
@@ -708,32 +709,18 @@ export class HubImpl implements Hub {
 		return c.status.peek() === 'online' ? c.connection : null;
 	}
 
-	#tasks: Promise<TasksEngine> | null = null;
+	#tasks = loadOnce(async () => (await import('./tasks.ts')).createTasks(this));
 
 	/** Scheduled tasks: their code is a chunk, loaded when the computer has them or a view asks. */
 	tasks(): Promise<TasksEngine> {
-		this.#tasks ??= import('./tasks.ts').then(
-			(m) => m.createTasks(this),
-			(error) => {
-				this.#tasks = null;
-				throw error;
-			},
-		);
-		return this.#tasks;
+		return this.#tasks();
 	}
 
-	#push: Promise<Push> | null = null;
+	#push = loadOnce(async () => (await import('./push.ts')).createPush(this));
 
 	/** Notifications while the page is closed: a chunk, loaded when it is on or a view asks. */
 	push(): Promise<Push> {
-		this.#push ??= import('./push.ts').then(
-			(m) => m.createPush(this),
-			(error) => {
-				this.#push = null;
-				throw error;
-			},
-		);
-		return this.#push;
+		return this.#push();
 	}
 
 	/** `_webacp/tasks/changed` from the computer. */
@@ -771,19 +758,12 @@ export class HubImpl implements Hub {
 		return this.#accountConnection();
 	}
 
-	#programKeys: Promise<ProgramKeys> | null = null;
+	#programKeys = loadOnce(async () => (await import('./program-keys.ts')).createProgramKeys(this));
 
 	/** Program keys: their code is a chunk, loaded the first time the Programs panel asks. */
 	programKeys(): Promise<ProgramKeys | null> {
 		if (this.options.programKeys === false) return Promise.resolve(null);
-		this.#programKeys ??= import('./program-keys.ts').then(
-			(m) => m.createProgramKeys(this),
-			(error) => {
-				this.#programKeys = null;
-				throw error;
-			},
-		);
-		return this.#programKeys;
+		return this.#programKeys();
 	}
 
 	async signedInBrowsers(): Promise<SignedInBrowser[] | null> {
@@ -922,7 +902,7 @@ export class HubImpl implements Hub {
 		const entry = typeof target === 'string' ? this.history.peek().find((h) => h.sessionId === target) : target;
 		if (!entry) return;
 		// A task's result is seen once its conversation is opened.
-		void this.#tasks?.then((t) => t.sawSession(entry.sessionId)).catch(() => {});
+		void this.#tasks.started()?.then((t) => t.sawSession(entry.sessionId)).catch(() => {});
 		const live = this.conversations.peek().find((c) => c.conversationId.peek() === entry.sessionId);
 		if (live) return this.#show(live);
 		const cur = this.current.peek();

@@ -3,10 +3,10 @@
 // to. Text only: the scanning (camera, photos) is each app's.
 
 const INVITE = /^[A-Za-z0-9_-]{16,64}$/;
-const RELAY = /^wss?:\/\/[^\s/?#]+\/?$/;
+const RELAY = /^wss?:\/\/[^\s/?#@]+\/?$/;
 
-/** The relay of an invitation: a bare `ws(s)://host[:port]` origin, without the trailing slash; else undefined. */
-const relayOf = (relay: string | null | undefined) => (relay && RELAY.test(relay) ? relay.replace(/\/$/, '') : undefined);
+/** The relay of an invitation: a bare `wss://host[:port]` (or loopback `ws://`) origin, without the trailing slash; else undefined. */
+const relayOf = (relay: string | null | undefined) => (relay ? validRelay(relay) ?? undefined : undefined);
 
 /** The invitation in a scanned text: `webacp:join?invite=…&relay=…`, or a link with `#join=…` (`webacp link --app`). */
 export function parseInvitation(text: string): { invite: string; relay?: string } | null {

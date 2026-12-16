@@ -13,4 +13,4 @@ export const json = (value: unknown): ToolResult => ({
 
 export const toolError = (value: string, extra: Record<string, unknown> = {}): ToolResult => ({ content: [{ type: 'text', text: value }], structuredContent: { ok: false, ...extra }, isError: true });
 
-export const object = (properties: Record<string, unknown> = {}, required: string[] = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}) });
+export { object } from '../../../clients/ts/tool-schemas.ts';

@@ -72,9 +72,9 @@ describe('a voice call on the computer: the conversation', () => {
 		expect(state.prompts).toHaveLength(0);
 	});
 
-	test('a pending permission stays unanswered while the microphone opens or is denied', async () => {
+	test('a pending read-only permission stays unanswered while the microphone opens or is denied', async () => {
 		const { c, state } = await ready({ version: '0.6.0' });
-		const turn = c.send('!permission');
+		const turn = c.send('!permission read');
 		await until(() => c.waitingItem.peek()?.kind === 'permission');
 		let deny!: () => void;
 		c.env.openMic = () => new Promise((_, reject) => deny = () => reject(new Error('Permission denied')));
@@ -204,10 +204,9 @@ describe('a voice call on the computer: the conversation', () => {
 		const { c, world } = await ready({ calls: true });
 		const conn = world.conns.at(-1)!;
 		for (const params of [null, 42, { turn: 5, text: {} }, { turn: 'x', text: '' }]) {
-			await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/heard', params });
-			await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/turn_ended', params });
-			await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/barge', params });
-			await conn.send({ jsonrpc: '2.0', method: '_webacp/speech/audio', params });
+			for (const method of ['_webacp/voice/heard', '_webacp/voice/turn_ended', '_webacp/voice/barge', '_webacp/speech/audio']) {
+				await conn.send({ jsonrpc: '2.0', method, params });
+			}
 		}
 		expect(c.items.peek().some((i) => i.kind === 'user')).toBe(false);
 		await c.send('still fine');

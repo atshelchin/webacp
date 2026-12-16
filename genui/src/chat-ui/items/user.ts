@@ -1,5 +1,6 @@
 // The person's message: attachments (image thumbnails, pasted-text cards, file
 // chips), a voice message (./voice.ts), and the text in a right-aligned bubble.
+import { loadOnce } from '../../load-once.ts';
 import { lineCount } from '../../chat/index.ts';
 import type { UserItem } from '../../chat/types.ts';
 import { t } from '../../i18n/i18n.ts';
@@ -7,24 +8,16 @@ import { h, icon } from '../dom.ts';
 import type { ItemFactory } from './types.ts';
 import type { VoiceBubble } from './voice.ts';
 
-type VoiceModule = typeof import('./voice.ts');
-let voiceModule: VoiceModule | null = null;
-let voiceLoading: Promise<VoiceModule> | null = null;
+const loadVoice = loadOnce(() => import('./voice.ts'));
 
 /** The voice row (./voice.ts, a chunk): an empty row of the same shape until its code comes. */
-function voiceBubble(a: NonNullable<UserItem['audio']>, s: Parameters<VoiceModule['voiceBubble']>[1]): VoiceBubble {
+function voiceBubble(a: NonNullable<UserItem['audio']>, s: Parameters<typeof import('./voice.ts').voiceBubble>[1]): VoiceBubble {
+	const voiceModule = loadVoice.now();
 	if (voiceModule) return voiceModule.voiceBubble(a, s);
 	const shell = h('div', 'c-voice');
 	let real: VoiceBubble | null = null;
 	let gone = false;
-	voiceLoading ??= import('./voice.ts').then(
-		(m) => (voiceModule = m),
-		(e) => {
-			voiceLoading = null;
-			throw e;
-		},
-	);
-	voiceLoading.then(
+	loadVoice().then(
 		(m) => {
 			if (gone) return;
 			real = m.voiceBubble(a, s);

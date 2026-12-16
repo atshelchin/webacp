@@ -28,7 +28,6 @@ import { installCommands } from '../../../../../clients/ts/install.ts';
 import type { WebAcp, DeviceStatus } from '../../webacp.ts';
 import type { Device } from '../../pairing.ts';
 import type { Host } from '../tools/tools.ts';
-import { placedInMessage } from '../render/blocks.ts';
 import type { Hub } from './hub.svelte.ts';
 import type { Shared } from './shared.svelte.ts';
 import type { AgentInfo, ConfigChoice, Item, Mode, Queued, Restored, WaitingItem } from './types.ts';
@@ -180,15 +179,14 @@ export class Chat implements Host {
 	get agent(): AgentInfo | undefined {
 		return this.info?.agents.find((a) => a.id === this.agentId);
 	}
+	readonly waitingCards = $derived(this.turns.waitingCards);
 	get waitingPermissions() {
-		return this.items.filter((i): i is Extract<Item, { kind: 'permission' }> => i.kind === 'permission' && !i.answer);
+		return this.waitingCards.filter((i) => i.kind === 'permission');
 	}
 	/** A card in this conversation that waits for the person (a permission,
 	 * a form, a device action), else undefined. */
 	get waitingItem(): WaitingItem | undefined {
-		return this.items.find(
-			(i) => (i.kind === 'permission' && !i.answer) || (i.kind === 'form' && i.values === undefined) || (i.kind === 'device' && !i.outcome)
-		) as WaitingItem | undefined;
+		return this.waitingCards[0];
 	}
 	get waiting(): boolean {
 		return !!this.waitingItem;
@@ -200,9 +198,7 @@ export class Chat implements Host {
 	}
 	/** The figures the agent placed in its messages ({{fig-N}}): shown there, not where they were made. */
 	get placedFigures(): Set<string> {
-		const placed = new Set<string>();
-		for (const item of this.items) if (item.kind === 'agent') for (const id of placedInMessage(item)) placed.add(id);
-		return placed;
+		return this.turns.placedFigures;
 	}
 
 	// ---- Transcript --------------------------------------------------------------

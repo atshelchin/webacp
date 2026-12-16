@@ -120,7 +120,14 @@ pub async fn status(home: Home) -> anyhow::Result<()> {
     };
     println!("{}", p.row("Folders", &folders, W));
     let apps = home.pairings()?.len();
-    let grants = home.grants().unwrap_or_default();
+    let now = home::now_ms();
+    let revoked = home.revoked().unwrap_or_default();
+    let grants: Vec<_> = home
+        .grants()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|g| g.expires > now && !revoked.refuses(g, now))
+        .collect();
     let programs = grants
         .iter()
         .filter(|g| g.kind == account::Kind::Program)

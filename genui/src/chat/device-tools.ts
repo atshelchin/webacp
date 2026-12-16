@@ -3,28 +3,26 @@
 // conversation that they must act on (`device` item); the others run at once,
 // with the browser's own prompt where it has one (location, clipboard). What a card's
 // answer becomes (./device-result.ts) is loaded when one is answered.
+import { deviceSchemas } from '../../../clients/ts/tool-schemas.ts';
 import { json, object, text, toolError } from './results.ts';
 import type { PageTool } from './tools.ts';
 import { clip, message } from './util.ts';
 
+const device = (name: keyof typeof deviceSchemas) => ({
+	name, group: 'device' as const, ...deviceSchemas[name](),
+});
 
 const KINDS = ['qr', 'lumen'] as const;
 
 export const DEVICE_TOOLS: PageTool[] = [
 	{
-		name: 'device_info',
-		group: 'device',
-		description: "The person's browser and device: language, time zone and local time, screen and window size, color scheme, platform, online state, battery if known.",
-		inputSchema: object(),
+		...device('device_info'),
 		async run(_args, host) {
 			return json(await host.env.device.info());
 		},
 	},
 	{
-		name: 'get_location',
-		group: 'device',
-		description: "The person's current location from the browser (the browser asks them first).",
-		inputSchema: object({ precise: { type: 'boolean', description: 'Ask for high accuracy (GPS).' } }),
+		...device('get_location'),
 		async run(args, host) {
 			try {
 				return json(await host.env.device.location(args.precise === true));
@@ -34,10 +32,7 @@ export const DEVICE_TOOLS: PageTool[] = [
 		},
 	},
 	{
-		name: 'clipboard_read',
-		group: 'device',
-		description: "Read the text on the person's clipboard (the browser may ask them).",
-		inputSchema: object(),
+		...device('clipboard_read'),
 		async run(_args, host) {
 			try {
 				return text(await host.env.device.clipboardRead());
@@ -47,12 +42,10 @@ export const DEVICE_TOOLS: PageTool[] = [
 		},
 	},
 	{
-		name: 'clipboard_write',
-		group: 'device',
-		description: "Put text on the person's clipboard, ready to paste.",
-		inputSchema: object({ text: { type: 'string' } }, ['text']),
+		...device('clipboard_write'),
 		async run(args, host) {
 			if (typeof args.text !== 'string') return toolError('Give the "text" to copy.');
+			if (args.text.length > 100_000) return toolError('Text to copy is too long (max 100,000 characters).');
 			try {
 				await host.env.device.clipboardWrite(args.text);
 				host.toast(host.s.clipboardByAgent);
@@ -63,10 +56,7 @@ export const DEVICE_TOOLS: PageTool[] = [
 		},
 	},
 	{
-		name: 'notify',
-		group: 'device',
-		description: 'Show a system notification (useful when a long task finishes); falls back to a toast if notifications are off.',
-		inputSchema: object({ title: { type: 'string' }, body: { type: 'string' } }, ['title']),
+		...device('notify'),
 		run(args, host) {
 			const title = typeof args.title === 'string' ? clip(args.title, 120) : '';
 			const body = typeof args.body === 'string' ? clip(args.body, 500) : undefined;
@@ -77,29 +67,20 @@ export const DEVICE_TOOLS: PageTool[] = [
 		},
 	},
 	{
-		name: 'take_photo',
-		group: 'device',
-		description: "Take a photo with the person's camera: they see a preview in the conversation and press the shutter. Returns the image.",
-		inputSchema: object({ facing: { type: 'string', enum: ['user', 'environment'], description: 'Front (user) or back camera.' } }),
+		...device('take_photo'),
 		run(args, host) {
 			return host.deviceAction({ action: 'camera', facing: args.facing === 'environment' ? 'environment' : 'user' });
 		},
 	},
 	{
-		name: 'pick_files',
-		group: 'device',
-		description: 'Ask the person to choose files in the browser (from any device they use, e.g. a phone). Returns text files as text and images as images; other files by name and size.',
-		inputSchema: object({ accept: { type: 'string', description: 'e.g. "image/*" or ".csv,.txt"' }, multiple: { type: 'boolean' } }),
+		...device('pick_files'),
 		run(args, host) {
 			const accept = typeof args.accept === 'string' && /^[\w.*+/,\s-]{1,200}$/.test(args.accept) ? args.accept : undefined;
 			return host.deviceAction({ action: 'files', accept, multiple: args.multiple === true });
 		},
 	},
 	{
-		name: 'speak',
-		group: 'device',
-		description: "Read text aloud with the browser's speech synthesis.",
-		inputSchema: object({ text: { type: 'string' }, lang: { type: 'string', description: 'BCP 47, e.g. "en-US", "zh-CN".' } }, ['text']),
+		...device('speak'),
 		run(args, host) {
 			if (typeof args.text !== 'string' || !args.text.trim()) return toolError('Give the "text" to speak.');
 			const lang = typeof args.lang === 'string' && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}$/.test(args.lang) ? args.lang : undefined;
@@ -108,15 +89,13 @@ export const DEVICE_TOOLS: PageTool[] = [
 		},
 	},
 	{
-		name: 'open_url',
-		group: 'device',
-		description: 'Offer to open a link in a new browser tab; the person clicks to open it.',
-		inputSchema: object({ url: { type: 'string' } }, ['url']),
+		...device('open_url'),
 		run(args, host) {
 			const url = typeof args.url === 'string' ? args.url.trim() : '';
 			let ok = false;
 			try {
-				ok = /^https?:$/.test(new URL(url).protocol) && url.length <= 2000;
+				const parsed = new URL(url);
+				ok = /^https?:$/.test(parsed.protocol) && !parsed.username && !parsed.password && url.length <= 2000;
 			} catch {
 				ok = false;
 			}

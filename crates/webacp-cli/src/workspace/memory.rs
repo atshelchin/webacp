@@ -593,8 +593,8 @@ impl Driver {
                                 allowed(params, dir, setup.as_ref())
                                     .then_some(())
                                     .ok_or_else(String::new),
-                                &["allow_once", "allow_always"],
-                                &["reject_once", "reject_always"],
+                                &["allow_once"],
+                                &["reject_once"],
                             ),
                             Rule::Task { dir } => (
                                 super::tasks::permitted(&self.asked(params), dir),
@@ -785,13 +785,29 @@ const WRITABLE: [&str; 1] = ["memory"];
 fn allowed(params: &Value, dir: &Path, setup: Option<&Setup>) -> bool {
     let call = &params["toolCall"];
     let kind = call["kind"].as_str().unwrap_or("");
+    if let Some(raw) = call["rawInput"].as_object() {
+        for forbidden in ["command", "cmd", "script", "url", "uri"] {
+            if raw.contains_key(forbidden) {
+                return false;
+            }
+        }
+    }
     let mut paths: Vec<&str> = call["locations"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|l| l["path"].as_str())
         .collect();
-    for key in ["file_path", "path", "notebook_path"] {
+    for key in [
+        "file_path",
+        "path",
+        "notebook_path",
+        "destination",
+        "dest",
+        "to",
+        "new_path",
+        "target",
+    ] {
         if let Some(path) = call["rawInput"][key].as_str() {
             paths.push(path);
         }
@@ -802,32 +818,37 @@ fn allowed(params: &Value, dir: &Path, setup: Option<&Setup>) -> bool {
     // Where the path leads, links followed and no `..` (`crate::paths`): a
     // link in `memory/` can lead anywhere.
     let dir = &crate::paths::resolve(dir).unwrap_or_else(|| dir.to_path_buf());
-    let inside = |path: &str, within: &Path| {
-        let allow = crate::paths::Allow {
-            hidden: true,
-            up: false,
-            missing: true,
-        };
-        crate::paths::inside(within, &crate::paths::named(dir, path), allow).is_ok()
+    let allow = crate::paths::Allow {
+        hidden: true,
+        up: false,
+        missing: true,
     };
+    let resolve_in = |path: &str, within: &Path| {
+        crate::paths::inside(within, &crate::paths::named(dir, path), allow).ok()
+    };
+    let inside = |path: &str, within: &Path| resolve_in(path, within).is_some();
     match kind {
         "read" | "search" => paths.iter().all(|p| inside(p, dir)),
         "edit" | "delete" | "move" | "" => paths.iter().all(|p| match setup {
             None => WRITABLE.iter().any(|w| inside(p, &dir.join(w))),
             Some(setup) => {
-                // A read-only file stays, also against a change to a folder
-                // holding it; `readme.md` is `README.md` on macOS and Windows.
+                // Resolve symlinks and normalize `.` before checking read-only
+                // containment; `readme.md` is `README.md` on macOS and Windows.
+                let Some(real) = resolve_in(p, dir) else {
+                    return false;
+                };
                 let parts = |path: &Path| {
                     path.components()
                         .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
                         .collect::<Vec<_>>()
                 };
-                let asked = parts(&dir.join(p));
-                let kept = setup
-                    .upkeep
-                    .read_only
-                    .iter()
-                    .any(|file| parts(&dir.join(file)).starts_with(&asked));
+                let asked = parts(&real);
+                let kept = setup.upkeep.read_only.iter().any(|file| {
+                    let target =
+                        crate::paths::resolve(&dir.join(file)).unwrap_or_else(|| dir.join(file));
+                    let ro = parts(&target);
+                    ro.starts_with(&asked) || asked.starts_with(&ro)
+                });
                 !kept
                     && std::iter::once("memory")
                         .chain(setup.upkeep.writable.iter().map(String::as_str))

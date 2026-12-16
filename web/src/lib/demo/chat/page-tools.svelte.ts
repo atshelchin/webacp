@@ -33,6 +33,7 @@ export class PageTools extends ChatPart {
 
 	log(name: string, detail: string) {
 		this.chat.toolLog.unshift({ name, detail, at: new Date().toLocaleTimeString() });
+		if (this.chat.toolLog.length > 200) this.chat.toolLog.length = 200;
 	}
 
 	async run(name: string, args: any, rpcId: number | string): Promise<ToolResult> {

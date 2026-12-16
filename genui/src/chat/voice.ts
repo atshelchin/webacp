@@ -3,6 +3,7 @@
 // and reading replies aloud: with the computer's own voice (`_webacp/speak`),
 // or the browser's when the computer has none, reporting the word being said
 // (read-along).
+import { loadOnce } from '../load-once.ts';
 import { encodeWav, SentenceStream, speechText } from '../../../clients/ts/voice.ts';
 import { alignUnits, decodeClip, readWords, timingsFromWords } from './align.ts';
 import { type Span, type Timing, type UnitShape, languageFor, proportionalTimings, speechTimings, unitShapes, wordUnits } from './speech-text.ts';
@@ -13,21 +14,12 @@ import { decodeSileroWeights } from './vad/silero.ts';
 import sileroWeightsUrl from './vad/silero-16k.bin' with { type: 'file' };
 import vadWorkletUrl from './vad/worklet.gen.js' with { type: 'file' };
 
-let sileroWeights: Promise<Float32Array> | null = null;
 /** Silero VAD's weights (~0.5 MB, float16), fetched once; again after a failure. */
-function loadSileroWeights(): Promise<Float32Array> {
-	sileroWeights ??= fetch(sileroWeightsUrl)
-		.then((r) => {
-			if (!r.ok) throw new Error(`Silero VAD weights: HTTP ${r.status}`);
-			return r.arrayBuffer();
-		})
-		.then(decodeSileroWeights)
-		.catch((error) => {
-			sileroWeights = null;
-			throw error;
-		});
-	return sileroWeights;
-}
+const loadSileroWeights = loadOnce(async () => {
+	const response = await fetch(sileroWeightsUrl);
+	if (!response.ok) throw new Error(`Silero VAD weights: HTTP ${response.status}`);
+	return decodeSileroWeights(await response.arrayBuffer());
+});
 
 /**
  * Silero VAD on the audio thread for this microphone (docs/voice-interruption.md §4.1):
@@ -42,14 +34,18 @@ function startVad(
 	closed: () => boolean,
 	pcm?: (samples: Int16Array) => void,
 	failed?: (error: unknown) => void,
-) {
-	if (!context.audioWorklet || typeof AudioWorkletNode === 'undefined') return void failed?.(new Error('This browser cannot process the microphone here (no AudioWorklet).'));
+): () => void {
+	if (!context.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+		failed?.(new Error('This browser cannot process the microphone here (no AudioWorklet).'));
+		return () => {};
+	}
+	let node: AudioWorkletNode | null = null;
 	void (async () => {
 		try {
 			// A voice call: the 16 kHz samples go to the computer, which listens (no weights here).
 			const [weights] = await Promise.all([pcm ? null : loadSileroWeights(), context.audioWorklet.addModule(vadWorkletUrl)]);
 			if (closed()) return;
-			const node = new AudioWorkletNode(context, 'silero-vad', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: pcm ? { pcm: true } : { weights } });
+			node = new AudioWorkletNode(context, 'silero-vad', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: pcm ? { pcm: true } : { weights } });
 			node.port.onmessage = (e) => {
 				if (typeof e.data?.p === 'number') onchunk(e.data.p);
 				else if (pcm && e.data?.pcm instanceof Int16Array) pcm(e.data.pcm);
@@ -62,6 +58,21 @@ function startVad(
 			failed?.(error);
 		}
 	})();
+	return () => {
+		if (!node) return;
+		node.port.onmessage = null;
+		try {
+			source.disconnect(node);
+		} catch {
+			// already disconnected
+		}
+		try {
+			node.disconnect();
+		} catch {
+			// already disconnected
+		}
+		node = null;
+	};
 }
 
 // The constants, the turn and barge-in detectors and the tap's audio unlock are in the page's
@@ -218,10 +229,12 @@ export async function openBrowserMic(options: MicOptions = {}): Promise<MicLike>
 	const gesture = () => wake();
 	globalThis.addEventListener?.('pointerdown', gesture, true);
 	globalThis.addEventListener?.('keydown', gesture, true);
+	let stopVad = () => {};
 	let closed = false;
 	const close = () => {
 		if (closed) return;
 		closed = true;
+		stopVad();
 		globalThis.removeEventListener?.('pointerdown', gesture, true);
 		globalThis.removeEventListener?.('keydown', gesture, true);
 		globalThis.removeEventListener?.('pagehide', close);
@@ -235,12 +248,14 @@ export async function openBrowserMic(options: MicOptions = {}): Promise<MicLike>
 	const bytes = new Uint8Array(analyser.fftSize);
 	const samples = floats ?? new Float32Array(analyser.fftSize);
 	const LEVEL_SAMPLES = 1024;
-	/** How voice-like the samples the last level() read are (docs/voice-interruption.md §4.1). */
+	/** Computed lazily only when a caller actually asks `voicing()` (e.g. before Silero VAD starts). */
+	let lastLevel = 0;
 	let voiced = 0;
+	let voicedFresh = true;
 	/** Silero VAD's latest answer (NaN until it runs), and who wants its 32 ms beat. */
 	let speech = NaN;
 	const beats = new Set<() => void>();
-	startVad(
+	stopVad = startVad(
 		context,
 		source,
 		mute,
@@ -263,11 +278,17 @@ export async function openBrowserMic(options: MicOptions = {}): Promise<MicLike>
 			let sum = 0;
 			for (let i = samples.length - LEVEL_SAMPLES; i < samples.length; i++) sum += samples[i]! * samples[i]!;
 			const level = Math.min(1, Math.sqrt(sum / LEVEL_SAMPLES) * 4);
-			// Quiet frames are not worth judging (and are not speech anyway).
-			voiced = level > VOICE_IN / 2 ? voicing(samples, context.sampleRate) : 0;
+			lastLevel = level;
+			voicedFresh = false;
 			return level;
 		},
-		voicing: () => voiced,
+		voicing() {
+			if (!voicedFresh) {
+				voiced = lastLevel > VOICE_IN / 2 ? voicing(samples, context.sampleRate) : 0;
+				voicedFresh = true;
+			}
+			return voiced;
+		},
 		speech: () => speech,
 		tick(fn) {
 			beats.add(fn);

@@ -2,7 +2,7 @@
 
 > This is an English translation of [PROTOCOL.md](PROTOCOL.md), made on 2026-12-15 from version 0.3.6 (2026-12-08) and the changes after it. Where the two differ, the Chinese PROTOCOL.md is the source of truth.
 
-Version: 0.3.6 (2026-12-08). For developers who want to use the person's own agents in their web app. webacp has no SDK: implement this document. The reference implementation written from it is `clients/ts/`: the browser code webacp.dev (`web/`) and GenUI (`genui/`) share, imported by path, not a published package. In it, `pairing.ts` is pairing and signing, `e2e.ts` end-to-end encryption, `connection.ts` the connection and JSON-RPC.
+Version: 0.10.4 (2026-12-16). For developers who want to use the person's own agents in their web app. webacp has no SDK: implement this document. The reference implementation written from it is `clients/ts/`: the browser code webacp.dev (`web/`) and GenUI (`genui/`) share, imported by path, not a published package. In it, `pairing.ts` is pairing and signing, `e2e.ts` end-to-end encryption, `connection.ts` the connection and JSON-RPC.
 
 ## 1. In one sentence
 
@@ -117,7 +117,7 @@ The reverse flow: on a computer that already has webacp, the person runs `webacp
 3. The page does `POST /v1/pair` as usual, with one more field, `invite`:
    ```
    POST https://<relay>/v1/pair
-   {"key":"<public key>","name":"My App","invite":"<invite ID>"}
+   {"key":"<public key>","name":"My App","commit":"<commitment>","invite":"<invite ID>"}
    → {"code":"K7QM-2XPD","expires":…}
    ```
    An expired or used invite returns 404.
@@ -265,7 +265,7 @@ Once the computer and the web page are both signed in to sub3 (sub3.dev) with th
    → {"owner":"0x…","devices":[{"id","pub","name","since","online"}],"account":{"trialEnds","member","allowed","upgrade"}}
    ```
 
-   `token` must have been issued to this page's origin. Compute the device ID from `pub` (the method in 2.5) and do not use a device whose `id` differs.
+   `token` must have been issued to this page's origin. Compute the device ID from `pub` (the method in 2.2) and do not use a device whose `id` differs.
 3. Connect: as in 2.3, with `&token=<token>` added to the address. The relay checks the token, that it belongs to this computer's owner, that this key is not revoked, and that the account is still in its free period or a member.
 4. Once connected, the first message must be the encryption handshake (2.5) carrying the grant:
 
@@ -438,7 +438,7 @@ browser                                        device / agent
 - `name`: the device's name.
 - `features` (unreleased): an array of strings, what the device can do beyond its version number, one name per thing, in no order. `"terminals"`: several pages can use the same agent (3.13); `"tasks"`: scheduled tasks (3.14), missing when the device owner turned them off; `"push"`: the device sends Web Push itself (3.15). Devices advertising `"workspace-write-if-unchanged"` support conditional text updates (3.11). Treat a missing feature list as an empty array. `limits.terminals`, `limits.queued`: how many pages one agent takes at most, how many prompts it queues at most.
 - `lockRoots`, `autoUpdate` (since 0.1.2): whether pages may add and remove shared folders (3.9), whether the device updates itself (3.10).
-- `speech` (since 0.1.1): since 0.7 always `{"engine": null}`: the device no longer reads aloud; the page does speech itself (3.8).
+- `speech` (since 0.1.1): `{"engine": null}` in 0.7–0.9; since 0.10, `{"engine": "webacp-speech", "languages": …, "call": {"rate": 16000}}` when local speech is available (3.8).
 - `programKeys` (unreleased): when `true`, keys for programs can be made (2.10); program-key connections also have `program: {origin, name, expires}`.
 
 ### 3.2 Registering the page's tools (optional)
@@ -730,15 +730,15 @@ After the first install, changing folders all happens on the page; nobody needs 
 ```
 
 - `folders` lists only subfolders inside the shared folders (hidden ones only with `hidden: true`), at most 1000.
-- To share a new folder, people often do not know its path: `_webacp/browse {path?, hidden?}` (since 0.1.4) lists folder names across the whole computer (folder names only, no files), for the page to draw as a tree to pick from. Without `path` it returns the starting points: the home folder (`kind: "home"`) and other disks and mount points (`kind: "disk"`). Each folder has `shared`, whether it is already shared. With `lock_roots` it returns `-32001`. A whole disk (`/`, `C:\`) cannot be shared.
-- The device owner can set `lock_roots = true` to stop pages from adding or removing shared folders (`lockRoots` in `_webacp/info`); `roots/*` then returns `-32001`.
+- To share a new folder, people often do not know its path: `_webacp/browse {path?, hidden?}` (since 0.1.4) lists folder names across the whole computer (folder names only, no files), for a management page to draw as a tree to pick from. Without `path` it returns the starting points: the home folder (`kind: "home"`) and other disks and mount points (`kind: "disk"`). Each folder has `shared`, whether it is already shared. A whole disk (`/`, `C:\`) cannot be shared.
+- `_webacp/browse`, `_webacp/roots/add`, and `_webacp/roots/remove` are restricted to management origins (`manage_origins`, `https://webacp.dev` by default; never program keys). Non-management pages receive `-32001` and see `lockRoots: true` in `_webacp/info`. The device owner can also set `lock_roots = true` in `config.toml` to lock shared folders for every page.
 - A session's `cwd` must still be inside the shared folders (section 6).
 
 ### 3.10 Updates (since 0.1.2)
 
 The device updates itself: one minute after it starts, and every six hours after that, it checks GitHub for the latest version; when no agent is running it downloads it, checks the SHA-256, replaces itself and restarts in place (pages disconnect and reconnect by themselves). `auto_update = false` in `config.toml` turns automatic updates off.
 
-When a page needs a new feature of the device, it can ask it to update at once:
+When a management page (`manage_origins`, `https://webacp.dev` by default) needs a new feature of the device, it can ask it to update at once:
 
 ```json
 → {"jsonrpc":"2.0","id":10,"method":"_webacp/update"}
@@ -1157,6 +1157,7 @@ How: the page subscribes to push with **a VAPID key pair the browser generated i
 | `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | browser → device | request | This browser's push subscription: register, cancel, send a test (3.15, unreleased) |
 | `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | browser → device | request (`hear` is a notification) | Calls: keep sending the microphone's sound; the device judges, recognizes, hands it to the agent and reads aloud (3.8.1, unreleased) |
 | `_webacp/voice/hearing` / `heard` / `barge` / `turn_ended` / `error` / `ended` | device → browser | notification | In a call: the person starts speaking, what they said, interrupting, this turn ended (3.8.1) |
+| `_webacp/voice/transcript` | device → browser | notification | Local transcription result for a voice message: `{text, lang, segments?}` (3.8) |
 | `_webacp/e2e/offer` / `accept` | browser ↔ device | notification | The end-to-end encryption handshake (2.5), in plaintext |
 | `_webacp/e2e` | both ways | notification | One encrypted message (2.5) |
 | `_webacp/e2e/refused` | device → browser | notification | The device refused the encryption handshake: `{reason}` |

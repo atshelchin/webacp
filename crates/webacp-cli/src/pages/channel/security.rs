@@ -552,3 +552,126 @@ async fn overflowing_one_page_discards_its_backlog_and_normal_close_still_drains
     );
     assert!(other.answer(id).await.0["result"].is_object());
 }
+
+/// Only management origins (`manage_origins`, `https://webacp.dev` by default)
+/// over E2E may browse the filesystem outside shared folders, add/remove
+/// shared roots, or trigger `_webacp/update`; ordinary paired pages see
+/// `lockRoots: true` and get `POLICY_DENIED`.
+#[tokio::test]
+async fn only_management_origins_may_browse_change_roots_or_update() {
+    let device = Device::new("manage-roots");
+    let extra = device.base.join("extra-folder");
+    std::fs::create_dir_all(&extra).unwrap();
+
+    // Ordinary paired origin (`https://a.example`): denied on all four.
+    let mut app = device.connect(1, "k1").await;
+    let id = app.request("_webacp/info", json!({}));
+    let (info, _) = app.answer(id).await;
+    assert_eq!(info["result"]["manage"], false, "{info}");
+    assert_eq!(info["result"]["lockRoots"], true, "{info}");
+
+    for (method, params) in [
+        ("_webacp/browse", json!({ "path": device.base })),
+        ("_webacp/roots/add", json!({ "path": extra })),
+        (
+            "_webacp/roots/remove",
+            json!({ "path": device.cfg.roots()[0] }),
+        ),
+        ("_webacp/update", json!({})),
+    ] {
+        let id = app.request(method, params);
+        let (answer, _) = app.answer(id).await;
+        assert_eq!(answer["error"]["code"], POLICY_DENIED, "{method}: {answer}");
+    }
+
+    // Management origin (`https://webacp.dev`) over E2E: allowed when lock_roots = false.
+    let mut mgr = device.sealed(2, 52, "https://webacp.dev", None).await;
+    let id = mgr.request("_webacp/info", json!({}));
+    let (info, _) = mgr.answer(id).await;
+    assert_eq!(info["result"]["manage"], true, "{info}");
+    assert_eq!(info["result"]["lockRoots"], false, "{info}");
+
+    let id = mgr.request("_webacp/browse", json!({ "path": device.base }));
+    assert!(mgr.answer(id).await.0.get("result").is_some());
+
+    let id = mgr.request("_webacp/roots/add", json!({ "path": extra }));
+    assert!(mgr.answer(id).await.0.get("result").is_some());
+
+    let id = mgr.request("_webacp/roots/remove", json!({ "path": extra }));
+    assert!(mgr.answer(id).await.0.get("result").is_some());
+}
+
+/// Program keys never gain management authority and cannot install speech models.
+#[tokio::test]
+async fn program_keys_cannot_install_speech_or_manage_roots() {
+    use crate::device::account::{Grant, Kind, Owner};
+    use ed25519_dalek::SigningKey;
+
+    let device = Device::new("program-bounds");
+    let extra = device.base.join("extra-program");
+    std::fs::create_dir_all(&extra).unwrap();
+
+    let owner = "0x00000000000000000000000000000000000000bb";
+    let home = &device.cfg.home;
+    home.save_owner(Some(&Owner {
+        owner: owner.into(),
+        since: 1,
+        sub3: "https://sub3.dev".into(),
+        token: None,
+    }))
+    .unwrap();
+    let seed = 61u8;
+    let pk = webacp_proto::auth::b64(
+        &SigningKey::from_bytes(&[seed; 32])
+            .verifying_key()
+            .to_bytes(),
+    );
+    let now = crate::device::home::now_ms();
+    let grant = Grant {
+        key: pk.clone(),
+        origin: "https://webacp.dev".into(),
+        owner: owner.into(),
+        issued: now - 1000,
+        expires: now + 3_600_000,
+        label: "bot".into(),
+        kind: Kind::Program,
+        name: "bot".into(),
+        first_used: now,
+        last_used: now,
+    };
+    home.save_grants(std::slice::from_ref(&grant)).unwrap();
+
+    let browser = SigningKey::from_bytes(&[seed; 32]);
+    let info = proto::ChannelInfo {
+        channel: 1,
+        origin: None,
+        key: Some(pk),
+        account: None,
+    };
+    let (tx, rx) = mpsc::unbounded_channel();
+    let mut prog = Page {
+        channel: 1,
+        key: info.key.clone().unwrap(),
+        handle: Some(spawn(device.cfg.clone(), info, Some(grant), tx)),
+        out: rx,
+        next: 100,
+        timeout: Duration::from_secs(5),
+        session: None,
+    };
+    prog.encrypt(&device.cfg.device, &browser).await;
+    let id = prog.request("_webacp/info", json!({}));
+    let (info, _) = prog.answer(id).await;
+    assert_eq!(info["result"]["manage"], false, "{info}");
+    assert_eq!(info["result"]["lockRoots"], true, "{info}");
+
+    for (method, params) in [
+        ("_webacp/speech/install", json!({ "langs": ["en"] })),
+        ("_webacp/browse", json!({ "path": device.base })),
+        ("_webacp/roots/add", json!({ "path": extra })),
+        ("_webacp/update", json!({})),
+    ] {
+        let id = prog.request(method, params);
+        let (answer, _) = prog.answer(id).await;
+        assert_eq!(answer["error"]["code"], POLICY_DENIED, "{method}: {answer}");
+    }
+}

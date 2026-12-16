@@ -2,8 +2,8 @@
 // them with each page). Every page: no framing by other sites, no plugins, no <base> elsewhere, no type sniffing.
 // Every page also runs only this site's scripts: its own files and the inline start-up script of each page, by hash
 // (computed here, from the built page). What agents and files make runs on the other origin, preview.webacp.dev
-// (preview/): widgets, web pages, SVG; those frames are the only ones allowed besides this site's. The demo
-// also loads the forma 3D engine from jsDelivr, that version's files only (forma.ts).
+// (preview/): widgets, web pages, SVG, and the forma 3D runner; those frames are the only ones allowed besides
+// this site's, so no third-party CDN script ever runs on webacp.dev.
 // Cloudflare adds its Web Analytics script to the pages; the file viewer does not let it run (its address holds
 // the paths of the person's files).
 import crypto from 'node:crypto';
@@ -14,11 +14,10 @@ const out = path.resolve('.svelte-kit/cloudflare/client');
 const common = ["object-src 'none'", "base-uri 'self'", "frame-ancestors 'self'"];
 const ANALYTICS = 'https://static.cloudflareinsights.com';
 const PREVIEW = process.env.VITE_PREVIEW_ORIGIN || 'https://preview.webacp.dev';
-const FORMA = `https://cdn.jsdelivr.net/npm/forma-3d@${/FORMA_VERSION = '([^']+)'/.exec(fs.readFileSync('src/lib/demo/render/forma.ts', 'utf8'))[1]}/`;
-const strict = (hashes, { analytics, scripts = [] }) =>
+const strict = (hashes, { analytics }) =>
 	[
 		"default-src 'self'",
-		`script-src 'self' ${hashes.map((h) => `'sha256-${h}'`).join(' ')} 'wasm-unsafe-eval'${analytics ? ` ${ANALYTICS}` : ''}${scripts.map((s) => ` ${s}`).join('')}`,
+		`script-src 'self' ${hashes.map((h) => `'sha256-${h}'`).join(' ')} 'wasm-unsafe-eval'${analytics ? ` ${ANALYTICS}` : ''}`,
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data: blob: https:",
 		"media-src 'self' blob: data:",
@@ -47,9 +46,10 @@ const pages = [
 	{ route: '/', file: 'index.html', analytics: true },
 	{ route: '/f/', file: 'f/index.html', analytics: false },
 	{ route: '/console', file: 'console.html', analytics: true },
-	{ route: '/demo', file: 'demo.html', analytics: true, scripts: [FORMA] }
+	{ route: '/demo', file: 'demo.html', analytics: true }
 ];
 let text = '\n# === webacp: security headers (scripts/headers.mjs) ===\n';
+text += `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'\n`;
 for (const page of pages) {
 	if (!fs.existsSync(path.join(out, page.file))) throw new Error(`${page.file} was not built`);
 	const csp = strict(inlineHashes(page.file), page);

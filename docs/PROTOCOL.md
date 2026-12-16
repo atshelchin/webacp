@@ -2,7 +2,7 @@
 
 English: [PROTOCOL.en.md](PROTOCOL.en.md)
 
-版本：0.3.6（2026-12-08）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。按本文写的参考实现是 `clients/ts/`：webacp.dev（`web/`）和 GenUI（`genui/`）共用的浏览器端代码，两个应用按路径引用，不是发布的包。其中 `pairing.ts` 是配对与签名，`e2e.ts` 是端到端加密，`connection.ts` 是连接与 JSON-RPC。
+版本：0.10.4（2026-12-16）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。按本文写的参考实现是 `clients/ts/`：webacp.dev（`web/`）和 GenUI（`genui/`）共用的浏览器端代码，两个应用按路径引用，不是发布的包。其中 `pairing.ts` 是配对与签名，`e2e.ts` 是端到端加密，`connection.ts` 是连接与 JSON-RPC。
 
 ## 1. 一句话
 
@@ -117,7 +117,7 @@ relay 只按顺序、各存一次双方发来的东西；校验本身是页面�
 3. 页面照常 `POST /v1/pair`，只是多带一个 `invite` 字段：
    ```
    POST https://<relay>/v1/pair
-   {"key":"<公钥>","name":"My App","invite":"<邀请 ID>"}
+   {"key":"<公钥>","name":"My App","commit":"<承诺值>","invite":"<邀请 ID>"}
    → {"code":"K7QM-2XPD","expires":…}
    ```
    邀请过期或已经用过时返回 404。
@@ -265,7 +265,7 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
    → {"owner":"0x…","devices":[{"id","pub","name","since","online"}],"account":{"trialEnds","member","allowed","upgrade"}}
    ```
 
-   `token` 必须是签给这个页面 origin 的。拿 `pub` 算一下设备 ID（2.5 里的方法），和 `id` 不一致就不要用。
+   `token` 必须是签给这个页面 origin 的。拿 `pub` 算一下设备 ID（2.2 里的方法），和 `id` 不一致就不要用。
 3. 连接：和 2.3 一样，地址里多带 `&token=<token>`。relay 检查 token、它属于这台电脑的主人、这把钥匙没被吊销、账号还在免费期或是会员。
 4. 连上以后第一条消息必须是带许可的加密握手（2.5）：
 
@@ -438,7 +438,7 @@ wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
 - `name`：设备的名字。
 - `features`（未发布）：字符串数组，版本号之外设备能做什么，每样一个名字，不讲先后。`"terminals"`：几个页面可以用同一个 agent（3.13）；`"tasks"`：定时任务（3.14），设备主人关掉时没有这一项；`"push"`：设备直接发 Web Push（3.15）。带 `"workspace-write-if-unchanged"` 的设备支持按文件内容有条件地写入（3.11）。以前的设备没有这个字段，当作空数组。`limits.terminals`、`limits.queued`：每个 agent 最多接几个页面、最多排几条提示。
 - `lockRoots`、`autoUpdate`（0.1.2 起）：页面能否增删共享目录（3.9）、设备是否自动更新（3.10）。
-- `speech`（0.1.1 起）：0.7 起总是 `{"engine": null}`：设备不再朗读，语音由页面自己做（3.8）。
+- `speech`（0.1.1 起）：0.7–0.9 为 `{"engine": null}`；0.10 起若本机安装了 `webacp-speech`，返回 `{"engine": "webacp-speech", "languages": …, "call": {"rate": 16000}}`（见 3.8）。
 - `programKeys`（未发布）：为 `true` 时可以给程序做钥匙（2.10）；程序钥匙的连接上还有 `program: {origin, name, expires}`。
 
 ### 3.2 注册页面提供的工具（可选）
@@ -730,15 +730,15 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 ```
 
 - `folders` 只列出共享目录里面的子目录（默认不含隐藏目录，`hidden: true` 才列出），最多 1000 个。
-- 要共享一个新目录，用户往往不知道路径：`_webacp/browse {path?, hidden?}`（0.1.4 起）列出整台电脑上的目录名（只有目录名，不含文件），供页面画成树让用户挑选。不给 `path` 时返回起点：个人目录（`kind: "home"`）和其他磁盘、挂载点（`kind: "disk"`）。每个目录带 `shared`，表示是否已经共享。`lock_roots` 时返回 `-32001`。整块磁盘（`/`、`C:\`）不能共享。
-- 设备主人可以设 `lock_roots = true`，禁止页面增删共享目录（`_webacp/info` 的 `lockRoots`），这时 `roots/*` 返回 `-32001`。
+- 要共享一个新目录，用户往往不知道路径：`_webacp/browse {path?, hidden?}`（0.1.4 起）列出整台电脑上的目录名（只有目录名，不含文件），供管理页面画成树让用户挑选。不给 `path` 时返回起点：个人目录（`kind: "home"`）和其他磁盘、挂载点（`kind: "disk"`）。每个目录带 `shared`，表示是否已经共享。整块磁盘（`/`、`C:\`）不能共享。
+- `_webacp/browse`、`_webacp/roots/add` 与 `_webacp/roots/remove` 仅对管理页面（`manage_origins`，默认 `https://webacp.dev`，不含程序钥匙）开放；普通已配对页面调用返回 `-32001`，其 `_webacp/info` 中的 `lockRoots` 为 `true`。设备主人也可以在 `config.toml` 中设 `lock_roots = true` 对所有页面锁定共享目录。
 - 会话的 `cwd` 照旧必须在共享目录之内（第 6 节）。
 
 ### 3.10 更新（0.1.2 起）
 
 设备会自己更新：启动一分钟后、之后每六小时检查一次 GitHub 上的最新版本，没有 agent 在运行时下载、核对 SHA-256、替换自己，然后原地重启（页面会断开再自动连上）。`config.toml` 里 `auto_update = false` 可以关掉自动更新。
 
-页面需要设备的新功能时，可以立即请它更新：
+管理页面（`manage_origins`，默认 `https://webacp.dev`）需要设备的新功能时，可以立即请它更新：
 
 ```json
 → {"jsonrpc":"2.0","id":10,"method":"_webacp/update"}
@@ -1157,6 +1157,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | 浏览器 → 设备 | 请求 | 这个浏览器的推送订阅：登记、取消、发一条测试（3.15，未发布） |
 | `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | 浏览器 → 设备 | 请求（`hear` 是通知） | 通话：一直发麦克风的声音，设备判断、识别、交给 agent、朗读（3.8.1，未发布） |
 | `_webacp/voice/hearing` / `heard` / `barge` / `turn_ended` / `error` / `ended` | 设备 → 浏览器 | 通知 | 通话里这个人开口、说的话、插话、这一轮结束（3.8.1） |
+| `_webacp/voice/transcript` | 设备 → 浏览器 | 通知 | 语音消息的本机转写结果：`{text, lang, segments?}`（3.8） |
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
 | `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |

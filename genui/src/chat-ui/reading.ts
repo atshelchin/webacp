@@ -2,25 +2,14 @@
 // ranges, the highlights, the player) is a chunk, loaded when something is read aloud,
 // when a voice conversation starts, or when the pointer nears a button that does that;
 // the replies painted before it came are joined then, with what they show.
+import { loadOnce } from '../load-once.ts';
 import type { Conversation, Hub } from '../chat/types.ts';
 import { effect } from '../signal.ts';
 import type { Ctx } from './context.ts';
 import { BUSY_MS } from './lazy.ts';
 import type { ReadAlongHook } from './read-along.ts';
 
-type Module = typeof import('./read-along.ts');
-
-let mod: Module | null = null;
-let loading: Promise<Module> | null = null;
-
-const load = () =>
-	(loading ??= import('./read-along.ts').then(
-		(m) => (mod = m),
-		(e) => {
-			loading = null;
-			throw e;
-		},
-	));
+const load = loadOnce(() => import('./read-along.ts'));
 
 interface Waiting {
 	ctx: Ctx;
@@ -58,6 +47,7 @@ export function warmReadAlong(el: HTMLElement, hub: Hub): void {
 
 /** Joins one agent reply's view to the page's read-along (see ./read-along.ts). */
 export function attachReadAlong(ctx: Ctx, id: number, el: HTMLElement, body: HTMLElement): ReadAlongHook {
+	const mod = load.now();
 	if (mod && joined.has(ctx.hub)) return mod.attachReadAlong(ctx, id, el, body);
 	let list = waiting.get(ctx.hub);
 	if (!list) {
@@ -86,7 +76,7 @@ export function attachReadAlong(ctx: Ctx, id: number, el: HTMLElement, body: HTM
 /** "Read aloud" on a reply (a tap): at once when read-along is there; else audio is unlocked
  * now (in the tap) and the reading starts when its code has come (the button busy after 150 ms). */
 export function readAloud(ctx: Ctx, c: Conversation, id: number, trigger: HTMLElement): void {
-	if (mod && joined.has(ctx.hub)) return c.readAloud(id);
+	if (joined.has(ctx.hub)) return c.readAloud(id);
 	ctx.hub.readAlong.speaker.unlock();
 	if (pending.has(trigger)) return;
 	pending.add(trigger);

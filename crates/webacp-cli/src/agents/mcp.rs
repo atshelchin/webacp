@@ -51,6 +51,8 @@ pub struct ToolCall {
 }
 
 struct Slot {
+    /// Per-slot CSPRNG capability token so an agent on one slot cannot reach another.
+    secret: String,
     tools: Vec<Value>,
     /// What the page tells the agent about its tools (MCP `instructions`).
     instructions: Option<String>,
@@ -63,7 +65,6 @@ struct Slot {
 
 pub struct Hub {
     port: u16,
-    secret: String,
     next_slot: AtomicU64,
     slots: Mutex<HashMap<u64, Slot>>,
     /// Calls in flight, by (slot, the agent's request id): their cancel.
@@ -87,7 +88,6 @@ impl Hub {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let hub = Arc::new(Hub {
             port: listener.local_addr()?.port(),
-            secret: random_hex(16),
             next_slot: AtomicU64::new(1),
             slots: Mutex::new(HashMap::new()),
             inflight: Mutex::new(HashMap::new()),
@@ -111,7 +111,6 @@ impl Hub {
     pub fn detached() -> Arc<Hub> {
         Arc::new(Hub {
             port: 0,
-            secret: String::new(),
             next_slot: AtomicU64::new(1),
             slots: Mutex::new(HashMap::new()),
             inflight: Mutex::new(HashMap::new()),
@@ -159,7 +158,14 @@ impl Hub {
     }
 
     pub fn url(&self, slot: u64) -> String {
-        format!("http://127.0.0.1:{}/mcp/{}/{slot}", self.port, self.secret)
+        let secret = self
+            .slots
+            .lock()
+            .unwrap()
+            .get(&slot)
+            .map(|s| s.secret.clone())
+            .unwrap_or_default();
+        format!("http://127.0.0.1:{}/mcp/{secret}/{slot}", self.port)
     }
 
     pub fn register(self: &Arc<Self>, slot: u64) -> (SlotGuard, mpsc::UnboundedReceiver<ToolCall>) {
@@ -168,6 +174,11 @@ impl Hub {
         self.slots.lock().unwrap().insert(
             slot,
             Slot {
+                secret: if self.port == 0 {
+                    String::new()
+                } else {
+                    random_hex(32)
+                },
                 tools: Vec::new(),
                 instructions: None,
                 workspace: None,
@@ -226,19 +237,48 @@ impl Hub {
     }
 }
 
+fn local_request_ok(port: u16, headers: &HeaderMap) -> bool {
+    if headers.contains_key(header::ORIGIN) {
+        return false;
+    }
+    if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+        let ok = host == format!("127.0.0.1:{port}")
+            || host == format!("localhost:{port}")
+            || host == format!("[::1]:{port}");
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 /// `GET`: the slot's stream of tool-list changes, kept alive with comments.
 async fn changes_stream(
     State(hub): State<Arc<Hub>>,
     Path((secret, slot)): Path<(String, u64)>,
+    headers: HeaderMap,
 ) -> Response {
-    if secret != hub.secret {
-        return StatusCode::NOT_FOUND.into_response();
+    if !local_request_ok(hub.port, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
     }
     let Some(mut changes) = hub
         .slots
         .lock()
         .unwrap()
         .get(&slot)
+        .filter(|s| ct_eq(&secret, &s.secret))
         .map(|s| s.changes.subscribe())
     else {
         return StatusCode::NOT_FOUND.into_response();
@@ -288,7 +328,16 @@ async fn handle(
     headers: HeaderMap,
     body: String,
 ) -> Response {
-    if secret != hub.secret {
+    if !local_request_ok(hub.port, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let allowed = hub
+        .slots
+        .lock()
+        .unwrap()
+        .get(&slot)
+        .is_some_and(|s| ct_eq(&secret, &s.secret));
+    if !allowed {
         return StatusCode::NOT_FOUND.into_response();
     }
     let Ok(message) = serde_json::from_str::<Value>(&body) else {
@@ -518,23 +567,14 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Response {
 }
 
 pub fn random_hex(bytes: usize) -> String {
-    use std::hash::{BuildHasher as _, Hasher as _};
-    // RandomState is seeded from the OS; hashing a counter with fresh
-    // states gives unpredictable 64-bit words without another dependency.
-    (0..bytes.div_ceil(8))
-        .map(|i| {
-            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-            hasher.write_usize(i);
-            hasher.write_u128(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos(),
-            );
-            format!("{:016x}", hasher.finish())
-        })
-        .collect::<String>()[..bytes * 2]
-        .to_string()
+    let mut raw = vec![0u8; bytes];
+    getrandom::fill(&mut raw).expect("OS CSPRNG");
+    let mut out = String::with_capacity(bytes * 2);
+    for b in raw {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
 }
 
 /// Tool names agents accept everywhere (Kajimi M0): letters, digits and

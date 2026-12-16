@@ -42,11 +42,18 @@ if (flag('--fake-agent')) {
 
 /** A file of the app directory, never outside it. */
 function appFile(pathname: string): string | null {
-	const path = resolve(root, `.${decodeURIComponent(pathname)}`);
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(pathname);
+	} catch {
+		return null;
+	}
+	const path = resolve(root, `.${decoded}`);
 	return (path === root || path.startsWith(root + sep)) && existsSync(path) && statSync(path).isFile() ? path : null;
 }
 
 const widgetDir = mkdtempSync(join(tmpdir(), 'genui-dev-widget-'));
+let buildingWidget: Promise<boolean> | null = null;
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => (rmSync(widgetDir, { recursive: true, force: true }), process.exit(130)));
 // Bun's page is served at an internal path; /app/ is that page plus the boot script, which
 // Bun would fold into the module bundle (too late for the first paint) if index.html named it.
@@ -104,7 +111,10 @@ const server = Bun.serve({
 			return new Response(Bun.file(path), { headers: noStore });
 		}
 		if (pathname === '/widget.html' || pathname.startsWith('/widget/')) {
-			if (pathname === '/widget.html' && !(await buildWidget(widgetDir))) return new Response('Not found', { status: 404 });
+			if (pathname === '/widget.html') {
+				buildingWidget ??= buildWidget(widgetDir).finally(() => (buildingWidget = null));
+				if (!(await buildingWidget)) return new Response('Not found', { status: 404 });
+			}
 			const file = normalize(join(widgetDir, pathname));
 			if (!file.startsWith(widgetDir + sep) || !existsSync(file)) return new Response('Not found', { status: 404 });
 			return new Response(Bun.file(file), { headers: noStore });
@@ -114,7 +124,13 @@ const server = Bun.serve({
 			return new Response(await bundleVendor(vendor[1]), { headers: { ...noStore, 'content-type': 'text/javascript; charset=utf-8' } });
 		}
 		const wanted = pathname.slice(1).replace(/(^|\/)$/, '$1index.html');
-		const file = (await renderSite(root)).find((f) => f.path === wanted || f.path === `${wanted}/index.html`);
+		let files;
+		try {
+			files = await renderSite(root);
+		} catch (e) {
+			return new Response((e as Error).message, { status: 500, headers: { ...noStore, 'content-type': 'text/plain; charset=utf-8' } });
+		}
+		const file = files.find((f) => f.path === wanted || f.path === `${wanted}/index.html`);
 		if (!file) return new Response('Not found', { status: 404 });
 		const html = file.path.endsWith('.html') && typeof file.body === 'string';
 		const body = html ? withCsp(file.body as string, contentSecurityPolicy('site')) : file.body;

@@ -187,7 +187,12 @@ impl Synthesizer for Supertonic {
                 data.to_vec(),
             )
         };
-        let samples = (seconds.max(0.1) * rate as f32) as usize;
+        let seconds = if seconds.is_finite() {
+            seconds.clamp(0.1, 120.0)
+        } else {
+            0.1
+        };
+        let samples = (seconds * rate as f32) as usize;
         let frames = samples.div_ceil(base * ccf);
         let mut latent: Vec<f32> = (0..dim * frames).map(|_| self.rng.normal()).collect();
         for step in 0..steps {

@@ -23,7 +23,9 @@ Edit `wrangler.toml` before deploying:
   `webacp-relay.<you>.workers.dev` address.
 - `GITHUB_REPO`: where the installers it serves download webacp from. Keep `atshelchin/webacp` unless you publish
   your own builds.
-- `SUB3_PRODUCT`: only used by wallet sign-in (`docs/DESIGN.md` §14). Pairing does not need it.
+- `SUB3_PRODUCT`: only used by wallet sign-in membership checks (`docs/DESIGN.md` §14). Clear or remove it when
+  self-hosting without a sub3 membership product (otherwise wallet-signed-in accounts will be gated after the 7-day
+  trial). Pairing does not need it.
 
 ```sh
 npx wrangler login
@@ -44,7 +46,7 @@ A computer uses one relay at a time: pairing through another relay moves it ther
 one pair again.
 
 In your web app, point every request at your relay (`https://relay.example.com/v1/pair`,
-`wss://relay.example.com/v1/connect`, …: `docs/PROTOCOL.md` §2). To use the webacp.dev demo with your relay, run
+`wss://relay.example.com/v1/connect`, …: `docs/PROTOCOL.en.md` §2). To use the webacp.dev demo with your relay, run
 `webacp link` on the computer and scan its QR code in the demo: the code names the relay.
 
 ## Locally

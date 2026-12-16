@@ -7,6 +7,9 @@ import { DeviceVoice, Sentences, type Recording } from '../voice/voice.ts';
 import type { DeviceInfo, Item, Queued, SpeechInfo, SpeechInstall } from './types.ts';
 import { ChatPart, message } from './util.ts';
 
+type Reply = Extract<Item, { kind: 'agent' }>;
+type Reading = { item: Reply; sent: number; done: boolean };
+
 export class Speech extends ChatPart {
 	#sentences = new Sentences();
 	/** Characters already spoken in this reply (a voice conversation reads the
@@ -18,8 +21,8 @@ export class Speech extends ChatPart {
 	#heardLang = '';
 	/** The computer's voice for this conversation's connection (when it has speech). */
 	#voice: DeviceVoice | null = null;
-	/** The reply being read by the computer: its item and how much of it was sent. */
-	#streamed = { id: 0, sent: 0, done: false };
+	#streamed: Reading | undefined;
+	#interrupted = false;
 
 	/** Speech on the computer (webacp DESIGN.md §18): 'ready' (it reads replies aloud and hears voice messages),
 	 * 'installing', 'missing' (webacp 0.10 or later without it yet: it can get it) or 'none' (an older webacp). Nothing
@@ -161,11 +164,11 @@ export class Speech extends ChatPart {
 	}
 
 	/** Read one reply aloud (again: stop). Call from a tap. */
-	readAloud(item: Extract<Item, { kind: 'agent' }>) {
+	readAloud(item: Reply) {
 		const chat = this.chat;
 		const speaker = chat.speaker;
 		const same = chat.speakingId === item.id;
-		speaker.stop();
+		this.stopReply();
 		if (same) return;
 		speaker.device = this.deviceVoice();
 		speaker.unlock();
@@ -184,7 +187,8 @@ export class Speech extends ChatPart {
 		const chat = this.chat;
 		const speaker = chat.speaker;
 		chat.voiceMode = on;
-		speaker.stop();
+		this.stopReply();
+		this.#interrupted = !on;
 		if (on) {
 			speaker.device = this.deviceVoice();
 			speaker.unlock();
@@ -198,67 +202,78 @@ export class Speech extends ChatPart {
 	/** A turn begins with `messages`. */
 	beginTurn(messages: Queued[]) {
 		const chat = this.chat;
-		// A voice message is answered aloud, as it streams (as in a voice conversation); a typed one is not.
-		this.#voiceTurn = messages.some((m) => m.recording);
-		if (this.#voiceTurn && !chat.voiceMode) {
-			chat.speaker.stop();
-			chat.speaker.device = this.deviceVoice();
-			chat.speaker.unlock();
-		}
+		this.#reset();
+		this.#interrupted = chat.hub.current !== chat;
+		this.#heardLang = '';
+		if (this.#interrupted) return;
+		this.#voiceTurn = messages.some(m => m.recording);
+		if (!this.#voiceTurn && !chat.voiceMode) return;
+		if (!chat.voiceMode) chat.speaker.stop();
+		chat.speaker.device = this.deviceVoice();
+		if (!chat.voiceMode) chat.speaker.unlock();
 	}
 
-	resetSentences() {
+	/** A tap or barge-in stops this reply, including chunks still in flight. */
+	stopReply() {
+		this.#interrupted = true;
+		this.#reset();
+		if (this.chat.hub.current === this.chat) this.chat.speaker.stop();
+	}
+
+	#reset() {
+		this.#streamed = undefined;
 		this.#sentences.reset();
+		this.#spokenChars = 0;
+		this.#voiceTurn = false;
 	}
 
-	/** In a voice conversation: speak the reply as it streams. */
+	/** Read a turn's gist. A tool boundary ends a message, not the turn. */
 	speakStream(final = false) {
 		const chat = this.chat;
-		const speaker = chat.speaker;
-		if ((!chat.voiceMode && !this.#voiceTurn) || chat.hub.current !== chat) return;
+		if (this.#interrupted || chat.replay || (!chat.voiceMode && !this.#voiceTurn) || chat.hub.current !== chat) return;
 		const last = chat.items.at(-1);
-		if (last?.kind !== 'agent') {
-			if (final) this.#sentences.reset();
-			return;
-		}
-		if (speaker.device) {
-			// The computer cuts the sentences: send what is new. A voice reply reads its gist (about half a minute,
-			// up to a sentence end), the rest stays in the chat.
-			if (this.#streamed.id !== last.id) {
-				// A new message of the reply (after a tool call): the one before is complete.
-				if (this.#streamed.id && !this.#streamed.done) speaker.stream(`reply-${this.#streamed.id}`, '', true);
-				this.#streamed = { id: last.id, sent: 0, done: false };
-				// Its read-aloud button becomes "Stop reading".
-				if (!chat.voiceMode) chat.speakingId = last.id;
+		const item = last?.kind === 'agent' ? last : undefined;
+		const prior = this.#streamed;
+		if (prior && prior.item.id !== item?.id) {
+			if (!prior.done) {
+				if (chat.speaker.device) chat.speaker.stream('reply-' + prior.item.id, '', true);
+				else this.#say(prior.item, true);
 			}
-			if (this.#streamed.done) return;
-			const GIST = 600;
-			let upTo = last.text.length;
-			let end = final;
-			if (upTo > GIST) {
-				const head = last.text.slice(0, GIST);
-				const stop = Math.max(...[...'。！？.!?\n'].map((c) => head.lastIndexOf(c)));
-				upTo = stop > this.#streamed.sent ? stop + 1 : GIST;
-				end = true;
-			}
-			const text = last.text.slice(this.#streamed.sent, upTo);
-			if (!text && !end) return;
-			this.#streamed.sent = upTo;
-			this.#streamed.done = end;
-			if (this.#heardLang) last.lang = this.#heardLang;
-			speaker.stream(`reply-${last.id}`, text, end, this.#heardLang ? { lang: this.#heardLang } : {});
-			return;
-		}
-		for (const sentence of this.#sentences.take(last.text, final)) {
-			// A voice reply reads its gist: about half a minute, then the rest is
-			// left in the chat (the person is listening, not reading).
-			if (this.#spokenChars >= 320) break;
-			this.#spokenChars += sentence.length;
-			speaker.say(sentence);
-		}
-		if (final) {
 			this.#sentences.reset();
-			this.#spokenChars = 0;
+			this.#streamed = undefined;
+		}
+		if (item) {
+			if (!this.#streamed && !chat.voiceMode) chat.speakingId = item.id;
+			const stream = this.#streamed ??= { item, sent: 0, done: false };
+			if (chat.speaker.device) this.#send(stream, final);
+			else this.#say(item, final);
+		}
+		if (final) this.#reset();
+	}
+
+	/** The device cuts its own sentences. Finish at a boundary within 600 characters. */
+	#send(stream: Reading, final: boolean) {
+		if (stream.done) return;
+		const { text, id } = stream.item;
+		let end = text.length;
+		if (end > 600) {
+			const head = text.slice(0, 600);
+			const stop = Math.max(...[...'。！？.!?\n'].map(c => head.lastIndexOf(c)));
+			end = stop > stream.sent ? stop + 1 : 600;
+		}
+		const delta = text.slice(stream.sent, end);
+		stream.sent = end;
+		stream.done = final || text.length > 600;
+		if (this.#heardLang) stream.item.lang = this.#heardLang;
+		if (delta || stream.done) this.chat.speaker.stream('reply-' + id, delta, stream.done, this.#heardLang ? { lang: this.#heardLang } : {});
+	}
+
+	#say(item: Reply, final: boolean) {
+		if (this.#spokenChars >= 320) return;
+		for (const sentence of this.#sentences.take(item.text, final)) {
+			this.chat.speaker.say(sentence);
+			this.#spokenChars += sentence.length;
+			if (this.#spokenChars >= 320) break;
 		}
 	}
 }

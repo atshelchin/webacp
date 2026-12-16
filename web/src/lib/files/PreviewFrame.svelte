@@ -40,7 +40,9 @@
 	});
 </script>
 
-<iframe bind:this={frame} src="{PREVIEW_ORIGIN}/p/" title={name} referrerpolicy="no-referrer"></iframe>
+{#key `${path}\0${name}`}
+	<iframe bind:this={frame} src="{PREVIEW_ORIGIN}/p/" title={name} referrerpolicy="no-referrer"></iframe>
+{/key}
 
 <style>
 	iframe {

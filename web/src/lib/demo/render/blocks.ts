@@ -49,7 +49,9 @@ export function splitMessage(text: string): Part[] {
 			else if (lang === 'mermaid') out.push({ kind: 'mermaid', source });
 			else {
 				try {
-					out.push({ kind: lang as 'chart' | 'graph', spec: JSON.parse(source), source });
+					const spec = JSON.parse(source);
+					if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new Error('object expected');
+					out.push({ kind: lang as 'chart' | 'graph', spec, source });
 				} catch {
 					out.push({ kind: 'pending', lang, source, broken: true });
 				}
@@ -74,16 +76,31 @@ export function splitMessage(text: string): Part[] {
 	return out.length ? out : [{ kind: 'markdown', text }];
 }
 
-/** The figure ids a message places. */
+/** The figure ids a message places (fence-aware scan without JSON.parse). */
 export function placedIn(text: string): string[] {
 	if (!text.includes('{{fig-')) return [];
-	return splitMessage(text).flatMap((p) => (p.kind === 'figure' ? [p.id] : []));
+	const ids: string[] = [];
+	let inCode: string | null = null;
+	for (const line of text.split('\n')) {
+		if (inCode) {
+			if (new RegExp(`^\\s*${inCode[0]}{${inCode.length},}\\s*$`).test(line)) inCode = null;
+			continue;
+		}
+		const fence = /^\s*(`{3,}|~{3,})/.exec(line);
+		if (fence) {
+			inCode = fence[1];
+			continue;
+		}
+		const figure = FIGURE.exec(line);
+		if (figure) ids.push(figure[1]);
+	}
+	return ids;
 }
 
 const placedCache = new WeakMap<object, { text: string; ids: string[] }>();
 
-/** placedIn for a message, remembered until its text changes: the page asks for every
- * message on each chunk of the one that streams. */
+/** placedIn for a message, remembered until its text changes: the page can ask
+ * again when the streaming message becomes a completed one. */
 export function placedInMessage(message: { text: string }): string[] {
 	const text = message.text;
 	const known = placedCache.get(message);

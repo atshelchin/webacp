@@ -49,8 +49,7 @@ connects out to a relay, so a browser can reach the agent from anywhere, and not
 - **Permission prompts in the browser.** A paired page can switch agent modes. Some modes and existing allow rules let actions run without asking. Pair only pages you trust.
 - **Several computers, several agents at once**, and conversations that survive a page reload or a dropped
   connection (the agent waits for you, two hours by default).
-- **Files.** Open what the agent made (pictures, PDFs, audio, video, web pages) straight from the conversation.
-  The file API filters sensitive paths such as .env and SSH keys. Agents have their own permissions.
+- **Files and sandboxed previews.** Open what the agent made (pictures, PDFs, audio, video, web pages, 3D models) straight from the conversation. The file API filters sensitive paths such as `.env` and SSH keys; active previews (HTML, SVG, widgets, 3D models) run on the separate `preview.webacp.dev` origin. Agents have their own permissions.
 - **Voice, on your computer.** Speech recognition and streaming voices in ten languages run locally, with no
   online service.
 - **Background service and self-update.** `webacp service install` and forget it.
@@ -78,9 +77,10 @@ There is no SDK on purpose: the protocol is small and fully documented.
 ## Security
 
 A page that can drive an agent can run commands on your computer. Compare the check codes, confirm the origin and
-review the shared folders before approving. The file API checks paths. The agent runs with its own permissions and
-may have broader access. Traffic between the device and page is encrypted end to end. Read [SECURITY.md](SECURITY.md) for the full
-model and its known limits, and report vulnerabilities privately there.
+review the shared folders before approving. The file API checks paths and denies secret files, and only configured
+management origins (`webacp.dev` by default) can expand shared folders, manage computers or trigger updates. The agent
+runs with its own permissions and may have broader access. Traffic between the device and page is encrypted end to end.
+Read [SECURITY.md](SECURITY.md) for the full model and its known limits, and report vulnerabilities privately there.
 
 ## Documentation
 

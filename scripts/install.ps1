@@ -33,19 +33,21 @@ $WebacpDir = Join-Path $env:LOCALAPPDATA 'webacp\bin'
 $WebacpTmp = Join-Path ([IO.Path]::GetTempPath()) ("webacp-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Force -Path $WebacpDir, $WebacpTmp | Out-Null
 try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     Write-Host "Downloading webacp ($WebacpTarget)..."
     Invoke-WebRequest "$WebacpBase/$WebacpArchive" -OutFile (Join-Path $WebacpTmp $WebacpArchive) -UseBasicParsing
     Invoke-WebRequest "$WebacpBase/$WebacpArchive.sha256" -OutFile (Join-Path $WebacpTmp "$WebacpArchive.sha256") -UseBasicParsing
     $expected = ((Get-Content (Join-Path $WebacpTmp "$WebacpArchive.sha256") -Raw).Trim() -split '\s+')[0].ToLower()
     $actual = (Get-FileHash (Join-Path $WebacpTmp $WebacpArchive) -Algorithm SHA256).Hash.ToLower()
-    if ($expected -ne $actual) { throw 'webacp: the download does not match its checksum' }
+    if ($expected -notmatch '^[0-9a-f]{64}$' -or $expected -ne $actual) { throw 'webacp: the download does not match its checksum' }
     Expand-Archive (Join-Path $WebacpTmp $WebacpArchive) -DestinationPath $WebacpTmp -Force
     # A running webacp.exe (the background service) cannot be overwritten,
     # but it can be moved aside.
     $current = Join-Path $WebacpDir 'webacp.exe'
+    Get-ChildItem -Path $WebacpDir -Filter 'webacp.old*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     if (Test-Path $current) {
-        Remove-Item (Join-Path $WebacpDir 'webacp.old.exe') -Force -ErrorAction SilentlyContinue
-        Move-Item $current (Join-Path $WebacpDir 'webacp.old.exe') -Force
+        $oldName = "webacp.old-$([Guid]::NewGuid().ToString('N').Substring(0, 8)).exe"
+        Move-Item $current (Join-Path $WebacpDir $oldName) -Force
     }
     Copy-Item (Join-Path $WebacpTmp 'webacp.exe') $current -Force
 } finally {
@@ -53,8 +55,9 @@ try {
 }
 
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-if (-not (($userPath -split ';') -contains $WebacpDir)) {
-    [Environment]::SetEnvironmentVariable('Path', (($userPath, $WebacpDir) -ne '' -join ';'), 'User')
+$parts = @($userPath -split ';' | Where-Object { $_ -ne '' })
+if (-not ($parts -contains $WebacpDir)) {
+    [Environment]::SetEnvironmentVariable('Path', (($parts + $WebacpDir) -join ';'), 'User')
     $env:Path = "$env:Path;$WebacpDir"
     Write-Host "Added $WebacpDir to your PATH (new terminals pick it up)."
 }
@@ -73,8 +76,12 @@ $task = schtasks /Query /TN webacp /XML 2>$null | Out-String
 $taskFound = ($LASTEXITCODE -eq 0)
 $ErrorActionPreference = 'Stop'
 if ($taskFound -and $task.IndexOf($WebacpExe, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-    & $WebacpExe service install | Out-Null
-    Write-Host "Restarted the background service."
+    try {
+        & $WebacpExe service install | Out-Null
+        Write-Host "Restarted the background service."
+    } catch {
+        Write-Warning "Could not restart the background service: $_"
+    }
 }
 
 if (-not $WebacpPair) {

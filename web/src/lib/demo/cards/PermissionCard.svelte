@@ -1,17 +1,19 @@
 <script lang="ts">
+	import './requests.css';
+	import '../ui/controls.css';
 	import Icon from '../ui/Icon.svelte';
 	import type { Item } from '../chat/chat.svelte.ts';
 	type Permission = Extract<Item, { kind: 'permission' }>;
 	let { item, agent, onanswer }: { item: Permission; agent: string; onanswer: (optionId: string | null) => void } = $props();
-	const tone = (kind: string) => (kind.startsWith('reject') ? 'reject' : kind === 'allow_always' ? 'always' : 'allow');
+	const tone = (kind: string | undefined) => ((kind ?? '').startsWith('reject') ? 'reject' : kind === 'allow_always' ? 'always' : 'allow');
 </script>
 
 {#if item.answer}
 	<div class="answered" title={item.title}>
-		<Icon name="shield" size={13} /><span class="what">{item.callId ? 'You chose' : item.title}</span><strong>{item.answer}</strong>
+		<Icon name="shield" size={13} /><span class="what demo-truncate">{item.callId ? 'You chose' : item.title}</span><strong>{item.answer}</strong>
 	</div>
 {:else}
-	<div class="card" role="group" aria-label="Permission request">
+	<div class="card demo-request" role="group" aria-label="Permission request">
 		<div class="head"><Icon name="shield" size={16} /> {agent} wants to</div>
 		<div class="title">{item.title}</div>
 		<div class="options">
@@ -25,16 +27,7 @@
 {/if}
 
 <style>
-	.card {
-		border: 1px solid var(--accent-line);
-		background: var(--accent-soft);
-		border-radius: 12px;
-		padding: 14px 16px;
-	}
 	.head {
-		display: flex;
-		align-items: center;
-		gap: 6px;
 		font-size: 13px;
 		color: var(--muted);
 	}
@@ -67,6 +60,10 @@
 		color: var(--bg);
 		border-color: var(--text);
 	}
+	.options button.always {
+		border-style: dashed;
+		border-color: var(--warn, var(--accent));
+	}
 	.options button:hover {
 		filter: brightness(0.95);
 	}
@@ -89,11 +86,6 @@
 		color: var(--muted);
 		padding: 0 12px;
 		margin-top: -6px;
-	}
-	.what {
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 	.answered strong {
 		font-weight: 550;

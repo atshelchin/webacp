@@ -6,19 +6,16 @@ import { describe, expect, test } from 'bun:test';
 import { privateKeyToAccount } from 'viem/accounts';
 import { createAccount } from '../src/account/account.ts';
 import { accountLink } from '../src/account/account-link.ts';
-import type { ConversationImpl } from '../src/chat/conversation.ts';
-import { memoryTranscripts } from '../src/chat/transcripts.ts';
 import type { AccountLink } from '../src/chat/types.ts';
-import { memoryPrefs } from '../src/chat/util.ts';
 import { type AccountConfig, sub3Sites } from '../src/app/config.ts';
 import { pickStrings } from '../src/i18n/i18n.ts';
 import type { MessageLike, WindowLike } from '../../clients/ts/sub3.ts';
 import { memoryBackend } from '../src/storage.ts';
 import { b64url } from '../../clients/ts/base64url.ts';
 import { ownedDevices } from '../../clients/ts/accounts.ts';
-import { page, until } from './chat-kit.ts';
+import { until } from './chat-kit.ts';
 import { World, chatAgent, fakeToken, signGrant } from './fake-relay.ts';
-import { accountFixture, fakeDom } from './chat-fixture.ts';
+import { accountFixture, fakeDom, tokenIssuer, trackedPage } from './chat-fixture.ts';
 
 const stops = accountFixture();
 
@@ -43,7 +40,8 @@ async function signedIn(world: World, wallet: `0x${string}`, label: string, o: {
 	const g = await signGrant({ privateKey: wallet, origin: world.pageOrigin, key: browser.key, sub3: world.sub3Issuer, chainId: world.sub3Chain });
 	const token = fakeToken({ address: g.address, iss: o.iss ?? world.sub3Issuer, aud: world.pageOrigin });
 	const events = { revoked: 0, signIns: 0 };
-	let grant = o.grant === false ? null : { message: g.message, signature: g.signature, expires: g.keyExpiresAt, key: browser.key };
+	const permission = { message: g.message, signature: g.signature, expires: g.keyExpiresAt, key: browser.key };
+	let grant = o.grant === false ? null : permission;
 	const link: AccountLink = {
 		session: () => ({ address: g.address, token, grant }),
 		mismatch: () => o.mismatch ?? null,
@@ -52,15 +50,23 @@ async function signedIn(world: World, wallet: `0x${string}`, label: string, o: {
 		signIn: () => void events.signIns++,
 		revoked: () => void events.revoked++,
 	};
-	const p = page(world, memoryBackend(), {
-		prefs: memoryPrefs(),
-		session: memoryPrefs(),
-		transcripts: memoryTranscripts(),
-		account: link,
-		label,
-	});
-	stops.push(() => p.hub.stop());
-	return { ...p, browser, address: g.address, events, c: () => p.hub.current.peek() as ConversationImpl, setGrant: (on: boolean) => (grant = on ? { message: g.message, signature: g.signature, expires: g.keyExpiresAt, key: browser.key } : null) };
+	const p = trackedPage(stops, world, memoryBackend(), { account: link, label });
+	return { ...p, browser, address: g.address, events, setGrant: (on: boolean) => (grant = on ? permission : null) };
+}
+
+/** The owner's laptop. Some tests change the account or relay before the first connection. */
+async function ownerPage(options?: Parameters<typeof signedIn>[3]) {
+	const { world, state } = await setup();
+	const a = await signedIn(world, WALLET, 'MacBook', options);
+	const acct = world.own(a.address);
+	return { world, state, a, acct };
+}
+
+async function connectedOwner() {
+	const t = await ownerPage();
+	await t.a.hub.start();
+	await until(() => t.a.c().phase.peek() === 'ready');
+	return t;
 }
 
 describe('connecting by account (no pairing code)', () => {
@@ -88,11 +94,7 @@ describe('connecting by account (no pairing code)', () => {
 	});
 
 	test('two browsers of the same wallet join the same agent; a browser of another wallet sees no computer', async () => {
-		const { world, state } = await setup();
-		const a = await signedIn(world, WALLET, 'MacBook');
-		world.own(a.address);
-		await a.hub.start();
-		await until(() => a.c().phase.peek() === 'ready');
+		const { world, state, a } = await connectedOwner();
 		await a.c().send('from the laptop');
 		const id = a.c().sessionId.peek();
 		const b = await signedIn(world, WALLET, 'iPhone');
@@ -108,9 +110,7 @@ describe('connecting by account (no pairing code)', () => {
 	});
 
 	test('a session signed in before (no grant): one sign-in asked only when the computer does not know this key', async () => {
-		const { world } = await setup();
-		const a = await signedIn(world, WALLET, 'MacBook', { grant: false });
-		world.own(a.address);
+		const { a } = await ownerPage({ grant: false });
 		await a.hub.start();
 		await until(() => a.hub.accountView.peek().needsGrant, 'needs a grant');
 		expect(a.c().status.peek()).not.toBe('online');
@@ -120,11 +120,7 @@ describe('connecting by account (no pairing code)', () => {
 	});
 
 	test('revoke B\'s grant from A: B is let go and goes back to sign-in; A lists and revokes', async () => {
-		const { world, state } = await setup();
-		const a = await signedIn(world, WALLET, 'MacBook');
-		world.own(a.address);
-		await a.hub.start();
-		await until(() => a.c().phase.peek() === 'ready');
+		const { world, state, a } = await connectedOwner();
 		const b = await signedIn(world, WALLET, 'iPhone');
 		await b.hub.start();
 		await until(() => b.c().status.peek() === 'online');
@@ -142,20 +138,14 @@ describe('connecting by account (no pairing code)', () => {
 	});
 
 	test('signing out ends this browser\'s permission at the relay (and on the computer)', async () => {
-		const { world, state } = await setup();
-		const a = await signedIn(world, WALLET, 'MacBook');
-		world.own(a.address);
-		await a.hub.start();
-		await until(() => a.c().phase.peek() === 'ready');
+		const { world, state, a } = await connectedOwner();
 		await a.hub.revokeThisBrowser();
 		expect(state.revokes).toEqual([{ key: a.browser.key }]);
 		expect(world.accountOf(a.address).revoked.has(a.browser.key)).toBe(true);
 	});
 
 	test('WebACP\'s free week over and no membership: 4005, a calm state with the upgrade link', async () => {
-		const { world } = await setup();
-		const a = await signedIn(world, WALLET, 'MacBook');
-		const acct = world.own(a.address);
+		const { world, a, acct } = await ownerPage();
 		acct.trialEnds = Date.now() - 1000;
 		acct.member = false;
 		await a.hub.start();
@@ -167,9 +157,7 @@ describe('connecting by account (no pairing code)', () => {
 	});
 
 	test('a leftover session from another sub3 than the relay trusts: never sent, one sign-in asked; pairing still possible', async () => {
-		const { world } = await setup();
-		const a = await signedIn(world, WALLET, 'MacBook', { mismatch: 'signed in at the sandbox; the relay trusts production' });
-		world.own(a.address);
+		const { world, a } = await ownerPage({ mismatch: 'signed in at the sandbox; the relay trusts production' });
 		await a.hub.start();
 		expect(a.hub.accountView.peek()).toMatchObject({ state: 'mismatch', computers: 0, needsGrant: true });
 		expect(world.accountCalls).toEqual([]);
@@ -197,9 +185,7 @@ describe('connecting by account (no pairing code)', () => {
 	});
 
 	test('a pairing comes first: a paired computer that is also owned goes by its pairing (no token sent)', async () => {
-		const { world } = await setup();
-		const a = await signedIn(world, WALLET, 'MacBook');
-		world.own(a.address);
+		const { world, a } = await ownerPage();
 		await world.paired(a.env.kv);
 		await a.hub.start();
 		await until(() => a.c().status.peek() === 'online');
@@ -212,18 +198,7 @@ describe('connecting by account (no pairing code)', () => {
 
 const PROD = 'https://sub3.dev';
 const SANDBOX = 'https://sub3.dev/sandbox';
-const enc = new TextEncoder();
-const part = (v: unknown) => b64url(enc.encode(JSON.stringify(v)));
-const idpKeys = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;
-const idpJwk = { ...(await crypto.subtle.exportKey('jwk', idpKeys.publicKey)), kid: 'k1', alg: 'EdDSA', use: 'sig' };
-
-/** A session token as sub3 signs it (EdDSA), issued by `iss` for `aud`. */
-async function sub3Token(address: string, iss: string, aud: string) {
-	const now = Math.floor(Date.now() / 1000);
-	const h = part({ alg: 'EdDSA', typ: 'JWT', kid: 'k1' });
-	const p = part({ sub: address.toLowerCase(), iss, aud, iat: now, exp: now + 7 * 86400 });
-	return `${h}.${p}.${b64url(await crypto.subtle.sign({ name: 'Ed25519' }, idpKeys.privateKey, enc.encode(`${h}.${p}`)))}`;
-}
+const { jwk: idpJwk, token: sub3Token } = await tokenIssuer(7);
 
 const textOf = (el: any): string => (typeof el === 'string' ? el : typeof el?.textContent === 'string' && !el.children?.length ? el.textContent : (el?.children ?? []).map(textOf).join(' '));
 
@@ -233,7 +208,7 @@ async function realAccount(world: World, agentSub3: string | null, o: { wallet?:
 	/** Just enough DOM for the gate's panels (as tests/chat-startup.test.ts). */
 	stops.push(fakeDom());
 	const config: AccountConfig = { provider: 'sub3', product: 'sub3/test-item', sandbox: true, gate: o.gate ?? 'login', minLevel: 0, lang: 'en' };
-	const sites = sub3Sites({ account: config, agent: { e2e: true, sub3: agentSub3 } })!;
+	const sites = sub3Sites({ account: config, agent: { relays: [], sub3: agentSub3 } })!;
 	const wallet = privateKeyToAccount(o.wallet ?? WALLET);
 	const browser = await key();
 	const requests: { url: string; auth: boolean }[] = [];
@@ -297,9 +272,7 @@ async function realAccount(world: World, agentSub3: string | null, o: { wallet?:
 		: undefined;
 	/** The engine, as main.ts opens it once the gate lets the person in. */
 	function engine() {
-		const p = page(world, memoryBackend(), { prefs: memoryPrefs(), session: memoryPrefs(), transcripts: memoryTranscripts(), ...(link ? { account: link } : {}), label: 'Chrome on macOS' });
-		stops.push(() => p.hub.stop());
-		return { ...p, c: () => p.hub.current.peek() as ConversationImpl };
+		return trackedPage(stops, world, memoryBackend(), { account: link, label: 'Chrome on macOS' });
 	}
 	return { acc, sites, browser, address: wallet.address.toLowerCase(), requests, popups, toasts, gates, completeSignIn, engine, link };
 }
@@ -334,7 +307,7 @@ describe('the sign-in environment ≠ the product environment (the examples: sig
 		expect(r.requests.filter((q) => q.url.includes('jwks')).every((q) => q.url === `${PROD}/.well-known/jwks.json`)).toBe(true);
 		expect(r.acc.summary.peek()).toMatchObject({ sandbox: true }); // the product's badge
 		// Checkout: in the sandbox, for the signed-in address.
-		void r.acc.capabilities['account.checkout']!.handler({ item: 'pro', units: 1 }, {} as never);
+		void r.acc.capabilities['account.checkout']!.handler({ item: 'pro', units: 1 });
 		await until(() => r.popups.length === 2, 'the checkout popup');
 		expect(r.popups[1]!.url).toBe(`${SANDBOX}/checkout?product=sub3%2Ftest-item&item=pro&units=1&user=${r.address}&lang=en`);
 	});
@@ -466,9 +439,7 @@ describe('against the released 0.4.0 relay and device', () => {
 	});
 
 	test('the relay refuses the token on connect (4001 "…sign in again"): one sign-in asked, no error loop', async () => {
-		const { world } = await setup();
-		const a = await signedIn(world, WALLET, 'MacBook');
-		world.own(a.address);
+		const { world, a } = await ownerPage();
 		// The token expires between the list and the connection: the relay's answer on /v1/connect (lib.rs `connect_browser`).
 		const admit = world.admit.bind(world);
 		let tries = 0;

@@ -2,6 +2,7 @@
 // computer (a code, or an invitation from `webacp link`), their online
 // status, switching between them and dropping one.
 
+import { validRelay } from '../../../../../clients/ts/invitation.ts';
 import { approvedDevice, pairingFetch, rejectionText } from '../../../../../clients/ts/pairing.ts';
 import { loadAccount } from '../../account.ts';
 import { type Device, type Pairing, forgetPairing, loadPairing, pairingStatus, presence, relayFor, savePairing, startPairing } from '../../pairing.ts';
@@ -30,13 +31,14 @@ export class Computers extends ChatPart {
 		this.cancelPairing();
 		const run = chat.s.pairRun;
 		const join = new URLSearchParams(hash.slice(1));
-		const invite = join.get('join');
+		const rawInvite = join.get('join');
+		const invite = rawInvite && /^[A-Za-z0-9_-]{1,64}$/.test(rawInvite) ? rawInvite : null;
 		const open = join.get('c') ?? '';
 		let relay: string | undefined;
-		if (invite || open) {
+		if (rawInvite || open) {
 			// Keep #c (the conversation to open); a join code is used and dropped.
 			chat.hub.link(open);
-			relay = join.get('relay') ?? undefined;
+			relay = validRelay(join.get('relay') ?? '') ?? undefined;
 		}
 		chat.connection.openTarget = open;
 		chat.connection.disconnect();
@@ -75,7 +77,8 @@ export class Computers extends ChatPart {
 	async join(invite: string, relay?: string) {
 		const chat = this.chat;
 		const bare = (r: string) => r.replace(/\/+$/, '');
-		const other = relay && /^wss?:\/\/[^/]/.test(relay) && bare(relay) !== bare(chat.relay) ? bare(relay) : undefined;
+		const valid = relay ? validRelay(relay) : null;
+		const other = valid && valid !== bare(chat.relay) ? valid : undefined;
 		if (!other) return this.beginPairing(!!chat.device, invite);
 		this.cancelPairing();
 		chat.adding = !!chat.device;

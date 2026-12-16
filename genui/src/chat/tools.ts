@@ -3,6 +3,7 @@
 // conversation title, and the browser's device tools (./device-tools.ts).
 // Each is an MCP Tool plus a function that runs in the page. Results are MCP
 // CallToolResults; `structuredContent` only for plain objects (§3.6).
+import { askSchema } from '../../../clients/ts/tool-schemas.ts';
 import { WIDGET_TOPICS, getGuide, guideTopics } from '../core/guides.ts';
 import { type Json, checkPath, isPlainObject } from '../core/protocol.ts';
 import { describeComponents } from '../core/registry.ts';
@@ -204,30 +205,7 @@ export const UI_TOOLS: PageTool[] = [
 		group: 'interface',
 		description:
 			'Ask the person one question in the conversation and wait for the answer: `options` for a single choice among buttons, or `fields` for a small form (types: text, textarea, number, select, radio, checkbox, date, time, color, range, email, url; checkbox with options = several choices). The person may skip it. Returns the values as JSON ({"choice": …} for options), or says it was skipped.',
-		inputSchema: object({
-			title: { type: 'string' },
-			message: { type: 'string', description: 'Markdown shown above the fields.' },
-			options: { type: 'array', items: { type: 'string' }, description: 'Choices as buttons (instead of fields).' },
-			fields: {
-				type: 'array',
-				items: object(
-					{
-						name: { type: 'string' },
-						label: { type: 'string' },
-						type: { type: 'string' },
-						options: { type: 'array', items: { type: 'string' } },
-						required: { type: 'boolean' },
-						placeholder: { type: 'string' },
-						default: {},
-						min: { type: 'number' },
-						max: { type: 'number' },
-						step: { type: 'number' },
-					},
-					['name'],
-				),
-			},
-			submitLabel: { type: 'string' },
-		}),
+		inputSchema: askSchema(),
 		async run(args, host) {
 			const spec = readAsk(args);
 			if (typeof spec === 'string') return toolError(spec);

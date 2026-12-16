@@ -175,7 +175,19 @@ fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
     let dir = base.join("systemd/user");
     std::fs::create_dir_all(&dir)?;
     let unit = dir.join("webacp.service");
-    let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+    let quote = |s: &str| {
+        let clean: String = s
+            .chars()
+            .filter(|&c| !matches!(c, '\r' | '\n' | '\0'))
+            .collect();
+        format!(
+            "\"{}\"",
+            clean
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('%', "%%")
+        )
+    };
     let env = passed_env()
         .iter()
         .map(|(k, v)| format!("Environment={}\n", quote(&format!("{k}={v}"))))
@@ -208,10 +220,17 @@ fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
 
 #[cfg(windows)]
 fn install_for(exe: &Path, log: &Path) -> anyhow::Result<String> {
+    let clean = |p: &Path| -> anyhow::Result<String> {
+        let s = p.display().to_string();
+        if s.contains(['"', '\r', '\n', '\0']) {
+            anyhow::bail!("path contains unsupported characters: {s}");
+        }
+        Ok(s)
+    };
     let action = format!(
         "conhost.exe --headless \"{}\" up --log-file \"{}\"",
-        exe.display(),
-        log.display()
+        clean(exe)?,
+        clean(log)?,
     );
     run(Command::new("schtasks").args([
         "/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED", "/TN", "webacp", "/TR", &action,

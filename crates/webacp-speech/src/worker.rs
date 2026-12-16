@@ -253,7 +253,18 @@ fn say(
         });
         return;
     };
+    const MAX_STREAMS: usize = 32;
+    const MAX_QUEUED_SENTENCES: usize = 512;
     let mut speech = shared.speech.lock().unwrap();
+    if !speech.streams.contains_key(&stream) && speech.streams.len() >= MAX_STREAMS {
+        drop(speech);
+        emit(&Event::Error {
+            id: None,
+            stream: Some(stream),
+            message: "too many concurrent speech streams".into(),
+        });
+        return;
+    }
     let s = speech.streams.entry(stream.clone()).or_default();
     let mut pieces = s.splitter.push(text);
     if !more {
@@ -261,6 +272,9 @@ fn say(
         s.finished = true;
     }
     for piece in pieces {
+        if s.queue.len() >= MAX_QUEUED_SENTENCES {
+            break;
+        }
         // A sentence the voice cannot say (a Chinese one for an English voice): another language's voice says it.
         let other = text::script_lang(&piece, &lang)
             .filter(|l| !model.langs.iter().any(|m| m == l))

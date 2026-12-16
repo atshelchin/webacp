@@ -18,6 +18,7 @@
 	// A function graph the page draws itself (a semantic component): the
 	// agent says what to plot, the page decides how it looks, the same way
 	// every time. Drag to pan, scroll or pinch to zoom; sliders for params.
+	import '../ui/controls.css';
 	import { untrack } from 'svelte';
 	import Icon from '../ui/Icon.svelte';
 	import { formula } from './formula.ts';
@@ -161,7 +162,7 @@
 	<figcaption>
 		{#each legend as l (l.label)}<span class="key"><i style:background={l.color}></i>{l.label}</span>{/each}
 		{#if spec.caption}<span class="caption">{spec.caption}</span>{/if}
-		<button class="reset" onclick={reset} aria-label="Reset the view" title="Reset the view"><Icon name="reload" size={14} /></button>
+		<button class="reset demo-action" onclick={reset} aria-label="Reset the view" title="Reset the view"><Icon name="reload" size={14} /></button>
 	</figcaption>
 </figure>
 
@@ -265,16 +266,7 @@
 		min-width: 160px;
 	}
 	.reset {
-		all: unset;
-		cursor: pointer;
 		margin-left: auto;
-		display: flex;
-		padding: 5px;
-		border-radius: 6px;
-	}
-	.reset:hover {
-		background: var(--hover);
-		color: var(--text);
 	}
 	.problem {
 		color: var(--bad);

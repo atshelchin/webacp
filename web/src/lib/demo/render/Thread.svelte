@@ -1,4 +1,5 @@
 <script lang="ts">
+	import '../ui/controls.css';
 	import LoadingDots from '../ui/LoadingDots.svelte';
 	import type { Snippet } from 'svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
@@ -106,7 +107,7 @@
 								{#if a.src}<img src={a.src} alt={a.name} />
 								{:else if a.pasted}
 									<details class="pasted">
-										<summary><Icon name="pasted" size={14} /><span>{a.name}</span><small>Pasted text · {lineCount(a.pasted)} lines</small></summary>
+										<summary><Icon name="pasted" size={14} /><span class="demo-truncate">{a.name}</span><small>Pasted text · {lineCount(a.pasted)} lines</small></summary>
 										<pre>{a.pasted}</pre>
 									</details>
 								{:else}<span class="file"><Icon name="file" size={14} />{a.name}</span>{/if}
@@ -125,8 +126,8 @@
 					<!-- Once per reply: after its last piece (the next item is the person's). -->
 					{#if chat.items[i + 1] ? chat.items[i + 1].kind === 'user' : !chat.busy}
 					<div class="msg-actions">
-						<button onclick={() => copyMessage(item.id, item.text)} aria-label="Copy the reply" title="Copy"><Icon name={copiedId === item.id ? 'check' : 'copy'} size={15} /></button>
-						<button class:on={chat.speakingId === item.id} onclick={() => chat.readAloud(item)} aria-label={chat.speakingId === item.id ? 'Stop reading' : 'Read aloud'} title={chat.speakingId === item.id ? 'Stop reading' : 'Read aloud'}><Icon name={chat.speakingId === item.id ? 'stop' : 'speaker'} size={15} /></button>
+						<button class="demo-action" onclick={() => copyMessage(item.id, item.text)} aria-label="Copy the reply" title="Copy"><Icon name={copiedId === item.id ? 'check' : 'copy'} size={15} /></button>
+						<button class="demo-action" class:on={chat.speakingId === item.id} onclick={() => chat.readAloud(item)} aria-label={chat.speakingId === item.id ? 'Stop reading' : 'Read aloud'} title={chat.speakingId === item.id ? 'Stop reading' : 'Read aloud'}><Icon name={chat.speakingId === item.id ? 'stop' : 'speaker'} size={15} /></button>
 					</div>
 					{/if}
 				</div>
@@ -223,9 +224,6 @@
 	.pasted summary span {
 		font-weight: 550;
 		max-width: 280px;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 	.pasted summary small {
 		color: var(--muted);
@@ -293,20 +291,8 @@
 			opacity: 1;
 		}
 	}
-	.msg-actions button.on {
+	.msg-actions button.on:not(:hover) {
 		color: var(--accent);
-	}
-	.msg-actions button {
-		all: unset;
-		cursor: pointer;
-		color: var(--muted);
-		padding: 5px;
-		border-radius: 6px;
-		display: flex;
-	}
-	.msg-actions button:hover {
-		background: var(--hover);
-		color: var(--text);
 	}
 	.placed {
 		margin: 18px 0;

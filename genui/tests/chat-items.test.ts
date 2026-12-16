@@ -255,14 +255,23 @@ describe('permissions', () => {
 		c.voice.stop();
 	});
 
-	test('a voice conversation (a device that transcribes, before 0.7) allows once automatically, never "always"', async () => {
+	test('a voice conversation allows read-only actions once automatically, never "always", edits, or commands', async () => {
 		const { c, state, hub } = await ready({ version: '0.6.0' });
 		await c.voice.converse(true);
 		expect(hub.voiceActive.peek()).toBe(c);
 		await until(() => state.warms === 1, 'speech warmed');
-		await c.send('!permission');
+		await c.send('!permission read');
 		expect(state.permissionAnswers).toEqual([{ outcome: { outcome: 'selected', optionId: 'once' } }]);
 		expect(last(c.items.peek(), 'permission')!.answer).toBe('Allow · allowed automatically (voice conversation)');
+		// Destructive actions (edit, execute) stay open for explicit approval even during a voice call.
+		const editTurn = c.send('!permission edit');
+		await until(() => c.waitingItem.peek()?.kind === 'permission');
+		expect(state.permissionAnswers).toHaveLength(1);
+		const editCard = c.waitingItem.peek() as PermissionItem;
+		const rejectId = editCard.options.find((o) => o.kind === 'reject_once')!.optionId;
+		c.answerPermission(editCard.id, rejectId);
+		await editTurn;
+		expect(state.permissionAnswers[1]).toEqual({ outcome: { outcome: 'selected', optionId: rejectId } });
 		c.voice.stop();
 		expect(hub.voiceActive.peek()).toBeNull();
 	});

@@ -56,9 +56,11 @@ const models = Array.from({ length: 12 }, (_, i) => ({ value: `m${i}`, name: `Mo
 const model = agent.options.find((o: any) => o.category === 'model');
 model.options = models;
 model.currentValue = 'm0';
-const { c, hub } = await local(world);
+const toasts: string[] = [];
+const { c, hub } = await local(world, { toasts });
 
 (window as any).T = {
+	toasts,
 	s,
 	agent,
 	c,

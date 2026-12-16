@@ -1,4 +1,5 @@
 <script lang="ts">
+	import './controls.css';
 	import { groupHistory } from '../../../../../clients/ts/history.ts';
 	import Icon from './Icon.svelte';
 	import ProposalReview from './ProposalReview.svelte';
@@ -63,8 +64,8 @@
 			<div class="nh-title"><Icon name="bell" size={15} /> Get told when a conversation needs you</div>
 			<div class="nh-sub">Even with this app in another tab.</div>
 			<div class="row">
-				<button class="link" onclick={turnOn}>Turn on</button>
-				<button class="link muted" onclick={notNow}>Not now</button>
+				<button class="link demo-link" onclick={turnOn}>Turn on</button>
+				<button class="link muted demo-link" onclick={notNow}>Not now</button>
 			</div>
 		</div>
 	{/if}
@@ -74,13 +75,13 @@
 			{#if chat.s.loopWarning}
 				<div class="warning" role="status">
 					{chat.s.loopWarning}
-					<button class="link" disabled={refreshing || chat.status !== 'online'} onclick={refresh}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
+					<button class="link demo-link" disabled={refreshing || chat.status !== 'online'} onclick={refresh}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
 				</div>
 			{/if}
 			{#each chat.goals as goal (goal.file)}
 				<div class="goal">
 					<div class="goal-head">
-						<span class="goal-title" title={goal.doneWhen ?? ''}>{goal.title}</span>
+						<span class="goal-title demo-truncate" title={goal.doneWhen ?? ''}>{goal.title}</span>
 						{#if goal.steps.total}<span class="count" title="Steps verified">{goal.steps.verified}/{goal.steps.total}</span>{/if}
 					</div>
 					{#if goal.kind}<div class="line kind" title={goal.feedback ?? ''}>{goal.kind}</div>{/if}
@@ -125,7 +126,7 @@
 	<div class="bottom">
 		{#if chat.pairing && chat.device}
 			<div class="devices">
-				<span class="dot" class:on={chat.status === 'online'} class:off={chat.status === 'offline'}></span>
+				<span class="dot demo-presence" class:on={chat.status === 'online'} class:off={chat.status === 'offline'}></span>
 				<Icon name="computer" size={15} />
 				<select value={chat.device.id} onchange={(e) => chat.selectDevice(e.currentTarget.value)} aria-label="Computer">
 					{#each chat.pairing.devices as d (d.id)}
@@ -134,12 +135,12 @@
 				</select>
 			</div>
 			<div class="actions">
-				<button class="link" onclick={() => chat.beginPairing(true)}>Add a computer</button>
-				<button class="link" onclick={() => (settings = !settings)}>Settings</button>
+				<button class="link demo-link" onclick={() => chat.beginPairing(true)}>Add a computer</button>
+				<button class="link demo-link" onclick={() => (settings = !settings)}>Settings</button>
 			</div>
 		{/if}
 		{#if !chat.device}
-			<div class="actions"><button class="link" onclick={() => (settings = true)}>Settings</button></div>
+			<div class="actions"><button class="link demo-link" onclick={() => (settings = true)}>Settings</button></div>
 		{/if}
 		{#if settings}
 			{#await import('../settings/SettingsDialog.svelte')}
@@ -147,7 +148,7 @@
 			{:then dialog}
 				<dialog.default {chat} onclose={() => (settings = false)} />
 			{:catch}
-				<span role="alert">Could not load settings. <button class="link" onclick={() => (settings = false)}>Close</button></span>
+				<span role="alert">Could not load settings. <button class="link demo-link" onclick={() => (settings = false)}>Close</button></span>
 			{/await}
 		{/if}
 	</div>
@@ -246,9 +247,6 @@
 		flex: 1;
 		min-width: 0;
 		font-weight: 550;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.count {
 		color: var(--muted);
@@ -295,7 +293,8 @@
 		margin-right: 6px;
 		color: var(--muted);
 	}
-	.forget {
+	.forget,
+	.rename-btn {
 		all: unset;
 		cursor: pointer;
 		padding: 4px 8px;
@@ -303,8 +302,11 @@
 		visibility: hidden;
 		display: flex;
 	}
-	.entry:hover .forget,
-	.entry:focus-within .forget {
+	.rename-btn {
+		padding: 4px 6px;
+	}
+	.entry:hover :is(.forget, .rename-btn),
+	.entry:focus-within :is(.forget, .rename-btn) {
 		visibility: visible;
 	}
 	.rename {
@@ -318,18 +320,6 @@
 		border-radius: 6px;
 		background: var(--bg);
 		color: var(--text);
-	}
-	.rename-btn {
-		all: unset;
-		cursor: pointer;
-		padding: 4px 6px;
-		color: var(--muted);
-		visibility: hidden;
-		display: flex;
-	}
-	.entry:hover .rename-btn,
-	.entry:focus-within .rename-btn {
-		visibility: visible;
 	}
 	@media (hover: none) {
 		.forget,
@@ -393,16 +383,6 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.dot {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--faint);
-		flex: none;
-	}
-	.dot.on {
-		background: var(--ok);
-	}
 	.dot.off {
 		background: var(--warn);
 	}
@@ -411,18 +391,9 @@
 		gap: 14px;
 		padding: 0 6px;
 	}
-	.link {
-		all: unset;
-		cursor: pointer;
-		font-size: 13px;
-		color: var(--muted);
-	}
 	.link:focus-visible, .open:focus-visible, .forget:focus-visible, .rename-btn:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
-	}
-	.link:hover {
-		color: var(--text);
 	}
 	.link.danger:hover {
 		color: var(--bad);

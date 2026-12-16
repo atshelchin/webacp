@@ -1,0 +1,30 @@
+.demo-settings-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	overflow: hidden;
+}
+.demo-settings-list > :where(li) {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 12px;
+}
+.demo-settings-list > li + li {
+	border-top: 1px solid var(--line);
+}
+button.demo-secondary {
+	font-size: 13px;
+	font-weight: 500;
+	padding: 6px 12px;
+	border-radius: 8px;
+	background: var(--bg);
+	color: var(--text);
+	border: 1px solid var(--line);
+}
+button.demo-secondary:hover:not(:disabled) {
+	background: var(--hover);
+}

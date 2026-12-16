@@ -245,8 +245,8 @@ export function validateConfig(raw: unknown): Result<AppConfig> {
 	else if (a.sub3 === 'sandbox') sub3 = SUB3_SANDBOX;
 	else if (a.sub3 !== undefined && a.sub3 !== 'production') {
 		const url = typeof a.sub3 === 'string' ? (() => { try { return new URL(a.sub3); } catch { return null; } })() : null;
-		const base = url && !url.search && !url.hash ? `${url.protocol}//${url.host}${url.pathname}`.replace(/\/+$/, '') : '';
-		if (url && (url.protocol === 'https:' || LOCAL.test(`${url.protocol}//${url.host}`))) sub3 = base;
+		const base = url && !url.search && !url.hash && !url.username && !url.password ? `${url.protocol}//${url.host}${url.pathname}`.replace(/\/+$/, '') : '';
+		if (base && url && (url.protocol === 'https:' || LOCAL.test(`${url.protocol}//${url.host}`))) sub3 = base;
 		else err('agent.sub3', 'must be "production", "sandbox", "off" or the https URL of the sub3 the relay trusts');
 	}
 	const instructions = a.instructions;
@@ -488,6 +488,7 @@ export async function loadApp(url: URL, fetchFn: typeof fetch = fetch): Promise<
 	if (instructions && isFileRef(instructions)) {
 		const r = await get(instructions, 'agent.instructions');
 		if (r.error) errors.push(r.error);
+		else if (!r.text!.trim()) errors.push(`agent.instructions ${instructions}: must not be empty`);
 		else if (r.text!.length > 8000) errors.push(`agent.instructions ${instructions}: longer than 8000 characters`);
 		instructions = r.text;
 	}
@@ -520,6 +521,7 @@ export function httpCapability(
 				signal: AbortSignal.timeout(15_000),
 			});
 			const text = await res.text();
+			if (res.ok && text.length > 1024 * 1024) throw new Error('the server response is too large');
 			let body: unknown = {};
 			try {
 				body = text && text.length <= 1024 * 1024 ? JSON.parse(text) : {};

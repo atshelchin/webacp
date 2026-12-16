@@ -3,11 +3,13 @@
 	// computer's folders (names only), opened level by level, starting from
 	// home and the other disks. Tap a row to select it, the chevron to open
 	// it; a typed path works too. Desktop: arrows move and open, Enter shares.
+	import '../ui/controls.css';
+	import './folders.css';
 	import { tick, untrack } from 'svelte';
 	import Icon from '../ui/Icon.svelte';
 	import Spinner from '../ui/Spinner.svelte';
 	import FolderNav from './FolderNav.svelte';
-	import type { Chat } from '../chat/chat.svelte.ts';
+	import { message, type Chat } from '../chat/chat.svelte.ts';
 	let { chat, onshared, onback }: { chat: Chat; onshared: (path: string) => void; onback: () => void } = $props();
 
 	type Node = { name: string; path: string; shared: boolean; kind?: string; depth: number; open: boolean; loading: boolean; children: Node[] | null; empty?: boolean };
@@ -49,7 +51,7 @@
 			return;
 		}
 		node.open = true;
-		if (node.children) return;
+		if (node.children || node.loading) return;
 		node.loading = true;
 		try {
 			node.children = await load(node);
@@ -109,8 +111,6 @@
 		if (row) tree.scrollTo({ top: tree.scrollTop + row.getBoundingClientRect().top - tree.getBoundingClientRect().top, behavior: 'smooth' });
 	}
 
-	const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 	$effect(() => {
 		untrack(async () => {
 			try {
@@ -126,12 +126,12 @@
 	});
 </script>
 
-<div class="share" role="dialog" aria-label="Share a folder">
+<div class="share demo-folders" role="dialog" aria-label="Share a folder">
 	<FolderNav sharing legacy={unsupported} onleave={onback} bind:query={filter} onkeydown={onKey} places={roots.length > 1 ? roots : []} onchoose={jump} />
 
 	<div class="tree" role="tree" aria-label="Folders on your computer" tabindex="-1" onkeydown={onKey} bind:this={tree}>
 		{#if isPath}
-			<button class="row" onclick={() => share(filter.trim())}><Icon name="plus" size={16} /><span class="name">Share {filter.trim()}</span></button>
+			<button class="row" onclick={() => share(filter.trim())}><Icon name="plus" size={16} /><span class="name demo-truncate">Share {filter.trim()}</span></button>
 		{:else}
 			{#each rows as node (node.path)}
 				<div class="row-wrap" class:selected={node.path === selected} style:--depth={node.depth} role="treeitem" aria-expanded={node.open} aria-selected={node.path === selected} data-path={node.path}>
@@ -140,7 +140,7 @@
 					</button>
 					<button class="row" onclick={() => (selected = node.path)} ondblclick={() => toggle(node)}>
 						<Icon name={node.kind === 'home' ? 'computer' : 'folder'} size={16} />
-						<span class="name">{node.name}</span>
+						<span class="name demo-truncate">{node.name}</span>
 						{#if node.shared}<span class="badge">Shared</span>{/if}
 					</button>
 				</div>
@@ -151,8 +151,8 @@
 	</div>
 
 	<div class="foot">
-		<span class="where" title={chosen?.path}><span dir="ltr">{chosen ? chosen.path : 'Choose a folder above'}</span></span>
-		<button class="primary" disabled={!chosen || chosen.shared || sharing} onclick={() => chosen && share(chosen.path)}>
+		<span class="where demo-truncate" title={chosen?.path}><span dir="ltr">{chosen ? chosen.path : 'Choose a folder above'}</span></span>
+		<button class="primary demo-truncate" disabled={!chosen || chosen.shared || sharing} onclick={() => chosen && share(chosen.path)}>
 			{chosen?.shared ? 'Already shared' : sharing ? 'Sharing…' : `Share${chosen ? ` ${chosen.name}` : ''}`}
 		</button>
 	</div>
@@ -167,20 +167,11 @@
 		flex: 1;
 	}
 	.tree {
-		overflow: auto;
-		flex: 1;
 		min-height: 160px;
-		margin: 0 -4px;
 		outline: none;
 	}
 	.row-wrap {
-		display: flex;
-		align-items: center;
 		padding-left: calc(var(--depth) * 16px);
-		border-radius: 10px;
-	}
-	.row-wrap:hover {
-		background: var(--hover);
 	}
 	.row-wrap.selected {
 		background: var(--accent-soft);
@@ -202,29 +193,11 @@
 		transform: rotate(90deg);
 	}
 	.row {
-		all: unset;
-		box-sizing: border-box;
-		cursor: pointer;
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		align-items: center;
 		gap: 8px;
 		padding: 8px 10px 8px 2px;
-		font-size: 14px;
-		color: var(--text);
-	}
-	.row :global(svg) {
-		color: var(--muted);
-		flex: none;
 	}
 	.row-wrap.selected .row :global(svg) {
 		color: var(--accent);
-	}
-	.name {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.badge {
 		flex: none;
@@ -241,39 +214,17 @@
 		font-size: 12.5px;
 		color: var(--faint);
 	}
-	.problem {
-		font-size: 12.5px;
-		color: var(--bad);
-		padding: 8px 10px;
-	}
-	.foot {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		border-top: 1px solid var(--line);
-		padding-top: 10px;
-		flex: none;
-	}
 	.where {
 		flex: 1;
 		min-width: 0;
 		font-family: var(--mono);
 		font-size: 12px;
 		color: var(--muted);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 		direction: rtl;
 		text-align: left;
 	}
 	.primary {
-		border-radius: 999px;
-		padding: 8px 16px;
-		font-size: 13.5px;
 		max-width: 55%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 		flex: none;
 	}
 	@media (max-width: 640px) {
@@ -285,7 +236,6 @@
 			height: 44px;
 		}
 		.row {
-			font-size: 15px;
 			padding: 11px 10px 11px 2px;
 		}
 	}
