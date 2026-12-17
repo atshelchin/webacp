@@ -131,4 +131,4 @@ ChatGPT 高级语音、Grok 语音、Gemini Live 的网页和手机网页版。�
 还差的：
 
 - 真 Claude Code 第一轮：说完到第一个字约 17 秒（先想、跑命令、再想），页面这期间一直显示它在做什么并有轻提示；让它先说一句再动手要靠设备那边的提示（另一边已提交，我这台调试版还没带上）。
-- 设备重启后页面重新打开会话时，设备日志里 agent 被启动了三次（“This channel already runs an agent”），能用但浪费约 150 毫秒，属于页面的会话重开逻辑，没改。
+- 设备重启后页面重新打开会话时，假 agent 被启动了三次（“This channel already runs an agent”）：它不支持 `session/load`，页面重开失败后再开新会话时撞上刚启动的那个。Claude Code、Codex 能重开，只启动一次；没改。
