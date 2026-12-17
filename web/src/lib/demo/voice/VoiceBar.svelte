@@ -6,6 +6,7 @@
 	import '../ui/controls.css';
 	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
+	import PermissionCard from '../cards/PermissionCard.svelte';
 	import { message, type Chat } from '../chat/chat.svelte.ts';
 	import {
 		Mic,
@@ -64,6 +65,8 @@
 	const activeWake = $derived(wakeWord.trim() || defaultWake);
 	const firstWake = $derived(activeWake.split(/[,|，/]/)[0]?.trim() || defaultWake);
 	const permissionPending = $derived(chat.waitingPermissions.length > 0);
+	/** The permission the agent waits for, shown on the full screen (the conversation is behind it). */
+	const asking = $derived(phone && stage ? chat.waitingPermissions[0] : undefined);
 	const needsChat = $derived(chat.waitingCards.some((i) => i.kind !== 'permission' && i.rpcId !== undefined));
 	const working = $derived.by(() => {
 		const tool = chat.items.findLast((i) => i.kind === 'tool');
@@ -344,6 +347,14 @@
 		chat.voiceMuted = phase === 'muted';
 	});
 
+	// A question for the person while they only hear: say so with a sound, not only on the screen.
+	let askedFor = '';
+	$effect(() => {
+		const id = asking ? String(asking.id) : needsChat ? 'card' : '';
+		if (id && id !== askedFor) playEarcon('attention');
+		askedFor = id;
+	});
+
 	// The agent is slow to answer (a coding agent can think for seconds): after a moment, a soft swell now and
 	// then says it is working, until its voice or a question for the person comes.
 	$effect(() => {
@@ -564,10 +575,22 @@
 			<span class="st-name demo-truncate">{chat.agentName || chat.agent?.name || ''}</span>
 			<button class="st-icon" onclick={() => (settingsOpen = !settingsOpen)} aria-label={t.voiceSettings} aria-expanded={settingsOpen}><Icon name="settings" size={20} /></button>
 		</header>
-		<div class="st-center">{@render orb('big')}</div>
+		{#if asking}
+			<!-- The conversation is hidden behind this screen: its question is answered here. -->
+			<div class="st-ask">
+				<p class="st-status" aria-live="assertive">{t.permHere}</p>
+				<PermissionCard item={asking} agent={chat.agentName || chat.agent?.name || 'Agent'} onanswer={(id) => chat.answer(asking, id)} />
+			</div>
+		{:else}
+			<div class="st-center">{@render orb('big')}</div>
+		{/if}
 		<div class="st-words">
-			<p class="st-status" aria-live="polite">{status}</p>
-			<p class="st-caption {captionKind}" aria-live="polite">{caption}</p>
+			{#if !asking}<p class="st-status" aria-live="polite">{needsChat ? t.waitingInChat : status}</p>{/if}
+			{#if needsChat && !asking}
+				<button class="st-open" onclick={() => (stage = false)}>{t.showChat}</button>
+			{:else if !asking}
+				<p class="st-caption {captionKind}" aria-live="polite">{caption}</p>
+			{/if}
 		</div>
 		<footer class="st-controls">
 			<button class="ctl big" class:on={phase === 'muted'} onclick={toggleMute} aria-label={phase === 'muted' ? t.unmute : t.mute} aria-pressed={phase === 'muted'} disabled={phase === 'error' || phase === 'starting'}>
@@ -759,6 +782,45 @@
 		display: grid;
 		place-items: center;
 		min-height: 0;
+	}
+	.st-ask {
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		gap: 12px;
+		padding: 0 20px;
+		min-height: 0;
+		overflow-y: auto;
+	}
+	.st-ask .st-status {
+		text-align: center;
+		color: var(--text);
+		font-weight: 500;
+	}
+	/* The card's answers are what this screen is for now: big enough for a thumb. */
+	.st-ask :global(.options button) {
+		min-height: 52px;
+		font-size: 16px;
+		flex: 1;
+		justify-content: center;
+		text-align: center;
+	}
+	.st-open {
+		all: unset;
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		min-height: 48px;
+		padding: 0 22px;
+		border-radius: 999px;
+		background: var(--accent);
+		color: #fff;
+		font-size: 16px;
+		font-weight: 500;
+	}
+	.st-open:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 3px;
 	}
 	.st-words {
 		padding: 0 28px;

@@ -44,8 +44,12 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
     const upkeep = text.startsWith("You go over");
     const task = text.includes("<webacp-task>");
     log({ upkeep, task, text });
-    if (!task && !upkeep && text.includes("ASK_DEMO_PERMISSION")) {
-      const answer = await ask(sessionId, "demo.txt", { title: "Review demo.txt", kind: "read" });
+    if (!task && !upkeep && (text.includes("ASK_DEMO_PERMISSION") || process.env.FAKE_AGENT_ASK)) {
+      // FAKE_AGENT_ASK: every prompt asks to run a command (what a call cannot approve by itself).
+      const call = process.env.FAKE_AGENT_ASK
+        ? { title: "ls -la", kind: "execute", rawInput: { command: "ls -la" } }
+        : { title: "Review demo.txt", kind: "read" };
+      const answer = await ask(sessionId, "demo.txt", call);
       log({ demoPermission: answer?.optionId ?? "cancelled" });
     }
     if (task) {
