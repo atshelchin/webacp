@@ -209,43 +209,45 @@ export function saveVoiceCallPrefs(next: Partial<VoiceCallPrefs>, defaultWakeWor
 	return merged;
 }
 
-/** Gentle, low-gain harmonic cues matching hardware smart speakers (skipped when muted/headless). */
-export function playEarcon(kind: 'open' | 'wake' | 'send' | 'end' | 'attention') {
+/** One context for every cue: iOS starts a context only from a tap, and allows few of them. */
+let earconContext: AudioContext | null = null;
+
+/** Gentle, low-gain harmonic cues matching hardware smart speakers (skipped when muted/headless).
+ * `thinking`: a soft swell while the agent is slow to answer. */
+export function playEarcon(kind: 'open' | 'wake' | 'send' | 'end' | 'attention' | 'thinking') {
 	if (!voiceCallPrefs().chime || typeof AudioContext === 'undefined') return;
-	let ctx: AudioContext | null = null;
 	try {
-		ctx = new AudioContext();
-		if (typeof ctx.createOscillator !== 'function' || typeof ctx.createGain !== 'function') {
-			void ctx.close?.().catch?.(() => {});
-			return;
-		}
+		if (!earconContext || earconContext.state === 'closed') earconContext = new AudioContext();
+		const ctx = earconContext;
+		if (typeof ctx.createOscillator !== 'function' || typeof ctx.createGain !== 'function') return;
+		if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
 		const notes: Record<typeof kind, number[]> = {
 			open: [523.25, 659.25],
 			wake: [587.33, 880],
 			send: [659.25],
 			end: [523.25, 392],
-			attention: [587.33, 783.99]
+			attention: [587.33, 783.99],
+			thinking: [392, 493.88]
 		};
-		const now = ctx.currentTime;
-		const seq = notes[kind];
-		seq.forEach((freq, idx) => {
-			const osc = ctx!.createOscillator();
-			const gain = ctx!.createGain();
+		// A tap's cues are short; the thinking swell comes and goes slowly, and quieter.
+		const slow = kind === 'thinking';
+		const [step, attack, hold, peak] = slow ? [0.32, 0.22, 0.75, 0.018] : [0.065, 0.014, 0.085, 0.045];
+		const now = ctx.currentTime + 0.01;
+		notes[kind].forEach((freq, idx) => {
+			const osc = ctx.createOscillator();
+			const gain = ctx.createGain();
 			osc.type = 'sine';
 			osc.frequency.value = freq;
-			const t0 = now + idx * 0.065;
+			const t0 = now + idx * step;
 			gain.gain.setValueAtTime(0.0001, t0);
-			gain.gain.exponentialRampToValueAtTime(0.045, t0 + 0.014);
-			gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.085);
+			gain.gain.exponentialRampToValueAtTime(peak, t0 + attack);
+			gain.gain.exponentialRampToValueAtTime(0.0001, t0 + hold);
 			osc.connect(gain);
-			gain.connect(ctx!.destination);
+			gain.connect(ctx.destination);
 			osc.start(t0);
-			osc.stop(t0 + 0.09);
+			osc.stop(t0 + hold + 0.01);
 		});
-		setTimeout(() => void ctx?.close().catch(() => {}), seq.length * 95 + 80);
-	} catch {
-		void ctx?.close?.().catch?.(() => {});
-	}
+	} catch {}
 }
 
 /** Streams mono 16 kHz s16le PCM frames (~80 ms) from a MediaStream to `_webacp/voice/hear`. */
@@ -351,6 +353,8 @@ export class DeviceVoice {
 	#at = 0;
 	#sources = new Set<AudioBufferSourceNode>();
 	#segments: { stream: string; seq?: number; start: number; end: number; source: AudioBufferSourceNode }[] = [];
+	/** Where each sentence begins on the playback clock (its first piece carries its text). */
+	#sentences: { start: number; text: string }[] = [];
 	/** Streams the computer has not finished. */
 	#open = new Set<string>();
 	/** Call streams interrupted mid-flight so late chunks are dropped while newer `call-*` streams play. */
@@ -461,6 +465,7 @@ export class DeviceVoice {
 		}
 		this.#sources.clear();
 		this.#segments = [];
+		this.#sentences = [];
 		this.#at = 0;
 		this.duck(false);
 		void this.#context?.resume?.().catch?.(() => {});
@@ -485,13 +490,21 @@ export class DeviceVoice {
 				this.#open.add(stream);
 				this.onchange(true);
 			}
-			this.#play(stream, params.data, params.rate, params.seq);
+			this.#play(stream, params.data, params.rate, params.seq, typeof params.text === 'string' ? params.text : undefined);
 		} else if (method === '_webacp/speech/done' || method === '_webacp/speech/error') {
 			this.#finish(params.stream);
 		}
 	}
 
-	#play(stream: string, data: string, rate: number, seq?: number) {
+	/** The sentence being heard now, while something plays. */
+	saying(): string {
+		const context = this.#context;
+		if (!context || !this.#sources.size) return '';
+		const now = context.currentTime;
+		return this.#sentences.findLast((s) => s.start <= now)?.text ?? '';
+	}
+
+	#play(stream: string, data: string, rate: number, seq?: number, text?: string) {
 		if (!this.#open.has(stream)) return; // stopped
 		if (typeof data !== 'string' || !Number.isFinite(rate) || rate < 3000 || rate > 192_000) return;
 		this.unlock();
@@ -510,6 +523,10 @@ export class DeviceVoice {
 		const end = start + buffer.duration;
 		source.start(start);
 		this.#at = end;
+		if (text?.trim()) {
+			this.#sentences.push({ start, text: text.trim() });
+			if (this.#sentences.length > 64) this.#sentences.splice(0, this.#sentences.length - 64);
+		}
 		this.#sources.add(source);
 		const segment = { stream, seq: typeof seq === 'number' ? seq : undefined, start, end, source };
 		this.#segments.push(segment);

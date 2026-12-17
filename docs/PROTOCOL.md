@@ -690,6 +690,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
   - `wakeWord`：当 `bargeIn: "wake"` 时匹配的唤醒词（支持逗号/竖线/斜杠分隔，支持常用问候语、多词 agent 主名与拼写/谐音容错）。
   - `smartBarge`：布尔值（默认 `false`）；开启后在 `"natural"` 模式下插话先发 `action: "pause"` 暂停播报而不立即取消后端，确认是有效语义指令后才真正中断，若是咳嗽或简短反馈词（如“嗯”“uh-huh”）则发 `action: "resume"` 恢复朗读。
   - `context`：每一轮都放在这个人的话后面的内容块（页面自己的上下文），会写进对话记录。
+  - `dictate`：布尔值（未发布）。为 `true` 时是听写：听到的每一段话作为 `_webacp/voice/heard {text, lang, dictated: true}` 交回页面，不交给 agent；agent 的回复不念，agent 在忙也不算它占着话头，`tap` 只结束正在说的那段。页面拿这些字放进输入框，让人改了再发。
   - 没有这个会话（还没 `session/new` / `load` 的回答）时回答 `-32602`，没装语音时回答 `-32002`。回答 `{rate: 16000, encoding: "s16le"}`。
 - `_webacp/voice/hear {data, playing?}`（通知）：麦克风的声音，16 kHz 单声道 16 位小端 PCM，base64，每段多长都行（建议 50–100 毫秒）。页面一直发，不做任何判断；要打开浏览器的回声消除（`echoCancellation: true`），朗读的声音就不会被当成这个人的。
   - `playing`：录这一段时页面正在放的朗读片段 `{stream, seq}`，没在放就不给。设备据此知道哪些声音可能是回声、这个人听到了哪里。

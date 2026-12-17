@@ -95,6 +95,40 @@ export class Speech extends ChatPart {
 		playEarcon('open');
 	}
 
+	/** Dictation into the message box: the computer hears the microphone like a call's and gives the words
+	 * back as text (`heard` with `dictated`), to `ondictated`; nothing goes to the agent. */
+	ondictated: ((text: string) => void) | null = null;
+
+	async startDictation() {
+		const chat = this.chat;
+		if (!chat.conn || chat.status !== 'online') throw new Error('The computer is offline');
+		await chat.lifecycle.exclusive(async () => {
+			if (chat.phase === 'idle') await chat.lifecycle.startSession();
+		});
+		if (!chat.sessionId) throw new Error('Dictation unavailable');
+		await chat.conn.request('_webacp/voice/call', { sessionId: chat.sessionId, pause: 0.9, bargeIn: 'tap', dictate: true });
+		chat.callActive = true;
+		chat.dictating = true;
+		chat.callHearing = false;
+		chat.callPartial = '';
+		chat.callError = '';
+	}
+
+	/** Stop dictating: what is being said still comes (a tap ends it), then the computer stops listening. */
+	async endDictation(keep = true) {
+		const chat = this.chat;
+		if (!chat.dictating) return;
+		if (keep && chat.conn && chat.callHearing) {
+			await chat.conn.request('_webacp/voice/tap', {}).catch(() => {});
+			for (let i = 0; i < 30 && chat.callHearing; i++) await new Promise((r) => setTimeout(r, 50));
+		}
+		chat.dictating = false;
+		chat.callActive = false;
+		chat.callHearing = false;
+		chat.callPartial = '';
+		await chat.conn?.request('_webacp/voice/hangup', {}).catch(() => {});
+	}
+
 	/** Hot-update streaming call settings (pause patience, bargeIn mode, wakeWord, voices). */
 	async updateDeviceCall(opts: { pause: number; bargeIn: BargeInMode; wakeWord: string }) {
 		const chat = this.chat;
@@ -149,6 +183,11 @@ export class Speech extends ChatPart {
 		}
 	}
 
+	/** The sentence of the computer's voice being heard now ('' when none is known). */
+	saying(): string {
+		return this.#voice?.saying() ?? '';
+	}
+
 	/** How loud the computer's voice plays now, 0–1. */
 	outputLevel(): number {
 		return this.#voice?.level() ?? 0;
@@ -185,6 +224,11 @@ export class Speech extends ChatPart {
 		} else if (method === '_webacp/voice/woke') {
 			chat.callWokeText = String(params?.remainder || params?.text || '');
 			playEarcon('wake');
+		} else if (method === '_webacp/voice/heard' && params?.dictated) {
+			chat.callHearing = false;
+			chat.callPartial = '';
+			const text = String(params?.text ?? '').trim();
+			if (text && chat.dictating) this.ondictated?.(text);
 		} else if (method === '_webacp/voice/heard') {
 			const text = String(params?.text ?? '');
 			if (params?.queued) {

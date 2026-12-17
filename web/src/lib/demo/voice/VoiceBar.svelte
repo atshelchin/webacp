@@ -25,6 +25,8 @@
 	const full = $derived(phone && stage);
 	/** How loud it is now (the person, or the computer's voice while it speaks), smoothed. */
 	let out = $state(0);
+	/** The sentence being read aloud now. */
+	let saying = $state('');
 
 	type Phase = 'starting' | 'listening' | 'sending' | 'waiting' | 'muted' | 'error';
 	let phase = $state<Phase>('starting');
@@ -139,6 +141,8 @@
 		level = level * 0.55 + now * 0.45;
 		const voice = chat.speaking ? chat.speech.outputLevel() : 0;
 		out = out * 0.6 + voice * 0.4;
+		const sentence = chat.speaking ? chat.speech.saying() : '';
+		if (sentence !== saying) saying = sentence;
 		heard = chat.callHearing;
 		frame = requestAnimationFrame(loopDevice);
 	}
@@ -273,6 +277,17 @@
 		chat.voiceMuted = phase === 'muted';
 	});
 
+	// The agent is slow to answer (a coding agent can think for seconds): after a moment, a soft swell now and
+	// then says it is working, until its voice or a question for the person comes.
+	$effect(() => {
+		if (mode !== 'thinking' || !chat.busy || permissionPending || needsChat) return;
+		let timer = setTimeout(function swell() {
+			playEarcon('thinking');
+			timer = setTimeout(swell, 2800);
+		}, 1600);
+		return () => clearTimeout(timer);
+	});
+
 	function close() {
 		releaseMic();
 		chat.voiceMuted = false;
@@ -393,8 +408,11 @@
 		if (heard) return chat.callPartial;
 		if (chat.callQueuedText) return t.queuedBanner(chat.callQueuedText);
 		if (chat.callWokeText) return t.wokeBanner(firstWake);
+		if (chat.speaking && saying) return saying;
 		if (chat.speaking || chat.busy) {
-			const reply = chat.items.findLast((i) => i.kind === 'agent');
+			// This turn's reply only: not the one before it while the agent thinks.
+			const last = chat.items.findLastIndex((i) => i.kind === 'user');
+			const reply = chat.items.slice(last + 1).findLast((i) => i.kind === 'agent');
 			const text = reply?.kind === 'agent' ? reply.text.replace(/[#*_`>|-]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
 			return text.length > 160 ? '…' + text.slice(-160) : text;
 		}
@@ -726,8 +744,10 @@
 		-webkit-tap-highlight-color: transparent;
 		flex: none;
 	}
-	.ctl:hover:not(:disabled) {
-		background: var(--hover);
+	@media (hover: hover) {
+		.ctl:hover:not(:disabled) {
+			background: var(--hover);
+		}
 	}
 	.ctl:active,
 	.end:active {

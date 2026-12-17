@@ -159,6 +159,9 @@ pub struct Call {
     partials: HashMap<u64, u64>,
     /// When the last prompt went to the agent (for the log).
     sent_at: Option<std::time::Instant>,
+    /// Dictation: what is heard goes to the page as text (`heard` with `dictated: true`), never to the
+    /// agent; the agent's replies are not read and do not hold the floor.
+    dictate: bool,
 }
 
 impl Call {
@@ -195,6 +198,7 @@ impl Call {
             earlies: HashMap::new(),
             partials: HashMap::new(),
             sent_at: None,
+            dictate: false,
         };
         call.settings(params);
         call
@@ -219,6 +223,9 @@ impl Call {
         }
         if let Some(context) = params.get("context").and_then(Value::as_array) {
             self.context = context.clone();
+        }
+        if let Some(dictate) = params.get("dictate").and_then(Value::as_bool) {
+            self.dictate = dictate;
         }
         if let Some(smart) = params.get("smartBarge").and_then(Value::as_bool) {
             self.smart_barge = smart;
@@ -268,6 +275,12 @@ impl Call {
     }
 
     fn floor(&self, playing: bool) -> Floor {
+        if self.dictate {
+            return Floor {
+                playing: false,
+                agent: false,
+            };
+        }
         let reading = self.reading.as_ref().is_some_and(|r| !r.done);
         let working = self.tool.as_ref().is_some_and(|t| t.1);
         Floor {
@@ -314,7 +327,7 @@ impl Call {
     pub fn tap(&mut self) -> Vec<Effect> {
         let (sent, heard) = self.ear.tap();
         let mut out = self.apply(heard);
-        if !sent {
+        if !sent && !self.dictate {
             if self.barge_paused {
                 out.extend(self.commit_paused_barge());
             } else {
@@ -692,6 +705,18 @@ impl Call {
 
     /// Send what waits, unless the agent has a turn under way.
     fn flush(&mut self) -> Vec<Effect> {
+        if self.dictate {
+            return self
+                .queue
+                .drain(..)
+                .map(|(text, lang)| {
+                    Effect::Notify(
+                        "_webacp/voice/heard",
+                        json!({ "text": text, "lang": lang, "dictated": true }),
+                    )
+                })
+                .collect();
+        }
         if self.agent_busy() || self.queue.is_empty() {
             if let Some((text, lang)) = self.queue.back().filter(|_| self.agent_busy()) {
                 return vec![Effect::Notify(
@@ -767,6 +792,9 @@ impl Call {
     /// A line from the agent (after the channel noted it).
     pub fn agent_said(&mut self, message: &Value) -> Vec<Effect> {
         let mut out = Vec::new();
+        if self.dictate {
+            return out;
+        }
         if message.get("method").is_none() {
             let Some(raw) = message.get("id") else {
                 return out;
@@ -1849,5 +1877,25 @@ mod tests {
                 .any(|e| matches!(e, Effect::Notify("_webacp/voice/error", _))),
             "a turn's own words that failed still say so"
         );
+    }
+
+    #[test]
+    fn dictation_gives_the_page_text_and_the_agent_nothing() {
+        let mut c = Call::new("s1".into(), 7, &json!({ "dictate": true }));
+        c.queue.push_back(("明天上午九点开会".into(), Some("zh".into())));
+        let out = c.flush();
+        assert_eq!(
+            out,
+            vec![Effect::Notify(
+                "_webacp/voice/heard",
+                json!({ "text": "明天上午九点开会", "lang": "zh", "dictated": true })
+            )]
+        );
+        assert!(c.prompt.is_none(), "no prompt for the agent");
+        // The agent's own turn neither holds the floor nor is read aloud.
+        c.page_prompt(&json!({ "id": 1, "method": "session/prompt", "params": { "sessionId": "s1" } }));
+        assert!(!c.floor(false).agent);
+        assert!(c.agent_said(&chunk("s1", "Hello there.")).is_empty());
+        assert!(c.tap().is_empty(), "a tap with nothing said stops nothing");
     }
 }

@@ -22,7 +22,7 @@
 		readAttachment,
 		type Attachment
 	} from '../files/files.ts';
-	import { MAX_SECONDS, Mic, Recorder, formatSeconds } from '../voice/voice.ts';
+	import { MAX_SECONDS, Mic, PcmStreamer, Recorder, formatSeconds } from '../voice/voice.ts';
 	import FolderPicker from '../files/FolderPicker.svelte';
 	import ImageViewer from '../files/ImageViewer.svelte';
 	import AttachmentPreview from './AttachmentPreview.svelte';
@@ -325,6 +325,71 @@
 	function cancelRecording() {
 		recorder?.cancel();
 		stopMic();
+		if (dictating) void stopDictation(false);
+	}
+
+	// ---- Dictation: the computer hears it, the words come into the box ------
+	let dictating = $state(false);
+	let dictStream: PcmStreamer | null = null;
+	/** The text before dictation began (cancel puts it back). */
+	let dictBase = '';
+
+	/** Words heard after what is written: a space between Latin words, none for CJK. */
+	function joinDictated(before: string, words: string): string {
+		if (!before) return words;
+		const cjk = /[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/;
+		const sep = /\s$/.test(before) || cjk.test(before.at(-1) ?? '') || cjk.test(words[0] ?? '') ? '' : ' ';
+		return before + sep + words;
+	}
+
+	async function dictate() {
+		if (!ready || mic) return;
+		if (!chat.speech?.hasDeviceCall) return record();
+		const source = new Mic();
+		mic = source;
+		dictBase = draft;
+		try {
+			if (!(await source.open()) || mic !== source) return;
+			chat.speech.ondictated = (words) => {
+				draft = joinDictated(draft, words);
+				queueMicrotask(grow);
+			};
+			await chat.speech.startDictation();
+			if (mic !== source) return;
+			dictating = true;
+			const pcm = new PcmStreamer();
+			dictStream = pcm;
+			await pcm.start(source.stream!, (data) => chat.speech.sendCallAudio(data));
+			levels = new Array(BARS).fill(0);
+			const tick = () => {
+				if (!dictating || !mic) return;
+				levels = [...levels.slice(1 - BARS), mic.level()];
+				frame = requestAnimationFrame(tick);
+			};
+			tick();
+		} catch (error) {
+			if (mic !== source) return;
+			void stopDictation(false);
+			chat.notice(`${t.dictateFailed}: ${error instanceof Error ? error.message : error}`, 'error');
+		}
+	}
+
+	/** Done (`keep`: the words being said still come in) or cancelled (the box as it was). */
+	async function stopDictation(keep: boolean) {
+		if (!keep) chat.speech.ondictated = null;
+		await chat.speech.endDictation(keep);
+		chat.speech.ondictated = null;
+		dictating = false;
+		dictStream?.close();
+		dictStream = null;
+		cancelAnimationFrame(frame);
+		mic?.close();
+		mic = null;
+		if (!keep) draft = dictBase;
+		queueMicrotask(() => {
+			grow();
+			if (keep) box?.focus();
+		});
 	}
 
 	function stopMic() {
@@ -455,11 +520,31 @@
 		if (autofocus) box?.focus();
 	});
 
+	/** The tallest the box grows: whole lines only (never half a line cut off), about 40% of what is visible
+	 * on a phone (the keyboard taken off), nine lines elsewhere. */
+	function maxBoxHeight(el: HTMLTextAreaElement) {
+		const style = getComputedStyle(el);
+		const line = parseFloat(style.lineHeight) || 24;
+		const pad = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+		const seen = window.visualViewport?.height ?? window.innerHeight;
+		const lines = window.matchMedia('(max-width: 640px)').matches ? Math.max(3, Math.floor((seen * 0.4 - pad) / line)) : 9;
+		return Math.round(lines * line + pad);
+	}
+
 	function grow() {
 		if (!box) return;
+		const max = maxBoxHeight(box);
+		box.style.maxHeight = `${max}px`;
 		box.style.height = 'auto';
-		box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+		box.style.height = `${Math.min(box.scrollHeight, max)}px`;
 	}
+
+	$effect(() => {
+		const viewport = window.visualViewport;
+		if (!viewport) return;
+		viewport.addEventListener('resize', grow);
+		return () => viewport.removeEventListener('resize', grow);
+	});
 
 	export function fill(text: string) {
 		draft = text;
@@ -806,6 +891,9 @@
 		placeholder={chat.status === 'offline' ? t.offlinePlaceholder : t.messagePlaceholder(chat.agentName || chat.agent?.name || '')}
 		disabled={!ready}
 	></textarea>
+	{#if dictating}
+		<p class="dict-live" class:heard={!!chat.callPartial} aria-live="polite">{chat.callPartial || t.dictateListening}</p>
+	{/if}
 	<div class="bar">
 		<button class="round more demo-round" onclick={() => (sheetOpen = true)} disabled={chat.status !== 'online'} aria-label={t.moreLabel}><Icon name="plus" size={20} /></button>
 		<div class="chips">
@@ -847,12 +935,21 @@
 			{/if}
 		</div>
 		<div class="actions">
-			{#if hasDraft}
+			{#if dictating}
+				<button class="round ghost demo-round" onclick={() => stopDictation(false)} aria-label={t.dictateCancel} title={t.dictateCancel}><Icon name="x" size={18} /></button>
+				<span class="dict-wave" aria-hidden="true">
+					{#each levels.slice(-18) as level, i (i)}<i style:height="{Math.max(3, Math.min(22, level * 26))}px"></i>{/each}
+				</span>
+				<button class="send demo-round" onclick={() => stopDictation(true)} aria-label={t.dictateDone} title={t.dictateDone}><Icon name="check" size={18} /></button>
+			{:else if hasDraft}
+				{#if chat.speech?.hasDeviceCall}
+					<button class="round ghost demo-round" onclick={dictate} disabled={!ready} aria-label={t.dictateTitle} title={t.dictateTitle}><Icon name="mic" size={18} /></button>
+				{/if}
 				<button class="send demo-round" onclick={submit} disabled={!canSend} aria-label={chat.busy ? t.sendWhenDone : t.send}><Icon name="arrow-up" size={18} /></button>
 			{:else if chat.busy}
 				<button class="send stop demo-round" onclick={() => chat.cancel()} aria-label={t.stop}><Icon name="stop" size={14} /></button>
 			{:else}
-				<button class="round ghost demo-round" onclick={record} disabled={!ready} aria-label={t.recordTitle} title={t.recordTitle}><Icon name="mic" size={18} /></button>
+				<button class="round ghost demo-round" onclick={dictate} disabled={!ready} aria-label={chat.speech?.hasDeviceCall ? t.dictateTitle : t.recordTitle} title={chat.speech?.hasDeviceCall ? t.dictateTitle : t.recordTitle}><Icon name="mic" size={18} /></button>
 				<button class="send demo-round" onclick={() => chat.setVoiceMode(true)} disabled={!ready} aria-label={t.voiceCallLabel} title={t.voiceCallTitle}><Icon name="voice" size={18} /></button>
 			{/if}
 		</div>
@@ -1057,7 +1154,7 @@
 		font-size: 15.5px;
 		line-height: 1.55;
 		min-height: 26px;
-		max-height: 240px;
+		max-height: calc(9lh + 8px);
 		overflow-y: auto;
 		padding: 4px 6px 4px 0;
 		white-space: pre-wrap;
@@ -1346,8 +1443,32 @@
 		background: var(--hover);
 	}
 	.q-note {
-		font-size: 11.5px;
-		color: var(--faint);
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.dict-live {
+		margin: 2px 16px 0;
+		font-size: 15px;
+		line-height: 1.45;
+		color: var(--muted);
+		overflow-wrap: anywhere;
+	}
+	.dict-live.heard {
+		color: var(--text);
+		opacity: 0.6;
+	}
+	.dict-wave {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		height: 24px;
+		padding: 0 4px;
+	}
+	.dict-wave i {
+		width: 3px;
+		border-radius: 2px;
+		background: var(--accent);
+		transition: height 80ms linear;
 	}
 	.recording {
 		display: flex;
@@ -1433,6 +1554,25 @@
 		}
 		.q-note {
 			display: none;
+		}
+	}
+	/* Fingers: 40 px buttons, each 44 px to touch. */
+	@media (hover: none) and (pointer: coarse) {
+		.bar {
+			gap: 10px;
+		}
+		.bar .demo-round {
+			position: relative;
+			width: 40px;
+			height: 40px;
+		}
+		.bar .demo-round::after {
+			content: '';
+			position: absolute;
+			inset: -2px;
+		}
+		.actions {
+			gap: 8px;
 		}
 	}
 	.send {

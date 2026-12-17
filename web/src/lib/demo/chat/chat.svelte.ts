@@ -111,6 +111,8 @@ export class Chat implements Host {
 	callHearing = $state(false);
 	/** What the computer has heard so far of the turn under way (`_webacp/voice/partial`). */
 	callPartial = $state('');
+	/** The microphone is dictating into the message box (a call that only gives words back). */
+	dictating = $state(false);
 	callDucked = $state(false);
 	voiceMuted = $state(false);
 	callQueuedText = $state('');
