@@ -8,7 +8,7 @@ import { openScanner, scannerAvailable } from '../scan/scan.ts';
 import { computed } from '../signal.ts';
 import { shortAddress } from '../account/account.ts';
 import type { Ctx } from './context.ts';
-import { type MenuEntry, Scope, type View, gButton, h, icon, iconButton, menuButton, modal, placeInOrder } from './dom.ts';
+import { type MenuEntry, Scope, type View, gButton, h, icon, iconButton, menuButton, modal, placeInOrder, shortcut, touchDevice } from './dom.ts';
 
 export interface SidebarOptions {
 	collapse(): void;
@@ -16,7 +16,7 @@ export interface SidebarOptions {
 	addComputer(): void;
 }
 
-export function createSidebar(ctx: Ctx, o: SidebarOptions): View {
+export function createSidebar(ctx: Ctx, o: SidebarOptions): View & { search(): void } {
 	const { s, hub } = ctx;
 	const scope = new Scope();
 	const el = h('aside', 'c-sidebar');
@@ -33,11 +33,15 @@ export function createSidebar(ctx: Ctx, o: SidebarOptions): View {
 	brand.append(h('span', 'c-brand-name', ctx.app.brand.name));
 	const searchToggle = iconButton('search', s.search, () => setSearching(!searching), 'c-icon-btn');
 	searchToggle.setAttribute('aria-pressed', 'false');
+	searchToggle.setAttribute('aria-keyshortcuts', 'Meta+K Control+K');
+	if (!touchDevice()) searchToggle.title += ` (${shortcut('K')})`;
 	const collapse = iconButton('panel-left', s.toggleSidebar, o.collapse, 'c-icon-btn c-collapse');
 	const top = h('div', 'c-side-top', brand, h('div', 'c-side-tools', searchToggle, collapse));
 	const newChat = h('button', 'c-new-chat', h('span', 'c-new-plus', icon('plus', { size: 15 })), h('span', '', s.newChat));
 	newChat.type = 'button';
 	newChat.addEventListener('click', () => o.newChat());
+	newChat.setAttribute('aria-keyshortcuts', 'Meta+Shift+O Control+Shift+O');
+	if (!touchDevice()) newChat.title = `${s.newChat} (${shortcut('O', true)})`;
 
 	// ---- goals and proposals (the app's folder, §3.11): ./goals.ts, a chunk loaded when there are any ----
 	const loop = h('section', 'c-loop');
@@ -388,7 +392,7 @@ export function createSidebar(ctx: Ctx, o: SidebarOptions): View {
 	});
 
 	el.append(top, newChat, loop, searchBox, results, sync, history, bottom);
-	return { el, dispose: () => scope.dispose() };
+	return { el, search: () => setSearching(true), dispose: () => scope.dispose() };
 }
 
 /** The Nimiq identicon of an address (loaded on demand; a hexagon placeholder until then). */

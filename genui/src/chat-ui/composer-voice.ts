@@ -227,7 +227,9 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 			return;
 		}
 		const options = h('div', 'c-call-ask-options');
-		for (const opt of item.options) {
+		// Yes first, then No; "always" last and quieter (a call is no time to widen what it may do).
+		const rank = (kind: string) => (kind === 'allow_once' ? 0 : kind.startsWith('reject') ? 1 : 2);
+		for (const opt of [...item.options].sort((x, y) => rank(x.kind) - rank(y.kind))) {
 			const b = gButton(opt.name, opt.kind === 'allow_once' ? 'primary' : opt.kind.startsWith('reject') ? 'secondary' : 'ghost', () => cv.answerPermission(item.id, opt.optionId));
 			b.dataset.kind = opt.kind;
 			options.append(b);
@@ -320,6 +322,10 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 				text = partial;
 				you = true;
 				want = ['arrow-up', s.voiceSendNow];
+			} else if (cv.waitingItem.get()?.kind === 'permission' && !speaking) {
+				// It waits for the person: no "thinking", no Stop (the card's own buttons answer it).
+				look = 'listening';
+				state = t(s.voiceWaitsForYou, { agent });
 			} else if (speaking) {
 				look = 'speaking';
 				state = t(s.voiceSpeaking, { agent });

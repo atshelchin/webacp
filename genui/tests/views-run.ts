@@ -95,6 +95,32 @@ await runChatPage({
 		await page.waitFor('T.visible(".c-fold") === 0 && T.c().cwd.peek() === "/home/u/projects/site"', 'working in site');
 	};
 
+	// ---- wide-screen shortcuts ---------------------------------------------------------------
+	await open();
+	await check('shortcuts: Ctrl+K searches, / goes to the message box, Ctrl+Shift+S hides and shows the sidebar, Ctrl+Shift+O starts a new conversation', async () => {
+		const chord = async (key: string, code: string, vk: number, modifiers: number) => {
+			await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: vk, modifiers });
+			await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, modifiers });
+			await Bun.sleep(120);
+		};
+		await chord('k', 'KeyK', 75, 2);
+		await page.waitFor('document.activeElement?.classList.contains("c-search-input")', 'search focused');
+		await page.key('Escape');
+		await T('document.activeElement?.blur()');
+		await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '/', code: 'Slash', windowsVirtualKeyCode: 191, text: '/' });
+		await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '/', code: 'Slash', windowsVirtualKeyCode: 191 });
+		await page.waitFor('document.activeElement === document.querySelector(".c-input") && document.querySelector(".c-input").value === ""', 'the message box, without a slash in it');
+		const before = await T<boolean>('T.visible(".c-sidebar .c-new-chat") === 1');
+		await chord('S', 'KeyS', 83, 2 | 8);
+		await page.waitFor(`(T.visible(".c-sidebar .c-new-chat") === 1) === ${!before}`, 'sidebar toggled');
+		await chord('S', 'KeyS', 83, 2 | 8);
+		await page.waitFor(`(T.visible(".c-sidebar .c-new-chat") === 1) === ${before}`, 'sidebar back');
+		await T('T.send("hello")');
+		await page.waitFor('T.idle() && T.c().items.peek().length > 0', 'a conversation');
+		await chord('O', 'KeyO', 79, 2 | 8);
+		await page.waitFor('T.c().items.peek().length === 0', 'a new conversation');
+	});
+
 	// ---- the folder picker ------------------------------------------------------------------
 	await open();
 	await check('folder picker (mouse): the Folder row opens it; rows, crumbs, open a folder, a crumb back, Use / Current', async () => {

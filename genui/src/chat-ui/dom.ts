@@ -237,8 +237,20 @@ export function openMenuAt(anchor: HTMLElement, entries: MenuEntry[], options: {
 		});
 		list.append(b);
 	}
+	// Phones: the same menu as a bottom sheet over a dimmed page (a handle to drag it away), not a dropdown.
+	const sheet = typeof matchMedia === 'function' && matchMedia(SHEET).matches;
+	const scrim = sheet ? h('div', 'c-menu-scrim') : null;
+	if (sheet) {
+		list.classList.add('c-menu-sheet');
+		const grab = h('div', 'c-menu-grab');
+		grab.setAttribute('aria-hidden', 'true');
+		list.prepend(grab);
+		grabToClose(list, grab, () => close(true));
+		document.body.append(scrim!);
+	}
 	document.body.append(list);
 	const place = () => {
+		if (sheet) return;
 		const r = anchor.getBoundingClientRect();
 		const w = list.offsetWidth;
 		const hgt = list.offsetHeight;
@@ -270,7 +282,7 @@ export function openMenuAt(anchor: HTMLElement, entries: MenuEntry[], options: {
 		if (!list.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(false);
 	};
 	const onScroll = (e: Event) => {
-		if (!list.contains(e.target as Node)) close(false);
+		if (!sheet && !list.contains(e.target as Node)) close(false);
 	};
 	let closed = false;
 	function close(focus: boolean) {
@@ -278,6 +290,7 @@ export function openMenuAt(anchor: HTMLElement, entries: MenuEntry[], options: {
 		closed = true;
 		openMenu = null;
 		list.remove();
+		scrim?.remove();
 		anchor.setAttribute('aria-expanded', 'false');
 		document.removeEventListener('pointerdown', outside, true);
 		document.removeEventListener('keydown', onKey, true);
@@ -285,14 +298,42 @@ export function openMenuAt(anchor: HTMLElement, entries: MenuEntry[], options: {
 		document.removeEventListener('scroll', onScroll, true);
 		if (focus && anchor.isConnected) anchor.focus();
 	}
-	const onResize = () => close(false);
+	// A phone's resizes (the address bar, the keyboard) do not move a sheet: it stays.
+	const onResize = () => !sheet && close(false);
 	document.addEventListener('pointerdown', outside, true);
 	document.addEventListener('keydown', onKey, true);
 	window.addEventListener('resize', onResize);
 	document.addEventListener('scroll', onScroll, true);
 	openMenu = () => close(false);
-	(items().find((b) => b.getAttribute('aria-checked') === 'true') ?? items()[0])?.focus();
+	const first = items().find((b) => b.getAttribute('aria-checked') === 'true') ?? items()[0];
+	// A touch does not need a focus ring on the first row; the keyboard does.
+	if (sheet && touchDevice()) list.tabIndex = -1, list.focus({ preventScroll: true });
+	else first?.focus();
 	return () => close(false);
+}
+
+/** Phones: menus open as bottom sheets. */
+const SHEET = '(max-width: 640px)';
+
+/** A sheet follows a downward drag on its handle and closes past 70 px. */
+function grabToClose(sheet: HTMLElement, handle: HTMLElement, close: () => void) {
+	let start = -1;
+	handle.addEventListener('pointerdown', (e) => {
+		start = e.clientY;
+		handle.setPointerCapture(e.pointerId);
+	});
+	handle.addEventListener('pointermove', (e) => {
+		if (start >= 0) sheet.style.transform = `translateY(${Math.max(0, e.clientY - start)}px)`;
+	});
+	const end = (e: PointerEvent) => {
+		if (start < 0) return;
+		const moved = e.clientY - start;
+		start = -1;
+		sheet.style.transform = '';
+		if (moved > 70) close();
+	};
+	handle.addEventListener('pointerup', end);
+	handle.addEventListener('pointercancel', end);
 }
 
 /** A button that toggles a menu built by `entries()` each time it opens. */
@@ -310,6 +351,12 @@ export function menuButton(anchor: HTMLButtonElement, entries: () => MenuEntry[]
 export function clock(seconds: number): string {
 	const s = Math.max(0, Math.round(seconds));
 	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** A keyboard shortcut as this computer writes it: ⌘⇧O on a Mac, Ctrl+Shift+O elsewhere. */
+export function shortcut(key: string, shift = false): string {
+	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+	return mac ? `⌘${shift ? '⇧' : ''}${key}` : `Ctrl+${shift ? 'Shift+' : ''}${key}`;
 }
 
 /** Whether the device has a touch screen and no fine pointer (Enter makes a new line there). */

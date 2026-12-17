@@ -114,7 +114,7 @@ export const PAUSE_KEPT_SECONDS = 0.5;
 export const SPOKEN_CHARS = 320;
 /** The page's note ahead of a voice-conversation message (agent-facing). */
 export const VOICE_PREAMBLE =
-	'(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask, and offer to put details in the chat instead.)';
+	'(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask, and offer to put details in the chat instead. Before you use any tool, first say in one short sentence what you are about to do, so they are not left in silence.)';
 /** How much of what was heard the interruption note quotes. */
 const NOTE_CHARS = 100;
 

@@ -176,6 +176,28 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 .c-menu-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-menu-hint { overflow: hidden; color: var(--color-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Phones: a menu is a bottom sheet. */
+.c-menu-scrim { position: fixed; inset: 0; z-index: 79; background: var(--backdrop, rgb(0 0 0 / 0.32)); animation: c-fade-in 180ms var(--ease); }
+@keyframes c-fade-in { from { opacity: 0; } }
+.c-menu.c-menu-sheet {
+	inset: auto 0 0 0;
+	min-width: 0;
+	max-width: none;
+	max-height: min(80dvh, 640px);
+	padding: 4px 10px calc(12px + env(safe-area-inset-bottom));
+	border: 0;
+	border-radius: 22px 22px 0 0;
+	box-shadow: 0 -8px 32px rgb(0 0 0 / 0.14);
+	outline: 0;
+	animation: c-sheet-in calc(var(--duration) * 1.6) var(--ease);
+}
+.c-menu-grab { flex: none; width: 100%; height: 22px; touch-action: none; cursor: grab; }
+.c-menu-grab::before { content: ''; display: block; width: 40px; height: 4px; margin: 9px auto 0; border-radius: 2px; background: var(--c-edge); }
+.c-menu-sheet .c-menu-item { min-height: 50px; padding: 8px 14px; border-radius: 12px; font-size: 16px; }
+.c-menu-sheet .c-menu-item > svg:first-child { width: 20px; height: 20px; }
+.c-menu-sheet .c-menu-hint { font-size: 13px; }
+.c-menu-sheet .c-menu-note { padding: 8px 14px 4px; font-size: 13.5px; }
+
 /* ---- Dialogs ----------------------------------------------------------------------- */
 
 .c-dialog { background: var(--c-raise); border-color: var(--c-line); }
@@ -944,7 +966,7 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 .c-set-state { color: var(--color-foreground); font-size: 13.5px; font-weight: 560; }
 .c-set-select { height: 38px; font-size: 14px; }
 .c-segmented { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; border-radius: 12px; background: var(--c-soft-2); }
-.c-seg { height: 32px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; color: var(--color-muted); font: inherit; font-size: 13.5px; font-weight: 520; cursor: pointer; }
+.c-seg { flex: none; height: 32px; padding: 0 14px; white-space: nowrap; border: 0; border-radius: 9px; background: transparent; color: var(--color-muted); font: inherit; font-size: 13.5px; font-weight: 520; cursor: pointer; }
 .c-seg[aria-checked='true'], .c-seg[aria-pressed='true'] { background: var(--c-raise); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); color: var(--color-foreground); }
 .c-tools { display: flex; flex-direction: column; gap: 14px; }
 .c-tool-group { display: flex; flex-direction: column; }
@@ -1084,7 +1106,10 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 	.c-gate-card { padding: 24px 18px; }
 }
 @media (hover: none) {
-	.c-hist-acts, .c-msg-actions { opacity: 1; }
+	.c-msg-actions { opacity: 1; }
+	/* A touch list stays calm: rename and remove only on the conversation that is open. */
+	.c-hist[data-current] .c-hist-acts { opacity: 1; }
+	.c-hist:not([data-current]) .c-hist-acts { display: none; }
 }
 @media (pointer: coarse) {
 	.c-icon-btn, .c-hist-act { min-width: 40px; min-height: 40px; }
@@ -1093,6 +1118,8 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 	.c-hist-open, .c-side-row { min-height: 44px; }
 	.c-perm-btn { height: 44px; }
 	.c-att-x { width: 30px; height: 30px; }
+	/* iOS zooms the page into any field under 16 px. */
+	input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select { font-size: max(16px, 1em) !important; }
 }
 @media (prefers-reduced-motion: reduce) {
 	.c-shimmer { animation: none; color: var(--color-muted); background: none; }
@@ -1567,6 +1594,7 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 .c-call-ask-head { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; color: var(--color-muted); font-size: 13.5px; }
 .c-call-ask-what { display: -webkit-box; margin: 0 0 12px; overflow: hidden; font-family: var(--font-mono); font-size: 14px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
 .c-call-ask-options { display: flex; flex-direction: column; gap: 8px; }
+.c-call-ask-options .g-button[data-variant='ghost'] { height: auto; min-height: 40px; font-size: 14px; font-weight: 500; }
 .c-call-ask-options .g-button { width: 100%; height: 48px; border-radius: 14px; font-size: 16px; white-space: normal; line-height: 1.2; }
 .c-call-ask-hint { margin: 10px 0 0; color: var(--color-muted); font-size: 13px; text-align: center; }
 .c-call-ask > .g-button { width: 100%; height: 46px; border-radius: 14px; }
@@ -1656,4 +1684,21 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 @media (prefers-reduced-motion: reduce) {
 	.c-fold-pop, .c-viewer[open] { animation: none; }
 	.c-vw-img, .c-vb-meter i, .c-vb-mic, .c-voice-bars i, .c-fold-twisty > svg { transition: none; }
+}
+
+/* Phones: a large dialog (settings, programs, a file) is a sheet from the bottom, nearly the screen's height. */
+@media (max-width: 640px) {
+	.g-dialog:not([data-size='sm'])[open] {
+		width: 100vw;
+		max-width: 100vw;
+		height: calc(var(--app-height, 100dvh) - max(16px, env(safe-area-inset-top)));
+		max-height: none;
+		margin: auto 0 0;
+		border-width: 1px 0 0;
+		border-radius: 22px 22px 0 0;
+		animation: c-sheet-in calc(var(--duration) * 1.6) var(--ease);
+	}
+	.g-dialog:not([data-size='sm']) .g-dialog-body { flex: 1; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+	.c-segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+	.c-seg { padding: 0 12px; }
 }

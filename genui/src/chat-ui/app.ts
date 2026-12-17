@@ -329,13 +329,34 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 			sidebarOpen.set(false);
 			return;
 		}
-		if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || document.querySelector('dialog[open]')) return;
+		if (e.isComposing || document.querySelector('dialog[open]')) return;
+		const target = e.target as HTMLElement;
+		const field = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable;
+		// Wide screens' shortcuts (as other chat apps): ⌘K search, ⌘⇧O new conversation, ⌘⇧S the sidebar, / the message box.
+		const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
+		const k = e.key.toLowerCase();
+		if (mod && !e.shiftKey && k === 'k') {
+			e.preventDefault();
+			if (!sidebarOpen.peek()) sidebarOpen.set(true);
+			return sidebar.search();
+		}
+		if (mod && e.shiftKey && k === 'o') {
+			e.preventDefault();
+			return void newChat();
+		}
+		if (mod && e.shiftKey && k === 's') {
+			e.preventDefault();
+			return toggleSidebar();
+		}
+		if (e.key === '/' && !mod && !e.shiftKey && !field && !document.querySelector('.c-menu, .c-call[data-open]')) {
+			e.preventDefault();
+			return composer.focus();
+		}
+		if (e.metaKey || e.ctrlKey || e.altKey) return;
 		const n = Number(e.key);
 		if (!Number.isInteger(n) || n < 1 || n > 9) return;
 		const waiting = hub.current.peek().waitingItem.peek();
 		if (waiting?.kind !== 'permission' || waiting.answer !== undefined) return;
-		const target = e.target as HTMLElement;
-		const field = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable;
 		// Never hijack digits while focus is inside any editable field (even an empty composer).
 		if (field) return;
 		const option = waiting.options[n - 1];

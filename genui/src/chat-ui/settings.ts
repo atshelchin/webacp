@@ -54,6 +54,13 @@ export function openSettings(ctx: Ctx): void {
 		return seg;
 	};
 
+	/** A control with its words above it (a radio group already carries them as its name). */
+	const labelled = (label: string, control: HTMLElement) => {
+		const words = h('span', 'c-field-label', label);
+		words.setAttribute('aria-hidden', 'true');
+		return h('div', 'c-field', words, control);
+	};
+
 	// appearance + language
 	const appearance = segmented<AppearanceMode>(
 		s.appearance,
@@ -299,7 +306,7 @@ export function openSettings(ctx: Ctx): void {
 		section(
 			s.voiceTitle,
 			voiceRow,
-			segmented<'auto' | 'tap'>(
+			labelled(s.voiceSendBy, segmented<'auto' | 'tap'>(
 				s.voiceSendBy,
 				[
 					['auto', s.voiceSendAuto],
@@ -307,13 +314,13 @@ export function openSettings(ctx: Ctx): void {
 				],
 				() => hub.voiceSend.peek(),
 				(v) => hub.setVoiceSend(v),
-			),
-			segmented<string>(
+			)),
+			labelled(s.voicePauseBy, segmented<string>(
 				s.voicePauseBy,
 				PAUSE_CHOICES.map((n) => [String(n), t(s.voicePauseSeconds, { n })] as [string, string]),
 				() => String(hub.voicePause.peek()),
 				(v) => hub.setVoicePause(Number(v)),
-			),
+			)),
 			...voiceSettings(ctx, scope, segmented),
 		),
 		section(s.notifications, notify),
