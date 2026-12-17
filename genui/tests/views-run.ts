@@ -787,13 +787,12 @@ await runChatPage({
 		await press('.c-new-chat');
 		await page.waitFor('T.visible(".c-greeting-sub") === 1', 'empty state', 8000);
 		await page.waitFor('T.c().modes.peek()', 'modes', 10_000);
-		const asks = await T<string>('T.text(".c-greeting-sub")');
+		// Said once, in the line above the message box (the greeting no longer repeats it).
+		const asks = await T<string>('T.text(".c-empty .c-fine")');
 		assert(asks.endsWith('asks before it acts.'), asks);
 		await T('T.c().setMode("bypassPermissions")');
-		await page.waitFor('T.text(".c-greeting-sub")?.includes("acts without asking")', 'follows the mode');
-		const free = await T<string>('T.text(".c-greeting-sub")');
-		const fine = await T<string>('T.text(".c-empty .c-fine")');
-		assert(fine.includes('acts without asking'), fine);
+		await page.waitFor('T.text(".c-empty .c-fine")?.includes("acts without asking")', 'follows the mode');
+		const free = await T<string>('T.text(".c-empty .c-fine")');
 		await shot('desktop-light-empty-free');
 		await T('T.c().setMode("default")');
 		return free;
