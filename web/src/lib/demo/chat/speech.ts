@@ -6,6 +6,8 @@
 import { cueSounding, DeviceVoice, playEarcon, Sentences, voicePrefs, type BargeInMode, type Recording } from '../voice/voice.ts';
 import type { DeviceInfo, Item, Queued, SpeechInfo, SpeechInstall } from './types.ts';
 import { ChatPart, message, nextId } from './util.ts';
+import { get } from 'svelte/store';
+import { lang, ui } from '../../i18n.ts';
 
 type Reply = Extract<Item, { kind: 'agent' }>;
 type Reading = { item: Reply; sent: number; done: boolean };
@@ -58,6 +60,7 @@ export class Speech extends ChatPart {
 				return chat.conn.request(method, params);
 			});
 			voice.onchange = (busy) => {
+				if (!busy) this.#quietAt = Date.now();
 				if (chat.hub.current === chat && chat.speaker) {
 					chat.speaking = busy;
 				}
@@ -280,26 +283,47 @@ export class Speech extends ChatPart {
 
 	/** Words heard while the agent waits for a permission: a short yes or no answers it (the card's own
 	 * options), and the words are not sent on to the agent (`_webacp/voice/unqueue`). */
+	/** When the computer's voice last stopped (its words may still come back through the microphone). */
+	#quietAt = 0;
+
 	#answeredAloud(text: string): boolean {
 		const chat = this.chat;
 		const item = chat.waitingPermissions?.[0];
 		if (!item || chat.voiceMuted || item.kind !== 'permission') return false;
 		const said = spokenAnswer(text);
 		if (!said) return false;
+		const t = ui(get(lang)).voiceBar;
+		const drop = () => {
+			chat.callQueuedText = '';
+			chat.callHearing = false;
+			chat.callPartial = '';
+			if (chat.info?.features?.includes('voice-unqueue')) chat.conn?.request('_webacp/voice/unqueue', {}).catch(() => {});
+		};
+		// A lasting permission is given by hand, never by what a microphone heard.
+		if (said === 'always') {
+			drop();
+			chat.notice(t.permAlwaysTap, 'info');
+			return true;
+		}
+		// The agent's own voice, just now, saying these words ("…可以吗？"): its echo, not the person.
+		if (this.#voice?.busy || Date.now() - this.#quietAt < 3000) {
+			const last = chat.items.findLast((i) => i.kind === 'agent');
+			const flat = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+			if (last?.kind === 'agent' && flat(last.text).includes(flat(text))) {
+				drop();
+				chat.notice(t.permTapPlease, 'info');
+				return true;
+			}
+		}
 		const options = item.options;
 		const option =
-			said === 'always'
-				? options.find((o) => o.kind === 'allow_always')
-				: said === 'yes'
+			said === 'yes'
 					? (options.find((o) => o.kind === 'allow_once') ?? options.find((o) => o.kind?.startsWith('allow')))
 					: (options.find((o) => o.kind === 'reject_once') ?? options.find((o) => o.kind?.startsWith('reject')));
 		if (!option) return false;
 		chat.answer(item, option.optionId);
-		chat.callQueuedText = '';
-		chat.callHearing = false;
-		chat.callPartial = '';
+		drop();
 		playEarcon('send');
-		if (chat.info?.features?.includes('voice-unqueue')) chat.conn?.request('_webacp/voice/unqueue', {}).catch(() => {});
 		return true;
 	}
 

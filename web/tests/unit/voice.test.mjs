@@ -421,3 +421,33 @@ test('a permission answered aloud: a short yes, always or no; anything longer is
 	for (const t of ['不行', '不要。', '拒绝', '不对', '不好', '算了', 'No.', "don't", 'cancel']) assert.equal(spokenAnswer(t), 'no', t);
 	for (const t of ['还有别的吗', '帮我看看这个文件夹里有哪些文件', 'what does this command do', '', '嗯']) assert.equal(spokenAnswer(t), null, t);
 });
+
+test('a permission answered aloud: never "always" by voice, never the agent\'s own echo', () => {
+	const answers = [];
+	const notices = [];
+	const item = { kind: 'permission', id: 9, title: 'ls -la', options: [
+		{ optionId: 'yes', kind: 'allow_once', name: 'Yes' },
+		{ optionId: 'always', kind: 'allow_always', name: "Yes, and don't ask again for ls commands" },
+		{ optionId: 'no', kind: 'reject_once', name: 'No' }
+	] };
+	const chat = {
+		items: [{ kind: 'agent', id: 1, text: '我先看一下文件夹，可以吗？' }],
+		waitingPermissions: [item], voiceMuted: false, info: { features: [] },
+		answer: (i, id) => answers.push(id), notice: (t) => notices.push(t),
+		conn: { request: async () => ({}) }, status: 'online'
+	};
+	chat.hub = { current: chat };
+	const speech = new Speech(chat);
+	speech.onVoiceEvent('_webacp/voice/heard', { text: '总是允许', queued: true });
+	assert.deepEqual(answers, [], 'a lasting permission is not given by voice');
+	assert.equal(notices.length, 1);
+	// The words the agent just said, heard right after its voice: its echo.
+	chat.info = { features: [], speech: { languages: ['zh'] } };
+	speech.deviceVoice()?.onchange(false);
+	speech.onVoiceEvent('_webacp/voice/heard', { text: '可以。', queued: true });
+	assert.deepEqual(answers, [], 'its own words are not an answer');
+	// Later, the person: allowed once.
+	chat.items.push({ kind: 'agent', id: 2, text: '要运行 ls -la。' });
+	speech.onVoiceEvent('_webacp/voice/heard', { text: '可以。', queued: true });
+	assert.deepEqual(answers, ['yes']);
+});

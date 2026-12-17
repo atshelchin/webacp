@@ -15,6 +15,7 @@
 // A voice call held by this computer (`call`), and voice messages for an
 // agent that does not take audio (`voice`).
 pub mod call;
+mod takes;
 pub mod voice;
 
 use std::collections::{BTreeMap, HashMap};
@@ -68,6 +69,8 @@ pub struct Speech {
     /// One download of each model (and of the program) at a time; different
     /// ones go on side by side, so languages install in parallel.
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// What was said, kept to be said again the same way (`takes`).
+    takes: Mutex<takes::Takes>,
 }
 
 /// The language this computer is set to, as a catalog key when the catalog
@@ -156,6 +159,7 @@ impl Speech {
             next: AtomicU64::new(1),
             installing: Mutex::new(BTreeMap::new()),
             locks: Mutex::new(HashMap::new()),
+            takes: Mutex::new(takes::Takes::default()),
         })
     }
 
@@ -320,6 +324,15 @@ impl Speech {
                 pcm,
                 text,
             } => {
+                self.takes.lock().unwrap().piece(
+                    &stream,
+                    &takes::Piece {
+                        seq,
+                        rate,
+                        pcm: pcm.clone(),
+                        text: text.clone(),
+                    },
+                );
                 if let Some((push, page)) = self.route(&stream) {
                     let mut params = json!({ "stream": page, "seq": seq, "rate": rate, "data": pcm, "mimeType": "audio/pcm;encoding=s16le" });
                     if let Some(text) = text {
@@ -329,6 +342,7 @@ impl Speech {
                 }
             }
             Event::Done { stream, stopped } => {
+                self.takes.lock().unwrap().done(&stream, stopped);
                 if let Some((push, page)) = self.route(&stream) {
                     let _ = push.send((
                         "_webacp/speech/done".into(),
@@ -346,6 +360,9 @@ impl Speech {
                 id,
                 message,
             } => {
+                if let Some(s) = &stream {
+                    self.takes.lock().unwrap().stopped(s);
+                }
                 if let Some(id) = id
                     && let Some(w) = self.waiting.lock().unwrap().remove(&id)
                 {
@@ -410,8 +427,36 @@ impl Speech {
                 (l, v)
             })
             .collect();
+        let full = format!("{channel}{SEP}{stream}");
+        let voices = takes::prefix(&lang, &voice, &others);
+        {
+            let mut takes = self.takes.lock().unwrap();
+            // The whole of a text said before, the same voices: its take again, the same sound.
+            if !more
+                && !takes.going(&full)
+                && let Some(take) = takes.find(&takes::key(&lang, &voice, &others, text))
+            {
+                drop(takes);
+                tracing::debug!(stream, pieces = take.len(), "said again from its take");
+                for p in take.iter() {
+                    let mut params = json!({ "stream": stream, "seq": p.seq, "rate": p.rate, "data": p.pcm, "mimeType": "audio/pcm;encoding=s16le" });
+                    if let Some(text) = &p.text {
+                        params["text"] = json!(text);
+                    }
+                    let _ = push.send(("_webacp/speech/audio".into(), params));
+                }
+                let _ = push.send((
+                    "_webacp/speech/done".into(),
+                    json!({ "stream": stream, "stopped": false }),
+                ));
+                return Ok(
+                    json!({ "stream": stream, "lang": lang, "voice": voice, "rate": 24_000 }),
+                );
+            }
+            takes.said(&full, &voices, text);
+        }
         self.send(&Request::Say {
-            stream: format!("{channel}{SEP}{stream}"),
+            stream: full,
             text: text.into(),
             lang: lang.clone(),
             voice: voice.clone(),
@@ -431,6 +476,7 @@ impl Speech {
             Some(s) => format!("{channel}{SEP}{s}"),
             None => format!("{channel}{SEP}*"),
         };
+        self.takes.lock().unwrap().stopped(&name);
         let _ = self.send(&Request::Stop { stream: name }).await;
     }
 

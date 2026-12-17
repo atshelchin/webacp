@@ -14,6 +14,8 @@ What changed in each release of webacp (the `webacp` command, the relay and the 
 - Phones: the voice call is a full-screen view (an orb following both voices, live captions, mute / end / show the conversation), settings a bottom sheet; the call keeps the screen on and comes back after the microphone stops, a reconnect or a webacp restart.
 - Phones: agents, conversation actions and settings are sheets and full-screen lists; no keyboard hints on touch; 44 px touch targets; tables scroll instead of breaking words; long messages fold; pairing leads with scanning the QR code.
 - A reply's first synthesis batch is its first piece alone: first sound for Japanese, Korean, Russian and French 850 → 450 ms.
+- A reply read again replays the audio of its first reading (kept as it streamed, nothing waits for it): sentence batching keeps its smooth joins and a re-read sounds the same. The kept audio is bounded (64 MiB, least recently used first, 16 MiB a reply); without it the text is synthesized again.
+- Permissions answered aloud during a call: never a lasting one ("always allow" needs a tap), and not words the agent itself just said (its echo).
 
 ## [0.11.0] - 2026-12-17
 
