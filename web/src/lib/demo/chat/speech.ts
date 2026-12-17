@@ -149,12 +149,20 @@ export class Speech extends ChatPart {
 		}
 	}
 
+	/** How loud the computer's voice plays now, 0–1. */
+	outputLevel(): number {
+		return this.#voice?.level() ?? 0;
+	}
+
 	/** Handle `_webacp/voice/*` notifications during a streaming call or voice message. */
 	onVoiceEvent(method: string, params: any) {
 		const chat = this.chat;
 		if (method === '_webacp/voice/hearing') {
 			chat.callHearing = !!params?.on;
 			if (chat.callHearing) chat.callError = '';
+			else chat.callPartial = '';
+		} else if (method === '_webacp/voice/partial') {
+			if (chat.callHearing) chat.callPartial = String(params?.text ?? '');
 		} else if (method === '_webacp/voice/barge') {
 			const action = params?.action;
 			if (action === 'duck') {
@@ -185,6 +193,7 @@ export class Speech extends ChatPart {
 			}
 			chat.callQueuedText = '';
 			chat.callHearing = false;
+			chat.callPartial = '';
 			chat.callWokeText = '';
 			playEarcon('send');
 			chat.turns?.closeThought();

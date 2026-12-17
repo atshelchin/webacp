@@ -5,7 +5,6 @@
 	// Wake-Word (great for external Bluetooth speakers), and Tap barge-in modes.
 	import '../ui/controls.css';
 	import { lang, ui } from '#lib/i18n.ts';
-	import LoadingDots from '../ui/LoadingDots.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import { message, type Chat } from '../chat/chat.svelte.ts';
 	import {
@@ -19,7 +18,13 @@
 		voiceCallPrefs,
 		type BargeInMode
 	} from './voice.ts';
-	let { chat }: { chat: Chat } = $props();
+	// `phone`: the whole screen is the call (the conversation one tap away); otherwise a bar in place of the
+	// message box.
+	let { chat, phone = false }: { chat: Chat; phone?: boolean } = $props();
+	let stage = $state(true);
+	const full = $derived(phone && stage);
+	/** How loud it is now (the person, or the computer's voice while it speaks), smoothed. */
+	let out = $state(0);
 
 	type Phase = 'starting' | 'listening' | 'sending' | 'waiting' | 'muted' | 'error';
 	let phase = $state<Phase>('starting');
@@ -132,6 +137,8 @@
 	function loopDevice() {
 		const now = mic?.level() ?? 0;
 		level = level * 0.55 + now * 0.45;
+		const voice = chat.speaking ? chat.speech.outputLevel() : 0;
+		out = out * 0.6 + voice * 0.4;
 		heard = chat.callHearing;
 		frame = requestAnimationFrame(loopDevice);
 	}
@@ -139,6 +146,8 @@
 	function loopFallback() {
 		const now = mic?.level() ?? 0;
 		level = level * 0.6 + now * 0.4;
+		const voice = chat.speaking ? 0.25 + 0.15 * Math.sin(performance.now() / 180) : 0;
+		out = out * 0.6 + voice * 0.4;
 		if (phase !== 'muted' && chat.speaking && bargeIn === 'natural') {
 			// Require ~200 ms (12 frames) sustained voice above threshold so clicks/knocks never cut off speech.
 			if (now > 0.16) {
@@ -349,64 +358,95 @@
 		return releaseMic;
 	});
 
+	/** What the picture shows: who is talking, or what is going on. */
+	const mode = $derived.by(() => {
+		if (phase === 'error') return 'error';
+		if (phase === 'starting') return 'starting';
+		if (phase === 'muted') return 'muted';
+		if (chat.speaking) return 'speaking';
+		if (heard) return 'hearing';
+		if (chat.busy || needsChat || permissionPending) return 'thinking';
+		return 'listening';
+	});
 	const status = $derived.by(() => {
 		if (phase === 'error') return t.micUnavailable;
 		if (phase === 'starting') return t.startingMic;
 		if (phase === 'muted') return t.muted;
+		if (permissionPending) return t.choosePerm;
 		if (chat.callDucked) return t.duckedSpeech;
 		if (chat.speaking) {
 			if (bargeIn === 'wake') return t.speakingWake(firstWake);
 			if (bargeIn === 'tap') return t.speakingTap;
 			return t.speakingInterrupt;
 		}
-		if (chat.busy && !permissionPending) return working || t.thinking;
+		if (heard) return t.hearingYou;
+		if (chat.busy) return working || t.thinking;
 		if (needsChat) return t.waitingInChat;
-		if (heard) return hasDeviceCall ? t.listening : t.listeningSend;
 		if (bargeIn === 'wake') return t.listeningWake(firstWake);
 		if (bargeIn === 'tap') return t.listeningTap;
 		return t.listening;
 	});
-
-	const modeBadge = $derived(bargeIn === 'wake' ? `${t.modeWake}: ${firstWake}` : bargeIn === 'tap' ? t.modeTap : t.modeNatural);
-	const displayProblem = $derived(problem || chat.callError || '');
-	const METER_WEIGHTS = [0.35, 0.55, 0.78, 0.95, 1.0, 0.85, 0.95, 0.75, 0.9, 0.65, 0.48, 0.32];
-	const bars = $derived(
-		METER_WEIGHTS.map((w, idx) => {
-			const base = chat.speaking && !chat.callDucked ? 0.35 + ((idx % 3) * 0.12) : 0.22;
-			const amp = phase === 'muted' ? 0.16 : Math.min(1, base + Math.min(level, 1) * 0.78 * w);
-			return amp;
-		})
-	);
+	/** The words: theirs as the computer hears them, or the reply being read. */
+	const caption = $derived.by(() => {
+		if (phase === 'error') return problem || chat.callError || '';
+		if (phase === 'muted') return '';
+		if (heard) return chat.callPartial;
+		if (chat.callQueuedText) return t.queuedBanner(chat.callQueuedText);
+		if (chat.callWokeText) return t.wokeBanner(firstWake);
+		if (chat.speaking || chat.busy) {
+			const reply = chat.items.findLast((i) => i.kind === 'agent');
+			const text = reply?.kind === 'agent' ? reply.text.replace(/[#*_`>|-]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
+			return text.length > 160 ? '…' + text.slice(-160) : text;
+		}
+		return problem || chat.callError || '';
+	});
+	const captionKind = $derived(heard ? 'you' : chat.speaking || chat.busy ? 'agent' : phase === 'error' || problem || chat.callError ? 'problem' : '');
+	const orbLevel = $derived(Math.min(1, mode === 'speaking' ? out * 1.6 : mode === 'muted' ? 0 : level * 1.4));
+	const modeLabel = $derived(bargeIn === 'wake' ? t.modeWake : bargeIn === 'tap' ? t.modeTap : t.modeNatural);
 	const wakePresets = $derived([...new Set([primaryWake, defaultWake, '小智', 'Jarvis'])].filter(Boolean));
 </script>
 
 <svelte:window onkeydown={onWindowKey} />
 
-<div class="voice-wrap">
-	{#if settingsOpen}
-		<button class="pop-scrim" aria-label={t.voiceSettings} onclick={() => (settingsOpen = false)}></button>
-		<div class="popover" role="dialog" aria-modal="true" aria-label={t.voiceSettings}>
-			<div class="pop-head">
-				<strong>{t.voiceSettings}</strong>
-				<button type="button" class="pop-close demo-icon" onclick={() => (settingsOpen = false)} aria-label="Close"><Icon name="x" size={14} /></button>
+{#snippet orb(size: 'big' | 'small')}
+	<button
+		class="orb {size}"
+		data-mode={mode}
+		style:--lv={orbLevel.toFixed(3)}
+		onclick={tapMic}
+		disabled={phase === 'error' || phase === 'starting'}
+		aria-label={chat.speaking ? t.interrupt : chat.busy && !permissionPending ? t.interruptAgent : phase === 'muted' ? t.tapUnmute : t.sendNow}
+	>
+		<span class="halo" aria-hidden="true"></span>
+		<span class="ring" aria-hidden="true"></span>
+		<span class="core" aria-hidden="true">
+			{#if phase === 'muted'}<Icon name="mic-off" size={size === 'big' ? 28 : 16} />{/if}
+		</span>
+	</button>
+{/snippet}
+
+{#snippet settings()}
+	<button class="pop-scrim" aria-label={t.closeSettings} onclick={() => (settingsOpen = false)}></button>
+	<div class="popover" class:sheet={phone} role="dialog" aria-modal="true" aria-label={t.voiceSettings}>
+		{#if phone}<span class="grip" aria-hidden="true"></span>{/if}
+		<div class="pop-head">
+			<strong>{t.voiceSettings}</strong>
+			<button type="button" class="pop-close demo-icon" onclick={() => (settingsOpen = false)} aria-label={t.closeSettings}><Icon name="x" size={16} /></button>
+		</div>
+		<section>
+			<h4>{t.interruptHeading}</h4>
+			<div class="choices" role="radiogroup" aria-label={t.interruptHeading}>
+				{#each [['natural', t.modeNatural, t.modeNaturalHint], ['wake', t.modeWake, t.modeWakeHint], ['tap', t.modeTap, t.modeTapHint]] as [id, label, hint] (id)}
+					<button type="button" role="radio" aria-checked={bargeIn === id} class:on={bargeIn === id} onclick={() => persistPrefs({ bargeIn: id as BargeInMode })}>
+						<span class="dot" aria-hidden="true"></span>
+						<span class="choice-text"><strong>{label}</strong><small>{hint}</small></span>
+					</button>
+				{/each}
 			</div>
-			<div class="seg" role="radiogroup" aria-label={t.voiceSettings}>
-				<button type="button" class:on={bargeIn === 'natural'} onclick={() => persistPrefs({ bargeIn: 'natural' })}>{t.modeNatural}</button>
-				<button type="button" class:on={bargeIn === 'wake'} onclick={() => persistPrefs({ bargeIn: 'wake' })}>{t.modeWake}</button>
-				<button type="button" class:on={bargeIn === 'tap'} onclick={() => persistPrefs({ bargeIn: 'tap' })}>{t.modeTap}</button>
-			</div>
-			<p class="pop-hint">
-				{bargeIn === 'wake' ? t.modeWakeHint : bargeIn === 'tap' ? t.modeTapHint : t.modeNaturalHint}
-			</p>
 			{#if bargeIn === 'wake'}
 				<label class="pop-field">
 					<span>{t.wakeWordLabel}</span>
-					<input
-						type="text"
-						value={wakeWord}
-						oninput={(e) => persistPrefs({ wakeWord: e.currentTarget.value })}
-						placeholder={t.wakeWordPlaceholder}
-					/>
+					<input type="text" value={wakeWord} oninput={(e) => persistPrefs({ wakeWord: e.currentTarget.value })} placeholder={t.wakeWordPlaceholder} />
 				</label>
 				<div class="preset-row">
 					{#each wakePresets as preset (preset)}
@@ -414,355 +454,546 @@
 					{/each}
 				</div>
 			{/if}
-			<div class="pop-row">
-				<span>{t.pauseLabel}</span>
-				<div class="seg small">
-					<button type="button" class:on={pause <= 1.1} onclick={() => persistPrefs({ pause: 1.0 })}>{t.pauseFast}</button>
-					<button type="button" class:on={pause > 1.1 && pause < 1.9} onclick={() => persistPrefs({ pause: 1.5 })}>{t.pauseBalanced}</button>
-					<button type="button" class:on={pause >= 1.9} onclick={() => persistPrefs({ pause: 2.2 })}>{t.pausePatient}</button>
-				</div>
+		</section>
+		<section>
+			<h4>{t.pauseLabel}</h4>
+			<div class="seg" role="radiogroup" aria-label={t.pauseLabel}>
+				<button type="button" role="radio" aria-checked={pause <= 1.1} class:on={pause <= 1.1} onclick={() => persistPrefs({ pause: 1.0 })}>{t.pauseFast}</button>
+				<button type="button" role="radio" aria-checked={pause > 1.1 && pause < 1.9} class:on={pause > 1.1 && pause < 1.9} onclick={() => persistPrefs({ pause: 1.5 })}>{t.pauseBalanced}</button>
+				<button type="button" role="radio" aria-checked={pause >= 1.9} class:on={pause >= 1.9} onclick={() => persistPrefs({ pause: 2.2 })}>{t.pausePatient}</button>
 			</div>
-			<label class="pop-toggle">
-				<input type="checkbox" checked={chime} onchange={(e) => persistPrefs({ chime: e.currentTarget.checked })} />
-				<span>{t.chimeLabel}</span>
-			</label>
-		</div>
-	{/if}
+			<p class="pop-hint">{t.pauseHint}</p>
+		</section>
+		<label class="pop-toggle">
+			<span>{t.chimeLabel}</span>
+			<input type="checkbox" role="switch" checked={chime} onchange={(e) => persistPrefs({ chime: e.currentTarget.checked })} />
+		</label>
+	</div>
+{/snippet}
 
-	{#if permissionPending}
-		<div class="permission" role="status">
-			<Icon name="shield" size={16} />
-			{t.choosePerm}
+{#if full}
+	<div class="stage" role="dialog" aria-modal="true" aria-label={t.voiceConversation}>
+		<header class="st-top">
+			<button class="st-icon" onclick={() => (stage = false)} aria-label={t.showChat}><Icon name="chevron-down" size={22} /></button>
+			<span class="st-name demo-truncate">{chat.agentName || chat.agent?.name || ''}</span>
+			<button class="st-icon" onclick={() => (settingsOpen = !settingsOpen)} aria-label={t.voiceSettings} aria-expanded={settingsOpen}><Icon name="settings" size={20} /></button>
+		</header>
+		<div class="st-center">{@render orb('big')}</div>
+		<div class="st-words">
+			<p class="st-status" aria-live="polite">{status}</p>
+			<p class="st-caption {captionKind}" aria-live="polite">{caption}</p>
 		</div>
-	{/if}
-	<div class="voice-bar" class:speaking={chat.speaking} class:heard={heard && phase !== 'muted'} class:ducked={chat.callDucked}>
-		<button class="mic {phase} demo-round" class:heard onclick={tapMic} aria-label={chat.speaking ? t.interrupt : chat.busy && !permissionPending ? t.interruptAgent : t.sendNow} disabled={phase === 'error' || phase === 'starting'}>
-			<Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={20} />
-		</button>
-		<div class="state">
-			{#if (phase === 'listening' || chat.speaking) && phase !== 'muted'}
-				<span class="meter" class:speaking={chat.speaking} class:heard={heard} aria-hidden="true">
-					{#each bars as h, i (i)}<i style:transform="scaleY({h})"></i>{/each}
-				</span>
-			{:else}
-				<LoadingDots fixed />
-			{/if}
-			<div class="status-col">
-				<span class="status demo-truncate" aria-live="polite">{status}</span>
-				{#if chat.callQueuedText}
-					<span class="sub-chip demo-truncate">{t.queuedBanner(chat.callQueuedText)}</span>
-				{:else if chat.callWokeText}
-					<span class="sub-chip woke demo-truncate">{t.wokeBanner(firstWake)}</span>
-				{:else if displayProblem}
-					<span class="problem demo-truncate">{displayProblem}</span>
-				{/if}
-			</div>
-		</div>
-		<div class="actions">
-			<button type="button" class="mode-pill" class:wake={bargeIn === 'wake'} onclick={() => (settingsOpen = !settingsOpen)} aria-expanded={settingsOpen} title={t.voiceSettings}>
-				<span>{modeBadge}</span>
-				<Icon name="chevron-down" size={13} />
+		<footer class="st-controls">
+			<button class="ctl big" class:on={phase === 'muted'} onclick={toggleMute} aria-label={phase === 'muted' ? t.unmute : t.mute} aria-pressed={phase === 'muted'} disabled={phase === 'error' || phase === 'starting'}>
+				<Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={24} />
 			</button>
-			<button class="ctl demo-round" onclick={toggleMute} aria-label={phase === 'muted' ? t.unmute : t.mute} title="{phase === 'muted' ? t.unmute : t.mute} (M)" disabled={phase === 'error' || phase === 'starting'}><Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={18} /></button>
-			{#if chat.busy}<button class="ctl demo-round" onclick={() => chat.cancel()} aria-label={t.stopAgent}><Icon name="stop" size={16} /></button>{/if}
-			<button class="end demo-round" onclick={close} aria-label={t.endVoice} title="{t.endVoice} (Esc)"><Icon name="x" size={18} /></button>
+			<button class="end big" onclick={close} aria-label={t.endVoice}><Icon name="x" size={28} /></button>
+			{#if chat.busy}
+				<button class="ctl big" onclick={() => chat.cancel()} aria-label={t.stopAgent}><Icon name="stop" size={20} /></button>
+			{:else}
+				<button class="ctl big" onclick={() => (stage = false)} aria-label={t.showChat}><Icon name="list" size={22} /></button>
+			{/if}
+		</footer>
+		{#if settingsOpen}{@render settings()}{/if}
+	</div>
+{:else}
+	<div class="voice-wrap">
+		{#if settingsOpen}{@render settings()}{/if}
+		<div class="voice-bar" data-mode={mode}>
+			{@render orb('small')}
+			<div class="words">
+				<span class="status demo-truncate" aria-live="polite">{status}</span>
+				{#if caption}<span class="caption demo-truncate {captionKind}">{caption}</span>{/if}
+			</div>
+			<div class="actions">
+				{#if !phone}<button class="ctl" class:on={phase === 'muted'} onclick={toggleMute} aria-label={phase === 'muted' ? t.unmute : t.mute} aria-pressed={phase === 'muted'} title="{phase === 'muted' ? t.unmute : t.mute} (M)" disabled={phase === 'error' || phase === 'starting'}><Icon name={phase === 'muted' ? 'mic-off' : 'mic'} size={18} /></button>{/if}
+				{#if chat.busy}<button class="ctl" onclick={() => chat.cancel()} aria-label={t.stopAgent} title={t.stopAgent}><Icon name="stop" size={15} /></button>{/if}
+				{#if phone}
+					<button class="ctl" onclick={() => (stage = true)} aria-label={t.fullScreen}><Icon name="expand" size={17} /></button>
+				{:else}
+					<button class="ctl" onclick={() => (settingsOpen = !settingsOpen)} aria-label={t.voiceSettings} aria-expanded={settingsOpen} title="{t.voiceSettings} · {modeLabel}"><Icon name="settings" size={18} /></button>
+				{/if}
+				<button class="end" onclick={close} aria-label={t.endVoice} title="{t.endVoice} (Esc)"><Icon name="x" size={18} /></button>
+			</div>
 		</div>
 	</div>
-</div>
+{/if}
 
 <style>
-	.voice-wrap {
-		position: relative;
-	}
-	.pop-scrim {
+	/* ---- the orb: one picture for every state, its size following the voice (--lv, 0–1) ---- */
+	.orb {
 		all: unset;
+		position: relative;
+		display: grid;
+		place-items: center;
+		cursor: pointer;
+		flex: none;
+		--size: 44px;
+		width: var(--size);
+		height: var(--size);
+		-webkit-tap-highlight-color: transparent;
+	}
+	.orb.big {
+		--size: min(56vw, 34vh, 240px);
+	}
+	.orb:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 6px;
+		border-radius: 50%;
+	}
+	.orb:disabled {
+		cursor: default;
+	}
+	.orb > span {
+		position: absolute;
+		inset: 0;
+		border-radius: 50%;
+		display: grid;
+		place-items: center;
+	}
+	.core {
+		background: radial-gradient(circle at 35% 30%, #6f93ff, var(--accent) 55%, #0026b3);
+		color: #fff;
+		transform: scale(calc(0.78 + var(--lv) * 0.22));
+		transition: transform 90ms linear, background 300ms ease, filter 300ms ease;
+		box-shadow: 0 10px 40px rgb(0 56 255 / 0.25);
+	}
+	.ring {
+		border: 2px solid var(--accent);
+		opacity: calc(0.15 + var(--lv) * 0.5);
+		transform: scale(calc(0.86 + var(--lv) * 0.36));
+		transition: transform 120ms linear, opacity 120ms linear;
+	}
+	.halo {
+		background: radial-gradient(circle, rgb(79 123 255 / 0.28), transparent 70%);
+		transform: scale(calc(1 + var(--lv) * 0.55));
+		transition: transform 160ms linear;
+	}
+	.orb[data-mode='listening'] .core {
+		animation: breathe 3.2s ease-in-out infinite;
+	}
+	.orb[data-mode='hearing'] .core {
+		background: radial-gradient(circle at 35% 30%, #8aa8ff, #2a5bff 55%, #0030d6);
+	}
+	.orb[data-mode='thinking'] .core {
+		background: conic-gradient(from 0deg, #0038ff, #6f93ff, #b9c9ff, #6f93ff, #0038ff);
+		animation: spin 1.6s linear infinite;
+		transform: scale(0.8);
+	}
+	.orb[data-mode='thinking'] .ring {
+		animation: pulse 1.6s ease-in-out infinite;
+	}
+	.orb[data-mode='speaking'] .core {
+		background: radial-gradient(circle at 35% 30%, #ffffff, #c9d6ff 30%, var(--accent) 75%);
+	}
+	.orb[data-mode='muted'] .core,
+	.orb[data-mode='error'] .core,
+	.orb[data-mode='starting'] .core {
+		background: var(--panel);
+		color: var(--muted);
+		box-shadow: inset 0 0 0 1px var(--line);
+		transform: scale(0.8);
+	}
+	.orb[data-mode='starting'] .core {
+		animation: breathe 1.2s ease-in-out infinite;
+	}
+	.orb[data-mode='muted'] .ring,
+	.orb[data-mode='error'] .ring,
+	.orb[data-mode='muted'] .halo,
+	.orb[data-mode='error'] .halo,
+	.orb[data-mode='starting'] .halo {
+		opacity: 0;
+	}
+	@keyframes breathe {
+		50% {
+			transform: scale(0.84);
+		}
+	}
+	@keyframes spin {
+		to {
+			rotate: 360deg;
+		}
+	}
+	@keyframes pulse {
+		50% {
+			transform: scale(1.06);
+			opacity: 0.35;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.orb .core,
+		.orb .ring {
+			animation: none !important;
+		}
+	}
+
+	/* ---- the whole screen (phones) ---- */
+	.stage {
 		position: fixed;
 		inset: 0;
-		z-index: 19;
-	}
-	.popover {
-		position: absolute;
-		right: 0;
-		bottom: calc(100% + 10px);
-		width: min(360px, 92vw);
-		z-index: 20;
-		background: var(--card);
-		border: 1px solid var(--line);
-		border-radius: 12px;
-		box-shadow: var(--shadow-lg);
-		padding: 14px;
+		z-index: 60;
 		display: grid;
-		gap: 10px;
+		grid-template-rows: auto 1fr auto auto;
+		background: var(--bg);
+		padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+		animation: rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
 	}
-	.pop-head {
-		display: flex;
+	@keyframes rise {
+		from {
+			opacity: 0;
+			transform: translateY(16px);
+		}
+	}
+	.st-top {
+		display: grid;
+		grid-template-columns: 48px 1fr 48px;
 		align-items: center;
-		justify-content: space-between;
-		font-size: 13.5px;
+		padding: 6px 8px;
 	}
-	.pop-close {
-		width: 26px;
-		height: 26px;
-	}
-	.seg {
-		display: grid;
-		grid-auto-flow: column;
-		grid-auto-columns: 1fr;
-		gap: 3px;
-		padding: 3px;
-		border-radius: 8px;
-		background: var(--panel);
-		border: 1px solid var(--line);
-	}
-	.seg button {
-		all: unset;
-		cursor: pointer;
+	.st-name {
 		text-align: center;
-		font-size: 12px;
-		font-weight: 500;
-		padding: 6px 4px;
-		border-radius: 6px;
-		color: var(--muted);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.seg button.on {
-		background: var(--card);
-		color: var(--text);
 		font-weight: 600;
-		box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+		font-size: 16px;
 	}
-	.seg.small button {
-		padding: 4px 6px;
-		font-size: 11.5px;
-	}
-	.pop-hint {
-		margin: 0;
-		font-size: 12px;
-		line-height: 1.45;
-		color: var(--muted);
-	}
-	.pop-field {
-		display: grid;
-		gap: 5px;
-		font-size: 12px;
-		color: var(--muted);
-	}
-	.pop-field input {
-		font-size: 13px;
-		padding: 6px 9px;
-	}
-	.preset-row {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-	}
-	.preset {
+	.st-icon {
 		all: unset;
-		cursor: pointer;
-		font-size: 11.5px;
-		padding: 3px 9px;
-		border-radius: 999px;
-		border: 1px solid var(--line);
-		background: var(--panel);
-		color: var(--muted);
-	}
-	.preset:hover {
-		background: var(--hover);
-		color: var(--text);
-	}
-	.preset.on {
-		border-color: var(--accent-line);
-		background: var(--accent-soft);
-		color: var(--accent);
-	}
-	.pop-row {
+		width: 48px;
+		height: 48px;
 		display: grid;
-		gap: 6px;
-		font-size: 12px;
+		place-items: center;
+		border-radius: 50%;
+		color: var(--muted);
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+	}
+	.st-icon:active {
+		background: var(--hover);
+	}
+	.st-center {
+		display: grid;
+		place-items: center;
+		min-height: 0;
+	}
+	.st-words {
+		padding: 0 28px;
+		min-height: 132px;
+		text-align: center;
+	}
+	.st-status {
+		margin: 0 0 10px;
+		font-size: 15px;
 		color: var(--muted);
 	}
-	.pop-toggle {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		font-size: 12.5px;
-		color: var(--text);
-		cursor: pointer;
-	}
-	.pop-toggle input {
-		width: 15px;
-		height: 15px;
-		padding: 0;
+	.st-caption {
 		margin: 0;
-		accent-color: var(--accent);
-	}
-	.permission {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		padding: 8px 12px;
-		margin-bottom: 6px;
-		border-radius: 12px;
-		background: var(--accent-soft);
+		font-size: 21px;
+		line-height: 1.4;
 		color: var(--text);
-		font-size: 14px;
+		display: -webkit-box;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+	}
+	.st-caption.agent {
+		color: var(--muted);
+		font-size: 18px;
+	}
+	.st-caption.problem {
+		color: var(--bad);
+		font-size: 15px;
+	}
+	.st-controls {
+		display: flex;
+		justify-content: center;
+		align-items: center;
+		gap: 28px;
+		padding: 18px 0 max(20px, env(safe-area-inset-bottom));
+	}
+	.ctl,
+	.end {
+		all: unset;
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: 40px;
+		border-radius: 50%;
+		cursor: pointer;
+		background: var(--panel);
+		color: var(--text);
+		transition: background 120ms ease, transform 80ms ease;
+		-webkit-tap-highlight-color: transparent;
+		flex: none;
+	}
+	.ctl:hover:not(:disabled) {
+		background: var(--hover);
+	}
+	.ctl:active,
+	.end:active {
+		transform: scale(0.94);
+	}
+	.ctl.on {
+		background: var(--text);
+		color: var(--bg);
+	}
+	.ctl:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+	.end {
+		background: var(--bad);
+		color: #fff;
+	}
+	.end:hover {
+		filter: brightness(1.08);
+	}
+	.ctl.big {
+		width: 60px;
+		height: 60px;
+	}
+	.end.big {
+		width: 72px;
+		height: 72px;
+	}
+	.ctl:focus-visible,
+	.end:focus-visible,
+	.st-icon:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 3px;
+	}
+
+	/* ---- the bar (in place of the message box) ---- */
+	.voice-wrap {
+		position: relative;
 	}
 	.voice-bar {
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		padding: 10px 12px;
+		padding: 10px 10px 10px 12px;
 		border: 1px solid var(--line);
-		border-radius: 14px;
+		border-radius: 18px;
 		background: var(--card);
 		box-shadow: var(--shadow);
-		transition: border-color 150ms ease, box-shadow 150ms ease;
+		min-height: 64px;
+		box-sizing: border-box;
 	}
-	.voice-bar.heard {
-		border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
-	}
-	.voice-bar.speaking {
+	.voice-bar[data-mode='hearing'] {
 		border-color: var(--accent-line);
 	}
-	.mic {
-		flex: none;
-		width: 44px;
-		height: 44px;
-		background: var(--accent);
-		color: #fff;
-		transition: background 0.15s, transform 0.15s;
-	}
-	.mic:hover:not(:disabled) {
-		background: var(--accent-hover);
-	}
-	.mic.listening.heard {
-		background: var(--ok);
-		box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 20%, transparent);
-	}
-	.mic.muted,
-	.mic.error {
-		background: var(--hover);
-		color: var(--muted);
-	}
-	.state {
+	.words {
 		flex: 1;
 		min-width: 0;
 		display: flex;
-		align-items: center;
-		gap: 10px;
-		overflow: hidden;
-	}
-	.status-col {
-		display: grid;
-		gap: 1px;
-		min-width: 0;
+		flex-direction: column;
+		gap: 2px;
 	}
 	.status {
-		font-size: 13.5px;
-		font-weight: 550;
+		font-size: 14px;
+		font-weight: 500;
+		color: var(--text);
 	}
-	.sub-chip {
-		font-size: 11.5px;
+	.caption {
+		font-size: 13px;
 		color: var(--muted);
 	}
-	.sub-chip.woke {
-		color: var(--ok);
+	.caption.you {
+		color: var(--text);
 	}
-	.problem {
+	.caption.problem {
 		color: var(--bad);
-		font-size: 12.5px;
-	}
-	.meter {
-		flex: none;
-		display: inline-flex;
-		align-items: center;
-		gap: 2.5px;
-		height: 22px;
-	}
-	.meter i {
-		width: 2.5px;
-		height: 20px;
-		border-radius: 2px;
-		background: var(--muted);
-		opacity: 0.55;
-		transform-origin: center;
-		transition: transform 0.08s linear, background-color 0.15s ease;
-	}
-	.meter.speaking i {
-		background: var(--accent);
-		opacity: 0.9;
-	}
-	.meter.heard i {
-		background: var(--ok);
-		opacity: 1;
 	}
 	.actions {
-		flex: none;
 		display: flex;
 		align-items: center;
 		gap: 6px;
+		flex: none;
 	}
-	.mode-pill {
+
+	/* ---- settings: a popover over the bar, a sheet on phones ---- */
+	.pop-scrim {
 		all: unset;
-		cursor: pointer;
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		height: 30px;
-		padding: 0 9px;
-		border-radius: 6px;
+		position: fixed;
+		inset: 0;
+		z-index: 70;
+		background: rgb(0 0 0 / 0.18);
+	}
+	.popover {
+		position: absolute;
+		bottom: calc(100% + 10px);
+		right: 0;
+		z-index: 71;
+		width: min(360px, calc(100vw - 24px));
+		box-sizing: border-box;
+		background: var(--card);
 		border: 1px solid var(--line);
-		background: var(--panel);
-		color: var(--muted);
+		border-radius: 16px;
+		box-shadow: var(--shadow-lg);
+		padding: 14px 16px 16px;
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		max-height: 70vh;
+		overflow-y: auto;
+	}
+	.popover.sheet {
+		position: fixed;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		width: 100%;
+		border-radius: 20px 20px 0 0;
+		border-bottom: none;
+		padding: 8px 20px max(20px, env(safe-area-inset-bottom));
+		max-height: 85vh;
+		animation: sheet-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	@keyframes sheet-up {
+		from {
+			transform: translateY(100%);
+		}
+	}
+	.grip {
+		align-self: center;
+		width: 36px;
+		height: 5px;
+		border-radius: 3px;
+		background: var(--line-strong);
+		margin-bottom: 2px;
+	}
+	.pop-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: 16px;
+	}
+	.pop-close {
+		width: 36px;
+		height: 36px;
+	}
+	section h4 {
+		margin: 0 0 8px;
 		font-size: 12px;
-		font-weight: 500;
-		max-width: 150px;
-		white-space: nowrap;
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--muted);
 	}
-	.mode-pill span {
-		overflow: hidden;
-		text-overflow: ellipsis;
+	.choices {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
 	}
-	.mode-pill:hover {
-		background: var(--hover);
-		color: var(--text);
+	.choices button {
+		all: unset;
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+		padding: 11px 12px;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		cursor: pointer;
 	}
-	.mode-pill.wake {
-		border-color: var(--accent-line);
+	.choices button.on {
+		border-color: var(--accent);
 		background: var(--accent-soft);
+	}
+	.choices .dot {
+		flex: none;
+		width: 18px;
+		height: 18px;
+		margin-top: 1px;
+		border-radius: 50%;
+		border: 2px solid var(--line-strong);
+		box-sizing: border-box;
+	}
+	.choices button.on .dot {
+		border: 5px solid var(--accent);
+	}
+	.choice-text {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.choice-text strong {
+		font-size: 15px;
+		font-weight: 500;
+	}
+	.choice-text small {
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.seg {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		background: var(--panel);
+		border-radius: 10px;
+		padding: 3px;
+		gap: 3px;
+	}
+	.seg button {
+		all: unset;
+		text-align: center;
+		padding: 9px 4px;
+		border-radius: 8px;
+		font-size: 14px;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.seg button.on {
+		background: var(--card);
+		color: var(--text);
+		font-weight: 500;
+		box-shadow: var(--shadow);
+	}
+	.pop-hint {
+		margin: 8px 0 0;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.pop-field {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		margin-top: 10px;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.preset-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-top: 8px;
+	}
+	.preset {
+		all: unset;
+		padding: 6px 12px;
+		border-radius: 999px;
+		border: 1px solid var(--line);
+		font-size: 13px;
+		cursor: pointer;
+	}
+	.preset.on {
+		border-color: var(--accent);
 		color: var(--accent);
 	}
-	.ctl,
-	.end {
-		background: var(--hover);
-		color: var(--text);
+	.pop-toggle {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: 15px;
+		padding-top: 2px;
 	}
-	.ctl:hover:not(:disabled) {
-		background: var(--line);
+	.pop-toggle input {
+		width: 20px;
+		height: 20px;
+		accent-color: var(--accent);
 	}
-	.end {
-		background: color-mix(in srgb, var(--bad) 14%, var(--bg));
-		color: var(--bad);
-	}
-	.end:hover:not(:disabled) {
-		background: color-mix(in srgb, var(--bad) 22%, var(--bg));
-	}
-	@media (max-width: 640px) {
-		.voice-bar {
-			flex-wrap: wrap;
-			gap: 8px;
-		}
-		.mode-pill {
-			max-width: 120px;
-		}
-		.status {
-			white-space: normal;
-			display: -webkit-box;
-			-webkit-line-clamp: 2;
-			line-clamp: 2;
-			-webkit-box-orient: vertical;
-		}
+	.choices button:focus-visible,
+	.seg button:focus-visible,
+	.preset:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 </style>

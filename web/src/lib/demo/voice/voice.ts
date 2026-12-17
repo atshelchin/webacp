@@ -346,6 +346,8 @@ export type DeviceRequest = (method: string, params?: object) => Promise<any>;
 export class DeviceVoice {
 	#context: AudioContext | null = null;
 	#gain: GainNode | null = null;
+	#meter: AnalyserNode | null = null;
+	#meterBuf: Float32Array<ArrayBuffer> | null = null;
 	#at = 0;
 	#sources = new Set<AudioBufferSourceNode>();
 	#segments: { stream: string; seq?: number; start: number; end: number; source: AudioBufferSourceNode }[] = [];
@@ -370,6 +372,11 @@ export class DeviceVoice {
 			if (typeof this.#context.createGain === 'function') {
 				this.#gain = this.#context.createGain();
 				this.#gain.connect(this.#context.destination);
+				if (typeof this.#context.createAnalyser === 'function') {
+					this.#meter = this.#context.createAnalyser();
+					this.#meter.fftSize = 512;
+					this.#gain.connect(this.#meter);
+				}
 			}
 		}
 		if (!this.#paused) this.#context.resume().catch(() => {});
@@ -377,6 +384,17 @@ export class DeviceVoice {
 
 	get busy() {
 		return this.#open.size > 0 || this.#sources.size > 0;
+	}
+
+	/** How loud what plays is now, 0–1 (for the voice screen's picture of it). */
+	level(): number {
+		const meter = this.#meter;
+		if (!meter || !this.#sources.size) return 0;
+		const buf = (this.#meterBuf ??= new Float32Array(meter.fftSize));
+		meter.getFloatTimeDomainData(buf);
+		let sum = 0;
+		for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+		return Math.min(1, Math.sqrt(sum / buf.length) * 4);
 	}
 
 	/** Pause or resume playback in place (via Web Audio clock suspend/resume) for two-phase smart barge-in. */
@@ -456,6 +474,7 @@ export class DeviceVoice {
 		this.#context?.close().catch(() => {});
 		this.#context = null;
 		this.#gain = null;
+		this.#meter = null;
 	}
 
 	/** `_webacp/speech/*` notifications from the computer. */

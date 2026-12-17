@@ -109,6 +109,8 @@ export class Chat implements Host {
 	/** Real-time Silero-VAD voice call state on this conversation. */
 	callActive = $state(false);
 	callHearing = $state(false);
+	/** What the computer has heard so far of the turn under way (`_webacp/voice/partial`). */
+	callPartial = $state('');
 	callDucked = $state(false);
 	voiceMuted = $state(false);
 	callQueuedText = $state('');

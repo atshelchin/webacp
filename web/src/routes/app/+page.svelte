@@ -391,7 +391,7 @@
 					{:else}
 						<p class="sub"><code title={chat.cwd}>{shortCwd || '…'}</code> · {chat.info?.name ?? 'your computer'}</p>
 					{/if}
-					{#if !phone}<div class="hero-composer">{#if chat.voiceMode}{#key chat}<VoiceBar {chat} />{/key}{:else}<Composer bind:this={composer} {chat} autofocus />{/if}</div>{/if}
+					{#if !phone && !chat.voiceMode}<div class="hero-composer"><Composer bind:this={composer} {chat} autofocus /></div>{/if}
 					<div class="suggestions">
 						{#each suggestions as s (s)}
 							<button type="button" onclick={() => composer?.fill(s)} disabled={chat.status !== 'online'}>{s}</button>
@@ -399,7 +399,7 @@
 					</div>
 				</div>
 			</div>
-			{#if phone}<div class="dock">{#if chat.voiceMode}{#key chat}<VoiceBar {chat} />{/key}{:else}<Composer bind:this={composer} {chat} />{/if}</div>{/if}
+			{#if phone && !chat.voiceMode}<div class="dock"><Composer bind:this={composer} {chat} /></div>{/if}
 		{:else}
 			{#key threadAttempt}
 				{#await import('#lib/demo/render/Thread.svelte')}
@@ -413,10 +413,10 @@
 					</div>
 				{/await}
 			{/key}
-			<div class="dock">
-				{#if chat.voiceMode}{#key chat}<VoiceBar {chat} />{/key}{:else}<Composer bind:this={composer} {chat} />{/if}
-			</div>
+			{#if !chat.voiceMode}<div class="dock"><Composer bind:this={composer} {chat} /></div>{/if}
 		{/if}
+		<!-- One place for a call, whether the conversation is empty or not: its first turn must not start it again. -->
+		{#if paired && chat.voiceMode}<div class="dock">{#key chat}<VoiceBar {chat} {phone} />{/key}</div>{/if}
 
 		{#if chat.terminalOpen && paired && chat.status === 'online' && chat.info?.manage}
 			{#await import('#lib/console/TerminalDrawer.svelte')}

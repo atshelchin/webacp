@@ -256,7 +256,7 @@ test('a voice turn keeps listening through conversion and only interrupts the re
 		chat.speech = new window.Speech(chat);
 		window.call(chat);
 	});
-	await page.locator('.mic.heard').click();
+	await page.locator('.orb[data-mode="hearing"]').click();
 	await page.waitForFunction(() => !!window.finish);
 	// 2dd2013: the next recorder is already running while the first turn is still converting.
 	assert.deepEqual(await page.evaluate(() => events), ['listening', 'listening']);
@@ -265,7 +265,7 @@ test('a voice turn keeps listening through conversion and only interrupts the re
 	await page.waitForFunction(() => events.includes('audio/wav'));
 	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 	assert.deepEqual(await page.evaluate(() => events), ['listening', 'listening', 'audio/wav']);
-	await page.getByRole('button', { name: 'Unmute' }).click();
+	await page.getByRole('button', { name: 'Unmute', exact: true }).click();
 	await page.waitForFunction(() => events.includes('interrupt'));
 	assert.deepEqual(await page.evaluate(() => events.slice(3)), ['listening', 'interrupt']);
 	await page.getByRole('button', { name: 'End the voice conversation' }).click();
