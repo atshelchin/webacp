@@ -84,6 +84,17 @@ const PATIENCE_AFTER_S: f64 = 3.0;
 const HESITATION_MS: f64 = 500.0;
 /// Each turn answered aloud without them going on: the learned extra wait shrinks by this.
 const SETTLE_STEP_MS: f64 = 50.0;
+/// At these shares of the pause that would end the turn, what was said is heard early
+/// (`Heard::Early`): a plain question may end the turn at the first, a finished sentence at the second.
+const EARLY_SHARES: [f64; 2] = [0.3, 0.5];
+/// Less talking than this is never ended early.
+const EARLY_MIN_SPEECH_MS: f64 = 300.0;
+/// While they talk, what they have said so far is heard this often (`Heard::Partial`) …
+const PARTIAL_EVERY_MS: f64 = 700.0;
+/// … for turns up to this long (longer ones show their words when they end).
+const PARTIAL_MAX_S: f64 = 30.0;
+/// "While they talk": voice within this long.
+const PARTIAL_TALKING_MS: f64 = 250.0;
 
 /// How long to wait for the person to finish, all from the pause they chose:
 /// never shorter than it.
@@ -362,6 +373,16 @@ pub enum Heard {
     CommitBarge,
     /// The person finished a turn: their words (16 kHz, long pauses cut short).
     Turn { audio: Vec<i16> },
+    /// They paused (`tier` 0 or 1 of `EARLY_SHARES`): their words so far, to end the turn now if they
+    /// sound finished (`Ear::end_early` with `utterance` and `mark`).
+    Early {
+        audio: Vec<i16>,
+        utterance: u64,
+        mark: usize,
+        tier: u8,
+    },
+    /// Their words so far, while they talk (live captions).
+    Partial { audio: Vec<i16>, utterance: u64 },
 }
 
 pub struct Ear {
@@ -399,6 +420,13 @@ pub struct Ear {
     sent_at: Option<f64>,
     shown_heard: bool,
     out: Vec<Heard>,
+    /// Counts the turns listened for: a word heard early or in part belongs to this one only.
+    utterance: u64,
+    /// The pause (`last_speech` when it began) heard early at, and the tiers sent for it.
+    early_mark: usize,
+    early_sent: u8,
+    /// When their words so far were last heard.
+    partial_at: f64,
 }
 
 impl Ear {
@@ -433,6 +461,90 @@ impl Ear {
             sent_at: None,
             shown_heard: false,
             out: Vec::new(),
+            utterance: 0,
+            early_mark: usize::MAX,
+            early_sent: 0,
+            partial_at: 0.0,
+        }
+    }
+
+    /// The turn being listened for (see `Heard::Early`, `Heard::Partial`).
+    pub fn utterance(&self) -> u64 {
+        self.utterance
+    }
+
+    /// Someone is talking (a turn under way, not yet sent).
+    pub fn hearing(&self) -> bool {
+        self.turns.heard && !self.muted
+    }
+
+    /// Their words heard early (`Heard::Early`) sound finished: end the turn now, when it is still that
+    /// one and they have not talked since. The caller has the words (no `Heard::Turn` follows).
+    pub fn end_early(&mut self, utterance: u64, mark: usize) -> bool {
+        if utterance != self.utterance
+            || !self.hearing()
+            || !self.auto
+            || self.last_speech != mark
+            || self.speech_ms < EARLY_MIN_SPEECH_MS
+        {
+            return false;
+        }
+        self.sent_at = Some(self.now());
+        self.listen();
+        // Their words go out as the caller's `heard`, not as "it was nothing".
+        self.shown_heard = false;
+        true
+    }
+
+    /// Their words so far, from a little before they began.
+    fn so_far(&self, to: usize) -> Vec<i16> {
+        let to = to.min(self.take.len());
+        self.take[self.from.min(to)..to].to_vec()
+    }
+
+    /// While a turn is under way: hear it early at a pause, and in part while they talk.
+    fn listen_ahead(&mut self, now: f64) {
+        if !self.auto || self.muted {
+            return;
+        }
+        let len = self.take.len();
+        let pause = (len - self.last_speech.min(len)) as f64 / PER_MS;
+        if pause < PARTIAL_TALKING_MS {
+            let length = (len - self.from.min(len)) as f64 / PER_MS;
+            if self.speech_ms >= EARLY_MIN_SPEECH_MS
+                && now - self.partial_at >= PARTIAL_EVERY_MS
+                && length <= PARTIAL_MAX_S * 1000.0
+            {
+                self.partial_at = now;
+                let audio = self.so_far(len);
+                self.out.push(Heard::Partial {
+                    audio,
+                    utterance: self.utterance,
+                });
+            }
+            return;
+        }
+        if self.speech_ms < EARLY_MIN_SPEECH_MS {
+            return;
+        }
+        if self.early_mark != self.last_speech {
+            self.early_mark = self.last_speech;
+            self.early_sent = 0;
+        }
+        let wait = self.turns.wait();
+        for (tier, share) in EARLY_SHARES.iter().enumerate() {
+            let bit = 1 << tier;
+            if self.early_sent & bit == 0 && pause >= wait * share {
+                self.early_sent |= bit;
+                let to = self.last_speech + Self::samples(SUFFIX_S * 1000.0);
+                let audio = self.so_far(to);
+                self.out.push(Heard::Early {
+                    audio,
+                    utterance: self.utterance,
+                    mark: self.last_speech,
+                    tier: tier as u8,
+                });
+            }
         }
     }
 
@@ -577,6 +689,7 @@ impl Ear {
                 self.listen();
             }
         } else {
+            self.listen_ahead(now);
             // One turn is at most MAX_S, ended at a pause near the end if there is one.
             let length = len - self.from;
             let pause = len - self.last_speech;
@@ -645,6 +758,10 @@ impl Ear {
 
     /// Listen for the next turn.
     fn listen(&mut self) {
+        self.utterance += 1;
+        self.early_mark = usize::MAX;
+        self.early_sent = 0;
+        self.partial_at = self.now();
         self.take.clear();
         self.turns = Turns::new(self.end_wait(), self.patience);
         self.reset_wake();

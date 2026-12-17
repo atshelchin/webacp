@@ -11,7 +11,7 @@
 pub mod ear;
 pub mod silero;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -150,6 +150,10 @@ pub struct Call {
     /// The agent's last tool call, and whether it is still working with it
     /// (not thinking): then the person's words wait for its turn to end.
     tool: Option<(String, bool)>,
+    /// Turn numbers heard early (`Heard::Early`): the utterance, the pause and the tier.
+    earlies: HashMap<u64, (u64, usize, u8)>,
+    /// Turn numbers heard in part (`Heard::Partial`), with their utterance; one at a time.
+    partials: HashMap<u64, u64>,
 }
 
 impl Call {
@@ -183,6 +187,8 @@ impl Call {
             reading: None,
             hush: false,
             tool: None,
+            earlies: HashMap::new(),
+            partials: HashMap::new(),
         };
         call.settings(params);
         call
@@ -374,6 +380,27 @@ impl Call {
                         lang: self.lang.clone(),
                     });
                 }
+                Heard::Early {
+                    audio,
+                    utterance,
+                    mark,
+                    tier,
+                } => {
+                    if self.barge_paused || self.wake_promoted {
+                        continue;
+                    }
+                    self.turns += 1;
+                    self.earlies.insert(self.turns, (utterance, mark, tier));
+                    out.push(self.transcribe(&audio));
+                }
+                Heard::Partial { audio, utterance } => {
+                    if !self.partials.is_empty() {
+                        continue;
+                    }
+                    self.turns += 1;
+                    self.partials.insert(self.turns, utterance);
+                    out.push(self.transcribe(&audio));
+                }
                 Heard::Turn { audio } => {
                     self.turns += 1;
                     out.push(Effect::Transcribe {
@@ -385,6 +412,57 @@ impl Call {
             }
         }
         out
+    }
+
+    fn transcribe(&self, audio: &[i16]) -> Effect {
+        Effect::Transcribe {
+            turn: self.turns,
+            wav: base64::engine::general_purpose::STANDARD.encode(wav(audio)),
+            lang: self.lang.clone(),
+        }
+    }
+
+    /// Words heard early or in part: shown while they talk; heard early and sounding finished, the turn
+    /// ends now (no `Heard::Turn` follows). `None`: not such words.
+    fn ahead(
+        &mut self,
+        turn: u64,
+        text: &str,
+        lang: Option<String>,
+        failed: bool,
+    ) -> Option<Vec<Effect>> {
+        let (utterance, early) = if let Some(u) = self.partials.remove(&turn) {
+            (u, None)
+        } else if let Some((u, mark, tier)) = self.earlies.remove(&turn) {
+            (u, Some((mark, tier)))
+        } else {
+            return None;
+        };
+        let current = utterance == self.ear.utterance() && self.ear.hearing();
+        if failed || text.is_empty() || is_stt_noise_artifact(text) || !current {
+            return Some(Vec::new());
+        }
+        let mut out = vec![Effect::Notify(
+            "_webacp/voice/partial",
+            json!({ "text": text }),
+        )];
+        if let Some((mark, tier)) = early
+            && !self.barge_paused
+            && !self.wake_promoted
+            && !is_backchannel(text)
+            && sounds_finished(text, tier)
+            && self.ear.end_early(utterance, mark)
+        {
+            tracing::debug!(tier, "a call's turn ended early: its words sound finished");
+            let cleaned = if self.wake_words.is_empty() {
+                text.to_string()
+            } else {
+                strip_wake_prefix(text, &self.wake_words)
+            };
+            self.queue.push_back((cleaned, lang));
+            out.extend(self.flush());
+        }
+        Some(out)
     }
 
     fn commit_paused_barge(&mut self) -> Vec<Effect> {
@@ -471,6 +549,11 @@ impl Call {
             .get("lang")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        if let Some(turn) = turn_id
+            && let Some(out) = self.ahead(turn, &text, lang.clone(), params.get("error").is_some())
+        {
+            return out;
+        }
         if let Some(error) = params.get("error").and_then(Value::as_str) {
             if is_probe {
                 let heard = self.ear.release_wake_duck();
@@ -935,6 +1018,89 @@ fn is_stt_noise_artifact(text: &str) -> bool {
     (t.starts_with('[') && t.ends_with(']'))
         || (t.starts_with('(') && t.ends_with(')'))
         || (t.starts_with('*') && t.ends_with('*') && t.len() <= 24)
+}
+
+/// Words heard at a pause sound like a whole turn: at the first early tier only a plain question, at the
+/// second also a finished sentence. Recognizers end any clip with punctuation (SenseVoice even a cut-off
+/// one), so it takes more: enough words, a question's own words for the first tier, and no word that
+/// leads on ("然后", "and") at the end.
+fn sounds_finished(text: &str, tier: u8) -> bool {
+    const LEAD_ON_ZH: &[&str] = &[
+        "然后", "还有", "而且", "但是", "可是", "不过", "就是", "那个", "这个", "所以", "因为",
+        "如果", "的话", "或者", "和", "跟", "与", "以及", "并且", "嗯", "呃", "啊", "比如", "就",
+        "要", "想", "把", "给", "在", "从", "对",
+    ];
+    const LEAD_ON_EN: &[&str] = &[
+        "and", "but", "so", "or", "because", "um", "uh", "like", "the", "a", "an", "to", "with",
+        "if", "then", "of", "for", "about", "that", "which", "my", "your", "is", "are", "i",
+    ];
+    const ASK_ZH: &[&str] = &[
+        "吗",
+        "呢",
+        "吧",
+        "么",
+        "什么",
+        "怎么",
+        "怎样",
+        "为什么",
+        "哪",
+        "几",
+        "多少",
+        "谁",
+        "是否",
+        "是不是",
+        "能不能",
+        "可不可以",
+        "有没有",
+        "要不要",
+    ];
+    const ASK_EN: &[&str] = &[
+        "what", "what's", "how", "why", "when", "where", "who", "which", "is", "are", "can",
+        "could", "would", "will", "do", "does", "did", "should", "shall", "may", "have", "has",
+    ];
+    let t = text.trim();
+    let Some(last) = t.chars().last() else {
+        return false;
+    };
+    let question = matches!(last, '？' | '?');
+    let statement = matches!(last, '。' | '.' | '！' | '!');
+    if !question && !statement {
+        return false;
+    }
+    let body = t.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let lower = body.to_lowercase();
+    let wide = body
+        .chars()
+        .filter(|c| c.is_alphanumeric() && !c.is_ascii())
+        .count();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    if wide > 0 {
+        if LEAD_ON_ZH.iter().any(|w| body.ends_with(w)) {
+            return false;
+        }
+    } else if words.last().is_some_and(|w| LEAD_ON_EN.contains(w)) {
+        return false;
+    }
+    let long = |zh: usize, en: usize| {
+        if wide > 0 {
+            wide >= zh
+        } else {
+            words.len() >= en
+        }
+    };
+    if question {
+        let asks = if wide > 0 {
+            ASK_ZH.iter().any(|w| body.contains(w))
+        } else {
+            words.first().is_some_and(|w| ASK_EN.contains(w))
+        };
+        return if tier == 0 {
+            asks && long(4, 3)
+        } else {
+            long(4, 3)
+        };
+    }
+    tier >= 1 && long(6, 4)
 }
 
 fn is_backchannel(text: &str) -> bool {
@@ -1604,5 +1770,56 @@ mod tests {
             e,
             Effect::Prompt { message, .. } if message["params"]["prompt"][0]["text"] == "换成折线图"
         )));
+    }
+
+    #[test]
+    fn words_heard_at_a_pause_end_the_turn_only_when_they_sound_finished() {
+        // The first tier: a plain question only.
+        assert!(sounds_finished("今天下午我有什么安排？", 0));
+        assert!(sounds_finished("What's on my schedule this afternoon?", 0));
+        assert!(
+            !sounds_finished("今天下午。", 0),
+            "a statement waits for the second tier"
+        );
+        assert!(!sounds_finished("明天的天气很好。", 0));
+        assert!(!sounds_finished("好吗？", 0), "too short");
+        // The second tier: a finished sentence too.
+        assert!(sounds_finished("明天上午九点提醒我开会。", 1));
+        assert!(sounds_finished("Remind me to call the bank tomorrow.", 1));
+        assert!(!sounds_finished("今天下午。", 1), "too short to be sure");
+        assert!(
+            !sounds_finished("帮我查一下然后。", 1),
+            "a word that leads on"
+        );
+        assert!(!sounds_finished("I need to finish the report and.", 1));
+        assert!(
+            !sounds_finished("then call the bank about the", 1),
+            "no end at all"
+        );
+        assert!(!sounds_finished("帮我看看这个文件，", 1));
+    }
+
+    #[test]
+    fn words_heard_early_or_in_part_for_a_turn_gone_by_do_nothing() {
+        let mut c = call();
+        c.turns = 7;
+        c.partials.insert(6, c.ear.utterance() + 5);
+        c.earlies.insert(7, (c.ear.utterance() + 5, 0, 1));
+        let partial = c.words(&json!({ "turn": 6, "text": "今天下午" }));
+        assert!(partial.is_empty(), "{partial:?}");
+        let early = c.words(&json!({ "turn": 7, "text": "明天上午九点提醒我开会。" }));
+        assert!(early.is_empty(), "{early:?}");
+        assert!(c.partials.is_empty() && c.earlies.is_empty());
+        assert!(
+            c.queue.is_empty() && c.prompt.is_none(),
+            "nothing went to the agent"
+        );
+        let failed = c.words(&json!({ "turn": 99, "error": "no" }));
+        assert!(
+            failed
+                .iter()
+                .any(|e| matches!(e, Effect::Notify("_webacp/voice/error", _))),
+            "a turn's own words that failed still say so"
+        );
     }
 }

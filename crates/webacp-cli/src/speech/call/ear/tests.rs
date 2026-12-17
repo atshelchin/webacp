@@ -443,3 +443,78 @@ fn wake_probe_promotes_to_full_turn_without_dropping_audio() {
         "promoted turn should retain both wake prefix and follow-up command"
     );
 }
+
+#[test]
+fn a_pause_is_heard_early_twice_and_ending_it_early_sends_no_turn() {
+    let mut s = Script::new(1500.0);
+    s.run(0.4, 0.95, 1500.0, NOBODY);
+    let partials = s
+        .heard
+        .iter()
+        .filter(|(_, h)| matches!(h, Heard::Partial { .. }))
+        .count();
+    assert!(
+        partials >= 1,
+        "their words so far are heard while they talk"
+    );
+    s.run(0.003, 0.01, 800.0, NOBODY);
+    let early: Vec<_> = s
+        .heard
+        .iter()
+        .filter_map(|(t, h)| match h {
+            Heard::Early {
+                utterance,
+                mark,
+                tier,
+                audio,
+            } => Some((*t, *utterance, *mark, *tier, audio.len())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(early.len(), 2, "at 30% and 50% of the pause");
+    let speech_end = 1500.0;
+    assert!(
+        (early[0].0 - speech_end - 450.0).abs() <= 64.0,
+        "{}",
+        early[0].0
+    );
+    assert!(
+        (early[1].0 - speech_end - 750.0).abs() <= 64.0,
+        "{}",
+        early[1].0
+    );
+    assert_eq!((early[0].3, early[1].3), (0, 1));
+    assert!(early[0].4 >= 16_000, "the words so far");
+    let (_, utterance, mark, _, _) = early[1];
+    assert!(s.ear.end_early(utterance, mark));
+    assert!(!s.ear.hearing());
+    s.run(0.003, 0.01, 2000.0, NOBODY);
+    assert!(s.turns().is_empty(), "ended early: no turn follows");
+    assert!(
+        !s.heard.iter().any(|(_, h)| *h == Heard::Hearing(false)),
+        "ending early is not \"it was nothing\""
+    );
+}
+
+#[test]
+fn talking_again_after_an_early_hearing_keeps_the_turn() {
+    let mut s = Script::new(1500.0);
+    s.run(0.4, 0.95, 1000.0, NOBODY);
+    s.run(0.003, 0.01, 500.0, NOBODY);
+    let (utterance, mark) = s
+        .heard
+        .iter()
+        .find_map(|(_, h)| match h {
+            Heard::Early {
+                utterance, mark, ..
+            } => Some((*utterance, *mark)),
+            _ => None,
+        })
+        .expect("heard early");
+    s.run(0.4, 0.95, 600.0, NOBODY);
+    assert!(!s.ear.end_early(utterance, mark), "they went on");
+    s.run(0.003, 0.01, 2500.0, NOBODY);
+    assert_eq!(s.turns().len(), 1, "the whole turn, as before");
+    s.ear.auto = false;
+    assert!(!s.ear.end_early(utterance, mark));
+}

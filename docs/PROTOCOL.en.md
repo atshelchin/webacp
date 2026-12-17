@@ -658,6 +658,7 @@ Talk to the agent as on a phone call: the page only keeps sending what the micro
 
 - Only voices count: keyboards, mice, fans and room noise do not (Silero VAD, built into webacp, no need to wait for the speech program).
 - How long a pause means the person finished is chosen by the person (`pause`); when they think while talking or talk for a long time it waits longer, never shorter than chosen.
+- At 30% and 50% of that pause the device hears what was said so far (unreleased): at 30% a plain question (question words, long enough), at 50% a finished sentence (long enough, not ending in a word that leads on, such as "and" or "然后"), ends the turn there without waiting the whole pause. Pausing and going on is not affected.
 - Once they finish, the device recognizes the text, gives it to the agent as a `session/prompt` turn itself, and reads the reply as it is written (only the gist, about 320 characters, up to the end of that sentence).
 - When the person starts talking while the agent is speaking: it first lowers the agent's voice; once it is sure it is a person talking (about 200 ms), it stops reading and cancels the agent's turn; the next prompt tells the agent how far the person heard.
 - What the agent says while it is working with tools does not interrupt it; it is sent together once the turn ends.
@@ -701,6 +702,7 @@ A non-empty `speech.call` in `_webacp/info` (`{"rate": 16000}`) means calls are 
 **What the device sends.**
 
 - `_webacp/voice/hearing {on}`: the person started speaking (`true`); or the sound just now was nothing (`false`: a cough, a knock on the table).
+- `_webacp/voice/partial {text}` (unreleased): while the person is still talking, what was heard so far (about every 0.7 s, for turns up to 30 s). For showing only; the turn's words are the `heard` ones.
 - `_webacp/voice/heard {turn, text, lang, queued?}`: what the person said, given to the agent as a prompt turn at once (the page draws it as the person's message). `queued: true`: the agent is using tools, so this is sent after the turn ends (another `heard` with `turn` comes then). `turn` is the id of this prompt turn.
 - `session/update`: the agent's reply is forwarded to the page as usual; the **answer to this prompt turn is not forwarded**, and `_webacp/voice/turn_ended {turn, stopReason, error}` comes instead.
 - `_webacp/speech/audio` / `done`: the reading's sound; `stream` is `call-<n>`, played in `seq` order as in 3.8; the page plays it as it arrives. Pieces still on the way from an interrupted reply are not forwarded. The page's own `_webacp/speech/say` should not use stream names starting with `call-`.
