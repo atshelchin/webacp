@@ -103,6 +103,7 @@ impl Recognizer for Parakeet {
             return Ok(Transcript {
                 text: String::new(),
                 lang: None,
+                sound: None,
             });
         }
         normalize_per_feature(&mut feats, frames, bins);
@@ -187,6 +188,7 @@ impl Recognizer for Parakeet {
         Ok(Transcript {
             text: text.replace('▁', " ").trim().to_string(),
             lang: None,
+            sound: None,
         })
     }
 }

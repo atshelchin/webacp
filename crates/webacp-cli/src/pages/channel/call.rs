@@ -163,7 +163,9 @@ impl Channel {
                     let push = self.push_tx.clone();
                     tokio::spawn(async move {
                         let words = match speech.transcribe(&wav, lang.as_deref()).await {
-                            Ok((text, lang)) => json!({ "turn": turn, "text": text, "lang": lang }),
+                            Ok(w) => {
+                                json!({ "turn": turn, "text": w.text, "lang": w.lang, "sound": w.sound })
+                            }
                             Err(error) => json!({ "turn": turn, "error": error }),
                         };
                         let _ = push.send((crate::speech::call::WORDS.into(), words));

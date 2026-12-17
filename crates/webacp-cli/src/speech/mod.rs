@@ -51,7 +51,18 @@ pub struct SpeechConfig {
 const SEP: char = '\u{1f}';
 
 /// Words from a recording and the language heard, or why not.
-type Heard = Result<(String, Option<String>), String>;
+type Heard = Result<Words, String>;
+
+/// What a recognizer heard.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Words {
+    pub text: String,
+    /// The language heard, when the recognizer tells.
+    pub lang: Option<String>,
+    /// What kind of sound it mostly was, when the recognizer tells (`Speech`, `BGM` for music,
+    /// `Cough`, `Laughter`, …): a few words heard in music are most likely not someone talking.
+    pub sound: Option<String>,
+}
 
 /// A notification for a page: method and params.
 pub type Push = mpsc::UnboundedSender<(String, Value)>;
@@ -350,9 +361,14 @@ impl Speech {
                     ));
                 }
             }
-            Event::Transcript { id, text, lang } => {
+            Event::Transcript {
+                id,
+                text,
+                lang,
+                sound,
+            } => {
                 if let Some(w) = self.waiting.lock().unwrap().remove(&id) {
-                    let _ = w.send(Ok((text, lang)));
+                    let _ = w.send(Ok(Words { text, lang, sound }));
                 }
             }
             Event::Error {
@@ -503,13 +519,13 @@ impl Speech {
         self: &Arc<Self>,
         wav: &str,
         lang: Option<&str>,
-    ) -> Result<(String, Option<String>), String> {
+    ) -> Result<Words, String> {
         let hint = lang.map(language_key);
         let installed = self.languages();
         let heard = self.transcribe_with(wav, hint, &installed).await?;
         // The reply is most likely in the language just heard: load its voice now, not when the reply comes.
         if let Some(l) = heard
-            .1
+            .lang
             .as_deref()
             .filter(|l| installed.iter().any(|x| x == l))
         {
@@ -530,7 +546,7 @@ impl Speech {
         wav: &str,
         hint: Option<String>,
         installed: &[String],
-    ) -> Result<(String, Option<String>), String> {
+    ) -> Result<Words, String> {
         let pick = |l: &str| {
             installed
                 .iter()
@@ -554,17 +570,21 @@ impl Speech {
                 .ok_or("no speech recognition is installed on this computer")?
         };
         let heard = self.recognize(wav, first.clone(), None).await?;
-        let east = matches!(heard.1.as_deref(), Some("zh" | "yue" | "ja" | "ko"));
+        let east = matches!(heard.lang.as_deref(), Some("zh" | "yue" | "ja" | "ko"));
         let other = models.iter().find(|m| **m != first).cloned();
         match other {
             Some(other) if !east => match self.recognize(wav, other, None).await {
                 // Nothing from it where the first heard words (Parakeet now and then
                 // hears nothing in a room's faint noise): those words.
-                Ok(second) if !second.0.trim().is_empty() || heard.0.trim().is_empty() => {
-                    Ok(second)
+                // The second recognizer may not tell what kind of sound it was: the first one's says.
+                Ok(second) if !second.text.trim().is_empty() || heard.text.trim().is_empty() => {
+                    Ok(Words {
+                        sound: second.sound.or(heard.sound),
+                        ..second
+                    })
                 }
                 Ok(_) => Ok(heard),
-                Err(error) if heard.0.trim().is_empty() => Err(error),
+                Err(error) if heard.text.trim().is_empty() => Err(error),
                 Err(error) => {
                     tracing::warn!(
                         "the second recognizer failed ({error}); the first one's words are kept"
@@ -581,7 +601,7 @@ impl Speech {
         wav: &str,
         model: String,
         lang: Option<String>,
-    ) -> Result<(String, Option<String>), String> {
+    ) -> Result<Words, String> {
         // A send can fail, or the caller can leave while we wait. In both
         // cases the worker may never send an event to clear this entry.
         struct Pending<'a>(&'a Speech, u64);
@@ -1224,10 +1244,18 @@ mod tests {
                         id,
                         text: if second { " " } else { "hello" }.into(),
                         lang: Some("en".into()),
+                        sound: (!second).then(|| "Speech".into()),
                     }
                 });
             }
-            assert_eq!(result.await, Ok(("hello".into(), Some("en".into()))));
+            assert_eq!(
+                result.await,
+                Ok(Words {
+                    text: "hello".into(),
+                    lang: Some("en".into()),
+                    sound: Some("Speech".into()),
+                })
+            );
             assert!(speech.waiting.lock().unwrap().is_empty());
         }
     }

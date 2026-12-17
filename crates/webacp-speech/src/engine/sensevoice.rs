@@ -90,6 +90,7 @@ impl Recognizer for SenseVoice {
             return Ok(Transcript {
                 text: String::new(),
                 lang: None,
+                sound: None,
             });
         }
         // LFR as sherpa-onnx does it: windows centred every `shift` frames,
@@ -147,6 +148,7 @@ impl Recognizer for SenseVoice {
 
 fn decode<'a>(hint: Option<&str>, tokens: impl Iterator<Item = &'a str>) -> Transcript {
     let mut heard = None;
+    let mut event = None;
     let mut text = String::new();
     // A SentencePiece boundary can separate two parts of 設定ファイル.
     // Suppress it only between Han/kana, preserving Korean and mixed text.
@@ -156,6 +158,21 @@ fn decode<'a>(hint: Option<&str>, tokens: impl Iterator<Item = &'a str>) -> Tran
         if let Some(tag) = tok.strip_prefix("<|").and_then(|t| t.strip_suffix("|>")) {
             if heard.is_none() && matches!(tag, "zh" | "en" | "yue" | "ja" | "ko") {
                 heard = Some(tag.to_string());
+            }
+            if event.is_none()
+                && matches!(
+                    tag,
+                    "Speech"
+                        | "BGM"
+                        | "Applause"
+                        | "Laughter"
+                        | "Cry"
+                        | "Sneeze"
+                        | "Breath"
+                        | "Cough"
+                )
+            {
+                event = Some(tag.to_string());
             }
             continue;
         }
@@ -175,6 +192,7 @@ fn decode<'a>(hint: Option<&str>, tokens: impl Iterator<Item = &'a str>) -> Tran
     Transcript {
         text: text.trim().to_string(),
         lang: heard,
+        sound: event,
     }
 }
 

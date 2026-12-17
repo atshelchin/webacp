@@ -696,6 +696,27 @@ async fn any_page_cancels_the_turn_and_the_queue_goes_on() {
 }
 
 #[tokio::test]
+async fn a_question_still_open_when_its_turn_ends_is_closed() {
+    let device = Device::new("asked-ended");
+    let (mut a, mut b, mut played) = two(&device, "asked-ended").await;
+    a.request("session/prompt", says("first"));
+    let prompt = played.next().await;
+    played.say(permission(7));
+    assert_eq!(next_from_agent(&mut a).await["id"], 7);
+    // The agent gives up on it (the device cut its turn short) and ends the turn.
+    played.say(ends(&prompt["id"], "cancelled"));
+    assert_eq!(
+        played.next().await,
+        json!({ "jsonrpc": "2.0", "id": 7, "result": { "outcome": { "outcome": "cancelled" } } })
+    );
+    for page in [&mut a, &mut b] {
+        let (closed, _) = page.notice("_webacp/answered").await;
+        assert_eq!(closed["params"]["id"], 7);
+        assert_eq!(closed["params"]["from"], Value::Null);
+    }
+}
+
+#[tokio::test]
 async fn the_first_answer_to_a_permission_counts() {
     let device = Device::new("permission");
     let (mut a, mut b, mut played) = two(&device, "permission").await;
@@ -2069,6 +2090,7 @@ async fn a_voice_message_heard_here_is_told_to_the_page_that_sent_it() {
         id: hear["id"].as_u64().unwrap(),
         text: "Book a table".into(),
         lang: Some("en".into()),
+        sound: None,
     });
     let (told, _) = a.notice("_webacp/voice/transcript").await;
     assert_eq!(

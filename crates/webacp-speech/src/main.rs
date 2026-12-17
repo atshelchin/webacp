@@ -38,9 +38,10 @@ fn transcribe(models: &str, model: &str, wav: &str, lang: Option<&str>) -> Resul
     let t = r.transcribe(&samples, lang)?;
     let took = t1.elapsed();
     println!(
-        "{}\t[{}] load {:.2}s, rtf {:.3}",
+        "{}\t[{} {}] load {:.2}s, rtf {:.3}",
         t.text,
         t.lang.unwrap_or_default(),
+        t.sound.unwrap_or_default(),
         loaded.as_secs_f32(),
         took.as_secs_f32() / (samples.len() as f32 / 16_000.0)
     );

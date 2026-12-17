@@ -70,6 +70,9 @@ pub enum Event {
         id: u64,
         text: String,
         lang: Option<String>,
+        /// What kind of sound it mostly was, when the model tells (`Speech`, `BGM`, `Cough`, …).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sound: Option<String>,
     },
     Error {
         #[serde(default, skip_serializing_if = "Option::is_none")]

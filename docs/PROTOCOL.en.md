@@ -657,11 +657,13 @@ When it cannot (not installed, not WAV, recognition failed), it does as in 0.7: 
 Talk to the agent as on a phone call: the page only keeps sending what the microphone hears to the device and plays the sound the device sends back; **all judgment happens on the device**:
 
 - Only voices count: keyboards, mice, fans and room noise do not (Silero VAD, built into webacp, no need to wait for the speech program).
+- A few words that the recognizer says were mostly music or another sound, not speech, are not a turn (music is often heard as "Mm", "嗯" or "Baby"); nor is a lone "um", "嗯" or "呃", unless the agent just asked a question (unreleased). Longer speech over music counts as usual.
 - How long a pause means the person finished is chosen by the person (`pause`); when they think while talking or talk for a long time it waits longer, never shorter than chosen.
 - At 30% and 50% of that pause the device hears what was said so far (unreleased): at 30% a plain question (question words, long enough), at 50% a finished sentence (long enough, not ending in a word that leads on, such as "and" or "然后"), ends the turn there without waiting the whole pause. Pausing and going on is not affected.
 - Once they finish, the device recognizes the text, gives it to the agent as a `session/prompt` turn itself, and reads the reply as it is written (only the gist, about 320 characters, up to the end of that sentence).
 - When the person starts talking while the agent is speaking: it first lowers the agent's voice; once it is sure it is a person talking (about 200 ms), it stops reading and cancels the agent's turn; the next prompt tells the agent how far the person heard.
 - What the agent says while it is working with tools does not interrupt it; it is sent together once the turn ends.
+- The same while the agent waits for the person's permission (`session/request_permission`, unreleased): talking does not cancel the turn; the words wait (`heard` with `queued: true`; the page may take "yes" / "no" as the answer and `unqueue` them). When the device cuts a turn short itself (a barge-in), and when a turn ends with permission requests still open, the device answers them `cancelled` and sends every page `_webacp/answered {"from": null}`, so the card closes.
 
 A non-empty `speech.call` in `_webacp/info` (`{"rate": 16000}`) means calls are supported; at least one language must also be installed (`speech.languages`).
 

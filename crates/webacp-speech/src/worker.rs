@@ -699,6 +699,7 @@ fn recognition(shared: Arc<Shared>, rx: mpsc::Receiver<Request>) {
                         id,
                         text: t.text,
                         lang: t.lang,
+                        sound: t.sound,
                     }),
                     Err(message) => emit(&Event::Error {
                         stream: None,

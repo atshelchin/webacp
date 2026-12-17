@@ -45,6 +45,9 @@ pub struct Transcript {
     pub text: String,
     /// The language heard, when the model tells.
     pub lang: Option<String>,
+    /// What kind of sound it mostly was, when the model tells (SenseVoice: `Speech`, `BGM`
+    /// for music, `Applause`, `Laughter`, `Cry`, `Sneeze`, `Breath`, `Cough`).
+    pub sound: Option<String>,
 }
 
 pub trait Recognizer: Send {

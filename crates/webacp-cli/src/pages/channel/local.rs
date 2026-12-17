@@ -367,7 +367,7 @@ impl Channel {
                 speech
                     .transcribe(data, lang)
                     .await
-                    .map(|(text, lang)| json!({ "text": text, "lang": lang }))
+                    .map(|w| json!({ "text": w.text, "lang": w.lang }))
                     .map_err(|e| (AGENT_UNAVAILABLE, e))
             } else {
                 let langs: Vec<String> = params

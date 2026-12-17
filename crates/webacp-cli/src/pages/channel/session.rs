@@ -84,7 +84,7 @@ impl Channel {
             );
             if wav && !self.cfg.speech.languages().is_empty() {
                 match self.cfg.speech.transcribe(data, None).await {
-                    Ok((text, lang)) => {
+                    Ok(crate::speech::Words { text, lang, .. }) => {
                         self.notify_page(
                             "_webacp/voice/transcript",
                             json!({ "text": text, "language": lang }),

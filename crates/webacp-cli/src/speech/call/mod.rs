@@ -143,6 +143,11 @@ pub struct Call {
     barge_continued: bool,
     /// Agent reply chunks buffered while playback is paused for smart barge-in.
     paused_text: String,
+    /// The end of what the agent has said this turn: does it wait for an answer?
+    tail: String,
+    /// The agent asked the person for permission and waits for the answer: like a tool at work,
+    /// talking now does not cut its turn (the page answers the request; the words wait).
+    asking: bool,
     /// Words that wait for the agent's turn to end (it was working with a tool).
     queue: VecDeque<(String, Option<String>)>,
     /// For the next turn: what the person heard of the reply they stopped.
@@ -195,6 +200,8 @@ impl Call {
             barge_paused: false,
             barge_continued: false,
             paused_text: String::new(),
+            tail: String::new(),
+            asking: false,
             queue: VecDeque::new(),
             note: None,
             reading: None,
@@ -289,10 +296,14 @@ impl Call {
             };
         }
         let reading = self.reading.as_ref().is_some_and(|r| !r.done);
-        let working = self.tool.as_ref().is_some_and(|t| t.1);
+        // At work or waiting for the person: its words said so far do not keep the floor (what still
+        // plays does).
+        let working = self.tool.as_ref().is_some_and(|t| t.1) || self.asking;
         Floor {
             playing,
-            agent: playing || reading || (self.agent_busy() && !working && !self.waiting),
+            agent: playing
+                || (reading && !working)
+                || (self.agent_busy() && !working && !self.waiting),
         }
     }
 
@@ -472,6 +483,7 @@ impl Call {
         turn: u64,
         text: &str,
         lang: Option<String>,
+        sound: Option<&str>,
         failed: bool,
     ) -> Option<Vec<Effect>> {
         let (utterance, early) = if let Some(u) = self.partials.remove(&turn) {
@@ -482,7 +494,12 @@ impl Call {
             return None;
         };
         let current = utterance == self.ear.utterance() && self.ear.hearing();
-        if failed || text.is_empty() || is_stt_noise_artifact(text) || !current {
+        if failed
+            || text.is_empty()
+            || is_stt_noise_artifact(text)
+            || heard_in_noise(text, sound)
+            || !current
+        {
             return Some(Vec::new());
         }
         let mut out = vec![Effect::Notify(
@@ -506,6 +523,16 @@ impl Call {
             out.extend(self.flush());
         }
         Some(out)
+    }
+
+    /// What the agent said last ends with a question: a lone "嗯" or "mm-hmm" now answers it.
+    fn asked(&self) -> bool {
+        let t = self.tail.trim_end_matches(|c: char| {
+            c.is_whitespace() || matches!(c, '"' | '”' | '」' | ')' | '）')
+        });
+        t.ends_with(['?', '？'])
+            || t.trim_end_matches(['。', '.', '!', '！'])
+                .ends_with(['吗', '呢', '吧', '么'])
     }
 
     /// Words heard over its voice that are its own: most of their characters' pairs are in the
@@ -616,13 +643,21 @@ impl Call {
             .get("lang")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let sound = params.get("sound").and_then(Value::as_str);
         tracing::debug!(
             turn = turn_id,
             text,
+            sound,
             "heard (debug only: what the person said)"
         );
         if let Some(turn) = turn_id
-            && let Some(out) = self.ahead(turn, &text, lang.clone(), params.get("error").is_some())
+            && let Some(out) = self.ahead(
+                turn,
+                &text,
+                lang.clone(),
+                sound,
+                params.get("error").is_some(),
+            )
         {
             return out;
         }
@@ -633,7 +668,12 @@ impl Call {
                 return Vec::new();
             }
             let failed = params.get("error").is_some();
-            if !failed && !text.is_empty() && !is_stt_noise_artifact(&text) && !self.echoes(&text) {
+            if !failed
+                && !text.is_empty()
+                && !is_stt_noise_artifact(&text)
+                && !heard_in_noise(&text, sound)
+                && !self.echoes(&text)
+            {
                 return self.commit_paused_barge();
             }
             tracing::debug!(
@@ -725,7 +765,13 @@ impl Call {
             }
             return out;
         }
-        if text.is_empty() || is_stt_noise_artifact(&text) {
+        // A few words in music or another sound, or a lone "um" that answers nothing: not a turn.
+        let filler = is_filler(&text) && !self.asked();
+        if filler || heard_in_noise(&text, sound) {
+            tracing::debug!(sound, filler, "a call heard a sound, not a turn");
+        }
+        if text.is_empty() || is_stt_noise_artifact(&text) || filler || heard_in_noise(&text, sound)
+        {
             self.wake_promoted = false;
             let mut out = if self.barge_paused {
                 self.resume_paused_barge()
@@ -822,7 +868,9 @@ impl Call {
         self.waiting = false;
         self.hush = false;
         self.tool = None;
+        self.asking = false;
         self.reading = None;
+        self.tail.clear();
         vec![
             Effect::Notify(
                 "_webacp/voice/heard",
@@ -879,6 +927,7 @@ impl Call {
                 self.prompt = None;
                 self.waiting = false;
                 self.tool = None;
+                self.asking = false;
                 if let Some(r) = self.reading.as_mut().filter(|r| !r.closed) {
                     r.closed = true;
                     out.push(Effect::Say(
@@ -897,6 +946,7 @@ impl Call {
             } else if let Some(at) = self.page_prompts.iter().position(|p| *p == id) {
                 self.page_prompts.remove(at);
                 self.tool = None;
+                self.asking = false;
             } else {
                 return out;
             }
@@ -910,6 +960,9 @@ impl Call {
         let pausing = mine
             && (message["method"] == "session/request_permission"
                 || message["params"]["update"]["sessionUpdate"] == "tool_call");
+        if mine && message["method"] == "session/request_permission" && self.agent_busy() {
+            self.asking = true;
+        }
         if pausing
             && let Some(r) = self.reading.as_ref().filter(|r| !r.closed)
             && !self.barge_paused
@@ -925,10 +978,23 @@ impl Call {
             return out;
         }
         let update = &message["params"]["update"];
+        // It goes on: answered (a tool's update that only fills in its details is not that).
+        let goes_on = match update["sessionUpdate"].as_str() {
+            Some("agent_message_chunk" | "agent_thought_chunk" | "plan") => true,
+            Some("tool_call_update") => update["status"].is_string(),
+            _ => false,
+        };
+        if goes_on {
+            self.asking = false;
+        }
         match update["sessionUpdate"].as_str() {
             // Another page's turn is not this call's reply.
             Some("agent_message_chunk") if self.prompt.is_some() && !self.waiting && !self.hush => {
                 if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
+                    self.tail.push_str(text);
+                    if let Some((cut, _)) = self.tail.char_indices().rev().nth(63) {
+                        self.tail.drain(..cut);
+                    }
                     if self.barge_paused {
                         self.paused_text.push_str(text);
                     } else {
@@ -1153,6 +1219,74 @@ fn detect_script_lang(text: &str, hint: Option<&str>) -> Option<String> {
         return Some("en".to_string());
     }
     None
+}
+
+/// A sound sounding: the recognizer tells it was mostly music or another sound (`BGM`, `Cough`, …),
+/// not speech, and heard only a few words in it (music sung or played makes "Mm.", "嗯。", "Ba baby"
+/// of it). More words over music are someone talking over it: kept.
+fn heard_in_noise(text: &str, sound: Option<&str>) -> bool {
+    sound.is_some_and(|s| s != "Speech") && units(text) <= 4
+}
+
+/// Words, counting each Chinese, Japanese or Korean character as one.
+fn units(text: &str) -> usize {
+    let mut n = 0;
+    let mut in_word = false;
+    for c in text.chars() {
+        if is_cjk(c) {
+            n += 1;
+            in_word = false;
+        } else if c.is_alphanumeric() {
+            if !in_word {
+                n += 1;
+            }
+            in_word = true;
+        } else {
+            in_word = false;
+        }
+    }
+    n
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0x20000..=0x2FA1F)
+}
+
+/// Only sounds people make while they think or listen ("嗯", "呃", "um", "mm-hmm"): not words that
+/// say anything ("好", "yes" are not).
+fn is_filler(text: &str) -> bool {
+    const ZH: &[char] = &[
+        '嗯', '呃', '额', '啊', '哦', '噢', '喔', '唔', '哎', '诶', '欸', '哼', '呣',
+    ];
+    const EN: &[&str] = &[
+        "uh", "um", "umm", "uhm", "erm", "er", "mm", "mmm", "hmm", "hmmm", "mhm", "ah", "oh", "eh",
+        "huh", "uhhuh", "mmhmm", "mhmm",
+    ];
+    // "啊？", "huh?": they did not catch it, and say so.
+    if text.trim_end().ends_with(['?', '？']) {
+        return false;
+    }
+    let lower = text.to_lowercase();
+    let mut any = false;
+    // "mm-hmm", "uh-huh" are one sound.
+    for word in lower
+        .replace(['-', '‐'], "")
+        .split(|c: char| !c.is_alphanumeric())
+    {
+        if word.is_empty() {
+            continue;
+        }
+        any = true;
+        let ok = if word.chars().any(is_cjk) {
+            word.chars().all(|c| ZH.contains(&c))
+        } else {
+            EN.contains(&word)
+        };
+        if !ok {
+            return false;
+        }
+    }
+    any
 }
 
 fn is_stt_noise_artifact(text: &str) -> bool {
@@ -2017,6 +2151,78 @@ mod tests {
         c.queue.push_back(("可以".into(), Some("zh".into())));
         assert_eq!(c.unqueue(), 1);
         assert!(c.flush().is_empty());
+    }
+
+    #[test]
+    fn talking_while_it_waits_for_permission_does_not_cut_its_turn() {
+        let mut c = call();
+        prompted(&mut c);
+        c.agent_said(&chunk("s1", "我需要先运行一个命令，可以吗？"));
+        assert!(c.floor(false).agent, "it is talking");
+        c.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": 4, "method": "session/request_permission",
+            "params": { "sessionId": "s1", "toolCall": { "toolCallId": "t1" }, "options": [] } }),
+        );
+        assert!(!c.floor(false).agent, "it waits for the person");
+        assert!(c.floor(true).agent, "what still plays keeps the floor");
+        // Its details filled in: still waiting.
+        c.agent_said(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1",
+            "update": { "sessionUpdate": "tool_call_update", "toolCallId": "t1", "title": "ls -la" } } }));
+        assert!(!c.floor(false).agent);
+        // Words now wait for the turn (the page may take them as the answer).
+        let out =
+            c.words(&json!({ "turn": 2, "text": "今天我们练习一下德语问候吧", "sound": "Speech" }));
+        assert!(
+            out.iter().any(
+                |e| matches!(e, Effect::Notify("_webacp/voice/heard", p) if p["queued"] == true)
+            ),
+            "{out:?}"
+        );
+        assert!(
+            !out.iter().any(|e| matches!(e, Effect::ToAgent(_))),
+            "{out:?}"
+        );
+        // Answered, it goes on talking: its floor again.
+        c.agent_said(&chunk("s1", "好的，"));
+        assert!(c.floor(false).agent);
+    }
+
+    #[test]
+    fn a_few_words_in_music_or_a_lone_um_are_not_a_turn() {
+        let sent = |out: &[Effect]| out.iter().any(|e| matches!(e, Effect::Prompt { .. }));
+        let mut c = call();
+        // What music made of it (heard in a real room, a song through the speakers).
+        for (text, sound) in [
+            ("Mm.", "BGM"),
+            ("Ba baby你。", "BGM"),
+            ("デリ？", "BGM"),
+            ("。", "Speech"),
+        ] {
+            let out = c.words(&json!({ "turn": 1, "text": text, "lang": "en", "sound": sound }));
+            assert!(!sent(&out), "{text:?} {out:?}");
+        }
+        // A lone "um" as a turn: they are still thinking.
+        for text in ["嗯。", "呃……", "Um.", "Mm-hmm.", "uh huh"] {
+            let out = c.words(&json!({ "turn": 1, "text": text, "sound": "Speech" }));
+            assert!(!sent(&out), "{text:?} {out:?}");
+        }
+        // Talking over music; a word that says something; not catching it ("啊？").
+        let over = "Can you turn the music down and read me the list";
+        for text in [over, "好。", "Yes.", "啊？"] {
+            let mut c = call();
+            let sound = if text == over { "BGM" } else { "Speech" };
+            let out = c.words(&json!({ "turn": 1, "text": text, "sound": sound }));
+            assert!(sent(&out), "{text:?} {out:?}");
+        }
+        // "嗯" after it asked: yes.
+        let mut c = call();
+        let id = prompted(&mut c);
+        c.agent_said(&chunk("s1", "要我帮你把它记下来吗？"));
+        c.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
+        );
+        let out = c.words(&json!({ "turn": 2, "text": "嗯。", "sound": "Speech" }));
+        assert!(sent(&out), "{out:?}");
     }
 
     #[test]

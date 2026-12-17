@@ -1073,6 +1073,8 @@ impl State {
     /// prompt goes in, in the same step (nothing overtakes it).
     fn end_turn(&mut self, message: &Value) {
         let Some(turn) = self.turn.take() else { return };
+        // A question of the turn's still open (the agent gave up on it): no page waits for an answer.
+        self.cancel_permissions(turn.session.as_deref());
         if turn.queued.is_some() || self.terminals.iter().any(|t| t.number != turn.terminal) {
             let mut params =
                 json!({ "turn": turn.number, "sessionId": turn.session, "from": turn.from });
@@ -1382,6 +1384,9 @@ impl Live {
                     .is_some_and(|turn| turn.terminal == terminal);
             if own && let Some(run) = st.run.as_mut() {
                 run.send_from_page(cancel);
+                // Its questions to the person go with it (ACP: a client that cancels answers them `cancelled`).
+                let session = cancel.pointer("/params/sessionId").and_then(Value::as_str);
+                st.cancel_permissions(session);
             }
             own
         })
