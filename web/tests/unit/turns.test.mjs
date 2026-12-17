@@ -2,7 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Turns } from '../../src/lib/demo/chat/turns.ts';
 import { PageTools } from '../../src/lib/demo/chat/page-tools.svelte.ts';
-import { isLongPaste, lineCount, pastedText, readAttachment, shrinkImage } from '../../src/lib/demo/files/files.ts';
+import {
+	attachmentBadgeLabel,
+	attachmentPreviewKind,
+	formatUploadedAttachmentPrompt,
+	isExtractableDocument,
+	isLongPaste,
+	isText,
+	lineCount,
+	officeDocumentKind,
+	pastedText,
+	readAttachment,
+	safeBlobMime,
+	shrinkImage
+} from '../../src/lib/demo/files/files.ts';
 
 test('paste and files share draft ids, count trailing lines and keep the text attachment limit', async () => {
 	const pasted = pastedText('  你好  \n\n');
@@ -98,4 +111,185 @@ test('a plan only replaces an adjacent plan and hidden replay leaves it intact',
 	chat.replay = 'hide';
 	plan('d');
 	assert.deepEqual(chat.items.map((i) => i.entries), [['b'], undefined, ['c']]);
+});
+
+test('PDF and binary attachments retain bytes, use safe preview MIME types, upload to disk, and fall back cleanly', async () => {
+	const pdfFile = new File(['%PDF-1.4\n1 0 obj\n<<>>\nendobj\n'], 'AI 应用开发-谢钦-2026.6.pdf', { type: '' });
+	const att = await readAttachment(pdfFile);
+	assert.equal(att.kind, 'other');
+	assert.equal(att.mime, 'application/pdf');
+	assert.ok(att.base64 && att.base64.length > 0);
+	assert.equal(attachmentPreviewKind(att.mime, att.name), 'pdf');
+	assert.equal(safeBlobMime('text/html', 'evil.html'), 'application/octet-stream');
+	assert.equal(safeBlobMime('image/svg+xml', 'evil.svg'), 'application/octet-stream');
+	assert.equal(safeBlobMime('application/pdf', att.name), 'application/pdf');
+
+	const requests = [];
+	const makeChat = (handler) => ({
+		items: [],
+		queued: [],
+		status: 'online',
+		phase: 'ready',
+		sessionId: 's1',
+		agentId: 'antigravity',
+		agentName: 'Antigravity',
+		cwd: '/app',
+		prompts: [],
+		promptCaps: { image: true, embeddedContext: true },
+		speech: { beginTurn() {}, speakStream() {}, hear: async () => null, deviceVoice: () => false },
+		conversations: { remember() {} },
+		lifecycle: { exclusive: async (fn) => await fn(), startSession: async () => {} },
+		permissions: { drop() {} },
+		config: { hasPending: false },
+		keeping: { scheduleSave() {} },
+		notice() {},
+		conn: { request: handler }
+	});
+
+	// 1. Supported device: _webacp/file/upload saves the PDF to disk and sends its path to the agent
+	const chat = makeChat(async (method, params) => {
+		requests.push({ method, params });
+		if (method === '_webacp/file/upload') {
+			return { path: `/Users/dev/files/uploads/1-${params.name}`, name: params.name, mime: params.mime, size: 29 };
+		}
+		if (method === 'session/prompt') return { stopReason: 'end_turn' };
+		return {};
+	});
+	const turns = new Turns(chat);
+	await turns.send('参考这个pdf', [att]);
+	assert.deepEqual(requests.map((r) => r.method), ['_webacp/file/upload', 'session/prompt']);
+	assert.equal(requests[1].params.prompt[0].text, '参考这个pdf');
+	assert.equal(
+		requests[1].params.prompt[1].text,
+		'[Attached file AI 应用开发-谢钦-2026.6.pdf (application/pdf, 29 bytes), saved on this computer at /Users/dev/files/uploads/1-AI 应用开发-谢钦-2026.6.pdf]'
+	);
+	assert.equal(chat.items[0].attachments[0].path, '/Users/dev/files/uploads/1-AI 应用开发-谢钦-2026.6.pdf');
+	assert.equal(chat.items[0].attachments[0].mime, 'application/pdf');
+	assert.equal(chat.items[0].attachments[0].data, att.base64);
+
+	// 2. Older daemon returning -32601 without workspace/write falls back to ACP resource.blob when supported
+	const fallbackRequests = [];
+	const fallbackChat = makeChat(async (method, params) => {
+		fallbackRequests.push({ method, params });
+		if (method === '_webacp/file/upload') throw Object.assign(new Error('Unknown webacp method _webacp/file/upload'), { code: -32601 });
+		if (method === '_webacp/workspace/write') throw Object.assign(new Error('Unknown webacp method'), { code: -32601 });
+		if (method === 'session/prompt') return { stopReason: 'end_turn' };
+		return {};
+	});
+	const fallbackTurns = new Turns(fallbackChat);
+	await fallbackTurns.send('参考这个pdf', [att]);
+	const sentPrompt = fallbackRequests.find((r) => r.method === 'session/prompt').params.prompt;
+	assert.equal(sentPrompt[1].type, 'resource');
+	assert.equal(sentPrompt[1].resource.mimeType, 'application/pdf');
+	assert.equal(sentPrompt[1].resource.blob, att.base64);
+});
+
+test('Office/PDF badges, kinds, and pre-extracted upload prompt enrichment work consistently', async () => {
+	assert.equal(officeDocumentKind('', 'report.docx'), 'word');
+	assert.equal(officeDocumentKind('application/msword', 'legacy.doc'), 'word');
+	assert.equal(officeDocumentKind('', 'metrics.xlsx'), 'sheet');
+	assert.equal(officeDocumentKind('', 'ledger.ods'), 'sheet');
+	assert.equal(officeDocumentKind('', 'deck.pptx'), 'slides');
+	assert.equal(officeDocumentKind('', 'notes.pdf'), null);
+	assert.equal(isExtractableDocument('', 'deck.pptx'), true);
+	assert.equal(isExtractableDocument('', 'notes.pdf'), true);
+	assert.equal(isExtractableDocument('application/zip', 'bundle.zip'), false);
+	assert.equal(attachmentBadgeLabel('', 'notes.pdf'), 'PDF');
+	assert.equal(attachmentBadgeLabel('', 'report.docx'), 'DOC');
+	assert.equal(attachmentBadgeLabel('', 'metrics.xlsx'), 'XLS');
+	assert.equal(attachmentBadgeLabel('', 'deck.pptx'), 'PPT');
+	assert.equal(isText({ type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', name: 'metrics.xlsx' }), false);
+	assert.equal(isText({ type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', name: 'spec.docx' }), false);
+	assert.equal(isText({ type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', name: 'deck.pptx' }), false);
+	assert.equal(isText({ type: 'application/xml', name: 'feed.xml' }), true);
+	const ooxmlAtt = await readAttachment(
+		new File([new Uint8Array([80, 75, 3, 4])], 'metrics.xlsx', {
+			type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+		})
+	);
+	assert.equal(ooxmlAtt.kind, 'other');
+
+	const inlinePrompt = formatUploadedAttachmentPrompt(
+		'brief.docx',
+		'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+		1024,
+		'/tmp/brief.docx',
+		{ format: 'docx', markdown: '# Hello\n\nReady' }
+	);
+	assert.match(inlinePrompt, /<extracted-document name="brief\.docx" format="docx">/);
+	assert.match(inlinePrompt, /# Hello/);
+
+	const bigPrompt = formatUploadedAttachmentPrompt(
+		'finance.xlsx',
+		'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+		99000,
+		'/tmp/finance.xlsx',
+		{
+			format: 'xlsx',
+			pageCount: 2,
+			truncated: true,
+			mdPath: '/tmp/finance.xlsx.md',
+			sheets: [{ name: 'Revenue', totalRows: 500, totalCols: 8 }],
+			preview: '| Quarter | Amount |\n| Q1 | 1200 |'
+		}
+	);
+	assert.match(bigPrompt, /Revenue \(500x8\)/);
+	assert.match(bigPrompt, /extracted_md=\/tmp\/finance\.xlsx\.md/);
+	assert.match(bigPrompt, /<extracted-preview name="finance\.xlsx">/);
+
+	const scannedPrompt = formatUploadedAttachmentPrompt('scan.pdf', 'application/pdf', 4096, '/tmp/scan.pdf', {
+		format: 'pdf',
+		emptyTextLayer: true,
+		hint: 'Scanned PDF without text layer'
+	});
+	assert.match(scannedPrompt, /Scanned PDF without text layer/);
+
+	const reqs = [];
+	const chat = {
+		items: [],
+		queued: [],
+		status: 'online',
+		phase: 'ready',
+		sessionId: 'sess-1',
+		agentId: 'claude',
+		agentName: 'Claude',
+		cwd: '/repo',
+		prompts: [],
+		busy: false,
+		promptCaps: { image: true, embeddedContext: true },
+		speech: { beginTurn() {}, speakStream() {}, hear: async () => null, deviceVoice: () => false },
+		conversations: { remember() {} },
+		lifecycle: { exclusive: async (fn) => await fn(), startSession: async () => {} },
+		permissions: { drop() {} },
+		config: { hasPending: false },
+		keeping: { scheduleSave() {} },
+		voiceMode: false,
+		notice() {},
+		conn: {
+			request: async (method, params) => {
+				reqs.push({ method, params });
+				if (method === '_webacp/file/upload') {
+					return {
+						path: '/repo/files/uploads/brief.docx',
+						extracted: { format: 'docx', markdown: 'Contract summary' }
+					};
+				}
+				return { stopReason: 'end_turn' };
+			}
+		}
+	};
+	const turns = new Turns(chat);
+	await turns.send('Review this', [
+		{
+			id: 1,
+			name: 'brief.docx',
+			mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+			size: 512,
+			kind: 'other',
+			base64: btoa('fake-docx')
+		}
+	]);
+	const sent = reqs.find((r) => r.method === 'session/prompt').params.prompt;
+	assert.match(sent[1].text, /<extracted-document name="brief\.docx" format="docx">/);
+	assert.match(sent[1].text, /Contract summary/);
 });

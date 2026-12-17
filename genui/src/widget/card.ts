@@ -9,7 +9,7 @@ import { pickStrings, t } from '../i18n/i18n.ts';
 import '../i18n/i18n-more.ts';
 import type { Json, JsonObject } from '../core/protocol.ts';
 import { allowDomains, isDomainAllowed, onAllowedDomainsChange } from './consent.ts';
-import { type WidgetFrame, createFrame } from './frame.ts';
+import { type AppApiRequest, type AppApiResponse, type WidgetFrame, createFrame } from './frame.ts';
 import { type LiveSlot, claimLive, releaseLive } from './manager.ts';
 import type { WidgetMode } from './messages.ts';
 import { scanUrls } from './scan.ts';
@@ -33,6 +33,7 @@ export interface CardOptions {
 	kind?: string;
 	onSet?(value: Json): void;
 	onSend?(name: string, payload: JsonObject | undefined, label: string | undefined): void;
+	onApi?(req: AppApiRequest): Promise<AppApiResponse>;
 	/** Tests: replaces the real user-activation check of genui.send / genui.copy. */
 	gesture?(iframe: HTMLIFrameElement): boolean;
 	/** Tests: another host page than /widget.html. */
@@ -166,6 +167,7 @@ export function createWidgetCard(initial: CardSpec, o: CardOptions): WidgetCard 
 			onHeight: (h) => setHeight(h),
 			onSet: (v) => o.onSet?.(v),
 			onSend: (name, payload, label) => o.onSend?.(name, payload, label),
+			onApi: o.onApi,
 			onEscape: () => mode === 'sheet' && exitSheet(),
 			onFail(reason) {
 				failure =

@@ -12,7 +12,13 @@
 // send / stop. A badge on the options button tells when the permission mode
 // lets the agent act without asking.
 import { usageLevel } from '../chat/context-use.ts';
-import { formatSize, lineCount } from '../chat/index.ts';
+import {
+	attachmentBadgeLabel,
+	attachmentPreviewKind,
+	formatSize,
+	lineCount,
+	officeDocumentKind,
+} from '../chat/index.ts';
 import type { Attachment, Conversation } from '../chat/types.ts';
 import { localized } from '../app/config.ts';
 import { t } from '../i18n/i18n.ts';
@@ -491,6 +497,7 @@ export function createComposer(ctx: Ctx): ComposerView {
 	function attachmentChip(a: Attachment, cv: Conversation): HTMLElement {
 		const wrap = h('div', 'c-att');
 		wrap.title = `${a.name} · ${formatSize(a.size)}`;
+		const kind = a.pasted ? t(s.pastedText, { n: lineCount(a.text ?? '') }) : `${a.kind === 'image' ? s.kindImage : a.kind === 'text' ? s.kindText : s.kindFile} · ${formatSize(a.size)}`;
 		if (a.kind === 'image' && a.dataUrl) {
 			const thumb = h('button', 'c-att-thumb');
 			thumb.type = 'button';
@@ -501,10 +508,40 @@ export function createComposer(ctx: Ctx): ComposerView {
 			thumb.append(img);
 			thumb.addEventListener('click', () => ctx.openImage(a.dataUrl!, a.name, thumb));
 			ctx.warm(thumb, 'viewer');
-			wrap.append(thumb);
-		} else wrap.append(h('span', 'c-att-icon', icon(a.pasted ? 'clipboard' : 'file-text', { size: 16 })));
-		const kind = a.pasted ? t(s.pastedText, { n: lineCount(a.text ?? '') }) : `${a.kind === 'image' ? s.kindImage : a.kind === 'text' ? s.kindText : s.kindFile} · ${formatSize(a.size)}`;
-		wrap.append(h('span', 'c-att-meta', h('span', 'c-att-name', a.name), h('span', 'c-att-kind', kind)));
+			wrap.append(thumb, h('span', 'c-att-meta', h('span', 'c-att-name', a.name), h('span', 'c-att-kind', kind)));
+		} else {
+			const pKind = attachmentPreviewKind(a.mime, a.name, a.kind === 'text' || a.pasted);
+			const officeKind = officeDocumentKind(a.mime, a.name);
+			const badgeLabel = attachmentBadgeLabel(a.mime, a.name, a.kind === 'text' || a.pasted);
+			const iconEl =
+				pKind === 'pdf' || officeKind !== null
+					? h('span', 'c-att-icon c-att-badge', badgeLabel)
+					: h('span', 'c-att-icon', icon(a.pasted ? 'clipboard' : 'file-text', { size: 16 }));
+			iconEl.dataset.kind = officeKind ?? pKind;
+			const open = h(
+				'button',
+				'c-att-open',
+				iconEl,
+				h('span', 'c-att-meta', h('span', 'c-att-name', a.name), h('span', 'c-att-kind', kind)),
+			);
+			open.type = 'button';
+			open.setAttribute('aria-label', t(s.viewAttachment, { name: a.name }));
+			open.addEventListener('click', () =>
+				ctx.openAttachment(
+					{
+						name: a.name,
+						mime: a.mime,
+						size: a.size,
+						...(a.text !== undefined ? { text: a.text } : {}),
+						...(a.blobUrl ? { url: a.blobUrl } : {}),
+						...(a.base64 ? { base64: a.base64 } : {}),
+					},
+					open,
+				),
+			);
+			ctx.warm(open, 'viewer');
+			wrap.append(open);
+		}
 		wrap.append(iconButton('x', t(s.removeAttachment, { name: a.name }), () => cv.removeAttachment(a.id), 'c-att-x', 12));
 		// An image or a text file to another device through its camera (a Lumen Code).
 		const bytes = () => (a.kind === 'image' && a.dataUrl ? dataUrlBytes(a.dataUrl) : typeof a.text === 'string' ? new TextEncoder().encode(a.text) : null);

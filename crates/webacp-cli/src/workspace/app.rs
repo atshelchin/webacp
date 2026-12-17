@@ -30,8 +30,9 @@ const MAX_WRITABLE: usize = 8;
 const MAX_READ_ONLY: usize = 32;
 const MAX_LIST: usize = 1000;
 /// The folder's own layout: the upkeep never changes these, whatever an app
-/// asks.
-const DATA: [&str; 3] = ["data", "files", "migrations"];
+/// asks. `api/` is also protected from remote browser writes (`_webacp/workspace/write`)
+/// so only local agents or the user can create executable Bun scripts.
+const DATA: [&str; 4] = ["api", "data", "files", "migrations"];
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Setup {
@@ -106,7 +107,7 @@ pub fn apply(dir: &Path, params: &Value) -> Result<Vec<String>, String> {
     }
     if let Some(name) = upkeep.writable.iter().find(|name| !top_folder(name)) {
         return Err(format!(
-            "`upkeep.writable` {name:?}: one folder name, not data/, files/ or migrations/"
+            "`upkeep.writable` {name:?}: one folder name, not api/, data/, files/ or migrations/"
         ));
     }
     for path in &upkeep.read_only {
@@ -298,7 +299,9 @@ pub fn write(dir: &Path, params: &Value) -> Result<Value, String> {
         .map(|c| c.as_os_str().to_string_lossy().to_string())
         .unwrap_or_default();
     if relative.components().count() > 1 && !top_folder(&first) {
-        return Err(format!("{path:?}: not in data/, files/ or migrations/"));
+        return Err(format!(
+            "{path:?}: not in api/, data/, files/ or migrations/"
+        ));
     }
     let failed = |e| format!("cannot write {path:?}: {e}");
     let changed = || Ok(json!({ "path": path, "written": false, "reason": "changed" }));
@@ -594,6 +597,7 @@ mod tests {
             "../file",
             ".webacp/setup.json",
             "data/file",
+            "api/evil.ts",
         ] {
             assert!(write(&dir, &json!({
                 "path":path, "content":"new", "ifSha256":format!("{:x}", Sha256::digest(b"unchanged"))
@@ -657,6 +661,8 @@ mod tests {
             assert!(apply(&dir, &params).is_err(), "{path:?}");
         }
         for name in [
+            "api",
+            "API",
             "data",
             "Data",
             "files",

@@ -23,6 +23,7 @@ PROPS: html (required), title, data (any JSON; bind it to state, e.g. {"bind":"q
 THE BRIDGE: window.genui (the reference demo called it webacp: use genui.* instead; webacp.reply(text) becomes genui.send(name, payload))
 - genui.data — the JSON from the "data" prop; genui.onData(fn) runs fn(data) when it changes.
 - genui.set(value) — writes ONE JSON value (≤ 64 KB) to the state path in "bind": the widget's single output, visible to you in later events and ui_get. Use it for the result (the computed value, the chosen option, the edited table).
+- await genui.api(path, { method?, query?, body? }) — calls a zero-dependency Bun TypeScript endpoint in this app's \`api/\` folder (\`ctx.db()\` SQLite, \`ctx.files\`) at zero LLM token cost; \`genui.apiRaw(...)\` returns \`{ ok, status, body, error }\` without throwing.
 - await genui.send(name, payload?, label?) — sends you an event (name like "check_answer", payload an object ≤ 32 KB, label one short sentence shown as the person's action). It costs a turn, so it works only right after the person clicked or typed in this widget and at most 3 in a row, then one per 2 s; it resolves false when dropped. Never call it from a timer or a loop.
 - genui.theme() — { dark, bg, surface, panel, text, muted, line, accent, ok, warn, bad, palette: [6 colors], font, mono }; genui.onTheme(fn) when the person switches light/dark.
 - await genui.copy(text) — copies on a click (the kit's copy buttons do it for you).

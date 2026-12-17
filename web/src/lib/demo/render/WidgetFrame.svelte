@@ -11,7 +11,30 @@
 	import { PREVIEW_ORIGIN } from '../../files/preview.ts';
 	import Icon from '../ui/Icon.svelte';
 	import { KIT_CSS, KIT_IMPORTMAP, KIT_JS, KIT_SCENES } from './widgetKit.ts';
-	let { title, html, onreply }: { title: string; html: string; onreply: (text: string) => void } = $props();
+	export type AppApiRequest = {
+		path: string;
+		method?: string;
+		query?: Record<string, string>;
+		headers?: Record<string, string>;
+		body?: unknown;
+	};
+	export type AppApiResponse = {
+		status: number;
+		ok: boolean;
+		headers: Record<string, string>;
+		body: unknown;
+	};
+	let {
+		title,
+		html,
+		onreply,
+		onapi
+	}: {
+		title: string;
+		html: string;
+		onreply: (text: string) => void;
+		onapi?: (req: AppApiRequest) => Promise<AppApiResponse>;
+	} = $props();
 	const t = $derived(ui($lang).widget);
 
 	let frame: HTMLIFrameElement | undefined = $state();
@@ -44,10 +67,10 @@
 		const { css } = themeVars();
 		const boot = `${KIT_IMPORTMAP}<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>:root{${css}}${KIT_CSS}</style>
-<script>(function(){var last=0;addEventListener('load',function(){parent.postMessage({webacp:'loaded'},'*')});window.webacp={reply:function(t){parent.postMessage({webacp:'reply',text:String(t)},'*')},resize:function(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;parent.postMessage({webacp:'resize',height:h},'*')}}};
+<script>(function(){var last=0,apiSeq=1,apiWait=new Map();addEventListener('load',function(){parent.postMessage({webacp:'loaded'},'*')});function callApi(path,opts,raw){return new Promise(function(resolve,reject){var id=apiSeq++;var o=opts&&typeof opts==='object'?opts:{};var timer=setTimeout(function(){apiWait.delete(id);reject(new Error('API request timed out'))},20000);apiWait.set(id,{resolve:resolve,reject:reject,raw:!!raw,timer:timer});parent.postMessage({webacp:'api',id:id,path:String(path||'/'),method:o.method,query:o.query,headers:o.headers,body:o.body},'*')})}window.webacp={reply:function(t){parent.postMessage({webacp:'reply',text:String(t)},'*')},api:function(p,o){return callApi(p,o,false)},apiRaw:function(p,o){return callApi(p,o,true)},resize:function(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;parent.postMessage({webacp:'resize',height:h},'*')}}};
 addEventListener('load',webacp.resize);
 webacp.tex=function(root){var els=(root||document).querySelectorAll('.tex:not([data-done])');if(!els.length)return;function go(){els.forEach(function(el){el.setAttribute('data-done','');try{katex.render(el.textContent,el,{throwOnError:false,displayMode:el.tagName==='DIV'})}catch(e){}});webacp.resize()}if(window.katex)return go();var css=document.createElement('link');css.rel='stylesheet';css.href='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css';document.head.appendChild(css);var js=document.createElement('script');js.src='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js';js.onload=go;document.head.appendChild(js)};
-addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver(function(){webacp.resize()}).observe(document.documentElement);addEventListener('message',function(e){if(e.source===parent&&e.data){if(e.data.webacp==='expand'){var c=document.documentElement.classList;c.toggle('expanded',!!e.data.on);c.toggle('fullscreen',e.data.mode==='fullscreen');webacp.resize();requestAnimationFrame(function(){dispatchEvent(new Event('webacp:layout'))})}else if(e.data.webacp==='theme'&&typeof e.data.css==='string'){document.documentElement.style.cssText=e.data.css;}}});})();${KIT_JS}${KIT_SCENES}<\/script>`;
+addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver(function(){webacp.resize()}).observe(document.documentElement);addEventListener('message',function(e){if(e.source===parent&&e.data){if(e.data.webacp==='expand'){var c=document.documentElement.classList;c.toggle('expanded',!!e.data.on);c.toggle('fullscreen',e.data.mode==='fullscreen');webacp.resize();requestAnimationFrame(function(){dispatchEvent(new Event('webacp:layout'))})}else if(e.data.webacp==='theme'&&typeof e.data.css==='string'){document.documentElement.style.cssText=e.data.css;}else if(e.data.webacp==='api-reply'&&typeof e.data.id==='number'){var p=apiWait.get(e.data.id);if(!p)return;apiWait.delete(e.data.id);clearTimeout(p.timer);if(e.data.error&&!e.data.ok&&e.data.status===undefined){p.reject(new Error(String(e.data.error)));return}var res={status:Number(e.data.status||200),ok:!!e.data.ok,headers:e.data.headers||{},body:e.data.body};if(p.raw||res.ok)p.resolve(p.raw?res:res.body);else{var msg=(res.body&&typeof res.body==='object'&&res.body.error)?String(res.body.error):('HTTP '+res.status);p.reject(Object.assign(new Error(msg),{status:res.status,body:res.body}))}}}});})();${KIT_JS}${KIT_SCENES}<\/script>`;
 		if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + boot);
 		if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}<head>${boot}</head>`);
 		return `<!doctype html><html><head>${boot}</head><body>${html}</body></html>`;
@@ -118,6 +141,8 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 
 	let lastReplyAt = 0;
 	let replyCount = 0;
+	let apiWindowStart = 0;
+	let apiWindowCount = 0;
 
 	$effect(() => {
 		const onMessage = (event: MessageEvent) => {
@@ -142,6 +167,48 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 				const active = typeof navigator.userActivation?.isActive === 'boolean' ? navigator.userActivation.isActive : true;
 				if (!active) return;
 				navigator.clipboard?.writeText(event.data.text.slice(0, 100_000)).catch(() => {});
+			}
+			if (event.data.webacp === 'api' && Number.isInteger(event.data.id)) {
+				const reqId = event.data.id as number;
+				const sendReply = (msg: Record<string, unknown>) =>
+					frame?.contentWindow?.postMessage({ webacp: 'api-reply', id: reqId, ...msg }, '*');
+				const now = Date.now();
+				if (now - apiWindowStart >= 1000) {
+					apiWindowStart = now;
+					apiWindowCount = 0;
+				}
+				if (++apiWindowCount > 40) {
+					sendReply({ ok: false, error: 'Too many widget API calls' });
+					return;
+				}
+				const reqPath = typeof event.data.path === 'string' ? event.data.path.trim() : '';
+				if (!reqPath || reqPath.length > 512) {
+					sendReply({ ok: false, error: 'Invalid API path' });
+					return;
+				}
+				try {
+					if (event.data.body !== undefined && JSON.stringify(event.data.body).length > 128_000) {
+						sendReply({ ok: false, error: 'API request body exceeds 128 KB' });
+						return;
+					}
+				} catch {
+					sendReply({ ok: false, error: 'API request body is not JSON-serializable' });
+					return;
+				}
+				if (!onapi) {
+					sendReply({ ok: false, error: 'App API is unavailable in this session' });
+					return;
+				}
+				onapi({
+					path: reqPath,
+					...(typeof event.data.method === 'string' ? { method: event.data.method } : {}),
+					...(event.data.query && typeof event.data.query === 'object' ? { query: event.data.query } : {}),
+					...(event.data.headers && typeof event.data.headers === 'object' ? { headers: event.data.headers } : {}),
+					...(event.data.body !== undefined ? { body: event.data.body } : {})
+				}).then(
+					(res) => sendReply({ ok: res.ok, status: res.status, headers: res.headers, body: res.body }),
+					(err) => sendReply({ ok: false, error: err instanceof Error ? err.message : String(err) })
+				);
 			}
 		};
 		const media = matchMedia('(prefers-color-scheme: dark)');

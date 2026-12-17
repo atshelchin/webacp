@@ -27,7 +27,7 @@
 		{@const fig = chat.figure(part.id)}
 		{#if fig?.kind === 'graph'}<div class="figure"><GraphCard spec={fig.spec} /></div>
 		{:else if fig?.kind === 'chart'}<div class="figure"><ChartCard spec={fig.spec} /></div>
-		{:else if fig?.kind === 'widget'}<div class="figure"><WidgetFrame title={fig.title} html={fig.html} onreply={(t) => chat.sendFromWidget(fig.title, t)} /></div>{/if}
+		{:else if fig?.kind === 'widget'}<div class="figure"><WidgetFrame title={fig.title} html={fig.html} onreply={(t) => chat.sendFromWidget(fig.title, t)} onapi={(req) => chat.callAppApi(req.path, req)} /></div>{/if}
 	{:else if part.kind === 'graph'}
 		<div class="figure">{#key part.source}<GraphCard spec={part.spec} />{/key}</div>
 	{:else if part.kind === 'chart'}

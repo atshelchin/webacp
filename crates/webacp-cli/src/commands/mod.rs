@@ -3,6 +3,7 @@
 
 pub mod agents;
 pub mod apps;
+pub mod doc;
 pub mod login;
 pub mod pair;
 pub mod service;

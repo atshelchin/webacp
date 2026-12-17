@@ -50,6 +50,8 @@ pub struct Config {
     pub speech: Arc<speech::Speech>,
     /// Apps' scheduled tasks (§19).
     pub tasks: workspace::tasks::Tasks,
+    /// Zero-NPM Bun TypeScript app APIs (`workspace::api`).
+    pub apis: Arc<workspace::api::ApiRuntime>,
     /// Web Push to browsers that are not connected (§19).
     pub push: push::Push,
     /// The pages connected now, to tell them what the device did by itself.
@@ -101,6 +103,7 @@ impl Config {
             jobs: manage::Jobs::default(),
             speech,
             tasks,
+            apis: workspace::api::ApiRuntime::new(),
             push,
             pages: channel::Pages::default(),
             home,

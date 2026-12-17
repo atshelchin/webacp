@@ -37,6 +37,8 @@ export interface Ctx extends ChatInputs {
 	/** Opens an image full screen (seam: the zoom/pan viewer replaces viewer.ts). `trigger`:
 	 * the element clicked (busy while the viewer's code loads). */
 	openImage(src: string, alt: string, trigger?: HTMLElement): void;
+	/** Opens a preview dialog for non-image attachments (PDF, text, audio, video, binary). */
+	openAttachment(att: import('./viewer.ts').PreviewAttachment, trigger?: HTMLElement): void;
 	/** Puts text in the composer (never sends) and focuses it. */
 	fill(text: string): void;
 	focusComposer(): void;

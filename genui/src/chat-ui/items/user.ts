@@ -1,7 +1,14 @@
 // The person's message: attachments (image thumbnails, pasted-text cards, file
 // chips), a voice message (./voice.ts), and the text in a right-aligned bubble.
 import { loadOnce } from '../../load-once.ts';
-import { lineCount } from '../../chat/index.ts';
+import {
+	attachmentBadgeLabel,
+	attachmentPreviewKind,
+	formatSize,
+	isExtractableDocument,
+	lineCount,
+	officeDocumentKind,
+} from '../../chat/index.ts';
 import type { UserItem } from '../../chat/types.ts';
 import { t } from '../../i18n/i18n.ts';
 import { h, icon } from '../dom.ts';
@@ -67,7 +74,29 @@ export const userView: ItemFactory<UserItem> = (item, _place, ctx) => {
 						h('pre', 'c-pre', a.pasted),
 					);
 					row.append(d);
-				} else row.append(h('span', 'c-file-chip', icon('file-text', { size: 14 }), h('span', '', a.name)));
+				} else {
+					const pKind = attachmentPreviewKind(a.mime ?? '', a.name, a.kind === 'text' || a.text !== undefined);
+					const officeKind = officeDocumentKind(a.mime ?? '', a.name);
+					const badgeLabel = attachmentBadgeLabel(a.mime ?? '', a.name, a.kind === 'text' || a.text !== undefined);
+					const badge =
+						pKind === 'pdf' || officeKind !== null
+							? h('span', 'c-file-badge', badgeLabel)
+							: h('span', 'c-file-badge', icon('file-text', { size: 14 }));
+					badge.dataset.kind = officeKind ?? pKind;
+					const meta = h('span', 'c-file-meta', h('span', 'c-file-name', a.name), ...(a.size ? [h('small', 'c-file-size', formatSize(a.size))] : []));
+					const chip = h('button', 'c-file-chip c-file-btn', badge, meta);
+					chip.type = 'button';
+					chip.setAttribute('aria-label', t(s.viewAttachment, { name: a.name }));
+					chip.addEventListener('click', () => {
+						if (a.url || a.text !== undefined || a.data || !a.path || isExtractableDocument(a.mime ?? '', a.name)) {
+							ctx.openAttachment({ ...a, ...(a.data ? { base64: a.data } : {}) }, chip);
+						} else {
+							ctx.hub.current.peek()?.openFile(a.path);
+						}
+					});
+					ctx.warm(chip, 'viewer');
+					row.append(chip);
+				}
 			}
 			parts.push(row);
 		}

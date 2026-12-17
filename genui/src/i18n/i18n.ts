@@ -166,6 +166,7 @@ const en = {
 	attach: 'Attach images or files',
 	dropFiles: 'Drop files to attach',
 	removeAttachment: 'Remove {name}',
+	viewAttachment: 'Preview {name}',
 	kindText: 'Text',
 	kindFile: 'File',
 	kindImage: 'Image',

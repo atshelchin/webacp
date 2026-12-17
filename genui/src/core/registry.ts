@@ -37,6 +37,8 @@ export interface Ctx {
 	readonly allowedOrigins?: readonly string[];
 	/** False when the app turned sandboxed widgets off (RuntimeOptions.widgets). */
 	readonly widgets?: boolean;
+	/** Calls a zero-dependency Bun TypeScript endpoint in the app's `api/` folder (`_webacp/api`). */
+	api?(req: { path: string; method?: string; query?: Record<string, string>; body?: Json }): Promise<{ status: number; ok: boolean; body: unknown }>;
 }
 
 /** A component's DOM side. */

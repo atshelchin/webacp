@@ -205,6 +205,7 @@ pub async fn up(
         // `_webacp/update`'s `{ "updated": true }`) flush over the WebSocket.
         let _ = tokio::time::timeout(std::time::Duration::from_millis(300), &mut connection).await;
     }
+    cfg.apis.stop_all().await;
     cfg.running.end_all();
     status::remove(&cfg.home);
     if restarting {
@@ -316,6 +317,7 @@ async fn start(
         jobs: manage::Jobs::default(),
         speech: speech.clone(),
         tasks: workspace::tasks::Tasks::new(&config.tasks),
+        apis: workspace::api::ApiRuntime::new(),
         push: push::Push::new(&config.push),
         pages: channel::Pages::default(),
     });

@@ -7,7 +7,31 @@ import {
 } from '../../../../../clients/ts/attachments.ts';
 
 export {
-	PASTE_CARD_CHARS, PASTE_CARD_LINES, isLongPaste, lineCount, isText, dataOf, formatSize, type Attachment
+	PASTE_CARD_CHARS,
+	PASTE_CARD_LINES,
+	MAX_BINARY_BYTES,
+	MAX_KEPT_BINARY_BYTES,
+	isLongPaste,
+	lineCount,
+	isText,
+	dataOf,
+	formatSize,
+	inferAttachmentMime,
+	attachmentPreviewKind,
+	officeDocumentKind,
+	isExtractableDocument,
+	attachmentBadgeLabel,
+	formatUploadedAttachmentPrompt,
+	safeBlobMime,
+	bytesToBase64,
+	base64ToBytes,
+	type Attachment,
+	type AttachmentPreviewKind,
+	type OfficeDocumentKind,
+	type ExtractedSheet,
+	type ExtractedSlide,
+	type ExtractedDoc,
+	type UploadExtractedInfo
 } from '../../../../../clients/ts/attachments.ts';
 
 let nextId = 1;

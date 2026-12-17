@@ -6,7 +6,7 @@ use super::*;
 /// `_webacp/info.features`: what this device can do beyond what its
 /// version says, one name each. A capability added later is one more
 /// entry here (pages look a name up, in no order).
-fn features(tasks: bool) -> Vec<&'static str> {
+fn features(tasks: bool, api: bool) -> Vec<&'static str> {
     // Several pages on one agent (`docs/PROTOCOL.md` §3.13).
     let mut features = vec!["terminals"];
     // Scheduled tasks (§3.14), unless this computer's owner turned them off.
@@ -17,6 +17,12 @@ fn features(tasks: bool) -> Vec<&'static str> {
     features.push("push");
     // Conditional updates of an existing document (§3.11).
     features.push("workspace-write-if-unchanged");
+    // Built-in pure-Rust document extraction (PDF, Word, Excel, PowerPoint).
+    features.push("doc-extract");
+    // Zero-NPM Bun TypeScript app APIs (`workspace::api`).
+    if api {
+        features.push("app-api");
+    }
     features
 }
 
@@ -239,9 +245,45 @@ impl Channel {
                     Ok(json!({ "stopped": true, "ended": false }))
                 }
             }
+            // Zero-NPM Bun TypeScript App API endpoints (`~/webacp-apps/<app>/api/`).
+            "_webacp/api" => {
+                let app = self.own_app()?;
+                let req: crate::workspace::api::ApiCall = serde_json::from_value(params.clone())
+                    .map_err(|e| (INVALID_PARAMS, format!("invalid API call params: {e}")))?;
+                let (dir, _) = crate::workspace::ensure(
+                    &self.cfg.apps_dir,
+                    &app.name,
+                    app.origin.as_deref(),
+                    &app.label,
+                )
+                .map_err(|e| (INVALID_PARAMS, format!("cannot open app folder: {e}")))?;
+                let res = self
+                    .cfg
+                    .apis
+                    .call(&self.cfg.env, &dir, &app.label, app.origin.as_deref(), req)
+                    .await
+                    .map_err(|e| (INVALID_PARAMS, e))?;
+                serde_json::to_value(res).map_err(|e| {
+                    (
+                        INVALID_PARAMS,
+                        format!("failed to serialize API reply: {e}"),
+                    )
+                })
+            }
+            "_webacp/api/list" => {
+                let _app = self.own_app()?;
+                let bun = crate::workspace::api::find_bun(&self.cfg.env).is_some();
+                match self.workspace() {
+                    Some(dir) => crate::workspace::api::list_routes(&dir, bun)
+                        .map_err(|e| (INVALID_PARAMS, e)),
+                    None => Ok(json!({ "available": false, "bun": bun, "routes": [] })),
+                }
+            }
             // Open a file the agent named, inside the shared folders: the
             // page shows pictures and text, downloads the rest.
             "_webacp/file/read" => self.read_file(request).await,
+            "_webacp/file/upload" => self.upload_file(request).await,
+            "_webacp/file/extract" => self.extract_file(request).await,
             "_webacp/file/list" => self.list_files(request).await,
             _ => Err((METHOD_NOT_FOUND, format!("Unknown webacp method {method}"))),
         }
@@ -280,8 +322,9 @@ impl Channel {
             })),
             // Pages can make keys for programs (`_webacp/account/keys/add`, §2.10).
             "programKeys": true,
+            "api": { "bun": crate::workspace::api::find_bun(&self.cfg.env).is_some() },
             // What this device can do beyond what its version says.
-            "features": features(self.cfg.tasks.enabled),
+            "features": features(self.cfg.tasks.enabled, crate::workspace::api::find_bun(&self.cfg.env).is_some()),
         });
         // On a program key's channel: which key it is.
         if let Some(g) = &self.program {
@@ -406,12 +449,24 @@ mod tests {
     #[test]
     fn the_device_says_what_else_it_does() {
         assert_eq!(
-            features(true),
-            ["terminals", "tasks", "push", "workspace-write-if-unchanged"]
+            features(true, true),
+            [
+                "terminals",
+                "tasks",
+                "push",
+                "workspace-write-if-unchanged",
+                "doc-extract",
+                "app-api",
+            ]
         );
         assert_eq!(
-            features(false),
-            ["terminals", "push", "workspace-write-if-unchanged"]
+            features(false, false),
+            [
+                "terminals",
+                "push",
+                "workspace-write-if-unchanged",
+                "doc-extract",
+            ]
         );
     }
 }

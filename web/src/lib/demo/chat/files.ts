@@ -6,7 +6,7 @@ import { get } from 'svelte/store';
 import { lang, ui } from '../../i18n.ts';
 import { RpcError } from '../../../../../clients/ts/rpc.ts';
 import { fileLink, kindOf } from '../../files/link.ts';
-import type { Attachment } from '../files/files.ts';
+import type { Attachment, ExtractedDoc } from '../files/files.ts';
 import { withoutLine } from '../files/path.ts';
 import type { FolderList, WorkspaceFileEntry } from './types.ts';
 import { ChatPart, atLeast, message, nextId, saveJson } from './util.ts';
@@ -179,6 +179,36 @@ export class Files extends ChatPart {
 		} catch {
 			return [];
 		}
+	}
+
+	/** Call a zero-dependency Bun TypeScript endpoint in this app's `api/` folder (`_webacp/api`). */
+	callAppApi(
+		path: string,
+		init?: { method?: string; query?: Record<string, string>; headers?: Record<string, string>; body?: unknown }
+	): Promise<{ status: number; ok: boolean; headers: Record<string, string>; body: unknown }> {
+		const chat = this.chat;
+		if (!chat.conn || chat.status !== 'online') {
+			return Promise.reject(new Error(ui(get(lang)).notices.offlineFile));
+		}
+		return chat.conn.request('_webacp/api', { path, ...(init ?? {}) });
+	}
+
+	/** Extract Markdown / spreadsheet tables / slides from a PDF or Office document via `webacp-cli`. */
+	extractDocument(params: {
+		path?: string;
+		base64?: string;
+		name?: string;
+		pages?: string;
+		sheet?: string;
+		rows?: string;
+		maxChars?: number;
+	}): Promise<ExtractedDoc> {
+		const chat = this.chat;
+		if (!chat.conn || chat.status !== 'online') {
+			return Promise.reject(new Error(ui(get(lang)).notices.offlineFile));
+		}
+		const req = params.path ? { ...params, path: this.#onComputer(params.path) } : params;
+		return chat.conn.request<ExtractedDoc>('_webacp/file/extract', req);
 	}
 
 	/** Read a workspace file from the computer and convert it into a composer Attachment. */

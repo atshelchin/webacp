@@ -2,7 +2,7 @@
 // updates, re-resolves only the props whose state dependencies changed, and
 // never re-creates an element that still exists with the same id and type.
 import type { Change, Model, ModelNode } from './document.ts';
-import { COMMON_PROPS, type PropSpec, coerce, isExpr } from './protocol.ts';
+import { COMMON_PROPS, type Json, type PropSpec, coerce, isExpr } from './protocol.ts';
 import { type ComponentDef, type ComponentImpl, type Ctx, type Props, getComponent, implOf, loadImpl } from './registry.ts';
 import { labels } from '../rich/labels.ts';
 import { type Store, deepEqual, evaluate, related } from './store.ts';
@@ -33,6 +33,8 @@ export interface RendererOptions {
 	allowedOrigins?: readonly string[];
 	/** False: sandboxed widgets are turned off (Ctx.widgets). */
 	widgets?: boolean;
+	/** App API bridge for widgets (`Ctx.api`). */
+	api?(req: { path: string; method?: string; query?: Record<string, string>; body?: Json }): Promise<{ status: number; ok: boolean; body: unknown }>;
 }
 
 export class Renderer {
@@ -173,6 +175,7 @@ export class Renderer {
 				onCleanup: (fn) => void m.cleanups.push(fn),
 				allowedOrigins: this.#o.allowedOrigins,
 				widgets: this.#o.widgets,
+				api: this.#o.api,
 			},
 		};
 		const keys = this.#keys(m);

@@ -59,8 +59,21 @@ export type PlanEntry = { content: string; status: string; priority?: string };
 /** A select from the agent's session config options (model, effort, …). */
 export type ConfigChoice = { id: string; name: string; category?: string; currentValue: string; via?: 'config' | 'set_model'; options: { value: string; name: string; description?: string }[] };
 
+export type SentAttachment = {
+	name: string;
+	kind: Attachment['kind'];
+	src?: string;
+	pasted?: string;
+	mime?: string;
+	size?: number;
+	text?: string;
+	url?: string;
+	data?: string;
+	path?: string;
+};
+
 export type Item =
-	| { kind: 'user'; id: number; text: string; attachments?: { name: string; kind: Attachment['kind']; src?: string; pasted?: string }[]; audio?: { url: string; seconds: number; data?: string; mime?: string }; segments?: { start: number; end: number; speaker: number; text: string; main: boolean }[] }
+	| { kind: 'user'; id: number; text: string; attachments?: SentAttachment[]; audio?: { url: string; seconds: number; data?: string; mime?: string }; segments?: { start: number; end: number; speaker: number; text: string; main: boolean }[] }
 	/** `lang`: the language it was read aloud in by itself (a voice reply), for reading it again the same way. */
 	| { kind: 'agent'; id: number; text: string; lang?: string }
 	| { kind: 'thought'; id: number; text: string; started: number; ended?: number }

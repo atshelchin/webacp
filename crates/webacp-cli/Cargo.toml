@@ -39,6 +39,12 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 webacp-proto.workspace = true
 webacp-speech = { path = "../webacp-speech", default-features = false }
 portable-pty = "0.9"
+unpdf = { version = "0.57", default-features = false, features = ["fast-parse", "refine"] }
+undoc = { version = "0.31", default-features = false, features = ["docx", "xlsx", "pptx", "doc", "xls", "ppt", "codepages", "refine"] }
+calamine = { version = "0.40", features = ["chrono"] }
+
+[dev-dependencies]
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

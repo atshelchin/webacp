@@ -1595,6 +1595,79 @@ async fn an_attached_page_reads_files_as_the_page_that_started_the_agent() {
     );
 }
 
+#[tokio::test]
+async fn uploaded_pdf_can_be_read_back_and_resource_blobs_are_saved_on_disk() {
+    use base64::Engine as _;
+
+    let device = Device::new("fileupload");
+    let (mut a, mut b, mut played) = two(&device, "fileupload").await;
+    let pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n";
+    let b64 = base64::engine::general_purpose::STANDARD.encode(pdf);
+
+    // 1. Browser uploads PDF via `_webacp/file/upload` into workspace `files/uploads/`
+    let id = a.request(
+        "_webacp/file/upload",
+        json!({
+            "name": "AI 应用开发-谢钦-2026.6.pdf",
+            "mime": "application/pdf",
+            "base64": b64,
+        }),
+    );
+    let (uploaded, _) = a.answer(id).await;
+    let saved_path = uploaded["result"]["path"]
+        .as_str()
+        .expect("upload returns path");
+    assert_eq!(uploaded["result"]["mime"], "application/pdf");
+    assert_eq!(uploaded["result"]["size"], pdf.len());
+    assert!(
+        saved_path.contains("files/uploads/"),
+        "expected upload in files/uploads/: {saved_path}"
+    );
+    assert_eq!(std::fs::read(saved_path).unwrap(), pdf);
+
+    // 2. `_webacp/file/read` can read that uploaded PDF back for preview across reloads.
+    let id = a.request("_webacp/file/read", json!({ "path": saved_path }));
+    let (read_back, _) = a.answer(id).await;
+    assert_eq!(read_back["result"]["mime"], "application/pdf");
+    assert_eq!(read_back["result"]["base64"], b64);
+
+    // 3. Direct ACP `resource.blob` inside `session/prompt` is also saved to disk and rewritten.
+    let _p = a.request(
+        "session/prompt",
+        json!({
+            "sessionId": "s1",
+            "prompt": [
+                { "type": "text", "text": "参考这个pdf" },
+                {
+                    "type": "resource",
+                    "resource": {
+                        "uri": "attachment:///resume%20final.pdf",
+                        "mimeType": "application/pdf",
+                        "blob": b64
+                    }
+                }
+            ]
+        }),
+    );
+    let got = played.next().await;
+    let blocks = got["params"]["prompt"].as_array().unwrap();
+    let user_block = &blocks[blocks.len() - 2];
+    let file_block = &blocks[blocks.len() - 1];
+    assert_eq!(user_block["text"], "参考这个pdf");
+    let rewritten = file_block["text"].as_str().unwrap();
+    assert!(
+        rewritten.contains("resume final.pdf")
+            && rewritten.contains("application/pdf")
+            && rewritten.contains("saved on this computer at "),
+        "unexpected rewritten block: {rewritten}"
+    );
+    let (started, _) = b.notice("_webacp/turn_started").await;
+    assert!(
+        !started.to_string().contains(&b64),
+        "base64 blob must not remain in prompt broadcast"
+    );
+}
+
 /// Two pages answering the same version of a proposal must see one
 /// successful write and one conflict, even when both answers are sent at once.
 #[tokio::test]

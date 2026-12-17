@@ -157,11 +157,20 @@ export function readPrompt(blocks: unknown): PromptPart[] {
 			const context = parseEventBlock(raw, 'genui-context');
 			const text = marked(b) ? '' : stripInjected(raw);
 			if (!text && !context) continue;
-			const file = /^Attached file ([^\n]{1,300}):\n\n/.exec(text);
+			const saved = /^\[Attached file ([^\n(]{1,300}) \(([^,\n]{1,120}), (\d+) bytes\), saved (?:on this computer )?at ([^\n\]]{1,1000})\]$/.exec(text);
+			if (saved) {
+				current().attachments.push({ name: saved[1]!, kind: 'other', mime: saved[2]!, size: Number(saved[3]), path: saved[4]! });
+				continue;
+			}
+			const file = /^Attached file ([^\n]{1,300}):\n\n([\s\S]*)$/.exec(text);
+			if (file) {
+				current().attachments.push({ name: file[1]!, kind: 'text', text: file[2]! });
+				continue;
+			}
 			const image = /^\(The person attached the image ([^\n]{1,300}), but [^\n]* does not take images\.\)$/.exec(text);
 			const other = /^\(Attached ([^\n:]{1,300}): [^\n]*, \d+ bytes, not readable as text or image\.\)$/.exec(text);
-			if (file || image || other) {
-				current().attachments.push({ name: (file ?? image ?? other)![1]!, kind: file ? 'text' : image ? 'image' : 'other' });
+			if (image || other) {
+				current().attachments.push({ name: (image ?? other)![1]!, kind: image ? 'image' : 'other' });
 				continue;
 			}
 			if (typed && isLongPaste(text)) {
@@ -186,7 +195,13 @@ export function readPrompt(blocks: unknown): PromptPart[] {
 			} catch {
 				// keep it encoded
 			}
-			current().attachments.push({ name: str(name, 300) || 'file', kind: 'text' });
+			const isBlob = typeof b.resource.blob === 'string';
+			current().attachments.push({
+				name: str(name, 300) || 'file',
+				kind: isBlob ? 'other' : 'text',
+				...(typeof b.resource.mimeType === 'string' ? { mime: b.resource.mimeType } : {}),
+				...(typeof b.resource.text === 'string' ? { text: b.resource.text } : {}),
+			});
 		} else if (b.type === 'audio') {
 			flush();
 			current().voice = true;

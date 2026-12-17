@@ -5,6 +5,9 @@ import { describe, expect, test } from 'bun:test';
 import { memoryBackend } from '../src/storage.ts';
 import type { ConversationImpl } from '../src/chat/conversation.ts';
 import { readAttachment } from '../src/chat/attachments.ts';
+import { readPrompt } from '../src/chat/record.ts';
+import { sanitizeItems } from '../src/chat/transcripts.ts';
+import { chatStrings } from '../src/chat/strings.ts';
 import type { Attachment, Item } from '../src/chat/types.ts';
 import { World, chatAgent } from './fake-relay.ts';
 import { fakeCodec, page, setup, until } from './chat-kit.ts';
@@ -455,5 +458,47 @@ describe('prompts', () => {
 		expect(r.escape()).toBe('draft');
 		for (let i = 0; i < 120; i++) hub.rememberPrompt(`p${i}`);
 		expect(hub.prompts.peek().length).toBe(100);
+	});
+
+	test('PDF attachments retain base64, upload via _webacp/file/upload, fall back on -32601, and restore across records', async () => {
+		const pdfAtt = await readAttachment(new File(['%PDF-1.4\n1 0 obj\n<<>>\nendobj\n'], 'resume.pdf', { type: '' }), fakeCodec);
+		expect(pdfAtt.kind).toBe('other');
+		expect(pdfAtt.mime).toBe('application/pdf');
+		expect(pdfAtt.base64).toBeTruthy();
+
+		// 1. Supported device: _webacp/file/upload saves to disk and passes saved path to agent + user item
+		const { c, state, world } = await ready();
+		world.handlers['_webacp/file/upload'] = (p: any) => ({ path: `/tmp/uploads/${p.name}`, name: p.name, mime: p.mime, size: 29 });
+		await c.send('Review this PDF', { attachments: [pdfAtt] });
+		expect(texts(state.prompts[0]!.prompt)).toContain('[Attached file resume.pdf (application/pdf, 29 bytes), saved on this computer at /tmp/uploads/resume.pdf]');
+		const userItem = c.items.peek()[0] as any;
+		expect(userItem.attachments[0]).toMatchObject({ name: 'resume.pdf', kind: 'other', mime: 'application/pdf', path: '/tmp/uploads/resume.pdf', data: pdfAtt.base64 });
+
+		// 2. Device without _webacp/file/upload (-32601): falls back cleanly to resource.blob
+		delete world.handlers['_webacp/file/upload'];
+		await c.send('Fallback PDF', { attachments: [pdfAtt] });
+		const secondPrompt = state.prompts[1]!.prompt;
+		expect(secondPrompt.some((b: any) => b.type === 'resource' && b.resource?.blob === pdfAtt.base64)).toBe(true);
+
+		// 3. Record replay parses saved file notes and transcript sanitizeItems rebuilds blob URLs from kept data
+		const parsed = readPrompt([
+			{ type: 'text', text: '参考这个pdf' },
+			{ type: 'text', text: '[Attached file resume.pdf (application/pdf, 29 bytes), saved on this computer at /tmp/uploads/resume.pdf]' },
+		]);
+		expect(parsed).toEqual([
+			{
+				kind: 'user',
+				text: '参考这个pdf',
+				attachments: [{ name: 'resume.pdf', kind: 'other', mime: 'application/pdf', size: 29, path: '/tmp/uploads/resume.pdf' }],
+				voice: false,
+			},
+		]);
+
+		const restored = sanitizeItems(
+			[{ kind: 'user', id: 1, text: 'hi', attachments: [{ name: 'resume.pdf', kind: 'other', mime: 'application/pdf', size: 29, data: pdfAtt.base64, url: 'blob:stale' }] }],
+			chatStrings('en'),
+			(_data, mime) => `blob:rebuilt/${mime}`,
+		) as any[];
+		expect(restored[0].attachments[0].url).toBe('blob:rebuilt/application/pdf');
 	});
 });

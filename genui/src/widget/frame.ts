@@ -47,6 +47,19 @@ export const FRAME_ALLOW = [
 	.map((f) => `${f} 'none'`)
 	.join('; ');
 
+export interface AppApiRequest {
+	path: string;
+	method?: string;
+	query?: Record<string, string>;
+	body?: Json;
+}
+
+export interface AppApiResponse {
+	status: number;
+	ok: boolean;
+	body: unknown;
+}
+
 export interface FrameOptions {
 	html: string;
 	title: string;
@@ -63,6 +76,8 @@ export interface FrameOptions {
 	onSet(value: Json): void;
 	/** genui.send that passed the gesture and rate checks. */
 	onSend(name: string, payload: JsonObject | undefined, label: string | undefined): void;
+	/** genui.api bridge to this app's local Bun TypeScript endpoints. */
+	onApi?(req: AppApiRequest): Promise<AppApiResponse>;
 	onEscape(): void;
 	/** 'timeout': the bootstrap never answered; 'navigated': the frame left widget.html;
 	 * 'unresponsive': it stopped answering the heartbeat (a script that never yields). */
@@ -108,6 +123,7 @@ export function createFrame(o: FrameOptions): WidgetFrame {
 	const flood = floodGuard(WIDGET_LIMITS.messagesPerSecond);
 	const sends = rateLimiter(WIDGET_LIMITS.sendBurst, WIDGET_LIMITS.sendInterval);
 	const copies = rateLimiter(WIDGET_LIMITS.copyBurst, WIDGET_LIMITS.copyInterval);
+	const apis = rateLimiter(WIDGET_LIMITS.apiBurst, WIDGET_LIMITS.apiInterval);
 	const gesture = () => (o.gesture ?? frameHasGesture)(iframe);
 	let loads = 0;
 	let ready = false;
@@ -210,6 +226,20 @@ export function createFrame(o: FrameOptions): WidgetFrame {
 					(err: unknown) => post({ t: 'lib', id: m.id, ok: false, error: err instanceof Error ? err.message : String(err) }),
 				);
 				return;
+			case 'api': {
+				if (!o.onApi) return post({ t: 'api', id: m.id, ok: false, status: 501, error: 'App API is not available' });
+				if (!apis.take()) return post({ t: 'api', id: m.id, ok: false, status: 429, error: 'Too many API calls' });
+				o.onApi({
+					path: m.path,
+					...(m.method ? { method: m.method } : {}),
+					...(m.query ? { query: m.query } : {}),
+					...(m.body !== undefined ? { body: m.body } : {}),
+				}).then(
+					(res) => post({ t: 'api', id: m.id, ok: !!res.ok, status: res.status ?? 200, body: (res.body ?? null) as Json }),
+					(err: unknown) => post({ t: 'api', id: m.id, ok: false, status: 500, error: err instanceof Error ? err.message : String(err) }),
+				);
+				return;
+			}
 			case 'key':
 				return o.onEscape();
 		}

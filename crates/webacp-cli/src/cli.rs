@@ -122,6 +122,26 @@ pub enum Cmd {
         #[command(subcommand)]
         action: Option<SpeechAction>,
     },
+    /// Extract Markdown or JSON from a PDF, Word, Excel, or PowerPoint file
+    Doc {
+        /// Document path (.pdf, .docx, .doc, .xlsx, .xls, .xlsb, .ods, .pptx, .ppt)
+        file: PathBuf,
+        /// 1-based page or slide range, e.g. "1-5" or "1,3,5-8"
+        #[arg(long)]
+        pages: Option<String>,
+        /// Sheet name or 1-based index (spreadsheets)
+        #[arg(long)]
+        sheet: Option<String>,
+        /// 1-based row range for spreadsheets, e.g. "1-100"
+        #[arg(long)]
+        rows: Option<String>,
+        /// Maximum characters to output
+        #[arg(long, default_value_t = 48_000)]
+        max_chars: usize,
+        /// Output structured JSON instead of Markdown
+        #[arg(long)]
+        json: bool,
+    },
     /// MCP stdio bridge to the local endpoint (started by agents, not people)
     #[command(hide = true)]
     McpStdio { url: String },

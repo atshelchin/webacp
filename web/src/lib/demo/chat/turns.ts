@@ -4,7 +4,7 @@
 
 import { get } from 'svelte/store';
 import { lang, ui } from '../../i18n.ts';
-import { dataOf, type Attachment } from '../files/files.ts';
+import { dataOf, formatUploadedAttachmentPrompt, MAX_BINARY_BYTES, MAX_KEPT_BINARY_BYTES, type Attachment, type UploadExtractedInfo } from '../files/files.ts';
 import { placedInMessage } from '../render/blocks.ts';
 import type { Recording } from '../voice/voice.ts';
 import type { Item, Queued, WaitingItem } from './types.ts';
@@ -34,15 +34,28 @@ export class Turns extends ChatPart {
 	async #turn(messages: Queued[]) {
 		const chat = this.chat;
 		chat.speech.beginTurn(messages);
+		const pushedUsers: Extract<Item, { kind: 'user' }>[] = [];
 		for (const m of messages) {
-			chat.items.push({
+			const item: Extract<Item, { kind: 'user' }> = {
 				kind: 'user',
 				id: nextId(),
 				text: m.text,
-				attachments: m.attachments.map((a) => ({ name: a.name, kind: a.kind, src: a.dataUrl, pasted: a.pasted ? a.text : undefined })),
+				attachments: m.attachments.map((a) => ({
+					name: a.name,
+					kind: a.kind,
+					mime: a.mime,
+					size: a.size,
+					src: a.dataUrl,
+					pasted: a.pasted ? a.text : undefined,
+					text: !a.pasted && a.kind === 'text' ? a.text : undefined,
+					url: a.blobUrl,
+					...(a.base64 && a.size <= MAX_KEPT_BINARY_BYTES ? { data: a.base64 } : {})
+				})),
 				// The recording itself is kept with the conversation (short ones), so it plays after a reload.
 				audio: m.recording ? { url: m.recording.url, seconds: m.recording.seconds, ...(m.recording.data.length < 2_000_000 ? { data: m.recording.data, mime: m.recording.mime } : {}) } : undefined
-			});
+			};
+			chat.items.push(item);
+			pushedUsers.push(item);
 		}
 		chat.busy = true;
 		chat.offerResume = false;
@@ -74,9 +87,11 @@ export class Turns extends ChatPart {
 				}
 				if (chat.phase === 'idle') await chat.lifecycle.startSession();
 			});
+			const hasBinary = messages.some((m) => m.attachments.some((a) => a.kind === 'other' && Boolean(a.base64)));
+			const uploaded = hasBinary ? await this.#prepareBinaryAttachments(messages, pushedUsers) : undefined;
 			const first = messages[0];
 			chat.conversations.remember(first.text || first.heard || (first.recording ? 'Voice message' : first.attachments.map((a) => a.name).join(', ')));
-			const prompt = messages.flatMap((m) => this.#prompt(m.text, m.attachments, m.recording, m.heard));
+			const prompt = messages.flatMap((m) => this.#prompt(m.text, m.attachments, m.recording, m.heard, uploaded));
 			let result;
 			try {
 				result = await chat.conn!.request('session/prompt', { sessionId: chat.sessionId, prompt });
@@ -137,8 +152,68 @@ export class Turns extends ChatPart {
 		saveJson('webacp.prompts', this.chat.prompts);
 	}
 
+	async #prepareBinaryAttachments(messages: Queued[], pushedUsers: Extract<Item, { kind: 'user' }>[]) {
+		const chat = this.chat;
+		const results = new Map<
+			Attachment,
+			{ savedPath?: string; workspaceB64Path?: string; extracted?: UploadExtractedInfo; error?: string }
+		>();
+		if (!chat.conn) return results;
+		for (let mi = 0; mi < messages.length; mi++) {
+			const msg = messages[mi];
+			const userItem = pushedUsers[mi];
+			for (let ai = 0; ai < msg.attachments.length; ai++) {
+				const a = msg.attachments[ai];
+				if (a.kind !== 'other' || !a.base64) continue;
+				try {
+					const saved = await chat.conn.request<{
+						path: string;
+						name: string;
+						mime: string;
+						size: number;
+						extracted?: UploadExtractedInfo;
+					}>('_webacp/file/upload', {
+						name: a.name,
+						mime: a.mime,
+						base64: a.base64
+					});
+					results.set(a, { savedPath: saved.path, extracted: saved.extracted });
+					if (userItem?.attachments?.[ai]) {
+						userItem.attachments[ai].path = saved.path;
+						chat.keeping?.scheduleSave?.();
+					}
+				} catch (error) {
+					const unsupported = (error as any)?.code === -32601 || /Unknown webacp method/i.test(message(error));
+					if (unsupported && a.base64.length <= 200_000) {
+						try {
+							const ws = await chat.conn.request<{ path: string }>('_webacp/workspace', {}).catch(() => null);
+							const clean = a.name.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '') || 'attachment.bin';
+							const rel = `uploads/${Date.now()}-${clean}.b64`;
+							await chat.conn.request('_webacp/workspace/write', { path: rel, content: a.base64 });
+							results.set(a, { workspaceB64Path: ws?.path ? `${ws.path}/${rel}` : rel });
+							continue;
+						} catch {
+							// Fall through to embedded resource / fallback note.
+						}
+					}
+					if (!unsupported) results.set(a, { error: message(error) });
+				}
+			}
+		}
+		return results;
+	}
+
 	/** The prompt's content blocks, as far as the agent takes them. */
-	#prompt(text: string, attachments: Attachment[], recording?: Recording, heard?: string) {
+	#prompt(
+		text: string,
+		attachments: Attachment[],
+		recording?: Recording,
+		heard?: string,
+		uploaded?: Map<
+			Attachment,
+			{ savedPath?: string; workspaceB64Path?: string; extracted?: UploadExtractedInfo; error?: string }
+		>
+	) {
 		const chat = this.chat;
 		const blocks: any[] = [];
 		if (recording && chat.voiceMode) {
@@ -171,7 +246,33 @@ export class Turns extends ChatPart {
 			} else if (a.kind === 'text') {
 				blocks.push({ type: 'text', text: `Attached file ${a.name}:\n\n${a.text ?? ''}` });
 			} else {
-				blocks.push({ type: 'text', text: `(Attached ${a.name}: ${a.mime || 'unknown type'}, ${a.size} bytes, not readable as text or image.)` });
+				const info = uploaded?.get(a);
+				const mime = a.mime || 'application/octet-stream';
+				if (info?.savedPath) {
+					blocks.push({
+						type: 'text',
+						text: formatUploadedAttachmentPrompt(a.name, mime, a.size, info.savedPath, info.extracted)
+					});
+				} else if (info?.workspaceB64Path) {
+					blocks.push({
+						type: 'text',
+						text: `[Attached file ${a.name} (${mime}, ${a.size} bytes), saved as base64 at ${info.workspaceB64Path}; decode with base64 -d to read it]`
+					});
+					if (chat.promptCaps.embeddedContext && a.base64) {
+						blocks.push({ type: 'resource', resource: { uri: `attachment:///${encodeURIComponent(a.name)}`, mimeType: mime, blob: a.base64 } });
+					}
+				} else if (a.base64 && chat.promptCaps.embeddedContext) {
+					blocks.push({ type: 'resource', resource: { uri: `attachment:///${encodeURIComponent(a.name)}`, mimeType: mime, blob: a.base64 } });
+				} else if (!a.base64 && a.size > MAX_BINARY_BYTES) {
+					blocks.push({
+						type: 'text',
+						text: `(Attached ${a.name}: ${mime}, ${a.size} bytes — exceeds the ${Math.round(MAX_BINARY_BYTES / 1024 / 1024)} MB browser upload limit; place it in the workspace folder to read directly.)`
+					});
+				} else if (info?.error) {
+					blocks.push({ type: 'text', text: `(Attached ${a.name}: ${mime}, ${a.size} bytes — could not save to this computer: ${info.error})` });
+				} else {
+					blocks.push({ type: 'text', text: `(Attached ${a.name}: ${mime}, ${a.size} bytes, not readable as text or image.)` });
+				}
 			}
 		}
 		return blocks;

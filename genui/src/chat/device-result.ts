@@ -1,6 +1,6 @@
 // A device card's answer (a photo, files, a link opened, a code scanned, or declined) as the
 // tool's result, and the outcome the card shows. A chunk of its own: loaded when a card is answered.
-import { cutText, isText } from './attachments.ts';
+import { cutText, inferAttachmentMime, isText, MAX_BINARY_BYTES } from './attachments.ts';
 import { type ToolResult, json, text, toolError } from './results.ts';
 import { type ChatStrings, fill } from './strings.ts';
 import type { ChatEnv, DeviceRequest, DeviceResponse } from './types.ts';
@@ -17,7 +17,7 @@ const imageContent = (dataUrl: string) => ({ type: 'image', mimeType: 'image/jpe
 export async function deviceResult(
 	request: DeviceRequest,
 	response: DeviceResponse,
-	deps: { env: ChatEnv; s: ChatStrings },
+	deps: { env: ChatEnv; s: ChatStrings; uploadFile?: (file: File) => Promise<{ path: string; mime: string; size: number } | null> },
 ): Promise<{ outcome: string; result: ToolResult }> {
 	const { env, s } = deps;
 	if ('decline' in response) {
@@ -40,7 +40,15 @@ export async function deviceResult(
 				}
 			}
 			if (isText(file)) content.push({ type: 'text', text: `File ${file.name}:\n\n${cutText(await file.text(), MAX_FILE_TEXT)}` });
-			else content.push({ type: 'text', text: `File ${file.name}: ${file.type || 'unknown type'}, ${file.size} bytes (not readable as text or image).` });
+			else {
+				const mime = inferAttachmentMime(file.name, file.type);
+				const saved = deps.uploadFile && file.size <= MAX_BINARY_BYTES ? await deps.uploadFile(file) : null;
+				if (saved?.path) {
+					content.push({ type: 'text', text: `File ${file.name} (${saved.mime || mime}, ${saved.size} bytes), saved on this computer at ${saved.path}` });
+				} else {
+					content.push({ type: 'text', text: `File ${file.name}: ${mime || 'unknown type'}, ${file.size} bytes (not readable as text or image).` });
+				}
+			}
 		}
 		if (!files.length) return { outcome: s.declined, result: text('The person chose no file.', true) };
 		return { outcome: fill(s.filesSent, { n: files.length }), result: { content } };

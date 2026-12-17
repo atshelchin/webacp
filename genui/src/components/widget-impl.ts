@@ -17,6 +17,7 @@ function mountCard(ctx: Ctx, spec: CardSpec, extra: Partial<Parameters<typeof cr
 		enabled: ctx.widgets !== false,
 		onSet: (v) => ctx.write('bind', v),
 		onSend: (name, payload, label) => void ctx.run({ type: 'dispatch', name, ...(payload && { payload }), ...(label && { label }) }),
+		onApi: ctx.api,
 		...extra,
 	});
 	cards.set(card.el, card);

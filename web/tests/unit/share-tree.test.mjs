@@ -46,7 +46,7 @@ async function demoComponents() {
 			setup(builder) {
 				builder.onLoad({ filter: /\.css$/ }, ({ path, suffix }) =>
 					suffix === '?raw' ? { contents: readFileSync(path, 'utf8'), loader: 'text' } : undefined);
-				builder.onLoad({ filter: /(ShareTree|FolderPicker|FolderNav|Spinner|LoadingDots|Thread|Composer|ToolRow|DeviceCard|VoiceBubble|VoicePanel|VoiceBar|WidgetFrame)\.svelte$/ }, ({ path }) => ({
+				builder.onLoad({ filter: /(ShareTree|FolderPicker|FolderNav|Spinner|LoadingDots|Thread|Composer|AttachmentPreview|ToolRow|DeviceCard|VoiceBubble|VoicePanel|VoiceBar|WidgetFrame)\.svelte$/ }, ({ path }) => ({
 					contents: compile(readFileSync(path, 'utf8'), { filename: path, css: 'injected' }).js.code
 				}));
 				builder.onLoad({ filter: /chat\.svelte\.ts$/ }, () => ({ contents: "export { message } from './util.ts'" }));

@@ -14,6 +14,7 @@ import { type BrowserKey, loadBrowserKey, rotateBrowserKey } from '../browser-ke
 import type { Capability } from '../core/actions.ts';
 import { createHub } from '../chat/index.ts';
 import { NEW_CHAT, newChatCapability } from '../chat/new-chat.ts';
+import { APP_API, appApiCapability } from '../chat/app-api.ts';
 import type { AccountLink, Hub } from '../chat/types.ts';
 import { blockMounter, createApp } from '../chat-ui/app.ts';
 import type { LanguagePref } from '../chat-ui/context.ts';
@@ -216,6 +217,7 @@ async function start() {
 		});
 	}
 	capabilities[NEW_CHAT] = newChatCapability(() => session?.hub ?? null);
+	capabilities[APP_API] = appApiCapability(() => session?.hub ?? null);
 	capabilities.scan = createScanCapability({ onFile: (f) => void session?.hub.current.peek().addFiles([new File([f.bytes as Uint8Array<ArrayBuffer>], f.name)]) });
 
 	// Local data is kept per account: pairings, history and transcripts of one wallet are not

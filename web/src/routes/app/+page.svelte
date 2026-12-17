@@ -49,6 +49,27 @@
 	let narrow = $state(typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches);
 	// svelte-ignore state_referenced_locally
 	let sidebarOpen = $state(!narrow);
+	const DEFAULT_SIDEBAR_W = 276;
+	function initialSidebarWidth(): number {
+		try {
+			const n = Number(localStorage.getItem('webacp.sidebarWidth'));
+			return Number.isFinite(n) && n > 0 ? Math.min(440, Math.max(220, Math.round(n))) : DEFAULT_SIDEBAR_W;
+		} catch {
+			return DEFAULT_SIDEBAR_W;
+		}
+	}
+	let sidebarWidth = $state(initialSidebarWidth());
+	function setSidebarWidth(w: number, persist = false) {
+		const clamped = Math.min(440, Math.max(220, Math.round(w)));
+		sidebarWidth = clamped;
+		if (persist) {
+			try {
+				localStorage.setItem('webacp.sidebarWidth', String(clamped));
+			} catch {
+				// ignore storage errors
+			}
+		}
+	}
 	// On a phone the composer sits at the bottom even before the first message.
 	let phone = $state(typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches);
 	$effect(() => {
@@ -195,8 +216,8 @@
 {/snippet}
 
 {#key chat.s}
-<div class="app" class:with-sidebar={sidebarOpen} class:with-tools={toolsOpen && paired} lang={$lang}>
-	{#if sidebarOpen}<Sidebar {chat} onpick={() => narrow && (sidebarOpen = false)} onopenpalette={() => (paletteOpen = true)} />{/if}
+<div class="app" class:with-sidebar={sidebarOpen} class:with-tools={toolsOpen && paired} style:--sidebar-w="{sidebarWidth}px" lang={$lang}>
+	{#if sidebarOpen}<Sidebar {chat} width={sidebarWidth} defaultWidth={DEFAULT_SIDEBAR_W} onresize={setSidebarWidth} onpick={() => narrow && (sidebarOpen = false)} onopenpalette={() => (paletteOpen = true)} />{/if}
 
 	<main
 		ondragenter={(e) => {
@@ -450,15 +471,17 @@
 		height: var(--app-height, 100dvh);
 		display: grid;
 		grid-template-columns: 1fr;
+		padding-right: var(--doc-split-w, 0px);
+		box-sizing: border-box;
 	}
 	.app.with-sidebar {
-		grid-template-columns: 260px 1fr;
+		grid-template-columns: var(--sidebar-w, 276px) 1fr;
 	}
 	.app.with-tools {
 		grid-template-columns: 1fr 320px;
 	}
 	.app.with-sidebar.with-tools {
-		grid-template-columns: 260px 1fr 320px;
+		grid-template-columns: var(--sidebar-w, 276px) 1fr 320px;
 	}
 	main {
 		position: relative;
@@ -512,6 +535,7 @@
 	.icon-button {
 		all: unset;
 		cursor: pointer;
+		flex-shrink: 0;
 		width: 32px;
 		height: 32px;
 		border-radius: 6px;
@@ -599,6 +623,8 @@
 		font-family: var(--mono);
 		font-size: 11.5px;
 		color: var(--muted);
+		white-space: nowrap;
+		flex-shrink: 0;
 	}
 	.status i {
 		width: 7px;
@@ -623,6 +649,8 @@
 		font-size: 11px;
 		padding: 3px 8px;
 		border-radius: 4px;
+		white-space: nowrap;
+		flex-shrink: 0;
 		border: 1px solid var(--line);
 		color: var(--muted);
 	}
@@ -809,7 +837,9 @@
 			opacity: 0;
 		}
 	}
-	.dock > :global(*) {
+	.dock > :global(.composer),
+	.dock > :global(.voice-wrap),
+	.dock > .fine {
 		max-width: 760px;
 		margin-left: auto;
 		margin-right: auto;
@@ -851,6 +881,11 @@
 			transform: translateY(-6px);
 		}
 	}
+	@media (max-width: 960px) {
+		.app {
+			padding-right: 0;
+		}
+	}
 	@media (max-width: 860px) {
 		.app.with-sidebar,
 		.app.with-tools,
@@ -860,7 +895,7 @@
 		.app.with-sidebar :global(.sidebar) {
 			position: fixed;
 			inset: 0 auto 0 0;
-			width: 270px;
+			width: min(300px, 86vw);
 			z-index: 10;
 			box-shadow: var(--shadow-lg);
 		}

@@ -453,6 +453,7 @@ function boot(init: any, port: MessagePort): void {
 	const themeListeners = new Set<(t: ReturnType<typeof themeInfo>) => void>();
 	const replies = new Map<number, (ok: boolean) => void>();
 	const libReplies = new Map<number, (m: any) => void>();
+	const apiReplies = new Map<number, (m: any) => void>();
 	const libCache = new Map<string, Promise<any>>();
 	let seq = 0;
 	let themeStyle: HTMLStyleElement | null = null;
@@ -561,6 +562,11 @@ function boot(init: any, port: MessagePort): void {
 				libReplies.delete(m.id);
 				return r?.(m);
 			}
+			case 'api': {
+				const r = apiReplies.get(m.id);
+				apiReplies.delete(m.id);
+				return r?.(m);
+			}
 		}
 	};
 
@@ -605,6 +611,44 @@ function boot(init: any, port: MessagePort): void {
 			}
 		}
 		resize();
+	}
+
+	function callApiRaw(
+		reqPath: string,
+		init?: { method?: string; query?: Record<string, string>; body?: unknown },
+	): Promise<{ ok: boolean; status: number; body: Json | null; error?: string }> {
+		if (typeof reqPath !== 'string' || !reqPath.trim()) {
+			return Promise.reject(new TypeError('genui.api: path must be a non-empty string'));
+		}
+		const msg: Record<string, unknown> = { t: 'api', path: reqPath.trim() };
+		if (init?.method) msg.method = String(init.method).toUpperCase();
+		if (init?.query && typeof init.query === 'object') {
+			const q: Record<string, string> = {};
+			for (const [k, v] of Object.entries(init.query)) q[String(k)] = String(v);
+			msg.query = q;
+		}
+		if (init?.body !== undefined) {
+			const c = jsonCopy(init.body);
+			if (c.bytes > 256 * 1024) return Promise.reject(new RangeError('genui.api: body larger than 256 KB'));
+			msg.body = c.value;
+		}
+		return new Promise((resolve) => {
+			const id = ++seq;
+			const timer = setTimeout(() => {
+				if (!apiReplies.delete(id)) return;
+				resolve({ ok: false, status: 504, body: null, error: 'App API request timed out' });
+			}, 20_000);
+			apiReplies.set(id, (m: any) => {
+				clearTimeout(timer);
+				resolve({
+					ok: !!m?.ok,
+					status: typeof m?.status === 'number' ? m.status : m?.ok ? 200 : 500,
+					body: m?.body ?? null,
+					...(typeof m?.error === 'string' && m.error ? { error: m.error } : {}),
+				});
+			});
+			send({ ...msg, id });
+		});
 	}
 
 	const genui = freeze({
@@ -657,6 +701,19 @@ function boot(init: any, port: MessagePort): void {
 			if (text.length > 100_000 || !userActive()) return Promise.resolve(false);
 			return request({ t: 'copy', text });
 		},
+		/** Calls a zero-dependency Bun TypeScript endpoint in this app's `api/` folder (zero LLM tokens). */
+		async api(reqPath: string, init?: { method?: string; query?: Record<string, string>; body?: unknown }): Promise<any> {
+			const res = await callApiRaw(reqPath, init);
+			if (!res.ok) {
+				const err = new Error(res.error || (res.body && typeof res.body === 'object' && 'error' in res.body ? String((res.body as any).error) : `API ${res.status}`));
+				(err as any).status = res.status;
+				(err as any).body = res.body;
+				throw err;
+			}
+			return res.body;
+		},
+		/** Same as genui.api(), returning { ok, status, body, error } without throwing on 4xx/5xx. */
+		apiRaw: callApiRaw,
 		/** A built-in library (no network): see genui.libs. */
 		lib,
 		libs: freeze([...libs]),

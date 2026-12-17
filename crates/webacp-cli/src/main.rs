@@ -20,6 +20,7 @@ mod commands;
 // counts as used, the same as before.
 pub mod config;
 mod device;
+mod docs;
 mod pages;
 mod paths;
 mod pipe;
@@ -108,6 +109,14 @@ async fn run() -> anyhow::Result<()> {
         Cmd::Export { app, output } => workspace::export(&home, &app, output),
         Cmd::Import { file, replace } => workspace::import(&home, &file, replace),
         Cmd::Revoke { app, relay } => commands::apps::revoke(home, app, relay).await,
+        Cmd::Doc {
+            file,
+            pages,
+            sheet,
+            rows,
+            max_chars,
+            json,
+        } => commands::doc::doc(file, pages, sheet, rows, max_chars, json),
         Cmd::McpStdio { .. } => unreachable!(),
     }
 }

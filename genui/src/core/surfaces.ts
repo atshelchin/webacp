@@ -18,6 +18,8 @@ export interface SurfacesOptions {
 	allowedOrigins?: string[];
 	/** false: sandboxed widgets never run (RuntimeOptions.widgets). */
 	widgets?: boolean;
+	/** App API bridge (`RuntimeOptions.api`). */
+	api?: RuntimeOptions['api'];
 	confirm?(message: string): Promise<boolean>;
 	onToast?(text: string, tone: string): void;
 	onError?(message: string): void;
@@ -119,6 +121,7 @@ export function createSurfaces(o: SurfacesOptions): Surfaces {
 			capabilities: o.capabilities,
 			allowedOrigins: o.allowedOrigins,
 			widgets: o.widgets,
+			api: o.api,
 			confirm: o.confirm,
 			onToast: o.onToast,
 			onError,

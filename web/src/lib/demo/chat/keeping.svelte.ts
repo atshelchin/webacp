@@ -3,6 +3,7 @@
 // saved as it changes, read back when it is opened again, and this tab's
 // conversation brought back after a reload.
 
+import { base64ToBytes, safeBlobMime } from '../files/files.ts';
 import { loadTranscript, saveTranscript } from './transcripts.ts';
 import type { DeviceInfo, Item, Restored } from './types.ts';
 import { ChatPart, loadJson, nextId, saveJson } from './util.ts';
@@ -68,6 +69,21 @@ export class Keeping extends ChatPart {
 			if (copy.kind === 'user' && copy.audio?.data) {
 				const bytes = Uint8Array.from(atob(copy.audio.data), (c) => c.charCodeAt(0));
 				copy.audio = { ...copy.audio, url: URL.createObjectURL(new Blob([bytes], { type: copy.audio.mime ?? 'audio/wav' })) };
+			}
+			if (copy.kind === 'user' && Array.isArray(copy.attachments)) {
+				copy.attachments = copy.attachments.map((att: any) => {
+					const nextAtt = { ...att };
+					delete nextAtt.url;
+					if (typeof nextAtt.data === 'string' && nextAtt.data && typeof URL?.createObjectURL === 'function') {
+						try {
+							const bytes = base64ToBytes(nextAtt.data);
+							nextAtt.url = URL.createObjectURL(new Blob([bytes], { type: safeBlobMime(nextAtt.mime ?? '', nextAtt.name ?? '') }));
+						} catch {
+							// Ignore malformed base64 in stale stored item.
+						}
+					}
+					return nextAtt;
+				});
 			}
 			return copy as Item;
 		});

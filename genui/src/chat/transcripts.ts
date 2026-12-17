@@ -7,6 +7,7 @@ import { database } from '../storage.ts';
 import type { Item, SavedTranscript, TranscriptStore } from './types.ts';
 import type { ChatStrings } from './strings.ts';
 import { STOPPED, unfinished } from './record.ts';
+import { MAX_KEPT_BINARY_BYTES, safeBlobMime } from './attachments.ts';
 import { isObject, newId, num, str } from './util.ts';
 
 export const transcriptKey = (device: string, session: string) => `${device}:${session}`;
@@ -103,6 +104,35 @@ export function sanitizeItems(raw: unknown, s: ChatStrings, blobUrl: (data: stri
 					const url = data ? blobUrl(data, mime) : null;
 					item.audio = { url: url ?? '', seconds: num(audio.seconds), ...(data ? { data, mime } : {}) };
 				} else delete item.audio;
+				if (Array.isArray(item.attachments)) {
+					item.attachments = item.attachments
+						.filter((att: any) => isObject(att) && typeof att.name === 'string')
+						.slice(0, 50)
+						.map((att: any) => {
+							const name = str(att.name, 300) || 'file';
+							const kind = att.kind === 'image' || att.kind === 'text' ? att.kind : 'other';
+							const src = typeof att.src === 'string' && /^data:image\/(?:png|jpeg|gif|webp);base64,/.test(att.src) ? att.src : undefined;
+							const pasted = typeof att.pasted === 'string' ? str(att.pasted, 300_000) : undefined;
+							const text = typeof att.text === 'string' ? str(att.text, 300_000) : undefined;
+							const mime = typeof att.mime === 'string' ? str(att.mime, 120) : undefined;
+							const size = typeof att.size === 'number' && Number.isFinite(att.size) && att.size >= 0 ? att.size : undefined;
+							const path = typeof att.path === 'string' ? str(att.path, 1000) : undefined;
+							const data = typeof att.data === 'string' && att.data.length <= MAX_KEPT_BINARY_BYTES * 2 ? att.data : undefined;
+							const url = data ? blobUrl(data, safeBlobMime(mime ?? '', name)) ?? undefined : undefined;
+							return {
+								name,
+								kind,
+								...(src ? { src } : {}),
+								...(pasted !== undefined ? { pasted } : {}),
+								...(text !== undefined ? { text } : {}),
+								...(mime ? { mime } : {}),
+								...(size !== undefined ? { size } : {}),
+								...(path ? { path } : {}),
+								...(data ? { data } : {}),
+								...(url ? { url } : {}),
+							};
+						});
+				} else delete item.attachments;
 				break;
 			case 'agent':
 			case 'thought':

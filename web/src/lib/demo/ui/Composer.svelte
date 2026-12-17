@@ -10,10 +10,22 @@
 	import { lang, modeDescription, modeLabel, optionLabel, optionValueLabel, ui } from '#lib/i18n.ts';
 	import Icon from './Icon.svelte';
 	import type { Chat, WorkspaceFileEntry } from '../chat/chat.svelte.ts';
-	import { isLongPaste, formatSize, lineCount, pastedText, readAttachment, type Attachment } from '../files/files.ts';
+	import {
+		attachmentBadgeLabel,
+		attachmentPreviewKind,
+		isExtractableDocument,
+		isLongPaste,
+		formatSize,
+		lineCount,
+		officeDocumentKind,
+		pastedText,
+		readAttachment,
+		type Attachment
+	} from '../files/files.ts';
 	import { MAX_SECONDS, Mic, Recorder, formatSeconds } from '../voice/voice.ts';
 	import FolderPicker from '../files/FolderPicker.svelte';
 	import ImageViewer from '../files/ImageViewer.svelte';
+	import AttachmentPreview from './AttachmentPreview.svelte';
 	let { chat, autofocus = false }: { chat: Chat; autofocus?: boolean } = $props();
 	let draft = $state('');
 	let box: HTMLTextAreaElement | undefined = $state();
@@ -28,9 +40,8 @@
 	let sheetOpen = $state(false);
 	/** An attached image, open full screen. */
 	let viewing = $state<{ src: string; alt: string } | null>(null);
-	/** An attached text file or long paste, open for preview before sending. */
+	/** An attached file or long paste, open for preview before sending. */
 	let previewingAtt = $state<Attachment | null>(null);
-	let copiedPreview = $state(false);
 	/** The long model list stays folded until asked for. */
 	let modelsOpen = $state(false);
 	let recorder = $state<Recorder | null>(null);
@@ -427,16 +438,6 @@
 		}
 	}
 
-	async function copyPreviewText(text: string) {
-		try {
-			await navigator.clipboard.writeText(text);
-			copiedPreview = true;
-			setTimeout(() => (copiedPreview = false), 1500);
-		} catch {
-			// clipboard blocked
-		}
-	}
-
 	function onDrop(event: DragEvent) {
 		event.preventDefault();
 		event.stopPropagation();
@@ -692,8 +693,21 @@
 							</span>
 						</button>
 					{:else}
-						<span class="file-icon"><Icon name="file" size={16} /></span>
-						<span class="meta"><span class="name demo-truncate">{a.name}</span><span class="size">{t.fileKind} · {formatSize(a.size)}</span></span>
+						{@const attKind = attachmentPreviewKind(a.mime, a.name)}
+						{@const officeKind = officeDocumentKind(a.mime, a.name)}
+						{@const badgeKind = officeKind ?? attKind}
+						{@const badge = attachmentBadgeLabel(a.mime, a.name)}
+						{@const attLabel = officeKind === 'word' ? t.wordKind : officeKind === 'sheet' ? t.sheetKind : officeKind === 'slides' ? t.slidesKind : attKind === 'pdf' ? t.pdfKind : attKind === 'audio' ? t.audioKind : attKind === 'video' ? t.videoKind : t.fileKind}
+						<button type="button" class="att-open" onclick={() => (previewingAtt = a)} title={t.viewItem(a.name)}>
+							<span class="file-icon" data-kind={badgeKind}>
+								{#if badge === 'PDF' || badge === 'DOC' || badge === 'XLS' || badge === 'PPT'}
+									<span class="ext-tag">{badge}</span>
+								{:else}
+									<Icon name={attKind === 'audio' ? 'voice' : 'file'} size={16} />
+								{/if}
+							</span>
+							<span class="meta"><span class="name demo-truncate">{a.name}</span><span class="size">{attLabel} · {formatSize(a.size)}</span></span>
+						</button>
 					{/if}
 					<button class="remove" onclick={() => (attachments = attachments.filter((x) => x.id !== a.id))} aria-label="{t.remove} {a.name}"><Icon name="x" size={12} /></button>
 				</div>
@@ -846,25 +860,18 @@
 
 {#if viewing}<ImageViewer src={viewing.src} alt={viewing.alt} onclose={() => (viewing = null)} />{/if}
 {#if previewingAtt}
-	<div class="preview-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && (previewingAtt = null)}>
-		<div class="preview-dialog" role="dialog" aria-modal="true" aria-label={previewingAtt.name}>
-			<div class="preview-head">
-				<div class="preview-title">
-					<strong class="demo-truncate">{previewingAtt.name}</strong>
-					<span>{previewingAtt.pasted ? t.pastedLines(lineCount(previewingAtt.text)) : formatSize(previewingAtt.size)}</span>
-				</div>
-				<div class="preview-actions">
-					{#if previewingAtt.text !== undefined}
-						<button type="button" class="secondary small" onclick={() => previewingAtt?.text !== undefined && copyPreviewText(previewingAtt.text)}>
-							{copiedPreview ? t.copied : t.copy}
-						</button>
-					{/if}
-					<button type="button" class="demo-icon" onclick={() => (previewingAtt = null)} aria-label={t.previewClose}><Icon name="x" size={16} /></button>
-				</div>
-			</div>
-			<pre class="preview-body">{previewingAtt.text ?? ''}</pre>
-		</div>
-	</div>
+	<AttachmentPreview
+		name={previewingAtt.name}
+		mime={previewingAtt.mime}
+		size={previewingAtt.size}
+		text={previewingAtt.text}
+		pasted={previewingAtt.pasted}
+		url={previewingAtt.blobUrl}
+		extract={chat.status === 'online' && isExtractableDocument(previewingAtt.mime, previewingAtt.name) && previewingAtt.base64
+			? (opts) => chat.extractDocument({ name: previewingAtt!.name, base64: previewingAtt!.base64, ...(opts ?? {}) })
+			: undefined}
+		onclose={() => (previewingAtt = null)}
+	/>
 {/if}
 
 <style>
@@ -925,6 +932,9 @@
 	.att-open:hover {
 		background: var(--hover);
 	}
+	.att:has(.att-open):hover {
+		border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+	}
 	.img-warn {
 		position: absolute;
 		left: 4px;
@@ -939,69 +949,6 @@
 		display: grid;
 		place-items: center;
 		box-shadow: 0 0 0 1.5px var(--bg);
-	}
-	.preview-backdrop {
-		position: fixed;
-		inset: 0;
-		z-index: 50;
-		background: rgb(8 9 12 / 0.55);
-		display: grid;
-		place-items: center;
-		padding: 16px;
-	}
-	.preview-dialog {
-		width: min(680px, 100%);
-		max-height: min(82dvh, 720px);
-		display: flex;
-		flex-direction: column;
-		background: var(--card);
-		border: 1px solid var(--line);
-		border-radius: 12px;
-		box-shadow: var(--shadow-lg);
-		overflow: hidden;
-	}
-	.preview-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		padding: 12px 14px;
-		border-bottom: 1px solid var(--line);
-		background: var(--panel);
-	}
-	.preview-title {
-		display: grid;
-		gap: 2px;
-		min-width: 0;
-	}
-	.preview-title strong {
-		font-size: 13.5px;
-		font-weight: 600;
-	}
-	.preview-title span {
-		font-size: 12px;
-		color: var(--muted);
-	}
-	.preview-actions {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		flex: none;
-	}
-	.preview-actions .small {
-		padding: 4px 10px;
-		font-size: 12px;
-	}
-	.preview-body {
-		margin: 0;
-		padding: 14px 16px;
-		overflow: auto;
-		font-family: var(--mono);
-		font-size: 12.5px;
-		line-height: 1.55;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-		color: var(--text);
 	}
 	.thumb {
 		all: unset;
@@ -1024,6 +971,40 @@
 		border-radius: 8px;
 		background: var(--accent);
 		color: #fff;
+		flex: none;
+	}
+	.file-icon[data-kind='pdf'] {
+		background: color-mix(in srgb, #dc2626 14%, var(--card));
+		color: #dc2626;
+		border: 1px solid color-mix(in srgb, #dc2626 28%, transparent);
+	}
+	.file-icon[data-kind='word'] {
+		background: color-mix(in srgb, #2563eb 14%, var(--card));
+		color: #2563eb;
+		border: 1px solid color-mix(in srgb, #2563eb 28%, transparent);
+	}
+	.file-icon[data-kind='sheet'] {
+		background: color-mix(in srgb, #059669 14%, var(--card));
+		color: #059669;
+		border: 1px solid color-mix(in srgb, #059669 28%, transparent);
+	}
+	.file-icon[data-kind='slides'] {
+		background: color-mix(in srgb, #d97706 14%, var(--card));
+		color: #d97706;
+		border: 1px solid color-mix(in srgb, #d97706 28%, transparent);
+	}
+	.file-icon[data-kind='audio'] {
+		background: color-mix(in srgb, #7c3aed 14%, var(--card));
+		color: #7c3aed;
+	}
+	.file-icon[data-kind='video'] {
+		background: color-mix(in srgb, #0d9488 14%, var(--card));
+		color: #0d9488;
+	}
+	.file-icon .ext-tag {
+		font-size: 10px;
+		font-weight: 750;
+		letter-spacing: 0.03em;
 	}
 	.file-icon.pasted {
 		background: var(--hover);

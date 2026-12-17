@@ -18,6 +18,7 @@ import type { ReadonlySignal } from '../signal.ts';
 import type { KvBackend } from '../storage.ts';
 import type { Surfaces, SurfacesOptions } from '../core/surfaces.ts';
 import type { WebSocketFactory } from '../../../clients/ts/connection.ts';
+import type { ExtractedDoc } from './attachments.ts';
 import type { ReadAlong } from './read-along.ts';
 
 // ---- Items (the thread) --------------------------------------------------------
@@ -30,6 +31,16 @@ export interface SentAttachment {
 	src?: string;
 	/** Pasted long text: the text itself (shown as a card). */
 	pasted?: string;
+	mime?: string;
+	size?: number;
+	/** Attached text files: previewable text body. */
+	text?: string;
+	/** Browser-local object URL for preview/download in this session. */
+	url?: string;
+	/** Base64 binary body (up to MAX_KEPT_BINARY_BYTES) so preview survives reload. */
+	data?: string;
+	/** Saved path on the computer (`_webacp/file/upload`) for reloading large files via `_webacp/file/read`. */
+	path?: string;
 }
 
 /** One speaker turn of a transcribed voice message (device diarization, §3.8). */
@@ -636,6 +647,10 @@ export interface Conversation {
 	/** Open a file the agent named: an image or text appears in the thread, audio and video play in it
 	 * (a big file is read in parts on WebACP 0.9+), anything else downloads. */
 	openFile(path: string): void;
+	/** Extract Markdown / spreadsheet tables / slides from a PDF or Office document (`_webacp/file/extract`). */
+	extractDocument(params: { path?: string; base64?: string; name?: string; pages?: string; sheet?: string; rows?: string; maxChars?: number }): Promise<ExtractedDoc>;
+	/** Call a zero-dependency Bun TypeScript endpoint in this app's `api/` folder (`_webacp/api`). */
+	callAppApi(req: { path: string; method?: string; query?: Record<string, string>; headers?: Record<string, string>; body?: unknown }): Promise<{ status: number; ok: boolean; headers: Record<string, string>; body: unknown }>;
 	/** Stop reading a file in parts (a `transfer` item). */
 	cancelTransfer(itemId: number): void;
 	/** Re-ask the device for its agents (after installing one). */

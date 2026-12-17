@@ -10,6 +10,8 @@ export const WIDGET_LIMITS = {
 	sendBytes: 32 * 1024,
 	/** genui.copy: characters. */
 	copyChars: 100_000,
+	/** genui.api: request body as JSON. */
+	apiBytes: 256 * 1024,
 	/** Frame height in the conversation, px. */
 	minHeight: 60,
 	maxHeight: 1400,
@@ -21,6 +23,9 @@ export const WIDGET_LIMITS = {
 	/** genui.copy: burst and refill. */
 	copyBurst: 5,
 	copyInterval: 1000,
+	/** genui.api: burst and refill (zero-token local Bun endpoints). */
+	apiBurst: 30,
+	apiInterval: 500,
 	/** The bootstrap must answer the init message within this time. */
 	bootMs: 5000,
 	/** A live frame that does not answer the heartbeat for this long is stopped. */
@@ -37,6 +42,7 @@ export type FromFrame =
 	| { t: 'send'; id: number; name: string; payload?: JsonObject; label?: string }
 	| { t: 'copy'; id: number; text: string }
 	| { t: 'lib'; id: number; name: string }
+	| { t: 'api'; id: number; path: string; method?: string; query?: Record<string, string>; body?: Json }
 	| { t: 'key'; key: 'Escape' };
 
 export type WidgetMode = 'inline' | 'sheet' | 'fullscreen';
@@ -56,7 +62,8 @@ export type ToFrame =
 	| { t: 'ping' }
 	| { t: 'reply'; id: number; ok: boolean }
 	| { t: 'lib'; id: number; ok: true; source: string }
-	| { t: 'lib'; id: number; ok: false; error: string };
+	| { t: 'lib'; id: number; ok: false; error: string }
+	| { t: 'api'; id: number; ok: boolean; status: number; body?: Json; error?: string };
 
 export interface InitMessage {
 	t: 'init';
@@ -121,6 +128,26 @@ export function parseFrameMessage(m: unknown): FromFrame | null {
 			return only(m, ['t', 'id', 'text']) && isId(m.id) && typeof m.text === 'string' && m.text.length <= WIDGET_LIMITS.copyChars ? { t: 'copy', id: m.id, text: m.text } : null;
 		case 'lib':
 			return only(m, ['t', 'id', 'name']) && isId(m.id) && typeof m.name === 'string' && LIB_RE.test(m.name) ? { t: 'lib', id: m.id, name: m.name } : null;
+		case 'api': {
+			if (!only(m, ['t', 'id', 'path', 'method', 'query', 'body']) || !isId(m.id)) return null;
+			if (typeof m.path !== 'string' || !m.path.trim() || m.path.length > 256) return null;
+			if (m.method !== undefined && (typeof m.method !== 'string' || !/^[A-Za-z]{3,12}$/.test(m.method))) return null;
+			let query: Record<string, string> | undefined;
+			if (m.query !== undefined) {
+				if (!isPlainObject(m.query) || Object.keys(m.query).length > 32) return null;
+				query = {};
+				for (const [k, v] of Object.entries(m.query)) {
+					if (!KEY_RE.test(k) || typeof v !== 'string' || v.length > 1024) return null;
+					query[k] = v;
+				}
+			}
+			if (m.body !== undefined && (!checkJson(m.body, 'api.body', []) || bytes(m.body) > WIDGET_LIMITS.apiBytes)) return null;
+			const out: FromFrame = { t: 'api', id: m.id, path: m.path.trim() };
+			if (typeof m.method === 'string') out.method = m.method.toUpperCase();
+			if (query) out.query = query;
+			if (m.body !== undefined) out.body = m.body as Json;
+			return out;
+		}
 		case 'key':
 			return only(m, ['t', 'key']) && m.key === 'Escape' ? { t: 'key', key: 'Escape' } : null;
 		default:

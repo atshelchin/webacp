@@ -309,7 +309,11 @@ impl Channel {
             if matches!(
                 method.as_str(),
                 "_webacp/file/read"
+                    | "_webacp/file/upload"
+                    | "_webacp/file/extract"
                     | "_webacp/file/list"
+                    | "_webacp/api"
+                    | "_webacp/api/list"
                     | "_webacp/workspace/files"
                     | "_webacp/conversations/read"
             ) && !self.revalidate()
@@ -337,12 +341,13 @@ impl Channel {
             return;
         }
 
-        // Voice messages become words before the agent sees the prompt.
+        // Voice messages and binary resource attachments become local files/words before the agent sees the prompt.
         if method == "session/prompt"
             && self.run.is_some()
             && let Some(params) = message.get_mut("params").and_then(Value::as_object_mut)
         {
             self.voice_messages(params).await;
+            self.file_attachments(params);
         }
 
         let checked = if method == "initialize" {

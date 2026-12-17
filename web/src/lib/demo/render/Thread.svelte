@@ -18,7 +18,22 @@
 	import ChartCard from './ChartCard.svelte';
 	import RichText from './RichText.svelte';
 	import ImageViewer from '../files/ImageViewer.svelte';
-	import { lineCount } from '../files/files.ts';
+	import AttachmentPreview from '../ui/AttachmentPreview.svelte';
+	import { atLeast } from '../chat/util.ts';
+	import type { SentAttachment } from '../chat/types.ts';
+	import {
+		attachmentBadgeLabel,
+		attachmentPreviewKind,
+		base64ToBytes,
+		bytesToBase64,
+		formatSize,
+		inferAttachmentMime,
+		isExtractableDocument,
+		lineCount,
+		MAX_BINARY_BYTES,
+		officeDocumentKind,
+		safeBlobMime
+	} from '../files/files.ts';
 	import FileCard from '../files/FileCard.svelte';
 	import FileViewer from '../files/FileViewer.svelte';
 
@@ -102,11 +117,87 @@
 	const placed = $derived(chat.placedFigures);
 	/** An image of the conversation, open full screen. */
 	let viewing = $state<{ src: string; alt: string } | null>(null);
+	/** A sent non-image attachment (PDF, text, audio, video, binary), open in preview modal. */
+	let previewAtt = $state<{ att: SentAttachment; loading: boolean; error: string } | null>(null);
 	function openImage(event: MouseEvent) {
 		const img = (event.target as HTMLElement).closest?.('img');
 		if (!img || img.closest('.graph, .diagram, .chart, .widget')) return;
 		event.preventDefault();
 		viewing = { src: img.currentSrc || img.src, alt: img.alt };
+	}
+
+	async function openSentAttachment(a: SentAttachment) {
+		if (a.text !== undefined || a.url) {
+			previewAtt = { att: a, loading: false, error: '' };
+			return;
+		}
+		if (!a.path || !chat.conn || chat.status !== 'online') {
+			previewAtt = { att: a, loading: false, error: '' };
+			return;
+		}
+		previewAtt = { att: a, loading: true, error: '' };
+		try {
+			if (atLeast(chat.info?.version, '0.9.0')) {
+				const head = await chat.conn.request<{ path: string; name: string; mime: string; size: number }>('_webacp/file/read', {
+					path: a.path,
+					offset: 0,
+					length: 0
+				});
+				if (head.size > MAX_BINARY_BYTES) {
+					if (previewAtt?.att === a) previewAtt = { att: a, loading: false, error: '' };
+					return;
+				}
+				const PART = 1 << 20;
+				const parts: Uint8Array<ArrayBuffer>[] = [];
+				for (let offset = 0; offset < head.size; ) {
+					const part = await chat.conn.request<{ base64?: string }>('_webacp/file/read', { path: a.path, offset, length: PART });
+					const bytes = base64ToBytes(part.base64 ?? '');
+					if (!bytes.length) break;
+					parts.push(bytes);
+					offset += bytes.length;
+				}
+				const mime = head.mime || a.mime || '';
+				a.mime = mime;
+				a.size = head.size ?? a.size;
+				if (attachmentPreviewKind(mime, a.name) === 'text' || /^text\/|application\/json/i.test(mime)) {
+					const merged = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
+					let at = 0;
+					for (const p of parts) { merged.set(p, at); at += p.length; }
+					a.text = new TextDecoder().decode(merged);
+				} else {
+					a.url = URL.createObjectURL(new Blob(parts, { type: safeBlobMime(mime, a.name) }));
+				}
+			} else {
+				const res = await chat.conn.request<{ mime?: string; size?: number; text?: string; base64?: string }>('_webacp/file/read', { path: a.path });
+				const mime = res.mime || a.mime || '';
+				a.mime = mime;
+				a.size = res.size ?? a.size;
+				if (typeof res.text === 'string') {
+					a.text = res.text;
+				} else if (typeof res.base64 === 'string') {
+					a.url = URL.createObjectURL(new Blob([base64ToBytes(res.base64)], { type: safeBlobMime(mime, a.name) }));
+				}
+			}
+			if (previewAtt?.att === a) previewAtt = { att: a, loading: false, error: '' };
+		} catch (e) {
+			if (previewAtt?.att === a) {
+				previewAtt = { att: a, loading: false, error: e instanceof Error ? e.message : String(e) };
+			}
+		}
+	}
+
+	async function uploadDeviceFile(file: File) {
+		if (!chat.conn || file.size > MAX_BINARY_BYTES) return null;
+		try {
+			const base64 = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
+			return await chat.conn.request<{ path: string; mime: string; size: number }>('_webacp/file/upload', {
+				name: file.name,
+				mime: inferAttachmentMime(file.name, file.type),
+				base64
+			});
+		} catch {
+			return null;
+		}
 	}
 
 	// Stay at the bottom while the agent writes, unless the reader scrolled up.
@@ -268,7 +359,33 @@
 										<summary><Icon name="pasted" size={14} /><span class="demo-truncate">{a.name}</span><small>{ui($lang).composer.pastedLines(lineCount(a.pasted))}</small></summary>
 										<pre>{a.pasted}</pre>
 									</details>
-								{:else}<span class="file"><Icon name="file" size={14} />{a.name}</span>{/if}
+								{:else}
+									{@const ct = ui($lang).composer}
+									{@const pKind = attachmentPreviewKind(a.mime ?? '', a.name, a.kind === 'text' || a.text !== undefined)}
+									{@const oKind = officeDocumentKind(a.mime ?? '', a.name)}
+									{@const bKind = oKind ?? pKind}
+									{@const bLabel = attachmentBadgeLabel(a.mime ?? '', a.name, a.kind === 'text' || a.text !== undefined)}
+									{@const pLabel = oKind === 'word' ? ct.wordKind : oKind === 'sheet' ? ct.sheetKind : oKind === 'slides' ? ct.slidesKind : pKind === 'pdf' ? ct.pdfKind : pKind === 'audio' ? ct.audioKind : pKind === 'video' ? ct.videoKind : pKind === 'text' ? ct.textKind : ct.fileKind}
+									<button
+										type="button"
+										class="file clickable doc-card"
+										onclick={() => void openSentAttachment(a)}
+										title="{ct.viewItem(a.name)} · {ct.clickToPreview}"
+									>
+										<span class="doc-badge" data-kind={bKind}>
+											{#if bLabel === 'PDF' || bLabel === 'DOC' || bLabel === 'XLS' || bLabel === 'PPT'}
+												<span class="doc-ext">{bLabel}</span>
+											{:else}
+												<Icon name={pKind === 'text' ? 'text' : pKind === 'audio' ? 'voice' : 'file'} size={15} />
+											{/if}
+										</span>
+										<span class="doc-meta">
+											<span class="doc-name demo-truncate">{a.name}</span>
+											<span class="doc-sub">{a.size ? `${pLabel} · ${formatSize(a.size)}` : pLabel}</span>
+										</span>
+										<span class="doc-eye" aria-hidden="true"><Icon name="eye" size={14} /></span>
+									</button>
+								{/if}
 							{/each}
 						</div>
 					{/if}
@@ -312,9 +429,9 @@
 			{:else if item.kind === 'widget' && item.figure && placed.has(item.figure)}
 				<!-- placed in the agent's message -->
 			{:else if item.kind === 'widget'}
-				<WidgetFrame title={item.title} html={item.html} onreply={(text) => chat.sendFromWidget(item.title, text)} />
+				<WidgetFrame title={item.title} html={item.html} onreply={(text) => chat.sendFromWidget(item.title, text)} onapi={(req) => chat.callAppApi(req.path, req)} />
 			{:else if item.kind === 'device'}
-				<DeviceCard request={item.request} outcome={item.outcome} agent={chat.agentName || 'Agent'} onfinish={(o, r) => chat.finishDevice(item, o, r)} />
+				<DeviceCard request={item.request} outcome={item.outcome} agent={chat.agentName || 'Agent'} uploadFile={uploadDeviceFile} onfinish={(o, r) => chat.finishDevice(item, o, r)} />
 			{:else if item.kind === 'graph' && !(item.figure && placed.has(item.figure))}
 				<GraphCard spec={item.spec} />
 			{:else if item.kind === 'chart' && !(item.figure && placed.has(item.figure))}
@@ -342,6 +459,21 @@
 	</button>
 {/if}
 {#if viewing}<ImageViewer src={viewing.src} alt={viewing.alt} onclose={() => (viewing = null)} />{/if}
+{#if previewAtt}
+	<AttachmentPreview
+		name={previewAtt.att.name}
+		mime={previewAtt.att.mime}
+		size={previewAtt.att.size}
+		text={previewAtt.att.text}
+		url={previewAtt.att.url}
+		loading={previewAtt.loading}
+		error={previewAtt.error}
+		extract={chat.status === 'online' && isExtractableDocument(previewAtt.att.mime ?? '', previewAtt.att.name) && previewAtt.att.path
+			? (opts) => chat.extractDocument({ path: previewAtt!.att.path, ...(opts ?? {}) })
+			: undefined}
+		onclose={() => (previewAtt = null)}
+	/>
+{/if}
 
 <style>
 	.scroller {
@@ -516,15 +648,102 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
-	.attached .file {
+	.attached .file.doc-card {
 		display: inline-flex;
 		align-items: center;
-		gap: 6px;
-		font-size: 13px;
-		padding: 8px 12px;
+		gap: 10px;
+		max-width: min(320px, 100%);
+		padding: 7px 11px 7px 8px;
 		border: 1px solid var(--line);
-		border-radius: 12px;
-		background: var(--bg);
+		border-radius: 13px;
+		background: var(--card);
+		color: var(--text);
+		font-family: inherit;
+		text-align: left;
+		box-shadow: var(--shadow);
+		transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+	}
+	.attached .file.doc-card:hover {
+		border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+		background: var(--panel);
+	}
+	.attached .file.doc-card:active {
+		transform: translateY(0.5px);
+	}
+	.doc-badge {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 34px;
+		height: 34px;
+		border-radius: 9px;
+		background: var(--hover);
+		color: var(--muted);
+	}
+	.doc-badge[data-kind='pdf'] {
+		background: color-mix(in srgb, #dc2626 13%, var(--card));
+		color: #dc2626;
+		border: 1px solid color-mix(in srgb, #dc2626 26%, transparent);
+	}
+	.doc-badge[data-kind='word'] {
+		background: color-mix(in srgb, #2563eb 13%, var(--card));
+		color: #2563eb;
+		border: 1px solid color-mix(in srgb, #2563eb 26%, transparent);
+	}
+	.doc-badge[data-kind='sheet'] {
+		background: color-mix(in srgb, #059669 13%, var(--card));
+		color: #059669;
+		border: 1px solid color-mix(in srgb, #059669 26%, transparent);
+	}
+	.doc-badge[data-kind='slides'] {
+		background: color-mix(in srgb, #d97706 13%, var(--card));
+		color: #d97706;
+		border: 1px solid color-mix(in srgb, #d97706 26%, transparent);
+	}
+	.doc-badge[data-kind='text'] {
+		background: color-mix(in srgb, var(--accent) 12%, var(--card));
+		color: var(--accent);
+	}
+	.doc-badge[data-kind='audio'] {
+		background: color-mix(in srgb, #7c3aed 12%, var(--card));
+		color: #7c3aed;
+	}
+	.doc-badge[data-kind='video'] {
+		background: color-mix(in srgb, #0d9488 12%, var(--card));
+		color: #0d9488;
+	}
+	.doc-ext {
+		font-size: 10px;
+		font-weight: 750;
+		letter-spacing: 0.03em;
+	}
+	.doc-meta {
+		display: grid;
+		gap: 1px;
+		min-width: 0;
+		flex: 1;
+	}
+	.doc-name {
+		font-size: 13px;
+		font-weight: 560;
+		line-height: 1.3;
+	}
+	.doc-sub {
+		font-size: 11px;
+		color: var(--muted);
+		line-height: 1.2;
+	}
+	.doc-eye {
+		display: grid;
+		place-items: center;
+		flex: none;
+		color: var(--muted);
+		opacity: 0.65;
+		transition: opacity 140ms ease, color 140ms ease;
+	}
+	.attached .file.doc-card:hover .doc-eye {
+		opacity: 1;
+		color: var(--accent);
 	}
 	.speaker-segments {
 		display: grid;

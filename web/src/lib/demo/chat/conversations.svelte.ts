@@ -9,7 +9,7 @@ import { lang, ui } from '../../i18n.ts';
 import type { Attachment } from '../files/files.ts';
 import { dropTranscript } from './transcripts.ts';
 import type { SyncState } from './history-sync.ts';
-import type { HistoryEntry, Recorded } from './types.ts';
+import type { HistoryEntry, Recorded, SentAttachment } from './types.ts';
 import { ChatPart, loadJson, message, nextId, recordFile, said } from './util.ts';
 
 /** Text blocks the page adds to a prompt, not written by the person. */
@@ -193,8 +193,40 @@ export class Conversations extends ChatPart {
 				for (const { from, msg } of entries) {
 					if (from === 'page' && msg?.method === 'session/prompt') {
 						const blocks: any[] = msg.params?.prompt ?? [];
-						const text = blocks.filter((b) => b.type === 'text' && !PAGE_NOTE.test(b.text ?? '')).map((b) => b.text).join('\n\n');
-						const files = blocks.filter((b) => b.type !== 'text').map((b) => ({ name: b.resource?.uri?.split('/').pop() ?? b.type, kind: (b.type === 'image' ? 'image' : 'text') as Attachment['kind'] }));
+						const texts: string[] = [];
+						const files: SentAttachment[] = [];
+						for (const b of blocks) {
+							if (b?.type === 'text' && typeof b.text === 'string') {
+								const rawText = b.text as string;
+								if (PAGE_NOTE.test(rawText)) continue;
+								const savedMatch = /^\[Attached file ([^\n(]{1,300}) \(([^,\n]{1,120}), (\d+) bytes\), saved (?:on this computer )?at ([^\n\]]{1,1000})\]$/.exec(rawText);
+								if (savedMatch) {
+									files.push({ name: savedMatch[1]!, kind: 'other', mime: savedMatch[2]!, size: Number(savedMatch[3]), path: savedMatch[4]! });
+									continue;
+								}
+								const textMatch = /^Attached file ([^\n]{1,300}):\n\n([\s\S]*)$/.exec(rawText);
+								if (textMatch) {
+									files.push({ name: textMatch[1]!, kind: 'text', text: textMatch[2]! });
+									continue;
+								}
+								texts.push(rawText);
+							} else if (b?.type === 'image') {
+								const src = typeof b.data === 'string' && typeof b.mimeType === 'string' ? `data:${b.mimeType};base64,${b.data}` : undefined;
+								files.push({ name: b.type, kind: 'image', ...(src ? { src } : {}) });
+							} else if (b?.type === 'resource' && b.resource) {
+								const uri = typeof b.resource.uri === 'string' ? b.resource.uri : '';
+								let name = uri.split('/').pop() ?? 'file';
+								try { name = decodeURIComponent(name); } catch { /* ignore */ }
+								if (typeof b.resource.text === 'string') {
+									files.push({ name, kind: 'text', mime: b.resource.mimeType, text: b.resource.text });
+								} else {
+									files.push({ name, kind: 'other', mime: b.resource.mimeType });
+								}
+							} else if (b?.type) {
+								files.push({ name: b.type, kind: 'other' as Attachment['kind'] });
+							}
+						}
+						const text = texts.join('\n\n');
 						chat.turns.closeThought();
 						chat.items.push({ kind: 'user', id: nextId(), text, ...(files.length ? { attachments: files } : {}) });
 					} else if (from === 'agent' && msg?.method === 'session/update') {

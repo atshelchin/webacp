@@ -90,6 +90,7 @@ impl Device {
             speech: crate::speech::Speech::new(&base.join("data"), Default::default()),
             // Tasks on, in UTC; pushes go nowhere.
             tasks: crate::workspace::tasks::Tasks::new(&Default::default()),
+            apis: crate::workspace::api::ApiRuntime::new(),
             push: crate::pages::push::Push::fake(&[]).0,
             pages: Pages::default(),
         });

@@ -12,7 +12,7 @@ import { connectUrl, type Device, type Pairing } from '../../../clients/ts/pairi
 import { type AccountGrant, upgradeLink } from '../../../clients/ts/accounts.ts';
 import { CLOSE_ACCOUNT_REFUSED, CLOSE_E2E_FAILED, CLOSE_UPGRADE_REQUIRED, NO_REPLY, RpcError, type RpcId } from '../../../clients/ts/rpc.ts';
 import { ASK_PREFIX, ASK_SKIP, ASK_SUBMIT, type AskSpec, answeredDocument, askDocument, askValues, readAsk } from './ask.ts';
-import { dataOf, isLongPaste, pastedText } from './attachments.ts';
+import { bytesToBase64, dataOf, formatUploadedAttachmentPrompt, inferAttachmentMime, isLongPaste, MAX_BINARY_BYTES, MAX_KEPT_BINARY_BYTES, pastedText, type ExtractedDoc, type UploadExtractedInfo } from './attachments.ts';
 import { formatEvent, ownToolName } from './format.ts';
 import { titleFrom } from './history.ts';
 import { readInfo, readModes, readOptions, readPlan } from './info.ts';
@@ -298,6 +298,7 @@ export class ConversationImpl implements Conversation {
 			allowedOrigins: hub.options.allowedOrigins,
 			// `chat.widgets: false`: sandboxed widgets never run (a notice shows instead).
 			widgets: hub.options.widgets,
+			api: (req) => this.callAppApi(req),
 			confirm: hub.options.confirm,
 			onToast: (text, tone) => hub.toast(text, tone),
 			onError: (m) => (hub.options.onUiError ? hub.options.onUiError(this, m) : hub.toast(m, 'error')),
@@ -1782,6 +1783,7 @@ export class ConversationImpl implements Conversation {
 	/** One prompt turn for one or more messages (several when they queued up). */
 	async #turn(messages: Message[]) {
 		const start = this.thread.list.length;
+		const pushedUserIds = new Map<Message, number>();
 		batch(() => {
 			for (const m of messages) {
 				if (m.event) {
@@ -1793,10 +1795,24 @@ export class ConversationImpl implements Conversation {
 					this.thread.push({ kind: 'notice', text: m.note, tone: 'info' });
 					continue;
 				}
-				this.thread.push({
+				const pushedItem = this.thread.push({
 					kind: 'user',
 					text: m.text,
-					...(m.attachments.length ? { attachments: m.attachments.map((a) => ({ name: a.name, kind: a.kind, ...(a.dataUrl ? { src: a.dataUrl } : {}), ...(a.pasted ? { pasted: a.text ?? '' } : {}) })) } : {}),
+					...(m.attachments.length
+						? {
+								attachments: m.attachments.map((a) => ({
+									name: a.name,
+									kind: a.kind,
+									mime: a.mime,
+									size: a.size,
+									...(a.dataUrl ? { src: a.dataUrl } : {}),
+									...(a.pasted ? { pasted: a.text ?? '' } : {}),
+									...(!a.pasted && a.kind === 'text' && a.text !== undefined ? { text: a.text } : {}),
+									...(a.blobUrl ? { url: a.blobUrl } : {}),
+									...(a.base64 && a.size <= MAX_KEPT_BINARY_BYTES ? { data: a.base64 } : {}),
+								})),
+							}
+						: {}),
 					// Kept with the conversation (short ones), so it plays after a reload.
 					...(m.recording
 						? { audio: { url: m.recording.url, seconds: m.recording.seconds, ...(m.recording.data.length < 2_000_000 ? { data: m.recording.data, mime: m.recording.mime } : {}) } }
@@ -1804,6 +1820,7 @@ export class ConversationImpl implements Conversation {
 					// No words will come from the computer (WebACP 0.7+, or an agent that takes audio): never "transcribing".
 					...(m.recording && this.hearing !== 'device' ? { heard: 'agent' as const } : {}),
 				});
+				pushedUserIds.set(m, pushedItem.id);
 			}
 			this.busy.set(true);
 			this.hub.offerResume.set(false);
@@ -1819,6 +1836,8 @@ export class ConversationImpl implements Conversation {
 			// webacp being updated on the computer (it restarts): wait for it.
 			for (let i = 0; i < 300 && this.hub.updating.peek(); i++) await this.#sleep(200);
 			await this.#ensureSession();
+			const hasBinary = messages.some((m) => m.attachments.some((a) => a.kind === 'other' && Boolean(a.base64)));
+			const uploaded = hasBinary ? await this.#prepareBinaryAttachments(messages, pushedUserIds) : undefined;
 			const first = messages[0]!;
 			if (first.note === undefined) this.#remember(first.event ? (eventLabel(first.event.label) ?? first.event.name) : first.text || (first.recording ? this.s.voiceMessage : first.attachments.map((a) => a.name).join(', ')));
 			// A session's first prompt: the person's words first and the guide last, because
@@ -1839,7 +1858,7 @@ export class ConversationImpl implements Conversation {
 						// Not marked: what the person did and entered is theirs (memory and hand-over keep it).
 						blocks.push({ type: 'text', text: formatEvent(m.event) });
 					} else if (m.context) blocks.push(contextBlock(m.text));
-					else blocks.push(...this.#prompt(m.text, m.attachments, m.recording));
+					else blocks.push(...this.#prompt(m.text, m.attachments, m.recording, uploaded));
 				}
 				blocks.push(...(this.#guideBlocks() ?? []));
 				this.contextUse.count(blocks.reduce((n, b) => n + (typeof b.text === 'string' ? b.text.length : 0), 0));
@@ -2116,8 +2135,54 @@ export class ConversationImpl implements Conversation {
 		waiter.reject(Object.assign(new Error('the turn was lost'), { silent: true }));
 	}
 
+	async #prepareBinaryAttachments(messages: Message[], pushedUserIds: Map<Message, number>) {
+		const conn = this.#conn;
+		const results = new Map<Attachment, { savedPath?: string; workspaceB64Path?: string; extracted?: UploadExtractedInfo; error?: string }>();
+		if (!conn) return results;
+		for (const m of messages) {
+			const userId = pushedUserIds.get(m);
+			for (const [ai, a] of m.attachments.entries()) {
+				if (a.kind !== 'other' || !a.base64) continue;
+				try {
+					const saved = (await conn.request('_webacp/file/upload', { name: a.name, mime: a.mime, base64: a.base64 })) as { path: string; extracted?: UploadExtractedInfo };
+					results.set(a, { savedPath: saved.path, extracted: saved.extracted });
+					if (userId !== undefined) {
+						this.thread.update<UserItem>(userId, (item) => {
+							if (!item.attachments?.[ai]) return null;
+							const attachments = item.attachments.slice();
+							attachments[ai] = { ...attachments[ai]!, path: saved.path };
+							return { attachments };
+						});
+					}
+				} catch (error) {
+					const code = (error as { code?: unknown })?.code;
+					const unsupported = code === -32601 || /Unknown webacp method|Method not found/i.test(message(error));
+					if (unsupported && a.base64.length <= 200_000) {
+						try {
+							const ws = (await conn.request('_webacp/workspace', {}).catch(() => null)) as { path?: string } | null;
+							const clean = a.name.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '') || 'attachment.bin';
+							const rel = `uploads/${Date.now()}-${clean}.b64`;
+							await conn.request('_webacp/workspace/write', { path: rel, content: a.base64 });
+							results.set(a, { workspaceB64Path: ws?.path ? `${ws.path}/${rel}` : rel });
+							continue;
+						} catch {
+							// Fall through to embedded resource / fallback note.
+						}
+					}
+					if (!unsupported) results.set(a, { error: message(error) });
+				}
+			}
+		}
+		return results;
+	}
+
 	/** The prompt's content blocks, as far as the agent takes them (§3.4). */
-	#prompt(text: string, attachments: Attachment[], recording?: Recording) {
+	#prompt(
+		text: string,
+		attachments: Attachment[],
+		recording?: Recording,
+		uploaded?: Map<Attachment, { savedPath?: string; workspaceB64Path?: string; extracted?: UploadExtractedInfo; error?: string }>,
+	) {
 		const caps = this.promptCaps.peek();
 		const blocks: any[] = [];
 		// The device transcribes a recording for an agent that does not take audio (§3.8).
@@ -2136,7 +2201,32 @@ export class ConversationImpl implements Conversation {
 			else if (a.kind === 'text' && caps.embeddedContext)
 				blocks.push({ type: 'resource', resource: { uri: `attachment:///${encodeURIComponent(a.name)}`, mimeType: a.mime || 'text/plain', text: a.text ?? '' } });
 			else if (a.kind === 'text') blocks.push({ type: 'text', text: `Attached file ${a.name}:\n\n${a.text ?? ''}` });
-			else blocks.push({ type: 'text', text: `(Attached ${a.name}: ${a.mime || 'unknown type'}, ${a.size} bytes, not readable as text or image.)` });
+			else {
+				const info = uploaded?.get(a);
+				const mime = a.mime || 'application/octet-stream';
+				if (info?.savedPath) {
+					blocks.push({ type: 'text', text: formatUploadedAttachmentPrompt(a.name, mime, a.size, info.savedPath, info.extracted) });
+				} else if (info?.workspaceB64Path) {
+					blocks.push({
+						type: 'text',
+						text: `[Attached file ${a.name} (${mime}, ${a.size} bytes), saved as base64 at ${info.workspaceB64Path}; decode with base64 -d to read it]`,
+					});
+					if (caps.embeddedContext && a.base64) {
+						blocks.push({ type: 'resource', resource: { uri: `attachment:///${encodeURIComponent(a.name)}`, mimeType: mime, blob: a.base64 } });
+					}
+				} else if (a.base64 && caps.embeddedContext) {
+					blocks.push({ type: 'resource', resource: { uri: `attachment:///${encodeURIComponent(a.name)}`, mimeType: mime, blob: a.base64 } });
+				} else if (!a.base64 && a.size > MAX_BINARY_BYTES) {
+					blocks.push({
+						type: 'text',
+						text: `(Attached ${a.name}: ${mime}, ${a.size} bytes — exceeds the ${Math.round(MAX_BINARY_BYTES / 1024 / 1024)} MB browser upload limit; place it in the workspace folder to read directly.)`,
+					});
+				} else if (info?.error) {
+					blocks.push({ type: 'text', text: `(Attached ${a.name}: ${mime}, ${a.size} bytes — could not save to this computer: ${info.error})` });
+				} else {
+					blocks.push({ type: 'text', text: `(Attached ${a.name}: ${a.mime || 'unknown type'}, ${a.size} bytes, not readable as text or image.)` });
+				}
+			}
 		}
 		return blocks;
 	}
@@ -3169,7 +3259,20 @@ export class ConversationImpl implements Conversation {
 		let done: { outcome: string; result: ToolResult };
 		try {
 			const { deviceResult } = await import('./device-result.ts');
-			done = await deviceResult(pending.request, response, { env: this.env, s: this.s });
+			const uploadFile = async (file: File) => {
+				if (!this.#conn || file.size > MAX_BINARY_BYTES) return null;
+				try {
+					const base64 = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
+					return (await this.#conn.request('_webacp/file/upload', {
+						name: file.name,
+						mime: inferAttachmentMime(file.name, file.type),
+						base64,
+					})) as { path: string; mime: string; size: number };
+				} catch {
+					return null;
+				}
+			};
+			done = await deviceResult(pending.request, response, { env: this.env, s: this.s, uploadFile });
 		} catch (error) {
 			done = { outcome: `${this.s.declined}: ${clip(message(error), 120)}`, result: textResult(`It did not work: ${message(error)}`, true) };
 		}
@@ -3198,6 +3301,20 @@ export class ConversationImpl implements Conversation {
 		}
 		const host = { s: this.s, env: this.env, thread: this.thread, notice: (text: string, tone: 'info' | 'error') => this.notice(text, tone), version: this.hub.info.peek()?.version, transfers: this.#transfers, urls: this.#urls };
 		import('./file-open.ts').then((m) => m.openFile(host, (method, params) => conn.request(method, params), path)).catch((error) => this.notice(message(error), 'error'));
+	}
+
+	/** Extract Markdown / spreadsheet tables / slides from a PDF or Office document (`_webacp/file/extract`). */
+	extractDocument(params: { path?: string; base64?: string; name?: string; pages?: string; sheet?: string; rows?: string; maxChars?: number }): Promise<ExtractedDoc> {
+		const conn = this.#conn;
+		if (!conn || this.status.peek() !== 'online') return Promise.reject(new Error(this.s.fileOffline));
+		return conn.request('_webacp/file/extract', params) as Promise<ExtractedDoc>;
+	}
+
+	/** Call a zero-dependency Bun TypeScript endpoint in this app's `api/` folder (`_webacp/api`). */
+	callAppApi(req: { path: string; method?: string; query?: Record<string, string>; headers?: Record<string, string>; body?: unknown }): Promise<{ status: number; ok: boolean; headers: Record<string, string>; body: unknown }> {
+		const conn = this.#conn;
+		if (!conn || this.status.peek() !== 'online') return Promise.reject(new Error(this.s.fileOffline));
+		return conn.request('_webacp/api', req) as Promise<{ status: number; ok: boolean; headers: Record<string, string>; body: unknown }>;
 	}
 
 	cancelTransfer(itemId: number) {

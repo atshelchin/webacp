@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::device::home::{Home, now_ms};
 
+pub mod api;
 pub mod app;
 pub mod handoff;
 pub mod memory;
@@ -162,7 +163,7 @@ pub fn ensure(
     let created = !dir.join(".webacp").is_dir();
     if created {
         std::fs::create_dir_all(dir.join(".webacp/conversations"))?;
-        for sub in ["data", "files", "migrations"] {
+        for sub in ["api", "data", "files", "migrations"] {
             std::fs::create_dir_all(dir.join(sub))?;
         }
         write_new(&dir.join("AGENTS.md"), &agents_md(origin, label))?;
@@ -174,6 +175,7 @@ pub fn ensure(
             serde_json::to_string_pretty(&app)?,
         )?;
     }
+    std::fs::create_dir_all(dir.join("api"))?;
     // Folders made before the memory, and imported ones, get it too.
     ensure_memory(&dir, origin, label)?;
     Ok((dir.canonicalize()?, created))
@@ -232,6 +234,7 @@ fn agents_md(origin: Option<&str>, label: &str) -> String {
          \n\
          ## Layout\n\
          \n\
+         - `api/`: zero-dependency Bun TypeScript endpoints (`api/<route>.ts`) for token-free UI queries and writes against `data/` (none yet)\n\
          - `data/`: databases (none yet)\n\
          - `files/`: files the app keeps (none yet)\n\
          - `migrations/`: one numbered script per change of a schema or layout (none yet)\n\
@@ -286,7 +289,8 @@ pub fn instructions(dir: &Path, origin: Option<&str>, label: &str) -> String {
         "This session works in the data folder of {whose}: {dir}. Its rules:\n\
          - Read AGENTS.md there before reading or changing any data. It says what is stored where and what it means.\n\
          - Create what the app needs, when it needs it: databases in data/ (SQLite: WAL mode, short transactions; \
-         other agents may work here at the same time), files in files/. The app's records belong here, not in your own \
+         other agents may work here at the same time), files in files/, and zero-NPM-dependency Bun TypeScript \
+         endpoints in api/<route>.ts (with `bun:sqlite` via `ctx.db()`) so interactive UI widgets can read/write app data directly without LLM turns. The app's records belong here, not in your own \
          memory or notes: other agents read only this folder.\n\
          - Before you change a schema or the layout, write a numbered script in migrations/; then update AGENTS.md \
          (the Data section, and a line under Changes). Another agent, perhaps on another computer, relies on it.\n\
@@ -613,6 +617,7 @@ mod tests {
         assert!(created);
         assert!(
             dir.join("AGENTS.md").is_file()
+                && dir.join("api").is_dir()
                 && dir.join("data").is_dir()
                 && dir.join(".webacp/app.json").is_file()
         );

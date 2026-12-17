@@ -18,6 +18,7 @@
 //   (`lazy(() => import(…))`, then `.open(ctx, trigger, …)`): the first load carries
 //   only what the first screen shows.
 import type { Conversation, HubOptions } from '../chat/types.ts';
+import { isExtractableDocument } from '../chat/index.ts';
 import { t } from '../i18n/i18n.ts';
 import { type ReadonlySignal, signal } from '../signal.ts';
 import { createComposer } from './composer.ts';
@@ -111,6 +112,20 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 			}
 			if (alt) shown[index] = { src, alt };
 			viewer.open(ctx, trigger, (v) => v.openImageViewer(shown, index, s));
+		},
+		openAttachment: (att, trigger) => {
+			const canExtract = isExtractableDocument(att.mime ?? '', att.name) && (att.path || att.base64 || att.data);
+			const extract = canExtract
+				? (opts?: { pages?: string; sheet?: string; rows?: string; maxChars?: number }) => {
+						const cur = hub.current.peek();
+						if (!cur) return Promise.reject(new Error('No active conversation'));
+						return cur.extractDocument({
+							...(att.path ? { path: att.path } : { base64: att.base64 ?? att.data, name: att.name }),
+							...(opts ?? {}),
+						});
+					}
+				: undefined;
+			viewer.open(ctx, trigger, (v) => v.openAttachmentViewer(att, s, extract ? { extract } : undefined));
 		},
 		fill: (text) => composer.fill(text),
 		focusComposer: () => composer.focus(),

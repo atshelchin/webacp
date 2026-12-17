@@ -17,6 +17,7 @@
 //!   sent when the page registers new tools.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -50,6 +51,15 @@ pub struct ToolCall {
     pub cancelled: oneshot::Receiver<()>,
 }
 
+/// Folders an agent run's built-in `read_document` tool may read from.
+#[derive(Clone)]
+pub struct DocScope {
+    pub roots: Vec<PathBuf>,
+    pub workspace: Option<PathBuf>,
+    pub cwd: Option<PathBuf>,
+    pub home_dir: PathBuf,
+}
+
 struct Slot {
     /// Per-slot CSPRNG capability token so an agent on one slot cannot reach another.
     secret: String,
@@ -59,6 +69,7 @@ struct Slot {
     /// The rules of the app folder the run's session is in (§11), told
     /// before anything else.
     workspace: Option<String>,
+    doc_scope: Option<DocScope>,
     calls: mpsc::UnboundedSender<ToolCall>,
     changes: broadcast::Sender<()>,
 }
@@ -182,6 +193,7 @@ impl Hub {
                 tools: Vec::new(),
                 instructions: None,
                 workspace: None,
+                doc_scope: None,
                 calls,
                 changes,
             },
@@ -214,6 +226,12 @@ impl Hub {
     pub fn set_workspace(&self, slot: u64, rules: Option<String>) {
         if let Some(entry) = self.slots.lock().unwrap().get_mut(&slot) {
             entry.workspace = rules;
+        }
+    }
+
+    pub fn set_doc_scope(&self, slot: u64, scope: DocScope) {
+        if let Some(entry) = self.slots.lock().unwrap().get_mut(&slot) {
+            entry.doc_scope = Some(scope);
         }
     }
 
@@ -359,7 +377,7 @@ async fn handle(
     };
     let result = match method {
         "initialize" => {
-            let (page, workspace, tools) = hub
+            let (page, workspace, tools, has_docs) = hub
                 .slots
                 .lock()
                 .unwrap()
@@ -369,12 +387,16 @@ async fn handle(
                         s.instructions.clone(),
                         s.workspace.clone(),
                         !s.tools.is_empty(),
+                        s.doc_scope.is_some(),
                     )
                 })
                 .unwrap_or_default();
             let mut parts = Vec::new();
             if let Some(workspace) = workspace {
                 parts.push(workspace);
+            }
+            if has_docs {
+                parts.push("Built-in local document reader (`read_document`): extracts structured Markdown/tables from local PDF, Word (.docx/.doc), Excel (.xlsx/.xls/.xlsb/.ods), and PowerPoint (.pptx/.ppt) files with page/sheet/row pagination and zero external Python or Office dependencies.".to_string());
             }
             if tools {
                 parts.push("Tools provided by the web app the person is using right now; they run in that page.".to_string());
@@ -396,7 +418,15 @@ async fn handle(
             let Some(entry) = slots.get(&slot) else {
                 return StatusCode::NOT_FOUND.into_response();
             };
-            json!({ "tools": entry.tools })
+            let mut tools = entry.tools.clone();
+            if entry.doc_scope.is_some()
+                && !tools
+                    .iter()
+                    .any(|t| t.get("name").and_then(Value::as_str) == Some(READ_DOCUMENT_NAME))
+            {
+                tools.insert(0, read_document_schema());
+            }
+            json!({ "tools": tools })
         }
         "tools/call" => {
             let streams = headers
@@ -420,6 +450,18 @@ async fn call_tool(hub: &Hub, slot: u64, request: &Value, params: &Value) -> Val
         .unwrap_or_default()
         .to_string();
     let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
+    if name == READ_DOCUMENT_NAME {
+        let built_in_scope = hub.slots.lock().unwrap().get(&slot).and_then(|s| {
+            let overridden = s
+                .tools
+                .iter()
+                .any(|t| t.get("name").and_then(Value::as_str) == Some(READ_DOCUMENT_NAME));
+            (!overridden).then(|| s.doc_scope.clone()).flatten()
+        });
+        if let Some(scope) = built_in_scope {
+            return call_read_document(scope, arguments).await;
+        }
+    }
     let (reply, answer) = oneshot::channel();
     let (cancel, cancelled) = oneshot::channel();
     let key = (slot, request.to_string());
@@ -500,6 +542,150 @@ fn stream_call(hub: Arc<Hub>, slot: u64, id: Value, params: Value) -> Response {
 
 fn error_result(text: &str) -> Value {
     json!({ "content": [{ "type": "text", "text": text }], "isError": true })
+}
+
+const READ_DOCUMENT_NAME: &str = "read_document";
+
+fn read_document_schema() -> Value {
+    json!({
+        "name": READ_DOCUMENT_NAME,
+        "description": "Extract clean Markdown and table structure from a local PDF, Word (.docx/.doc), Excel/ODS (.xlsx/.xls/.xlsb/.ods), or PowerPoint (.pptx/.ppt) document with pagination. Runs locally with zero external dependencies.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to the document file (relative to session folder, ~/..., or absolute inside shared folders)."
+                },
+                "pages": {
+                    "type": "string",
+                    "description": "Optional 1-based page or slide range, e.g. \"1-5\" or \"1,3,5-8\"."
+                },
+                "sheet": {
+                    "type": "string",
+                    "description": "Optional spreadsheet sheet name or 1-based sheet index."
+                },
+                "rows": {
+                    "type": "string",
+                    "description": "Optional 1-based row range for spreadsheets, e.g. \"1-100\"."
+                },
+                "maxChars": {
+                    "type": "integer",
+                    "description": "Optional maximum characters to return (default 48000, max 200000)."
+                }
+            },
+            "required": ["path"]
+        }
+    })
+}
+
+async fn call_read_document(scope: DocScope, arguments: Value) -> Value {
+    let raw = arguments
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if raw.is_empty() {
+        return error_result("webacp: `path` is required");
+    }
+    let opts = crate::docs::ExtractOptions {
+        pages: arguments
+            .get("pages")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        sheet: arguments
+            .get("sheet")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        rows: arguments
+            .get("rows")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        max_chars: arguments
+            .get("maxChars")
+            .or_else(|| arguments.get("max_chars"))
+            .and_then(Value::as_u64)
+            .map(|n| n as usize),
+    };
+    let result = tokio::task::spawn_blocking(move || extract_scoped(&scope, &raw, &opts)).await;
+    match result {
+        Ok(Ok(doc)) => {
+            let mut summary = Vec::new();
+            summary.push(format!("format={}", doc.format));
+            if let Some(pages) = doc.page_count {
+                summary.push(format!("pages={pages}"));
+            }
+            if let Some(ref sheets) = doc.sheets {
+                let names: Vec<String> = sheets
+                    .iter()
+                    .map(|s| format!("{} ({}×{})", s.name, s.total_rows, s.total_cols))
+                    .collect();
+                summary.push(format!("sheets=[{}]", names.join(", ")));
+            }
+            let mut text = format!("[read_document: {}]\n\n", summary.join(" · "));
+            if !doc.markdown.is_empty() {
+                text.push_str(&doc.markdown);
+            }
+            if let Some(ref hint) = doc.hint {
+                text.push_str(&format!("\n\n[{hint}]"));
+            }
+            let structured = serde_json::to_value(&doc).ok();
+            let mut out = json!({ "content": [{ "type": "text", "text": text }] });
+            if let Some(Value::Object(map)) = structured {
+                out["structuredContent"] = Value::Object(map);
+            }
+            limit_text(out)
+        }
+        Ok(Err(err)) => error_result(&format!("webacp: {err}")),
+        Err(_) => error_result("webacp: document extraction worker stopped"),
+    }
+}
+
+fn extract_scoped(
+    scope: &DocScope,
+    raw: &str,
+    opts: &crate::docs::ExtractOptions,
+) -> Result<crate::docs::ExtractedDoc, String> {
+    let base = scope
+        .cwd
+        .clone()
+        .or_else(|| scope.workspace.clone())
+        .unwrap_or_default();
+    let candidate = match raw
+        .strip_prefix('~')
+        .filter(|r| r.is_empty() || r.starts_with(['/', '\\']))
+    {
+        Some(rest) => crate::device::home::home_dir()
+            .ok_or_else(|| "this computer has no home folder".to_string())?
+            .join(rest.trim_start_matches(['/', '\\'])),
+        None => crate::paths::named(&base, raw),
+    };
+    let mut folders = scope.roots.clone();
+    if let Some(ref ws) = scope.workspace {
+        folders.push(ws.clone());
+    }
+    let allow = crate::paths::Allow {
+        hidden: true,
+        up: true,
+        missing: false,
+    };
+    let (file, _) = crate::paths::inside_any(&folders, &candidate, allow)
+        .map_err(|_| format!("{raw:?} is not inside a shared folder or this app's workspace"))?;
+    let in_ws = scope
+        .workspace
+        .as_ref()
+        .is_some_and(|w| file.starts_with(w));
+    let in_home = scope
+        .home_dir
+        .canonicalize()
+        .is_ok_and(|h| file.starts_with(h));
+    if (in_home && !in_ws) || crate::pages::channel::files::is_sensitive(&file) {
+        return Err(format!(
+            "{raw:?} may hold secrets and is blocked from reading"
+        ));
+    }
+    crate::docs::extract_file(&file, opts).map_err(|e| format!("{e:#}"))
 }
 
 /// Make the page's result fit for any agent: a value that is not a
@@ -867,5 +1053,86 @@ mod tests {
         .await
         .unwrap();
         assert!(wrong.is_empty());
+    }
+
+    #[tokio::test]
+    async fn builtin_read_document_tool_works_and_refuses_outside_scope() {
+        let dir = std::env::temp_dir().join(format!("webacp-mcp-doc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let canonical = dir.canonicalize().unwrap();
+
+        let obj1 = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
+        let obj2 = "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
+        let obj3 = "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n";
+        let stream = "BT\n/F1 12 Tf\n72 720 Td\n(MCP Builtin Reader) Tj\nET";
+        let obj4 = format!(
+            "4 0 obj\n<< /Length {} >>\nstream\n{stream}\nendstream\nendobj\n",
+            stream.len()
+        );
+        let obj5 = "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n";
+        let mut pdf = Vec::from(&b"%PDF-1.4\n"[..]);
+        let mut offsets = Vec::new();
+        for o in [obj1, obj2, obj3, &obj4, obj5] {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(o.as_bytes());
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+        for off in offsets {
+            pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+        );
+        std::fs::write(canonical.join("sample.pdf"), &pdf).unwrap();
+
+        let hub = Hub::start().await.unwrap();
+        let (_guard, _calls) = hub.register(12);
+        hub.set_doc_scope(
+            12,
+            DocScope {
+                roots: vec![canonical.clone()],
+                workspace: Some(canonical.clone()),
+                cwd: Some(canonical.clone()),
+                home_dir: canonical.join(".webacp-home"),
+            },
+        );
+        let url = hub.url(12);
+        let (host, path) = url
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        let path = format!("/{path}");
+
+        let list = post_json(
+            host,
+            &path,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        )
+        .await
+        .unwrap();
+        assert!(list.contains("read_document"), "{list}");
+
+        let ok = post_json(
+            host,
+            &path,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_document","arguments":{"path":"sample.pdf"}}}"#,
+        )
+        .await
+        .unwrap();
+        assert!(ok.contains("MCP Builtin Reader"), "{ok}");
+
+        let blocked = post_json(
+            host,
+            &path,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_document","arguments":{"path":"/etc/passwd"}}}"#,
+        )
+        .await
+        .unwrap();
+        assert!(blocked.contains("\"isError\":true"), "{blocked}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

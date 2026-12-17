@@ -320,7 +320,7 @@ const CHANGES_EVERY: Duration = Duration::from_millis(300);
 
 mod access;
 mod call;
-mod files;
+pub(crate) mod files;
 mod folders;
 mod local;
 mod page;

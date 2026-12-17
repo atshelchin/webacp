@@ -3,15 +3,22 @@
 	import { untrack } from 'svelte';
 	import { lang, ui } from '#lib/i18n.ts';
 	import { cutText, jpeg } from '../../../../../clients/ts/attachments.ts';
-	import { formatSize } from '../files/files.ts';
+	import { formatSize, inferAttachmentMime, isText, MAX_BINARY_BYTES } from '../files/files.ts';
 	import Icon from '../ui/Icon.svelte';
 	import type { DeviceAction, ToolResult } from '../tools/tools.ts';
 	let {
 		request,
 		outcome,
 		agent,
+		uploadFile,
 		onfinish
-	}: { request: DeviceAction; outcome?: string; agent: string; onfinish: (outcome: string, result: ToolResult) => void } = $props();
+	}: {
+		request: DeviceAction;
+		outcome?: string;
+		agent: string;
+		uploadFile?: (file: File) => Promise<{ path: string; mime: string; size: number } | null>;
+		onfinish: (outcome: string, result: ToolResult) => void;
+	} = $props();
 
 	const MAX_SIDE = 1280;
 	const MAX_TEXT = 100_000;
@@ -80,11 +87,17 @@
 			if (file.type.startsWith('image/')) {
 				const bitmap = await createImageBitmap(file);
 				content.push({ type: 'text', text: `Image ${file.name} (${file.type}, ${file.size} bytes):` }, imageContent(shrink(bitmap, bitmap.width, bitmap.height)));
-			} else if (/^text\/|json|xml|csv|javascript|typescript|yaml|markdown/.test(file.type) || /\.(txt|md|csv|json|ts|js|py|rs|go|html|css|yml|yaml|xml|toml|log)$/i.test(file.name)) {
+			} else if (isText({ type: file.type, name: file.name })) {
 				const cut = cutText(await file.text(), MAX_TEXT);
 				content.push({ type: 'text', text: `File ${file.name}:\n\n${cut}` });
 			} else {
-				content.push({ type: 'text', text: `File ${file.name}: ${file.type || 'unknown type'}, ${file.size} bytes (not readable as text or image).` });
+				const mime = inferAttachmentMime(file.name, file.type);
+				const saved = uploadFile && file.size <= MAX_BINARY_BYTES ? await uploadFile(file) : null;
+				if (saved?.path) {
+					content.push({ type: 'text', text: `File ${file.name} (${saved.mime || mime}, ${saved.size} bytes), saved on this computer at ${saved.path}` });
+				} else {
+					content.push({ type: 'text', text: `File ${file.name}: ${mime || 'unknown type'}, ${file.size} bytes (not readable as text or image).` });
+				}
 			}
 		}
 		onfinish(t.filesSent(picked.length), { content });

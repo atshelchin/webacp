@@ -15,6 +15,41 @@ fn mode_allowed(spec: &crate::agents::AgentSpec, mode: Option<&str>) -> Result<(
     }
 }
 
+fn decode_uri_basename(uri: &str) -> String {
+    let tail = uri.rsplit('/').next().unwrap_or("");
+    let raw = tail.split(['?', '#']).next().unwrap_or("");
+    let mut bytes = Vec::with_capacity(raw.len());
+    let src = raw.as_bytes();
+    let mut i = 0;
+    while i < src.len() {
+        if src[i] == b'%'
+            && i + 2 < src.len()
+            && let (Some(hi), Some(lo)) = (hex_val(src[i + 1]), hex_val(src[i + 2]))
+        {
+            bytes.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        bytes.push(src[i]);
+        i += 1;
+    }
+    let decoded = String::from_utf8_lossy(&bytes).trim().to_string();
+    if decoded.is_empty() {
+        "attachment.bin".to_string()
+    } else {
+        decoded
+    }
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 impl Channel {
     /// Voice messages for an agent that does not take audio: heard on this
     /// computer when it has speech recognition (§18.5) and the recording
@@ -70,6 +105,86 @@ impl Channel {
                 Ok((_, note)) => note,
                 Err(error) => {
                     format!("[The person sent a voice message, but it could not be saved: {error}]")
+                }
+            };
+            *block = json!({ "type": "text", "text": text });
+        }
+    }
+
+    /// Save any binary `resource.blob` blocks inside `session/prompt` to this
+    /// computer and replace them with text notes naming the saved file path so
+    /// agents without binary `EmbeddedResource` support can read them locally,
+    /// without storing megabytes of base64 inside `.jsonl` conversation logs.
+    pub(super) fn file_attachments(&self, params: &mut Map<String, Value>) {
+        let Some(blocks) = params.get_mut("prompt").and_then(Value::as_array_mut) else {
+            return;
+        };
+        let has_blob = blocks.iter().any(|block| {
+            block.get("type").and_then(Value::as_str) == Some("resource")
+                && block
+                    .pointer("/resource/blob")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+        });
+        if !has_blob {
+            return;
+        }
+        let dir = match self.upload_dir() {
+            Ok(dir) => dir,
+            Err((_, err)) => {
+                tracing::warn!("attachment upload dir unavailable: {err}");
+                return;
+            }
+        };
+        for block in blocks.iter_mut() {
+            if block.get("type").and_then(Value::as_str) != Some("resource") {
+                continue;
+            }
+            let Some(blob) = block
+                .pointer("/resource/blob")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let uri = block
+                .pointer("/resource/uri")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let mime = block
+                .pointer("/resource/mimeType")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let raw_name = decode_uri_basename(uri);
+            let text = match Self::save_uploaded_bytes(&dir, &raw_name, mime.as_deref(), &blob) {
+                Ok(saved) => {
+                    let extracted = Self::pre_extract_upload(&saved);
+                    if let Some(ref ext) = extracted
+                        && let Some(md_path) = ext["mdPath"].as_str()
+                    {
+                        format!(
+                            "[Attached file {} ({}, {} bytes), saved on this computer at {}; extracted Markdown saved at {}]",
+                            saved.name,
+                            saved.mime,
+                            saved.size,
+                            saved.path.display(),
+                            md_path
+                        )
+                    } else {
+                        format!(
+                            "[Attached file {} ({}, {} bytes), saved on this computer at {}]",
+                            saved.name,
+                            saved.mime,
+                            saved.size,
+                            saved.path.display()
+                        )
+                    }
+                }
+                Err((_, error)) => {
+                    format!(
+                        "[The person attached {raw_name}, but it could not be saved on this computer: {error}]"
+                    )
                 }
             };
             *block = json!({ "type": "text", "text": text });
@@ -247,6 +362,15 @@ impl Channel {
         self.cfg
             .mcp
             .set_instructions(run.slot, self.instructions.clone());
+        self.cfg.mcp.set_doc_scope(
+            run.slot,
+            crate::agents::mcp::DocScope {
+                roots: self.cfg.roots(),
+                workspace: self.workspace(),
+                cwd: dir.clone(),
+                home_dir: self.cfg.home.dir().to_path_buf(),
+            },
+        );
         tracing::info!(
             channel = self.channel(),
             run = run.id,
@@ -335,6 +459,15 @@ impl Channel {
         let workspace = folder.map(|(dir, ..)| dir);
         let told = rules.is_some();
         self.cfg.mcp.set_workspace(run.slot, rules.clone());
+        self.cfg.mcp.set_doc_scope(
+            run.slot,
+            crate::agents::mcp::DocScope {
+                roots: self.cfg.roots(),
+                workspace: workspace.clone(),
+                cwd: Some(resolved.clone()),
+                home_dir: self.cfg.home.dir().to_path_buf(),
+            },
+        );
 
         // MCP servers: only the device's own endpoint for page tools.
         if let Some(Value::Array(given)) = params.get("mcpServers")

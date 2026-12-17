@@ -9,7 +9,41 @@
 	import { permission as notifyPermission, supported as notifySupported } from '../chat/notifications.ts';
 	import { pinnedMap, splitPinnedHistory, togglePin, unpin } from '../chat/pinned.ts';
 	import { said, type Chat, type HistoryEntry } from '../chat/chat.svelte.ts';
-	let { chat, onpick = () => {}, onopenpalette }: { chat: Chat; onpick?: () => void; onopenpalette?: () => void } = $props();
+	let {
+		chat,
+		width = 276,
+		defaultWidth = 276,
+		onresize,
+		onpick = () => {},
+		onopenpalette
+	}: {
+		chat: Chat;
+		width?: number;
+		defaultWidth?: number;
+		onresize?: (w: number, persist?: boolean) => void;
+		onpick?: () => void;
+		onopenpalette?: () => void;
+	} = $props();
+	let resizing = $state(false);
+	let dragStartX = 0;
+	let dragStartW = 276;
+	function startResize(e: PointerEvent) {
+		if (!onresize) return;
+		e.preventDefault();
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+		resizing = true;
+		dragStartX = e.clientX;
+		dragStartW = width;
+	}
+	function moveResize(e: PointerEvent) {
+		if (!resizing || !onresize) return;
+		onresize(dragStartW + (e.clientX - dragStartX), false);
+	}
+	function endResize(e: PointerEvent) {
+		if (!resizing || !onresize) return;
+		resizing = false;
+		onresize(dragStartW + (e.clientX - dragStartX), true);
+	}
 	let filterQuery = $state('');
 	let refreshing = $state(false);
 	async function refresh() {
@@ -107,7 +141,7 @@
 	});
 </script>
 
-<aside class="sidebar">
+<aside class="sidebar" class:resizing>
 	<div class="top">
 		<div class="brand-row">
 			<a class="brand" href="/"><LogoMark size={20} /><span>webacp</span></a>
@@ -194,13 +228,21 @@
 							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitEdit(); } else if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); } }}
 							onblur={commitEdit} />
 					{:else}
-						<button type="button" class="open" onclick={() => (chat.openHistory(entry), onpick())} ondblclick={() => startEdit(entry)} title="{entry.agentName} · {entry.record ? t.keptInAppFolder : entry.cwd}"
-							>{#if live}<span class="live {live}" title={live === 'waiting' ? t.liveWaiting : live === 'busy' ? t.liveBusy : t.liveRunning}></span>{/if}{#if entry.record}<span class="kept"><Icon name="data" size={12} /></span>{/if}<span class="entry-title demo-truncate">{said(entry.title)}</span>{#if entry.agentName}<span class="agent-tag">{entry.agentName}</span>{/if}</button
+						{@const fullTitle = said(entry.title)}
+						{@const dirName = !entry.record && entry.cwd ? entry.cwd.split(/[\\/]/).filter(Boolean).at(-1) : ''}
+						<button type="button" class="open" onclick={() => (chat.openHistory(entry), onpick())} ondblclick={() => startEdit(entry)} title="{fullTitle}{'\n'}{[entry.agentName, entry.record ? t.keptInAppFolder : entry.cwd].filter(Boolean).join(' · ')}"
+							><span class="entry-top"
+								>{#if live}<span class="live {live}" title={live === 'waiting' ? t.liveWaiting : live === 'busy' ? t.liveBusy : t.liveRunning}></span>{/if}<span class="entry-title demo-truncate">{fullTitle}</span></span
+							><span class="entry-sub"
+								>{#if entry.record}<span class="kept"><Icon name="data" size={11} /></span>{/if}{#if entry.agentName}<span class="agent-tag demo-truncate">{entry.agentName}</span>{/if}{#if dirName}<span class="dir-tag demo-truncate">· {dirName}</span>{/if}{#if pinned}<span class="pin-mark" aria-hidden="true"><Icon name="pin" size={10} /></span>{/if}</span
+							></button
 						>
-						<button type="button" class="pin-btn" class:on={pinned} onclick={() => togglePin(deviceKey, entry.sessionId)} aria-label={pinned ? t.unpinLabel : t.pinLabel} title={pinned ? t.unpin : t.pin}><Icon name="pin" size={12} /></button>
-						<button type="button" class="rename-btn" onclick={() => startEdit(entry)} aria-label={t.renameLabel} title={t.rename}><Icon name="pencil" size={13} /></button>
+						<div class="entry-actions">
+							<button type="button" class="pin-btn" class:on={pinned} onclick={() => togglePin(deviceKey, entry.sessionId)} aria-label={pinned ? t.unpinLabel : t.pinLabel} title={pinned ? t.unpin : t.pin}><Icon name="pin" size={12} /></button>
+							<button type="button" class="rename-btn" onclick={() => startEdit(entry)} aria-label={t.renameLabel} title={t.rename}><Icon name="pencil" size={13} /></button>
+							<button type="button" class="forget" onclick={() => requestForget(entry)} aria-label={t.removeLabel}><Icon name="x" size={13} /></button>
+						</div>
 					{/if}
-					<button type="button" class="forget" onclick={() => requestForget(entry)} aria-label={t.removeLabel}><Icon name="x" size={13} /></button>
 				</div>
 			{/each}
 		{:else}
@@ -247,10 +289,25 @@
 			</div>
 		{/if}
 	</div>
+	{#if onresize}
+		<div
+			class="sidebar-resizer"
+			role="separator"
+			aria-orientation="vertical"
+			aria-label={t.resizeSidebar}
+			title={t.resizeSidebar}
+			onpointerdown={startResize}
+			onpointermove={moveResize}
+			onpointerup={endResize}
+			onpointercancel={endResize}
+			ondblclick={() => onresize(defaultWidth, true)}
+		></div>
+	{/if}
 </aside>
 
 <style>
 	.sidebar {
+		position: relative;
 		background: var(--sidebar);
 		border-right: 1px solid var(--line);
 		display: flex;
@@ -258,6 +315,35 @@
 		min-height: 0;
 		padding: 12px 10px;
 		gap: 10px;
+	}
+	.sidebar.resizing {
+		user-select: none;
+	}
+	.sidebar-resizer {
+		position: absolute;
+		top: 0;
+		right: -3px;
+		bottom: 0;
+		width: 6px;
+		cursor: ew-resize;
+		z-index: 5;
+		touch-action: none;
+	}
+	.sidebar-resizer::after {
+		content: '';
+		position: absolute;
+		inset: 0 2px;
+		background: transparent;
+		transition: background-color 140ms ease;
+	}
+	.sidebar-resizer:hover::after,
+	.sidebar.resizing .sidebar-resizer::after {
+		background: var(--accent);
+	}
+	@media (max-width: 860px) {
+		.sidebar-resizer {
+			display: none;
+		}
 	}
 	.top {
 		display: grid;
@@ -382,42 +468,62 @@
 		font-weight: 600;
 	}
 	.entry {
+		position: relative;
+		--entry-bg: var(--sidebar);
 		display: flex;
 		align-items: center;
-		border-radius: 6px;
+		border-radius: 7px;
 	}
 	.entry:hover,
 	.entry.current {
+		--entry-bg: var(--hover);
 		background: var(--hover);
 	}
-	.entry.current .open {
+	.entry.current .entry-title {
 		font-weight: 550;
 	}
 	.entry.waiting {
-		background: color-mix(in srgb, #e5a00d 10%, transparent);
+		--entry-bg: color-mix(in srgb, #e5a00d 10%, var(--sidebar));
+		background: var(--entry-bg);
 	}
 	.open {
 		all: unset;
 		flex: 1;
 		min-width: 0;
 		display: flex;
-		align-items: center;
-		padding: 7px 8px;
-		font-size: 13.5px;
+		flex-direction: column;
+		gap: 2px;
+		padding: 6px 8px;
 		cursor: pointer;
+	}
+	.entry-top {
+		display: flex;
+		align-items: center;
+		min-width: 0;
 	}
 	.entry-title {
 		flex: 1;
 		min-width: 0;
+		font-size: 13.5px;
+		line-height: 1.35;
 	}
-	.agent-tag {
-		font-size: 10.5px;
+	.entry-sub {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		min-width: 0;
+		font-size: 11px;
+		line-height: 1.25;
 		color: var(--muted);
-		margin-left: 6px;
-		max-width: 68px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	}
+	.agent-tag,
+	.dir-tag {
+		min-width: 0;
+	}
+	.pin-mark {
+		display: inline-flex;
+		align-items: center;
+		color: var(--accent);
 		flex: none;
 	}
 	.loop {
@@ -489,33 +595,48 @@
 	}
 	.kept {
 		display: inline-flex;
-		vertical-align: -1px;
-		margin-right: 6px;
 		color: var(--muted);
+		flex: none;
+	}
+	.entry-actions {
+		position: absolute;
+		right: 4px;
+		top: 50%;
+		transform: translateY(-50%);
+		display: inline-flex;
+		align-items: center;
+		gap: 1px;
+		padding: 2px 2px 2px 18px;
+		border-radius: 6px;
+		background: linear-gradient(90deg, transparent 0%, var(--entry-bg) 28%, var(--entry-bg) 100%);
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 120ms ease;
+	}
+	.entry:hover .entry-actions,
+	.entry:focus-within .entry-actions {
+		opacity: 1;
+		pointer-events: auto;
 	}
 	.forget,
 	.rename-btn,
 	.pin-btn {
 		all: unset;
 		cursor: pointer;
-		padding: 4px 6px;
+		padding: 4px 5px;
+		border-radius: 4px;
 		color: var(--muted);
-		visibility: hidden;
 		display: flex;
 		align-items: center;
 	}
 	.pin-btn.on {
-		visibility: visible;
 		color: var(--accent);
-	}
-	.entry:hover :is(.forget, .rename-btn, .pin-btn),
-	.entry:focus-within :is(.forget, .rename-btn, .pin-btn) {
-		visibility: visible;
 	}
 	.pin-btn:hover,
 	.rename-btn:hover,
 	.forget:hover {
 		color: var(--text);
+		background: color-mix(in srgb, var(--text) 7%, transparent);
 	}
 	.undo-bar {
 		display: flex;
@@ -558,10 +679,9 @@
 		color: var(--text);
 	}
 	@media (hover: none) {
-		.forget,
-		.rename-btn,
-		.pin-btn {
-			visibility: visible;
+		.entry.current .entry-actions {
+			opacity: 1;
+			pointer-events: auto;
 		}
 	}
 	.notify-hint {

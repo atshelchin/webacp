@@ -21,6 +21,8 @@ export interface RuntimeOptions {
 	allowedOrigins?: string[];
 	/** false: agent-written `widget` (and `model`) blocks never run; they show a notice instead. */
 	widgets?: boolean;
+	/** Zero-token Bun TypeScript App API bridge (`_webacp/api`). */
+	api?(req: { path: string; method?: string; query?: Record<string, string>; body?: Json }): Promise<{ status: number; ok: boolean; body: unknown }>;
 	/** Trusted confirmation UI; defaults to window.confirm. */
 	confirm?(message: string): Promise<boolean>;
 	onToast?(text: string, tone: string): void;
@@ -386,6 +388,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
 		onError,
 		allowedOrigins: o.allowedOrigins,
 		widgets: o.widgets,
+		api: o.api,
 		run: async (action, source) => {
 			try {
 				await runActions(action, { ...env, source });
