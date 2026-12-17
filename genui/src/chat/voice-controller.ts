@@ -107,6 +107,8 @@ export class VoiceController implements Voice {
 		this.working = computed(() => {
 			const tool = c.thread.lastTool.get();
 			if (!tool || !unfinished(tool.status) || !c.busy.get()) return '';
+			// Writing a block for the page (it can take a while: the block is in the call).
+			if (tool.own === 'ui_render' || tool.own === 'ui_patch') return 'show';
 			return WORK[tool.toolKind ?? ''] ?? 'other';
 		});
 		this.needsChat = c.thread.needsChat;

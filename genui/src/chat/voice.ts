@@ -6,7 +6,7 @@
 import { loadOnce } from '../load-once.ts';
 import { encodeWav, SentenceStream, speechText } from '../../../clients/ts/voice.ts';
 import { alignUnits, decodeClip, readWords, timingsFromWords } from './align.ts';
-import { type Span, type Timing, type UnitShape, languageFor, proportionalTimings, speechTimings, unitShapes, wordUnits } from './speech-text.ts';
+import { type Span, type Timing, type UnitShape, estimateSeconds, languageFor, proportionalTimings, speechTimings, splitSentences, unitShapes, wordUnits } from './speech-text.ts';
 import type { AudioOut, MicLike, MicOptions, Recording, RecorderLike } from './types.ts';
 import { type RankedVoice, type VoiceLike, loadVoices, localFallback, pickVoice } from './voices.ts';
 import { base64, RATE, VOICE_IN, sharedAudio, unbase64, unlockAudio } from './voice-base.ts';
@@ -1048,6 +1048,29 @@ export function browserAudioOut(language: () => string): AudioOut {
 }
 
 /**
+ * The sentence of `text` at `share` (0–1) of the time it takes to say, never before sentence `min`.
+ * A text of one sentence is itself.
+ */
+export function sentenceAt(text: string, share: number, min = 0): { text: string; index: number } {
+	const lang = languageFor(text, 'en');
+	const spans = splitSentences(text, lang);
+	if (spans.length < 2) return { text, index: 0 };
+	const weights = spans.map((s) => Math.max(0.2, estimateSeconds(text.slice(s.start, s.end), lang)));
+	const total = weights.reduce((a, b) => a + b, 0);
+	let index = spans.length - 1;
+	for (let i = 0, sum = 0; i < spans.length; i++) {
+		sum += weights[i]!;
+		if (share * total < sum) {
+			index = i;
+			break;
+		}
+	}
+	index = Math.min(spans.length - 1, Math.max(index, min));
+	const s = spans[index]!;
+	return { text: text.slice(s.start, s.end).trim(), index };
+}
+
+/**
  * The computer's voice in a voice call (webacp docs/notes/voice-call.md): 16-bit PCM pieces
  * (`_webacp/speech/audio`), played back to back with Web Audio as they come; it lowers
  * its voice while someone may be talking over it, stops at once, and says which piece
@@ -1057,11 +1080,15 @@ export class PcmPlayer {
 	#context: AudioContext;
 	#gain: GainNode;
 	#next = 0;
-	#queued: { node: AudioBufferSourceNode; stream: string; seq: number; start: number; end: number; text: string }[] = [];
+	#queued: { node: AudioBufferSourceNode; stream: string; seq: number; start: number; end: number; text: string; from: number }[] = [];
 	#analyser: AnalyserNode;
 	#samples: Float32Array<ArrayBuffer>;
 	/** The sentence each stream is saying, as its pieces come (a sentence's first piece carries its text). */
 	#sentence = new Map<string, string>();
+	/** When each stream's current text started playing. */
+	#from = new Map<string, number>();
+	/** The furthest sentence shown of a text (the estimate never steps back as more pieces come). */
+	#shown = { from: -1, index: 0 };
 
 	/** Its own context, closed with it; else one made in the tap that started the call (iOS lets only those play). */
 	#own: boolean;
@@ -1081,7 +1108,8 @@ export class PcmPlayer {
 
 	/** One piece (base64 16-bit little-endian mono at `rate`), after the ones before. */
 	play(stream: string, seq: number, data: string, rate: number, text?: string) {
-		if (typeof text === 'string' && text.trim()) this.#sentence.set(stream, text.trim());
+		const fresh = typeof text === 'string' && !!text.trim();
+		if (fresh) this.#sentence.set(stream, text.trim());
 		const sentence = this.#sentence.get(stream) ?? '';
 		const bytes = unbase64(data);
 		const samples = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
@@ -1097,7 +1125,8 @@ export class PcmPlayer {
 		const start = Math.max(now + 0.03, this.#next);
 		node.start(start);
 		this.#next = start + buffer.duration;
-		const piece = { node, stream, seq, start, end: this.#next, text: sentence };
+		if (fresh || !this.#from.has(stream)) this.#from.set(stream, start);
+		const piece = { node, stream, seq, start, end: this.#next, text: sentence, from: this.#from.get(stream)! };
 		this.#queued.push(piece);
 		node.onended = () => {
 			const at = this.#queued.indexOf(piece);
@@ -1124,7 +1153,14 @@ export class PcmPlayer {
 	/** The sentence being said now ('' between sentences). */
 	saying(): string {
 		const now = this.#context.currentTime;
-		return this.#queued.find((q) => q.start <= now && now < q.end)?.text ?? '';
+		const p = this.#queued.find((q) => q.start <= now && now < q.end);
+		if (!p) return '';
+		// The computer may send several sentences as one text: the one at the share of its sound played so far.
+		let end = p.end;
+		for (const q of this.#queued) if (q.stream === p.stream && q.from === p.from) end = Math.max(end, q.end);
+		const at = sentenceAt(p.text, (now - p.from) / Math.max(0.001, end - p.from), this.#shown.from === p.from ? this.#shown.index : 0);
+		this.#shown = { from: p.from, index: at.index };
+		return at.text;
 	}
 
 	/** Something is playing or waiting to. */

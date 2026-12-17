@@ -3134,6 +3134,10 @@ export class ConversationImpl implements Conversation {
 	/** Calls left running when a turn ends (an agent that never reported their end): stopped. */
 	#settleTools() {
 		this.thread.replaceWhere((i) => i.kind === 'tool' && unfinished(i.status) ? { ...i, status: STOPPED } : undefined);
+		// A permission request belongs to its turn: once the turn is over nobody waits for the answer.
+		// (Claude Code, cancelled mid-request by a person talking in a call, drops its own request and
+		// ends the turn; the card would wait 5 minutes.) Answered `cancelled`: a late answer is ignored.
+		this.#dropPermissions(true);
 	}
 
 	// ---- Permission requests (answered in the page, §3.5) -----------------------------------

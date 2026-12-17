@@ -37,6 +37,7 @@ const more = {
 	voiceWorkSearch: 'Searching…',
 	voiceWorkFetch: 'Looking it up…',
 	voiceWorkThink: 'Thinking…',
+	voiceWorkShow: 'Putting it on the screen…',
 	voiceInterrupt: 'Interrupt',
 	voiceSendNow: 'Send now',
 	voiceStopAgent: 'Stop the agent',

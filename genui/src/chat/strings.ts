@@ -42,7 +42,7 @@ const en = {
 	pairDeviceOutdated: "That computer's webacp is older than this page's pairing check: run `webacp update` there, then pair again.",
 	pairChanged: "Something between this page and the computer changed the computer's key during the check. Nothing was added; try again, and if it happens again, do not use this relay.",
 	needsKey: '{device} was paired before this page kept its key, and every connection is encrypted now: pair it again.',
-	revoked: '{device}: {reason}',
+	revoked: '{device} no longer accepts this browser: its pairing was removed on that computer. Connect it again to go on.',
 	relayNotAllowed: 'This app does not connect through {relay}. Use an invitation for {allowed}, or a pairing code.',
 	// permission outcomes
 	cancelled: 'Cancelled',

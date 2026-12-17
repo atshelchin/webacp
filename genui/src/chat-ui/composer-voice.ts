@@ -117,7 +117,7 @@ type Look = 'starting' | 'listening' | 'hearing' | 'thinking' | 'speaking' | 'mu
  */
 export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 	const { s, hub, voiceRow } = o;
-	const work: Record<string, string> = { execute: s.voiceWorkExecute, read: s.voiceWorkRead, edit: s.voiceWorkEdit, search: s.voiceWorkSearch, fetch: s.voiceWorkFetch, think: s.voiceWorkThink };
+	const work: Record<string, string> = { execute: s.voiceWorkExecute, read: s.voiceWorkRead, edit: s.voiceWorkEdit, search: s.voiceWorkSearch, fetch: s.voiceWorkFetch, think: s.voiceWorkThink, show: s.voiceWorkShow };
 	/** The one action the moment calls for: send what was said, interrupt, stop the agent, or try again. */
 	const primary = () => cv.voice.tap();
 

@@ -564,6 +564,17 @@ if (params.has('narrow')) {
 		const nodes = [...view.el.querySelectorAll('[data-item-id]')];
 		equal(nodes.length, 301, 'all items');
 		assert(!view.el.querySelector('img[src="x"]') && view.el.querySelector('.c-tool-title')!.textContent!.startsWith('<img'), 'a hostile tool title is text');
+		// A block being written says so in the present; once written, in the past.
+		const render = { kind: 'tool', id: 99_998, callId: 'r', title: 'mcp__webacp__ui_render', own: 'ui_render', status: 'in_progress', content: [] } as Item;
+		items.set([...list, render]);
+		await tick();
+		const renderTitle = () => view.el.querySelector('[data-item-id="99998"] .c-tool-title')?.textContent;
+		equal(renderTitle(), p.ui.ctx.s.ownRenderNow, 'a running render: present tense');
+		items.set([...list, { ...render, status: 'failed' } as Item]);
+		await tick();
+		equal(renderTitle(), p.ui.ctx.s.ownRender, 'a finished render: past tense');
+		items.set(list);
+		await tick();
 		busy.set(true);
 		const t1 = performance.now();
 		let text = 'A first paragraph.\n\nStreaming';

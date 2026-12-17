@@ -1733,4 +1733,9 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 .c-user-actions { margin: -2px -6px 0 0; }
 .c-user:focus-within .c-user-actions { opacity: 1; }
 @media (hover: hover) { .c-user:hover .c-user-actions { opacity: 1; } }
-@media (hover: none) { .c-user-actions { display: none; } }
+@media (hover: none) {
+	.c-user-actions { display: none; }
+	/* A long press opens copy / edit: no text selection and no system callout under the finger. */
+	.c-user .c-bubble { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform 160ms var(--ease); }
+	.c-user .c-bubble:active { transform: scale(0.98); }
+}

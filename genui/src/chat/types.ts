@@ -534,7 +534,7 @@ export interface Voice {
 	tap(): void;
 	/** Mute / unmute the mic during a voice conversation. */
 	toggleMute(): void;
-	/** What the agent is doing, as a kind of work (never its command), for the voice bar: execute | read | edit | search | fetch | think | other, or '' when idle. */
+	/** What the agent is doing, as a kind of work (never its command), for the voice bar: execute | read | edit | search | fetch | think | show (a block for the page) | other, or '' when idle. */
 	readonly working: ReadonlySignal<string>;
 	/** A form or a device card waits in the chat. */
 	readonly needsChat: ReadonlySignal<boolean>;

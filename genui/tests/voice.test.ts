@@ -30,6 +30,7 @@ import {
 	keepSamples,
 	openBrowserMic,
 	patienceFor,
+	sentenceAt,
 	voicing,
 } from '../src/chat/voice.ts';
 import type { ChatEnv, MicLike, Recording } from '../src/chat/types.ts';
@@ -143,6 +144,20 @@ function setup(mic: MicLike | ChatEnv['openMic'], mode: 'pause' | 'auto' = 'paus
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
+
+describe('the call caption: the sentence being said', () => {
+	const reply = '好，我们现在就开始。德语里最常用的问候，按时间分三个：早上说 Guten Morgen，意思是“早上好”。白天说 Guten Tag，意思是“你好”。晚上说 Guten Abend。';
+	test('several sentences sent as one text: the one at the share played, never the whole text', () => {
+		expect(sentenceAt(reply, 0).text).toBe('好，我们现在就开始。');
+		expect(sentenceAt(reply, 0.5).text).toStartWith('德语里最常用的问候');
+		expect(sentenceAt(reply, 0.99).text).toBe('晚上说 Guten Abend。');
+		for (const share of [0, 0.3, 0.6, 0.9]) expect(sentenceAt(reply, share).text.length).toBeLessThan(reply.length);
+	});
+	test('it never steps back (more pieces arriving make the share smaller); one sentence is itself', () => {
+		expect(sentenceAt(reply, 0.05, 2)).toMatchObject({ index: 2, text: '白天说 Guten Tag，意思是“你好”。' });
+		expect(sentenceAt('Just one sentence here.', 0.6)).toEqual({ text: 'Just one sentence here.', index: 0 });
+	});
+});
 
 describe('voice controller: publish rate', () => {
 	test('a voice message: one bar per ~70 ms (the loudest frame since the last), not one per frame', async () => {

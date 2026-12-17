@@ -11,7 +11,7 @@ import {
 } from '../../chat/index.ts';
 import type { UserItem } from '../../chat/types.ts';
 import { t } from '../../i18n/i18n.ts';
-import { copyButton, h, icon, iconButton } from '../dom.ts';
+import { copyButton, copyText, h, icon, iconButton, onLongPress, openMenuAt } from '../dom.ts';
 import type { ItemFactory } from './types.ts';
 import type { VoiceBubble } from './voice.ts';
 
@@ -109,9 +109,25 @@ export const userView: ItemFactory<UserItem> = (item, _place, ctx) => {
 			parts.push(voice.view.el);
 		}
 		if (next.text) {
-			parts.push(h('div', 'c-bubble', next.text));
+			const bubble = h('div', 'c-bubble', next.text);
+			parts.push(bubble);
 			// On hover (or focus): copy it, or put it back in the message box to change and send again.
+			// A phone has no hover: a long press on the bubble opens the same two.
 			const text = next.text;
+			onLongPress(bubble, () =>
+				openMenuAt(
+					bubble,
+					[
+						{
+							label: s.copyMessage,
+							icon: 'copy',
+							run: () => void copyText(text).then((ok) => ok && ctx.toast(s.copied)),
+						},
+						{ label: s.editMessage, icon: 'pencil', run: () => ctx.fill(text) },
+					],
+					{ align: 'end', label: s.copyMessage },
+				),
+			);
 			const edit = iconButton('pencil', s.editMessage, () => ctx.fill(text), 'c-icon-btn c-small', 15);
 			parts.push(h('div', 'c-msg-actions c-user-actions', copyButton(() => text, { copy: s.copyMessage, copied: s.copied }), edit));
 		}

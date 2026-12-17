@@ -122,6 +122,16 @@ describe('items', () => {
 		c.busy.set(false);
 	});
 
+	test('a block being written for the page is its own kind of work in a call', async () => {
+		const { c } = await ready();
+		c.busy.set(true);
+		const tool = c.thread.push({ kind: 'tool', callId: '2', title: 'mcp__webacp__ui_render', toolKind: 'other', own: 'ui_render', status: 'in_progress', content: [] });
+		expect(c.voice.working.peek()).toBe('show');
+		c.thread.update<ToolItem>(tool.id, () => ({ status: 'completed' }));
+		expect(c.voice.working.peek()).toBe('');
+		c.busy.set(false);
+	});
+
 	test('a closed thought stays closed at time zero, with one search between bulk replacements', () => {
 		let now = 0, reads = 0;
 		const thread = new Thread(() => now);

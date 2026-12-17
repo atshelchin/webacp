@@ -1434,7 +1434,7 @@ export function scriptAgent(world: World, delay = 120, o: { tasks?: boolean; pus
 //
 // Prompts are read for lines starting with "!" (the last text block wins; the
 // first prompt's guide block is ignored):
-//   !say <text>            agent_message_chunk(s)          !think <text>   a thought
+//   !say <text>            agent_message_chunk(s) (\\n: a line break)         !think <text>   a thought
 //   !tool <name> <json>    a page tool call (permission, tools/call, update), result in state.toolResults
 //   !claude <name> <json>  the same, shaped as Claude Code reports it (claudeTool)
 //   !cancel-tool <name> <json>  the same, cancelled by the agent after 40 ms
@@ -1954,7 +1954,8 @@ export function chatAgent(world: World, o: { loadSession?: boolean; promptCaps?:
 			const [cmd, ...rest] = line.slice(1).split(' ');
 			const arg = rest.join(' ');
 			if (cmd === 'say') {
-				for (const part of arg.match(/.{1,12}/g) ?? []) await say(part);
+				// "\\n" in the line is a line break (a reply in Markdown, on one "!" line).
+				for (const part of arg.replace(/\\n/g, '\n').match(/[\s\S]{1,12}/g) ?? []) await say(part);
 			} else if (cmd === 'think') await update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: arg } });
 			else if (cmd === 'tool' || cmd === 'cancel-tool') {
 				const [name, ...json] = arg.split(' ');

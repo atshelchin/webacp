@@ -362,6 +362,49 @@ export function shortcut(key: string, shift = false): string {
 /** Whether the device has a touch screen and no fine pointer (Enter makes a new line there). */
 export const touchDevice = () => typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches;
 
+/**
+ * A finger held still on `el` for about half a second runs `run` (a phone's way to
+ * the actions a mouse finds on hover). A move, a lift or a scroll cancels it; the
+ * click that follows a long press is swallowed.
+ */
+export function onLongPress(el: HTMLElement, run: () => void, ms = 450): void {
+	let timer = 0;
+	let start: { x: number; y: number } | null = null;
+	let fired = false;
+	const cancel = () => {
+		clearTimeout(timer);
+		start = null;
+	};
+	el.addEventListener('pointerdown', (e) => {
+		if (e.pointerType !== 'touch') return;
+		fired = false;
+		start = { x: e.clientX, y: e.clientY };
+		timer = window.setTimeout(() => {
+			start = null;
+			fired = true;
+			navigator.vibrate?.(8);
+			run();
+		}, ms);
+	});
+	el.addEventListener('pointermove', (e) => {
+		if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) cancel();
+	});
+	for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const) el.addEventListener(type, cancel);
+	el.addEventListener('contextmenu', (e) => {
+		if (fired || start) e.preventDefault();
+	});
+	el.addEventListener(
+		'click',
+		(e) => {
+			if (!fired) return;
+			fired = false;
+			e.preventDefault();
+			e.stopPropagation();
+		},
+		true,
+	);
+}
+
 /** Places `list` in `parent` in order, moving only nodes that are out of place. */
 export function placeInOrder(parent: Node, nodes: Node[], before: Node | null = null): void {
 	let ref: Node | null = before;

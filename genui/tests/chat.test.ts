@@ -182,7 +182,7 @@ describe('lifecycle', () => {
 		await until(() => c.status.peek() === 'online');
 		world.conns.at(-1)!.ws.send(JSON.stringify({ jsonrpc: '2.0', method: '_webacp/closed', params: { code: 4003, reason: 'The device revoked this pairing' } }));
 		await until(() => !hub.device.peek(), 'forgotten');
-		expect(hub.pairing.peek()).toMatchObject({ state: 'ended', note: 'test-mac: The device revoked this pairing' });
+		expect(hub.pairing.peek()).toMatchObject({ state: 'ended', note: 'test-mac no longer accepts this browser: its pairing was removed on that computer. Connect it again to go on.' });
 		expect(c.indicator.peek()).toBe('unpaired');
 	});
 });

@@ -243,6 +243,30 @@ describe('a voice call on the computer: the conversation', () => {
 		expect(c.items.peek().at(-1)).toMatchObject({ kind: 'user', text: '不行' });
 	});
 
+	test('a turn that ends with a card still open closes the card: nobody waits for that answer any more', async () => {
+		const { c, world } = await ready({ calls: true });
+		await c.startCall({ pause: 1.5, endOn: 'pause' });
+		const conn = world.conns.at(-1)!;
+		const sessionId = c.sessionId.peek();
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/heard', params: { turn: 'webacp-call-1-1', text: 'note that down' } });
+		await until(() => c.busy.peek(), 'busy');
+		const asked = conn.request('session/request_permission', {
+			sessionId,
+			toolCall: { toolCallId: 'w1', title: 'cat >> notes.md', kind: 'edit' },
+			options: [
+				{ optionId: 'once', name: 'Yes', kind: 'allow_once' },
+				{ optionId: 'no', name: 'No', kind: 'reject_once' },
+			],
+		});
+		await until(() => c.waitingItem.peek()?.kind === 'permission', 'the card');
+		// The person talked on; the computer cancelled the turn and Claude Code gave its request up.
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/turn_ended', params: { turn: 'webacp-call-1-1', stopReason: 'cancelled' } });
+		await until(() => !c.busy.peek(), 'over');
+		expect(c.waitingItem.peek()?.kind).not.toBe('permission');
+		expect(c.items.peek().find((i) => i.kind === 'permission')).toMatchObject({ answer: expect.any(String) });
+		expect(await asked).toMatchObject({ result: { outcome: { outcome: 'cancelled' } } });
+	});
+
 	test('dictated words go to the box, never to the agent as a turn', async () => {
 		const { c, world } = await ready({ calls: true });
 		await c.startCall({ pause: 1.5, endOn: 'pause', dictate: true });

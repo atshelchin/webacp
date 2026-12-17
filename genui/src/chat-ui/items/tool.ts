@@ -55,7 +55,11 @@ export const toolView: ItemFactory<ToolItem> = (item, _place, ctx) => {
 
 	function label(): string {
 		if (!item.own) return item.title || '…';
-		const own: Record<string, string> = { ui_render: s.ownRender, ui_patch: s.ownPatch, ui_get: s.ownGet, ui_guide: s.ownGuide, set_conversation_title: s.ownTitle };
+		// While it runs, in the present ("Making an interface…"); once done, in the past.
+		const running = !done(item.status) && !failed(item.status) && !stopped(item.status);
+		const own: Record<string, string> = running
+			? { ui_render: s.ownRenderNow, ui_patch: s.ownPatchNow, ui_get: s.ownGetNow, ui_guide: s.ownGuideNow, set_conversation_title: s.ownTitleNow }
+			: { ui_render: s.ownRender, ui_patch: s.ownPatch, ui_get: s.ownGet, ui_guide: s.ownGuide, set_conversation_title: s.ownTitle };
 		if (own[item.own]) return own[item.own]!;
 		const info = ctx.hub.tools.peek().find((x) => x.name === item.own);
 		return info?.label ?? item.own;
