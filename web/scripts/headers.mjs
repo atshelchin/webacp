@@ -49,16 +49,30 @@ const pages = [
 	{ route: '/console', file: 'console.html', analytics: true },
 	{ route: '/demo', file: 'demo.html', analytics: true }
 ];
+// Each response must get exactly one Content-Security-Policy: browsers enforce every one they get, so a strict
+// policy from `/*` next to a page's own would block the page's start-up script. Cloudflare does not always detach a
+// `/*` header for a page (`! Content-Security-Policy` left `/` with both, and the landing page never started), so
+// `/*` carries no policy: pages get theirs below, every other built file the locked-down one.
+const LOCKED = "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
 let text = '\n# === webacp: security headers (scripts/headers.mjs) ===\n';
-text += `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'\n`;
+text += `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n`;
 for (const page of pages) {
 	if (!fs.existsSync(path.join(out, page.file))) throw new Error(`${page.file} was not built`);
 	const csp = strict(inlineHashes(page.file), page);
-	text += `${page.route}\n  ! Content-Security-Policy\n  Content-Security-Policy: ${csp}\n  ! X-Content-Type-Options\n  X-Content-Type-Options: nosniff\n  ! Referrer-Policy\n  Referrer-Policy: strict-origin-when-cross-origin\n`;
+	text += `${page.route}\n  Content-Security-Policy: ${csp}\n`;
 }
+const pageFiles = new Set(pages.map((p) => p.file));
+const locked = new Set();
+for (const file of fs.readdirSync(out, { recursive: true, withFileTypes: true })) {
+	if (!file.isFile()) continue;
+	const rel = path.relative(out, path.join(file.parentPath, file.name)).split(path.sep).join('/');
+	if (rel === '_headers' || rel.startsWith('.') || pageFiles.has(rel)) continue;
+	locked.add(rel.startsWith('_app/') ? '/_app/*' : `/${rel}`);
+}
+for (const route of [...locked].sort()) text += `${route}\n  Content-Security-Policy: ${LOCKED}\n`;
 for (const doc of ['llms.txt', 'llms-full.txt']) {
 	if (!fs.existsSync(path.join(out, doc))) throw new Error(`${doc} was not built`);
-	text += `/${doc}\n  ! Content-Type\n  Content-Type: text/plain; charset=utf-8\n  ! X-Content-Type-Options\n  X-Content-Type-Options: nosniff\n`;
+	text += `/${doc}\n  ! Content-Type\n  Content-Type: text/plain; charset=utf-8\n`;
 }
 text += `/service-worker.js\n  Cache-Control: no-cache\n`;
 fs.appendFileSync(path.join(out, '_headers'), text);
