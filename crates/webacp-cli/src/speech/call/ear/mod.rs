@@ -41,6 +41,10 @@ const BARGE_GAP_MS: f64 = 500.0;
 /// Sustained speech duration after barge interrupt before emitting a hard commit
 /// (skipping pause/resume backchannel recovery).
 const BARGE_HARD_COMMIT_MS: f64 = 800.0;
+/// For this long after its voice stopped (a pause between its sentences, a tool it runs between them) a
+/// sound must be as loud as over its voice to count: the room still rings, the speaker's tail comes back.
+/// Measured on a laptop's own speakers: the tails were 0.085-0.097, over VOICE_IN; a person cutting in, 0.84.
+const BARGE_AFTER_VOICE_MS: f64 = 10_000.0;
 /// The threshold stays this many times over the echo the mic still hears …
 const ECHO_MARGIN: f32 = 2.0;
 /// … held at its peak, fading with this time constant …
@@ -236,6 +240,8 @@ enum Verdict {
 #[derive(Default)]
 struct Barge {
     playing_since: Option<f64>,
+    /// When its voice last played.
+    played_at: Option<f64>,
     stopped_at: Option<f64>,
     echo: f32,
     ducked: bool,
@@ -246,8 +252,11 @@ struct Barge {
 }
 
 impl Barge {
-    fn threshold(&self) -> f32 {
-        let base = if self.playing || self.echo > VOICE_IN / ECHO_MARGIN {
+    fn threshold(&self, now: f64) -> f32 {
+        let lately = self
+            .played_at
+            .is_some_and(|at| now - at < BARGE_AFTER_VOICE_MS);
+        let base = if self.playing || lately || self.echo > VOICE_IN / ECHO_MARGIN {
             BARGE_IN
         } else {
             VOICE_IN
@@ -271,11 +280,12 @@ impl Barge {
             }
         } else {
             self.stopped_at = None;
+            self.played_at = Some(now);
             if self.playing_since.is_none() {
                 self.playing_since = Some(now);
             }
         }
-        let threshold = self.threshold();
+        let threshold = self.threshold(now);
         if !self.ducked {
             // Its own voice starting: learn how much comes back, judge nothing.
             if let Some(since) = self.playing_since
@@ -292,6 +302,14 @@ impl Barge {
                 }
                 return None;
             }
+            tracing::debug!(
+                level,
+                threshold,
+                echo = self.echo,
+                playing,
+                since = self.playing_since.map(|s| now - s),
+                "barge: over the threshold"
+            );
             self.ducked = true;
             self.voiced = dt;
             self.quiet = 0.0;

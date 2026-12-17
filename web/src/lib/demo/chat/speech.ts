@@ -3,7 +3,7 @@
 // or the browser's), and the voice conversation that speaks each reply as it
 // streams.
 
-import { DeviceVoice, playEarcon, Sentences, voicePrefs, type BargeInMode, type Recording } from '../voice/voice.ts';
+import { cueSounding, DeviceVoice, playEarcon, Sentences, voicePrefs, type BargeInMode, type Recording } from '../voice/voice.ts';
 import type { DeviceInfo, Item, Queued, SpeechInfo, SpeechInstall } from './types.ts';
 import { ChatPart, message, nextId } from './util.ts';
 
@@ -155,6 +155,8 @@ export class Speech extends ChatPart {
 		const chat = this.chat;
 		if (!chat.callActive || !chat.conn) return;
 		const playing = this.#voice?.playingNow();
+		// Our own cue in the room (the computer would hear it as someone talking, even cut in): silence instead.
+		if (cueSounding()) data = silentLike(data);
 		chat.conn.notify('_webacp/voice/hear', { data, ...(playing ? { playing } : {}) });
 	}
 
@@ -564,4 +566,18 @@ export function spokenAnswer(text: string): 'yes' | 'always' | 'no' | null {
 	if (any(['不行', '不要', '不可以', '不允许', '拒绝', '不对', '不好', '先别', '别做', '别运行', '不用', '算了', 'no', 'nope', 'deny', 'dont', 'reject', 'cancel'])) return 'no';
 	if (any(['可以', '允许', '同意', '好的', '好', '行', '确定', '没问题', '继续', '去吧', '是的', '对', 'yes', 'yeah', 'yep', 'allow', 'ok', 'okay', 'sure', 'go ahead', 'do it', 'approve'])) return 'yes';
 	return null;
+}
+
+/** Base64 PCM of silence as long as `data` (cached by length: the pieces are all about the same). */
+const silences = new Map<number, string>();
+function silentLike(data: string): string {
+	const pad = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+	const bytes = (data.length / 4) * 3 - pad;
+	let quiet = silences.get(bytes);
+	if (!quiet) {
+		quiet = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+		if (silences.size > 8) silences.clear();
+		silences.set(bytes, quiet);
+	}
+	return quiet;
 }

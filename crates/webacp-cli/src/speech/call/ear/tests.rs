@@ -55,7 +55,7 @@ fn barge_its_own_echo_is_learned_not_taken() {
             .iter()
             .all(Option::is_none)
     );
-    assert!(echo.threshold() > BARGE_IN);
+    assert!(echo.threshold(0.0) > BARGE_IN);
     let louder = barge_all(&mut echo, &rep(0.6, 20), true, 200.0 * FRAME_MS);
     assert!(louder.contains(&Some(Verdict::Interrupt)));
 }
@@ -517,4 +517,25 @@ fn talking_again_after_an_early_hearing_keeps_the_turn() {
     assert_eq!(s.turns().len(), 1, "the whole turn, as before");
     s.ear.auto = false;
     assert!(!s.ear.end_early(utterance, mark));
+}
+
+#[test]
+fn between_its_sentences_the_rooms_tail_is_not_a_person_but_a_person_is() {
+    let mut b = Barge::default();
+    // Its voice, echo about 0.2, then a 3 s pause (a tool it runs).
+    let mut t = 0.0;
+    for v in barge_all(&mut b, &rep(0.2, 60), true, t) {
+        assert_ne!(v, Some(Verdict::Interrupt));
+    }
+    t += 60.0 * FRAME_MS;
+    let quiet = barge_all(&mut b, &rep(0.0, 90), false, t);
+    assert!(quiet.iter().all(Option::is_none));
+    t += 90.0 * FRAME_MS;
+    // The room's tail, a little over VOICE_IN, for 400 ms: nothing.
+    let tail = barge_all(&mut b, &rep(0.095, 13), false, t);
+    assert!(tail.iter().all(Option::is_none), "{tail:?}");
+    t += 13.0 * FRAME_MS;
+    // A person, loud, for 300 ms: they take the floor.
+    let person = barge_all(&mut b, &rep(0.6, 10), false, t);
+    assert!(person.contains(&Some(Verdict::Interrupt)), "{person:?}");
 }

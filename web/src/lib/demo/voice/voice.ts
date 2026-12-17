@@ -211,6 +211,13 @@ export function saveVoiceCallPrefs(next: Partial<VoiceCallPrefs>, defaultWakeWor
 
 /** One context for every cue: iOS starts a context only from a tap, and allows few of them. */
 let earconContext: AudioContext | null = null;
+/** Until when (performance.now()) a cue is sounding, with its ring in the room. */
+let cueUntil = 0;
+
+/** A cue of ours is sounding: what the microphone hears now is it, not the person (a call sends silence). */
+export function cueSounding(): boolean {
+	return performance.now() < cueUntil;
+}
 
 /** Gentle, low-gain harmonic cues matching hardware smart speakers (skipped when muted/headless).
  * `thinking`: a soft swell while the agent is slow to answer. */
@@ -233,6 +240,7 @@ export function playEarcon(kind: 'open' | 'wake' | 'send' | 'end' | 'attention' 
 		const slow = kind === 'thinking';
 		const [step, attack, hold, peak] = slow ? [0.32, 0.22, 0.75, 0.018] : [0.065, 0.014, 0.085, 0.045];
 		const now = ctx.currentTime + 0.01;
+		cueUntil = Math.max(cueUntil, performance.now() + ((notes[kind].length - 1) * step + hold) * 1000 + 250);
 		notes[kind].forEach((freq, idx) => {
 			const osc = ctx.createOscillator();
 			const gain = ctx.createGain();
