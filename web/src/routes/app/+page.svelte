@@ -11,6 +11,8 @@
 	import Sidebar from '#lib/demo/ui/Sidebar.svelte';
 	import PairingView from '#lib/demo/devices/PairingView.svelte';
 	import VoiceBar from '#lib/demo/voice/VoiceBar.svelte';
+	import AttachmentPreview from '#lib/demo/ui/AttachmentPreview.svelte';
+	import { isExtractableDocument } from '#lib/demo/files/files.ts';
 	import JobWizard from '#lib/demo/settings/JobWizard.svelte';
 	import { installGuide } from '#lib/demo/devices/agent-install.ts';
 
@@ -461,6 +463,26 @@
 <div class="toasts" aria-live="polite">
 	{#each chat.toasts as toast (toast.id)}<div class="toast"><span class="from">{t.workspace.fromAgent}</span>{toast.text}</div>{/each}
 </div>
+
+{#if chat.previewDoc}
+	{@const doc = chat.previewDoc}
+	<AttachmentPreview
+		name={doc.name}
+		mime={doc.mime}
+		size={doc.size}
+		text={doc.text}
+		url={doc.url}
+		loading={doc.loading}
+		error={doc.error}
+		extract={chat.status === 'online' && isExtractableDocument(doc.mime, doc.name) && doc.workspacePath
+			? (opts) => chat.extractDocument({ path: doc.workspacePath, ...(opts ?? {}) })
+			: undefined}
+		onclose={() => {
+			if (doc.url?.startsWith('blob:')) URL.revokeObjectURL(doc.url);
+			if (chat.previewDoc === doc) chat.previewDoc = null;
+		}}
+	/>
+{/if}
 
 <CommandPalette {chat} open={paletteOpen} onclose={() => (paletteOpen = false)} onopenshortcuts={() => (shortcutsOpen = true)} />
 <ShortcutsModal open={shortcutsOpen} onclose={() => (shortcutsOpen = false)} />

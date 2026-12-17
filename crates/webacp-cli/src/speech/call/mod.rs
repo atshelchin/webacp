@@ -88,6 +88,8 @@ struct Reading {
     closed: bool,
     /// Speech said everything it was given, or stopped.
     done: bool,
+    /// Script-locked language for all synthesis chunks in this reply.
+    lang: Option<String>,
     /// Sentences by the seq of their first piece.
     sentences: Vec<(u64, String)>,
     /// The piece the page last said it played.
@@ -120,8 +122,24 @@ pub struct Call {
     page_prompts: Vec<String>,
     /// Short wake words matched while the agent speaks (`BargeMode::Wake`).
     wake_words: Vec<String>,
+    /// Turn numbers captured as `Heard::WakeProbe` (early probe while still speaking).
+    probes: HashSet<u64>,
     /// Turn numbers captured as `Heard::Candidate` waiting for wake-word check.
     candidates: HashSet<u64>,
+    /// Early wake probe already promoted the active utterance into a turn; the
+    /// upcoming final turn should strip a bare wake prefix and drop empty wake-only text.
+    wake_promoted: bool,
+    /// Early wake probe already interrupted the turn right as a `Candidate` arrived;
+    /// let the candidate supply only any trailing command without interrupting twice.
+    wake_interrupted_candidate: bool,
+    /// Two-phase smart barge: pause playback on onset and wait for CommitBarge / Turn.
+    smart_barge: bool,
+    /// Playback and agent streaming are currently paused pending barge confirmation.
+    barge_paused: bool,
+    /// Whether the paused barge started as a continuation of the previous user turn.
+    barge_continued: bool,
+    /// Agent reply chunks buffered while playback is paused for smart barge-in.
+    paused_text: String,
     /// Words that wait for the agent's turn to end (it was working with a tool).
     queue: VecDeque<(String, Option<String>)>,
     /// For the next turn: what the person heard of the reply they stopped.
@@ -152,7 +170,14 @@ impl Call {
             waiting: false,
             page_prompts: Vec::new(),
             wake_words: Vec::new(),
+            probes: HashSet::new(),
             candidates: HashSet::new(),
+            wake_promoted: false,
+            wake_interrupted_candidate: false,
+            smart_barge: false,
+            barge_paused: false,
+            barge_continued: false,
+            paused_text: String::new(),
             queue: VecDeque::new(),
             note: None,
             reading: None,
@@ -183,15 +208,27 @@ impl Call {
         if let Some(context) = params.get("context").and_then(Value::as_array) {
             self.context = context.clone();
         }
+        if let Some(smart) = params.get("smartBarge").and_then(Value::as_bool) {
+            self.smart_barge = smart;
+        }
         if let Some(wake) = params.get("wakeWord") {
-            let mut words: Vec<String> = wake
+            let mut words: Vec<String> = Vec::new();
+            for raw in wake
                 .as_str()
                 .unwrap_or("")
                 .split([',', '|', '，', '/'])
                 .map(str::trim)
                 .filter(|w| !w.is_empty())
-                .map(str::to_string)
-                .collect();
+            {
+                if !words.iter().any(|w| w.eq_ignore_ascii_case(raw)) {
+                    words.push(raw.to_string());
+                }
+                if let Some(primary) = extract_primary_wake_word(raw)
+                    && !words.iter().any(|w| w.eq_ignore_ascii_case(primary))
+                {
+                    words.push(primary.to_string());
+                }
+            }
             // Longest match first so compound names win over short prefixes.
             words.sort_by_key(|w| std::cmp::Reverse(w.chars().count()));
             self.wake_words = words;
@@ -265,7 +302,11 @@ impl Call {
         let (sent, heard) = self.ear.tap();
         let mut out = self.apply(heard);
         if !sent {
-            out.extend(self.interrupt(false));
+            if self.barge_paused {
+                out.extend(self.commit_paused_barge());
+            } else {
+                out.extend(self.interrupt(false));
+            }
         }
         out
     }
@@ -285,7 +326,10 @@ impl Call {
         for h in heard {
             match h {
                 Heard::Hearing(on) => {
-                    out.push(Effect::Notify("_webacp/voice/hearing", json!({ "on": on })))
+                    if !on && self.barge_paused {
+                        out.extend(self.resume_paused_barge());
+                    }
+                    out.push(Effect::Notify("_webacp/voice/hearing", json!({ "on": on })));
                 }
                 Heard::Duck => out.push(Effect::Notify(
                     "_webacp/voice/barge",
@@ -295,7 +339,32 @@ impl Call {
                     "_webacp/voice/barge",
                     json!({ "action": "release" }),
                 )),
-                Heard::Interrupt { continued } => out.extend(self.interrupt(continued)),
+                Heard::Interrupt { continued } => {
+                    if self.smart_barge && self.reading.is_some() {
+                        self.barge_paused = true;
+                        self.barge_continued = continued;
+                        out.push(Effect::Notify(
+                            "_webacp/voice/barge",
+                            json!({ "action": "pause" }),
+                        ));
+                    } else {
+                        out.extend(self.interrupt(continued));
+                    }
+                }
+                Heard::CommitBarge => {
+                    if self.barge_paused {
+                        out.extend(self.commit_paused_barge());
+                    }
+                }
+                Heard::WakeProbe { audio } => {
+                    self.turns += 1;
+                    self.probes.insert(self.turns);
+                    out.push(Effect::Transcribe {
+                        turn: self.turns,
+                        wav: base64::engine::general_purpose::STANDARD.encode(wav(&audio)),
+                        lang: self.lang.clone(),
+                    });
+                }
                 Heard::Candidate { audio } => {
                     self.turns += 1;
                     self.candidates.insert(self.turns);
@@ -314,6 +383,28 @@ impl Call {
                     });
                 }
             }
+        }
+        out
+    }
+
+    fn commit_paused_barge(&mut self) -> Vec<Effect> {
+        self.barge_paused = false;
+        self.paused_text.clear();
+        let continued = self.barge_continued;
+        self.barge_continued = false;
+        self.interrupt(continued)
+    }
+
+    fn resume_paused_barge(&mut self) -> Vec<Effect> {
+        self.barge_paused = false;
+        self.barge_continued = false;
+        let mut out = vec![Effect::Notify(
+            "_webacp/voice/barge",
+            json!({ "action": "resume" }),
+        )];
+        if !self.paused_text.is_empty() {
+            let buffered = std::mem::take(&mut self.paused_text);
+            out.extend(self.read(&buffered));
         }
         out
     }
@@ -367,10 +458,9 @@ impl Call {
 
     /// The words of a turn (`WORDS`).
     pub fn words(&mut self, params: &Value) -> Vec<Effect> {
-        let is_candidate = params
-            .get("turn")
-            .and_then(Value::as_u64)
-            .is_some_and(|t| self.candidates.remove(&t));
+        let turn_id = params.get("turn").and_then(Value::as_u64);
+        let is_probe = turn_id.is_some_and(|t| self.probes.remove(&t));
+        let is_candidate = !is_probe && turn_id.is_some_and(|t| self.candidates.remove(&t));
         let text = params
             .get("text")
             .and_then(Value::as_str)
@@ -382,42 +472,132 @@ impl Call {
             .and_then(Value::as_str)
             .map(str::to_owned);
         if let Some(error) = params.get("error").and_then(Value::as_str) {
-            if is_candidate {
-                return Vec::new();
+            if is_probe {
+                let heard = self.ear.release_wake_duck();
+                return self.apply(heard);
             }
-            return vec![Effect::Notify(
+            if is_candidate {
+                self.wake_interrupted_candidate = false;
+                let heard = self.ear.release_wake_duck();
+                return self.apply(heard);
+            }
+            let mut out = if self.barge_paused {
+                self.resume_paused_barge()
+            } else {
+                Vec::new()
+            };
+            out.push(Effect::Notify(
                 "_webacp/voice/error",
                 json!({ "message": format!("could not hear what was said: {error}") }),
-            )];
+            ));
+            return out;
         }
-        if is_candidate {
+        if is_probe {
             let Some(remainder) = match_wake_word(&text, &self.wake_words) else {
-                return Vec::new();
+                let heard = self.ear.release_wake_duck();
+                return self.apply(heard);
             };
-            let mut out = self.interrupt(false);
+            let candidate_already_queued = !self.candidates.is_empty();
+            let promoted = self.ear.promote_wake_to_turn();
+            let mut out = Vec::new();
+            let continued = promoted
+                .iter()
+                .any(|h| matches!(h, Heard::Interrupt { continued: true }));
+            for h in promoted {
+                match h {
+                    Heard::Interrupt { continued } => out.extend(self.interrupt(continued)),
+                    Heard::Hearing(on) => {
+                        out.push(Effect::Notify("_webacp/voice/hearing", json!({ "on": on })))
+                    }
+                    _ => {}
+                }
+            }
+            if out
+                .iter()
+                .all(|e| !matches!(e, Effect::Notify("_webacp/voice/barge", _)))
+            {
+                out.extend(self.interrupt(continued));
+            }
             out.push(Effect::Notify(
                 "_webacp/voice/woke",
                 json!({ "text": text, "remainder": remainder }),
             ));
+            if candidate_already_queued {
+                self.wake_interrupted_candidate = true;
+            } else {
+                self.wake_promoted = true;
+            }
+            return out;
+        }
+        if is_candidate {
+            let interrupted_by_probe = std::mem::take(&mut self.wake_interrupted_candidate);
+            let Some(remainder) = match_wake_word(&text, &self.wake_words) else {
+                let heard = self.ear.release_wake_duck();
+                return self.apply(heard);
+            };
+            let mut out = if interrupted_by_probe {
+                Vec::new()
+            } else {
+                let mut o = self.interrupt(false);
+                o.push(Effect::Notify(
+                    "_webacp/voice/woke",
+                    json!({ "text": text, "remainder": remainder }),
+                ));
+                o
+            };
             if !remainder.is_empty() {
                 self.queue.push_back((remainder.to_string(), lang));
                 out.extend(self.flush());
             }
             return out;
         }
-        if text.is_empty() {
-            return vec![Effect::Notify(
+        if text.is_empty() || is_stt_noise_artifact(&text) {
+            self.wake_promoted = false;
+            let mut out = if self.barge_paused {
+                self.resume_paused_barge()
+            } else {
+                Vec::new()
+            };
+            out.push(Effect::Notify(
                 "_webacp/voice/hearing",
                 json!({ "on": false }),
-            )];
+            ));
+            return out;
         }
+        if self.barge_paused && is_backchannel(&text) {
+            let mut out = self.resume_paused_barge();
+            out.push(Effect::Notify(
+                "_webacp/voice/hearing",
+                json!({ "on": false }),
+            ));
+            return out;
+        }
+        let mut out = if self.barge_paused {
+            self.commit_paused_barge()
+        } else {
+            Vec::new()
+        };
+        let was_wake_promoted = std::mem::take(&mut self.wake_promoted);
         let cleaned = if self.wake_words.is_empty() {
             text
+        } else if was_wake_promoted {
+            match match_wake_word(&text, &self.wake_words) {
+                Some("") => {
+                    out.push(Effect::Notify(
+                        "_webacp/voice/hearing",
+                        json!({ "on": false }),
+                    ));
+                    return out;
+                }
+                Some(rest) => rest.to_string(),
+                None => text,
+            }
         } else {
             strip_wake_prefix(&text, &self.wake_words)
         };
         self.queue.push_back((cleaned, lang));
-        self.flush()
+        out.extend(self.flush());
+        out
     }
 
     /// Send what waits, unless the agent has a turn under way.
@@ -544,7 +724,11 @@ impl Call {
             // Another page's turn is not this call's reply.
             Some("agent_message_chunk") if self.prompt.is_some() && !self.waiting && !self.hush => {
                 if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
-                    out.extend(self.read(text));
+                    if self.barge_paused {
+                        self.paused_text.push_str(text);
+                    } else {
+                        out.extend(self.read(text));
+                    }
                 }
             }
             Some("tool_call") => {
@@ -571,7 +755,7 @@ impl Call {
     /// Read more of the reply aloud: its gist (`spoken` characters, to the
     /// end of that sentence).
     fn read(&mut self, text: &str) -> Vec<Effect> {
-        let lang = self
+        let fallback_lang = self
             .prompt
             .as_ref()
             .and_then(|p| p.1.clone())
@@ -584,6 +768,10 @@ impl Call {
         if r.closed {
             return Vec::new();
         }
+        if r.lang.is_none() {
+            r.lang = detect_script_lang(text, fallback_lang.as_deref());
+        }
+        let lang = r.lang.clone().or(fallback_lang);
         let mut piece = text.to_string();
         let mut last = false;
         if self.spoken > 0 && r.said + text.chars().count() > self.spoken {
@@ -634,6 +822,11 @@ impl Call {
     /// The call ends: what is being said stops.
     pub fn hangup(&mut self) -> Vec<Effect> {
         let mut out = Vec::new();
+        self.barge_paused = false;
+        self.barge_continued = false;
+        self.paused_text.clear();
+        self.wake_promoted = false;
+        self.wake_interrupted_candidate = false;
         if let Some(r) = self.reading.take().filter(|r| !r.done) {
             out.push(Effect::Stop(r.stream));
         }
@@ -704,6 +897,105 @@ fn trim_edge(s: &str) -> &str {
     s.trim_matches(is_edge_sep)
 }
 
+fn detect_script_lang(text: &str, hint: Option<&str>) -> Option<String> {
+    let mut cjk = 0usize;
+    let mut latin = 0usize;
+    for c in text.chars() {
+        if ('\u{4E00}'..='\u{9FFF}').contains(&c) {
+            cjk += 1;
+        } else if c.is_ascii_alphabetic() {
+            latin += 1;
+        }
+    }
+    if cjk >= 2 || (cjk > 0 && latin == 0) {
+        if let Some(h) = hint
+            && matches!(
+                h.split(['-', '_']).next().unwrap_or(""),
+                "zh" | "yue" | "ja" | "ko"
+            )
+        {
+            return Some(h.to_string());
+        }
+        return Some("zh".to_string());
+    }
+    if latin >= 3 {
+        if let Some(h) = hint {
+            let base = h.split(['-', '_']).next().unwrap_or("");
+            if !matches!(base, "" | "zh" | "yue" | "ja" | "ko") {
+                return Some(h.to_string());
+            }
+        }
+        return Some("en".to_string());
+    }
+    None
+}
+
+fn is_stt_noise_artifact(text: &str) -> bool {
+    let t = text.trim();
+    (t.starts_with('[') && t.ends_with(']'))
+        || (t.starts_with('(') && t.ends_with(')'))
+        || (t.starts_with('*') && t.ends_with('*') && t.len() <= 24)
+}
+
+fn is_backchannel(text: &str) -> bool {
+    const BACKCHANNELS: &[&str] = &[
+        "嗯", "嗯嗯", "嗯哼", "啊", "哦", "噢", "哎", "诶", "好", "好的", "对", "对对", "对的",
+        "行", "是", "是的", "了解", "明白", "uh", "uh huh", "uh-huh", "um", "umm", "mm", "hmm",
+        "mhm", "oh", "ah", "er", "ok", "okay", "right", "yeah", "yep", "yes", "sure", "got it",
+        "i see",
+    ];
+    let trimmed = text
+        .trim_matches(|c: char| is_edge_sep(c) || matches!(c, '~' | '-' | '—' | '…' | '〜' | '～'))
+        .to_lowercase();
+    if trimmed.is_empty() || trimmed.chars().count() > 12 {
+        return false;
+    }
+    BACKCHANNELS.contains(&trimmed.as_str())
+}
+
+fn extract_primary_wake_word(raw: &str) -> Option<&str> {
+    const GENERIC_PARTS: &[&str] = &["code", "cli", "agent", "assistant", "bot", "ai", "app"];
+    let first = raw.split(|c: char| c.is_whitespace() || c == '-').next()?;
+    if first.len() == raw.trim().len() {
+        return None;
+    }
+    let lower = first.to_ascii_lowercase();
+    if first.chars().count() < 4 || GENERIC_PARTS.contains(&lower.as_str()) {
+        return None;
+    }
+    Some(first)
+}
+
+fn norm_wake_char(c: char) -> char {
+    match c {
+        '晓' | '筱' | '肖' => '小',
+        '志' | '治' | '知' | '至' | '致' => '智',
+        '注' | '住' | '主' => '助',
+        '李' | '里' | '理' => '理',
+        '黑' => '嘿',
+        '喂' | '为' | '微' => '维',
+        '客' | '可' => '克',
+        '老' => '劳',
+        '得' => '德',
+        '爱' => '艾',
+        '力' | '莉' => '丽',
+        '澳' => '奥',
+        _ => c.to_ascii_lowercase(),
+    }
+}
+
+fn chars_wake_eq(a: char, b: char) -> bool {
+    if a == b {
+        return true;
+    }
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(&b);
+    }
+    let na = norm_wake_char(a);
+    let nb = norm_wake_char(b);
+    na == nb || a.to_lowercase().eq(b.to_lowercase())
+}
+
 fn strip_ci_prefix<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     let mut si = s.char_indices();
     for pc in prefix.chars() {
@@ -718,32 +1010,183 @@ fn strip_ci_prefix<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     })
 }
 
+/// Match `wake` against the beginning of `s`, ignoring spaces/hyphens inside the
+/// wake phrase and normalizing common Chinese homophones while keeping ASCII
+/// word boundaries strict.
+fn strip_relaxed_wake<'a>(s: &'a str, wake: &str) -> Option<&'a str> {
+    let wchars: Vec<char> = wake
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .collect();
+    if wchars.is_empty() {
+        return None;
+    }
+    let mut si = s.char_indices().peekable();
+    let mut matched = 0usize;
+    let mut last_end = 0usize;
+    while matched < wchars.len() {
+        let &(idx, sc) = si.peek()?;
+        if matched > 0 && matches!(sc, ' ' | '-' | '_') {
+            si.next();
+            continue;
+        }
+        if !chars_wake_eq(sc, wchars[matched]) {
+            return None;
+        }
+        si.next();
+        last_end = idx + sc.len_utf8();
+        matched += 1;
+    }
+    let rest = &s[last_end..];
+    let ends_ascii = wchars.last().is_some_and(|c| c.is_ascii_alphanumeric());
+    if ends_ascii
+        && rest
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    Some(rest)
+}
+
+fn edit_distance_at_most_1(a: &[char], b: &[char]) -> bool {
+    let (la, lb) = (a.len(), b.len());
+    if la.abs_diff(lb) > 1 {
+        return false;
+    }
+    let (mut i, mut j, mut edits) = (0, 0, 0);
+    while i < la && j < lb {
+        if a[i] == b[j] {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        // Reject single-char prefix/suffix truncation difference on shorter len mismatch?
+        // Handled by caller; allow 1 swap/sub/ins/del here.
+        edits += 1;
+        if edits > 1 {
+            return false;
+        }
+        if la > lb {
+            i += 1;
+        } else if lb > la {
+            j += 1;
+        } else {
+            i += 1;
+            j += 1;
+        }
+    }
+    if i < la || j < lb {
+        edits += 1;
+    }
+    edits <= 1
+}
+
+/// Fuzzy match (Levenshtein distance <= 1) for Latin wake words with >= 6 chars.
+/// Never matches pure suffix additions like `Antigravityx`.
+fn strip_fuzzy_latin_wake<'a>(s: &'a str, wake: &str) -> Option<&'a str> {
+    let w_compact: Vec<char> = wake
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if w_compact.len() < 6
+        || !wake
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+    {
+        return None;
+    }
+    let max_words = wake.split([' ', '-', '_']).count() + 1;
+    let mut words_seen = 0usize;
+    let mut cand: Vec<char> = Vec::new();
+    let mut in_word = false;
+    let mut last_end = 0usize;
+    for (idx, c) in s.char_indices() {
+        if c.is_ascii_alphanumeric() {
+            if !in_word {
+                if words_seen >= max_words {
+                    break;
+                }
+                words_seen += 1;
+                in_word = true;
+            }
+            cand.push(c.to_ascii_lowercase());
+            last_end = idx + c.len_utf8();
+        } else if in_word && matches!(c, ' ' | '-' | '_') {
+            in_word = false;
+            if cand.len() + 1 >= w_compact.len()
+                && edit_distance_at_most_1(&cand, &w_compact)
+                && !(cand.len() == w_compact.len() + 1 && cand.starts_with(&w_compact))
+            {
+                return Some(&s[last_end..]);
+            }
+        } else {
+            break;
+        }
+    }
+    if !cand.is_empty()
+        && edit_distance_at_most_1(&cand, &w_compact)
+        && !(cand.len() == w_compact.len() + 1 && cand.starts_with(&w_compact))
+        && !s[last_end..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+    {
+        return Some(&s[last_end..]);
+    }
+    None
+}
+
 /// If `text` begins with one of `wake_words` (after an optional short greeting
 /// such as `Hey` / `嘿` / `你好`), returns the trailing utterance without the
 /// wake word (empty string if they only said the wake word).
 pub fn match_wake_word<'a>(text: &'a str, wake_words: &[String]) -> Option<&'a str> {
     const GREETINGS: &[&str] = &[
-        "hello", "okay", "hey", "hi", "ok", "yo", "请问", "你好", "嘿", "嗨", "喂",
+        "excuse me",
+        "hi there",
+        "hello",
+        "okay",
+        "hey",
+        "hi",
+        "ok",
+        "yo",
+        "打扰一下",
+        "请问",
+        "你好",
+        "那个",
+        "嘿",
+        "嗨",
+        "喂",
+        "嗯",
     ];
     let mut s = trim_edge(text);
     if s.is_empty() || wake_words.is_empty() {
         return None;
     }
-    for g in GREETINGS {
-        if let Some(rest) = strip_ci_prefix(s, g) {
-            let ascii_word = g.chars().all(|c| c.is_ascii_alphanumeric());
-            if !ascii_word
-                || rest
-                    .chars()
-                    .next()
-                    .is_none_or(|c| !c.is_ascii_alphanumeric())
-            {
-                let next = trim_edge(rest);
-                if !next.is_empty() {
-                    s = next;
+    for _ in 0..2 {
+        let mut stripped = false;
+        for g in GREETINGS {
+            if let Some(rest) = strip_ci_prefix(s, g) {
+                let ascii_word = g.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ');
+                if !ascii_word
+                    || rest
+                        .chars()
+                        .next()
+                        .is_none_or(|c| !c.is_ascii_alphanumeric())
+                {
+                    let next = trim_edge(rest);
+                    if !next.is_empty() {
+                        s = next;
+                        stripped = true;
+                    }
+                    break;
                 }
-                break;
             }
+        }
+        if !stripped {
+            break;
         }
     }
     for wake in wake_words {
@@ -751,16 +1194,16 @@ pub fn match_wake_word<'a>(text: &'a str, wake_words: &[String]) -> Option<&'a s
         if w.is_empty() {
             continue;
         }
-        if let Some(rest) = strip_ci_prefix(s, w) {
-            let ends_ascii = w.chars().last().is_some_and(|c| c.is_ascii_alphanumeric());
-            if ends_ascii
-                && rest
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c.is_ascii_alphanumeric())
-            {
-                continue;
-            }
+        if let Some(rest) = strip_relaxed_wake(s, w) {
+            return Some(trim_edge(rest));
+        }
+    }
+    for wake in wake_words {
+        let w = trim_edge(wake);
+        if w.is_empty() {
+            continue;
+        }
+        if let Some(rest) = strip_fuzzy_latin_wake(s, w) {
             return Some(trim_edge(rest));
         }
     }
@@ -984,12 +1427,139 @@ mod tests {
             match_wake_word("嘿，小智：换成柱状图", &words),
             Some("换成柱状图")
         );
+        assert_eq!(
+            match_wake_word("嘿，你好小智，查一下日志", &words),
+            Some("查一下日志")
+        );
+        assert_eq!(
+            match_wake_word("Hey Anti gravity, run tests", &words),
+            Some("run tests")
+        );
+        assert_eq!(
+            match_wake_word("Antigravty check status", &words),
+            Some("check status")
+        );
+        assert_eq!(match_wake_word("晓志，打开终端", &words), Some("打开终端"));
         assert_eq!(match_wake_word("Antigravityx hello", &words), None);
         assert_eq!(
             match_wake_word("What is the weather tomorrow?", &words),
             None
         );
         assert_eq!(match_wake_word("Hi there friend", &words), None);
+
+        let mut c = Call::new(
+            "s1".into(),
+            7,
+            &json!({ "bargeIn": "wake", "wakeWord": "Claude Code" }),
+        );
+        assert_eq!(
+            match_wake_word("Hey Claude, explain this function", &c.wake_words),
+            Some("explain this function")
+        );
+        c.settings(&json!({ "wakeWord": "Codex CLI" }));
+        assert_eq!(
+            match_wake_word("Codex list files", &c.wake_words),
+            Some("list files")
+        );
+    }
+
+    #[test]
+    fn smart_barge_pauses_then_resumes_on_backchannel_or_commits_on_speech() {
+        let mut c = Call::new("s1".into(), 7, &json!({ "smartBarge": true }));
+        let id = prompted(&mut c);
+        c.agent_said(&chunk("s1", "Here is part one."));
+
+        // Phase 1: interrupt pauses playback without cancelling the ACP turn yet.
+        let paused = c.apply(vec![Heard::Interrupt { continued: false }]);
+        assert!(paused.contains(&Effect::Notify(
+            "_webacp/voice/barge",
+            json!({ "action": "pause" }),
+        )));
+        assert!(!paused.iter().any(|e| matches!(e, Effect::ToAgent(_))));
+        assert!(c.barge_paused);
+
+        // Chunks arriving while paused are buffered cleanly.
+        assert!(c.agent_said(&chunk("s1", " Part two.")).is_empty());
+
+        // Backchannel resumes playback + flushes buffered chunk without sending to ACP.
+        c.turns += 1;
+        let resumed = c.words(&json!({ "turn": c.turns, "text": "嗯嗯", "lang": "zh" }));
+        assert!(resumed.contains(&Effect::Notify(
+            "_webacp/voice/barge",
+            json!({ "action": "resume" }),
+        )));
+        assert!(resumed.iter().any(|e| matches!(
+            e,
+            Effect::Say(p) if p["text"] == " Part two."
+        )));
+        assert!(!c.barge_paused);
+        assert!(!resumed.iter().any(|e| matches!(e, Effect::ToAgent(_))));
+
+        // Second pause followed by real substantive speech commits cancellation and queues prompt.
+        let _ = c.apply(vec![Heard::Interrupt { continued: true }]);
+        c.turns += 1;
+        let committed =
+            c.words(&json!({ "turn": c.turns, "text": "stop and check tests", "lang": "en" }));
+        assert!(committed.contains(&Effect::Notify(
+            "_webacp/voice/barge",
+            json!({ "action": "interrupt" }),
+        )));
+        assert!(committed.iter().any(|e| matches!(
+            e,
+            Effect::ToAgent(m) if m["method"] == "session/cancel"
+        )));
+        let _ = id;
+    }
+
+    #[test]
+    fn early_wake_probe_interrupts_and_strips_wake_prefix_on_followup_turn() {
+        let mut c = Call::new(
+            "s1".into(),
+            7,
+            &json!({ "bargeIn": "wake", "wakeWord": "Antigravity" }),
+        );
+        let id = prompted(&mut c);
+        c.agent_said(&chunk("s1", "Reading long output now."));
+
+        c.probes.insert(50);
+        let woke = c.words(&json!({ "turn": 50, "text": "Hey Antigravity", "lang": "en" }));
+        assert!(woke.contains(&Effect::Stop("call-1".into())));
+        assert!(
+            woke.iter()
+                .any(|e| matches!(e, Effect::Notify("_webacp/voice/woke", _)))
+        );
+        assert!(c.wake_promoted);
+
+        // Agent finishes cancelled turn.
+        c.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "cancelled" } }),
+        );
+
+        // Promoted final turn carries the complete utterance with wake prefix stripped.
+        let out = c.words(
+            &json!({ "turn": 51, "text": "Hey Antigravity, summarize the diff", "lang": "en" }),
+        );
+        assert!(out.iter().any(|e| matches!(
+            e,
+            Effect::Prompt { message, .. } if message["params"]["prompt"][0]["text"] == "summarize the diff"
+        )));
+    }
+
+    #[test]
+    fn reply_stream_locks_language_to_response_script() {
+        let mut c = Call::new("s1".into(), 7, &json!({ "lang": "zh" }));
+        let _ = prompted(&mut c);
+        // Reply starts in English despite Chinese UI hint -> locked to "en" across chunks.
+        let first = c.agent_said(&chunk("s1", "Here is the answer."));
+        assert!(matches!(
+            first.first(),
+            Some(Effect::Say(p)) if p["lang"] == "en"
+        ));
+        let second = c.agent_said(&chunk("s1", " OK"));
+        assert!(matches!(
+            second.first(),
+            Some(Effect::Say(p)) if p["lang"] == "en"
+        ));
     }
 
     #[test]

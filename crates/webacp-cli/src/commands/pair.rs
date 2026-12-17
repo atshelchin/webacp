@@ -6,7 +6,6 @@ use crate::device::home::Home;
 use crate::device::{pairing, status};
 use crate::ui;
 
-use super::login::first_login;
 use super::relay_or_config;
 use super::up::up;
 
@@ -18,11 +17,17 @@ pub async fn pair(
     yes: bool,
 ) -> anyhow::Result<()> {
     let relay = relay_or_config(relay, &home)?;
-    first_login(&home, &relay).await?;
-    if !pairing::pair(&home, &relay, &code, yes, false).await?
-        || already_sharing(&home, &relay)
-        || yes
-    {
+    if !pairing::pair(&home, &relay, &code, yes, false).await? {
+        return Ok(());
+    }
+    if home.owner()?.is_none() {
+        let p = ui::Paint::err();
+        eprintln!(
+            "  {}",
+            p.dim("No account required. Run `webacp login` later only if you want wallet sync across browsers.")
+        );
+    }
+    if already_sharing(&home, &relay) || yes {
         return Ok(());
     }
     after_pairing(home, relay).await

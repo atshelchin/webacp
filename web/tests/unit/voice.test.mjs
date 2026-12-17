@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Speech } from '../../src/lib/demo/chat/speech.ts';
+import { Files } from '../../src/lib/demo/chat/files.ts';
 import { DeviceVoice, Mic, Speaker, Sentences, languageOf, matchWakeWord, speakable } from '../../src/lib/demo/voice/voice.ts';
 
 function install(t, name, value) {
@@ -340,4 +341,76 @@ test('Speech handles real-time _webacp/voice/* call lifecycle, ducking, wake, qu
 	assert.equal(chat.callError, 'mic lost');
 	speech.onVoiceEvent('_webacp/voice/ended', {});
 	assert.equal(chat.callActive, false);
+});
+
+test('DeviceVoice.pause and Speech handle two-phase smartBarge pause and resume events', async (t) => {
+	const lifecycle = [];
+	install(t, 'AudioContext', class {
+		currentTime = 0;
+		async resume() { lifecycle.push('resume'); }
+		async suspend() { lifecycle.push('suspend'); }
+		async close() { lifecycle.push('close'); }
+		createGain() { return { gain: { value: 1, setTargetAtTime() {} }, connect() {} }; }
+		createBuffer(_, size, rate) { return { duration: size / rate, getChannelData: () => new Float32Array(size) }; }
+		createBufferSource() { return { connect() {}, start() {}, stop() {} }; }
+	});
+	const voice = new DeviceVoice(async () => {});
+	voice.inCall = true;
+	voice.notify('_webacp/speech/audio', { stream: 'call-1', data: 'AAAA', rate: 16000, seq: 2 });
+	assert.deepEqual(voice.playingNow(), { stream: 'call-1', seq: 2 });
+
+	voice.pause(true);
+	assert.equal(voice.playingNow(), undefined, 'paused playback reports not playing');
+	voice.pause(false);
+	assert.deepEqual(voice.playingNow(), { stream: 'call-1', seq: 2 });
+	assert.ok(lifecycle.includes('suspend'));
+	assert.ok(lifecycle.includes('resume'));
+	voice.dispose();
+});
+
+test('upgraded matchWakeWord supports fuzzy typos, spaces, multi-greetings, primary words, and Chinese homophones', () => {
+	assert.equal(matchWakeWord('Hey Anti gravity, check the build', 'Antigravity'), 'check the build');
+	assert.equal(matchWakeWord('Antigravty run tests', 'Antigravity'), 'run tests');
+	assert.equal(matchWakeWord('嘿，你好小智，查一下日志', '小智'), '查一下日志');
+	assert.equal(matchWakeWord('晓志，打开终端', '小智'), '打开终端');
+	assert.equal(matchWakeWord('Hey Claude, explain this diff', 'Claude Code'), 'explain this diff');
+	assert.equal(matchWakeWord('Antigravityx hello', 'Antigravity'), null);
+});
+
+test('Files.openFile and attachWorkspaceFile route PDF/Office documents to unified previewDoc and preserve workspacePath', async () => {
+	const items = [];
+	const requests = [];
+	const chat = {
+		status: 'online',
+		cwd: '/proj',
+		relay: 'wss://relay.webacp.dev',
+		info: { version: '0.11.0' },
+		device: { id: 'dev-1' },
+		items,
+		previewDoc: null,
+		conn: {
+			async request(method, params) {
+				requests.push([method, params]);
+				if (method === '_webacp/file/read' && params.length === 0) {
+					return { path: '/proj/docs/q4.xlsx', name: 'q4.xlsx', mime: 'application/octet-stream', size: 4096 };
+				}
+				if (method === '_webacp/file/read' && params.preview) {
+					return { path: '/proj/docs/report.pdf', name: 'report.pdf', mime: '', size: 2048, base64: 'JVBERi0=' };
+				}
+				return {};
+			}
+		},
+		notice() {}
+	};
+	const files = new Files(chat);
+	files.openFile('docs/q4.xlsx');
+	await new Promise((r) => setTimeout(r, 10));
+	assert.equal(items.length, 0, 'Office doc opens in previewDoc instead of dead /f/ iframe item');
+	assert.equal(chat.previewDoc?.workspacePath, '/proj/docs/q4.xlsx');
+	assert.equal(chat.previewDoc?.mime, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+	const att = await files.attachWorkspaceFile('docs/report.pdf');
+	assert.equal(att.workspacePath, '/proj/docs/report.pdf');
+	assert.equal(att.mime, 'application/pdf');
+	assert.equal(att.base64, 'JVBERi0=');
 });

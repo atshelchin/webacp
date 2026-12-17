@@ -8,7 +8,7 @@ with your files, your logins and your subscription.
 [![ci](https://github.com/atshelchin/webacp/actions/workflows/ci.yml/badge.svg)](https://github.com/atshelchin/webacp/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Try it at webacp.dev](https://webacp.dev/demo) · [中文](README_zh.md) · [Protocol](docs/PROTOCOL.en.md) · [Security](SECURITY.md)
+[Try it at webacp.dev](https://webacp.dev/app) · [中文](README_zh.md) · [Protocol](docs/PROTOCOL.en.md) · [Security](SECURITY.md)
 
 ```
 browser (any app) ⇄ relay (Cloudflare, forwards ciphertext) ⇄ webacp (your computer) ⇄ agent
@@ -16,14 +16,13 @@ browser (any app) ⇄ relay (Cloudflare, forwards ciphertext) ⇄ webacp (your c
 
 ## Try it
 
-1. Open [webacp.dev/demo](https://webacp.dev/demo) and click **Connect your computer**.
+1. Open [webacp.dev/app](https://webacp.dev/app) and click **Connect your computer**.
 2. Paste the line it shows into a terminal on the computer with your agents:
    ```sh
    curl -fsSL "https://webacp.dev/install.sh?pair=K7QM-2XPD" | sh     # macOS / Linux
    irm "https://webacp.dev/install.ps1?pair=K7QM-2XPD" | iex          # Windows
    ```
-3. On a computer with no owner or pairings, the first interactive run opens wallet sign-in to register the computer. The pairing code lasts ten minutes. Get a fresh command if it expires during sign-in.
-4. Check that the six-digit code in the terminal matches the page, and say yes. Pick an agent and talk to it.
+3. No account or wallet sign-in required: compare the six-digit code in the terminal with the page, and press Enter (`y`). Pick an agent and talk to it. (Run `webacp login` later only if you want wallet sync across browsers.)
 
 On your phone: run `webacp link` on the computer and scan the QR code. No second install.
 
@@ -49,9 +48,8 @@ connects out to a relay, so a browser can reach the agent from anywhere, and not
 - **Permission prompts in the browser.** A paired page can switch agent modes. Some modes and existing allow rules let actions run without asking. Pair only pages you trust.
 - **Several computers, several agents at once**, and conversations that survive a page reload or a dropped
   connection (the agent waits for you, two hours by default).
-- **Files and sandboxed previews.** Open what the agent made (pictures, PDFs, audio, video, web pages, 3D models) straight from the conversation. The file API filters sensitive paths such as `.env` and SSH keys; active previews (HTML, SVG, widgets, 3D models) run on the separate `preview.webacp.dev` origin. Agents have their own permissions.
-- **Voice, on your computer.** Speech recognition and streaming voices in ten languages run locally, with no
-  online service.
+- **Files and sandboxed previews.** Open what the agent made (pictures, PDFs, Office documents — Word, Excel, PowerPoint — audio, video, web pages, 3D models) straight from the conversation or reference workspace files with `@`, with side-by-side split-pane reading. The file API filters sensitive paths such as `.env` and SSH keys; active previews (HTML, SVG, widgets, 3D models) run on the separate `preview.webacp.dev` origin. Agents have their own permissions.
+- **Real-time voice, on your computer.** Full-duplex voice calls (Natural barge-in with smart pause/resume backchannel recovery, Wake-word interruption, and Tap-to-stop) plus on-device speech recognition and streaming synthesis in ten languages run locally, with no online service.
 - **Background service and self-update.** `webacp service install` and forget it.
 - **Your relay or ours.** The public relay is `wss://relay.webacp.dev`; [run your own](docs/SELF-HOSTING.md) on your
   Cloudflare account.

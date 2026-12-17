@@ -63,6 +63,8 @@ export interface Attachment {
 	base64?: string;
 	/** Browser-local object URL for instant preview/download before and after sending. */
 	blobUrl?: string;
+	/** Computer path when attached via `@` workspace picker (avoids redundant upload). */
+	workspacePath?: string;
 }
 
 /** Pasted text this long becomes a card instead of filling the box. */

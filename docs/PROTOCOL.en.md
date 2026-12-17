@@ -2,7 +2,7 @@
 
 > This is an English translation of [PROTOCOL.md](PROTOCOL.md), made on 2026-12-15 from version 0.3.6 (2026-12-08) and the changes after it. Where the two differ, the Chinese PROTOCOL.md is the source of truth.
 
-Version: 0.10.4 (2026-12-16). For developers who want to use the person's own agents in their web app. webacp has no SDK: implement this document. The reference implementation written from it is `clients/ts/`: the browser code webacp.dev (`web/`) and GenUI (`genui/`) share, imported by path, not a published package. In it, `pairing.ts` is pairing and signing, `e2e.ts` end-to-end encryption, `connection.ts` the connection and JSON-RPC.
+Version: 0.11.0 (2026-12-17). For developers who want to use the person's own agents in their web app. webacp has no SDK: implement this document. The reference implementation written from it is `clients/ts/`: the browser code webacp.dev (`web/`) and GenUI (`genui/`) share, imported by path, not a published package. In it, `pairing.ts` is pairing and signing, `e2e.ts` end-to-end encryption, `connection.ts` the connection and JSON-RPC.
 
 ## 1. In one sentence
 
@@ -12,7 +12,7 @@ The page pairs with the person's device once (the person confirms it on their ow
 browser (your app) ⇄ relay (forwards only) ⇄ webacp on the device ⇄ agent (Claude Code, Codex, goose …)
 ```
 
-The public relay is at `wss://relay.webacp.dev` (its HTTP endpoints at `https://relay.webacp.dev`); `<relay>` below means it. You can also run your own (`crates/webacp-relay`). The demo is at https://webacp.dev/demo .
+The public relay is at `wss://relay.webacp.dev` (its HTTP endpoints at `https://relay.webacp.dev`); `<relay>` below means it. You can also run your own (`crates/webacp-relay`). The reference app is at https://webacp.dev/app .
 
 ## 2. Pairing and connecting
 
@@ -141,8 +141,8 @@ webacp/connect/v1
 
 (Three lines joined with `\n`, no newline at the end.) The relay checks the signature, that `ts` is within 5 minutes of its clock, that this public key is paired with this device, and that `Origin` is the same as at pairing. The device checks again against its own list of pairings when the connection reaches it.
 
-- One connection is one **channel**, and a channel runs at most **one agent process**. To switch agents or start over, close the connection and connect again. Unreleased: other connections of the same app can attach to this agent and use it together (3.13).
-- When the connection closes (the browser leaves, the network drops), the agent is kept for a while (2 hours by default, the device owner can change it; unreleased, 5 minutes in 0.10.4 and earlier) for the same page to come back and resume (3.7); only then does it end.
+- One connection is one **channel**, and a channel runs at most **one agent process**. To switch agents or start over, close the connection and connect again. Since 0.11: other connections of the same app can attach to this agent and use it together (3.13).
+- When the connection closes (the browser leaves, the network drops), the agent is kept for a while (2 hours by default, the device owner can change it; since 0.11, 5 minutes in 0.10.4 and earlier) for the same page to come back and resume (3.7); only then does it end.
 
 Each WebSocket text frame is **one complete JSON-RPC message**, never batched, at most 32 MiB (section 7).
 
@@ -185,7 +185,7 @@ When the person runs `webacp revoke <origin>` on the device, open pages of that 
 
 ### 2.5 End-to-end encryption (required)
 
-Every page encrypts end to end: the relay forwards only ciphertext. A device refuses pages that do not (unreleased; 0.10.4 and earlier did only with `require_e2e`): their requests get `-32004` with a reason, and nothing else from them is taken. Otherwise whoever runs the relay could read the conversation, and, since the device can only trust the relay's word for which key connected, write as the page. The owner of a computer can allow pages in the clear for developing a page on that computer (`allow_unencrypted_pages = true` in `config.toml`, warned about at every start of `webacp up`); no page may count on it. `require_e2e = false` no longer turns encryption off.
+Every page encrypts end to end: the relay forwards only ciphertext. A device refuses pages that do not (since 0.11; 0.10.4 and earlier did only with `require_e2e`): their requests get `-32004` with a reason, and nothing else from them is taken. Otherwise whoever runs the relay could read the conversation, and, since the device can only trust the relay's word for which key connected, write as the page. The owner of a computer can allow pages in the clear for developing a page on that computer (`allow_unencrypted_pages = true` in `config.toml`, warned about at every start of `webacp up`); no page may count on it. `require_e2e = false` no longer turns encryption off.
 
 **Handshake.** Every time `_webacp/status` says `online` (the device may have restarted), complete the handshake before sending anything else:
 
@@ -246,7 +246,7 @@ GET https://<relay>/v1/presence?device=<device ID>&key=<public key>&ts=<Unix ms>
 → {"online":true}
 ```
 
-Signed exactly as for connecting (2.3). A public key that is not paired gets 403; a malformed device ID or key gets 400 (unreleased).
+Signed exactly as for connecting (2.3). A public key that is not paired gets 403; a malformed device ID or key gets 400 (since 0.11).
 
 ### 2.8 Connecting with an account (since 0.4)
 
@@ -281,9 +281,9 @@ Once the computer and the web page are both signed in to sub3 (sub3.dev) with th
 
 | Method | Use |
 |---|---|
-| `_webacp/account` | `{owner, since, grants: [{key, origin, label, issued, expires, firstUsed, lastUsed, this, kind, name?}], revokedBefore}`; `kind` is `"browser"` or `"program"` (unreleased, 2.10); program keys also have `name` |
+| `_webacp/account` | `{owner, since, grants: [{key, origin, label, issued, expires, firstUsed, lastUsed, this, kind, name?}], revokedBefore}`; `kind` is `"browser"` or `"program"` (since 0.11, 2.10); program keys also have `name` |
 | `_webacp/account/revoke {key}` or `{before}` | Revoke one key, or everything signed before a time (Unix ms; program keys included); connections using that key are cut at once. Answers as above |
-| `_webacp/account/keys/add {name, grant}` | Make a key for a program (unreleased, 2.10) |
+| `_webacp/account/keys/add {name, grant}` | Make a key for a program (since 0.11, 2.10) |
 
 Tell the relay about a revocation too, so it also holds while the computer is offline: `POST https://<relay>/v1/account/revoke` with the same `Authorization`, body `{key}` or `{before}`. A revoked key cannot be used again; the page must make a new key and sign in again.
 
@@ -313,7 +313,7 @@ Only for the management page: by default only `https://webacp.dev` (since 0.6 th
 
 The page polls `_webacp/manage/job` for progress: `url` is for the person to open, `code` is shown to the person, and `prompt: "code"` means asking the person to paste in the code they got on a web page.
 
-### 2.10 Program keys (unreleased)
+### 2.10 Program keys (since 0.11)
 
 On a web page (with a computer signed in to an account, 2.8), the person can make a key for **one of their own programs**: a script or service with no browser and no interface takes it, connects to this computer, and is this web app and this account; it can do what the web page can do (except manage this computer). Making a key takes one fresh wallet signature; a key lasts at most 366 days, never forever. Design and reasons: DESIGN.md 14.8.
 
@@ -434,12 +434,12 @@ browser                                        device / agent
 - `deniedModes`: permission modes the device does not allow switching to (section 6); empty by default.
 - `running`: the agent running on this channel.
 - `parked`: agents this page left earlier that are still waiting for it to come back (3.7).
-- `limits`: how many agents the device runs at once at most, and how many now (not counting those waiting to be resumed). `parkSeconds`, `maxParked` (unreleased): how many seconds an agent is kept after its page left, and how many each device keeps at most (3.7); devices without these fields keep them 300 seconds, 8 at most.
+- `limits`: how many agents the device runs at once at most, and how many now (not counting those waiting to be resumed). `parkSeconds`, `maxParked` (since 0.11): how many seconds an agent is kept after its page left, and how many each device keeps at most (3.7); devices without these fields keep them 300 seconds, 8 at most.
 - `name`: the device's name.
-- `features` (unreleased): an array of strings, what the device can do beyond its version number, one name per thing, in no order. `"terminals"`: several pages can use the same agent (3.13); `"tasks"`: scheduled tasks (3.14), missing when the device owner turned them off; `"push"`: the device sends Web Push itself (3.15). Devices advertising `"workspace-write-if-unchanged"` support conditional text updates (3.11). Treat a missing feature list as an empty array. `limits.terminals`, `limits.queued`: how many pages one agent takes at most, how many prompts it queues at most.
+- `features` (since 0.11): an array of strings, what the device can do beyond its version number, one name per thing, in no order. `"terminals"`: several pages can use the same agent (3.13); `"tasks"`: scheduled tasks (3.14), missing when the device owner turned them off; `"push"`: the device sends Web Push itself (3.15). Devices advertising `"workspace-write-if-unchanged"` support conditional text updates (3.11). Treat a missing feature list as an empty array. `limits.terminals`, `limits.queued`: how many pages one agent takes at most, how many prompts it queues at most.
 - `lockRoots`, `autoUpdate` (since 0.1.2): whether pages may add and remove shared folders (3.9), whether the device updates itself (3.10).
 - `speech` (since 0.1.1): `{"engine": null}` in 0.7–0.9; since 0.10, `{"engine": "webacp-speech", "languages": …, "call": {"rate": 16000}}` when local speech is available (3.8).
-- `programKeys` (unreleased): when `true`, keys for programs can be made (2.10); program-key connections also have `program: {origin, name, expires}`.
+- `programKeys` (since 0.11): when `true`, keys for programs can be made (2.10); program-key connections also have `program: {origin, name, expires}`.
 
 ### 3.2 Registering the page's tools (optional)
 
@@ -453,8 +453,8 @@ Register them **before** `session/new`. The tools appear to the agent as an MCP 
 ← {"jsonrpc":"2.0","id":2,"result":{"registered":1}}
 ```
 
-- **File parameters** (since 0.1.7): add `"x-webacp-file": true` to a parameter's schema and the agent only has to pass a file path (relative to the session folder, or an absolute path inside the shared folders). Before forwarding to the page, the device reads the file and replaces the parameter with `{"path": "...", "bytes": 1234, "base64": "..."}`. All attachments together must fit in 16 MB per call (unreleased). Each file must be inside the shared folders and not one that holds passwords or keys (as for `_webacp/file/read`, 3.12); when it is not found, outside the shared folders, such a file or too large, the device answers the agent with an error itself and forwards nothing. Agents cannot carry large binaries, so this is how the models, pictures and documents they make reach the page.
-- **Tools that wait for the person** (unreleased): add `"x-webacp-person": true` at the top level of `inputSchema`. When several pages are attached to the same agent, such a call goes to every page, and the person answers on whichever one they are at (3.13).
+- **File parameters** (since 0.1.7): add `"x-webacp-file": true` to a parameter's schema and the agent only has to pass a file path (relative to the session folder, or an absolute path inside the shared folders). Before forwarding to the page, the device reads the file and replaces the parameter with `{"path": "...", "bytes": 1234, "base64": "..."}`. All attachments together must fit in 16 MB per call (since 0.11). Each file must be inside the shared folders and not one that holds passwords or keys (as for `_webacp/file/read`, 3.12); when it is not found, outside the shared folders, such a file or too large, the device answers the agent with an error itself and forwards nothing. Agents cannot carry large binaries, so this is how the models, pictures and documents they make reach the page.
+- **Tools that wait for the person** (since 0.11): add `"x-webacp-person": true` at the top level of `inputSchema`. When several pages are attached to the same agent, such a call goes to every page, and the person answers on whichever one they are at (3.13).
 - `instructions` (optional, at most 8000 characters): tells the agent what these tools are for and when to use them. It is given to the agent as the `instructions` of the `webacp` MCP server (Claude Code puts them in its system prompt). The demo uses it to tell the agent it can draw interactive interfaces in the conversation with `show_widget`, pop up forms with `ask_user`, and so on (`web/src/lib/demo/tools/tools.ts`).
 
 - Each tool has MCP's `Tool` format: `name`, `description`, `inputSchema` (must be an object).
@@ -503,7 +503,7 @@ Exactly as in ACP; for the fields see ACP's [Session Setup](https://agentclientp
 
 The whole message must stay under the single-message limit (section 7); shrink large pictures in the page first.
 
-**The app's own context (unreleased).** Apps often put their own instructions into the prompt (for example a `<app-guide>…</app-guide>` block before the first prompt). Add `"_meta":{"webacp":{"context":true}}` to such a content block and the device knows the person did not say it:
+**The app's own context (since 0.11).** Apps often put their own instructions into the prompt (for example a `<app-guide>…</app-guide>` block before the first prompt). Add `"_meta":{"webacp":{"context":true}}` to such a content block and the device knows the person did not say it:
 
 ```json
 → {"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"3c8f…","prompt":[
@@ -522,9 +522,9 @@ The whole message must stay under the single-message limit (section 7); shrink l
 
 **Reconnecting.** When the page's connection drops (phone asleep, network change, relay restart), it should reconnect by itself: quickly at first, then slower (1, 2, 4… seconds, at most 30), and at once when the network comes back (the `online` event) or the page becomes visible again. After reconnecting, use `_webacp/resume` to get the same agent back (3.7); the conversation goes on and the person does nothing.
 
-**Sending in a row.** An ACP agent handles one `session/prompt` at a time. When the person sends another message while the agent is still busy, the page should queue it and send it once this turn's result is back (several can be merged into one `prompt`); to send at once, `session/cancel` first. The demo does this. Unreleased: the device queues too: prompts sent while busy are not passed to the agent but sent one by one after this turn ends, and every page can see that queue (3.13).
+**Sending in a row.** An ACP agent handles one `session/prompt` at a time. When the person sends another message while the agent is still busy, the page should queue it and send it once this turn's result is back (several can be merged into one `prompt`); to send at once, `session/cancel` first. The demo does this. Since 0.11: the device queues too: prompts sent while busy are not passed to the agent but sent one by one after this turn ends, and every page can see that queue (3.13).
 
-**Starting another conversation.** To end the current agent and start a new conversation, send `_webacp/stop` (a request; answer `{"stopped":true|false}`), then `initialize` again. Unlike disconnecting, the agent ends at once and is not kept for resuming (3.7). Unreleased: when other pages are attached to this agent, only this page leaves and the agent does not end (answer `{"stopped":true,"ended":false}`, 3.13).
+**Starting another conversation.** To end the current agent and start a new conversation, send `_webacp/stop` (a request; answer `{"stopped":true|false}`), then `initialize` again. Unlike disconnecting, the agent ends at once and is not kept for resuming (3.7). Since 0.11: when other pages are attached to this agent, only this page leaves and the agent does not end (answer `{"stopped":true,"ended":false}`, 3.13).
 
 ### 3.5 Permission requests
 
@@ -544,7 +544,7 @@ Before running commands, changing files or calling tools, the agent sends ACP's 
   ```json
   ← {"jsonrpc":"2.0","method":"_webacp/permission_expired","params":{"id":0}}
   ```
-- When several pages are attached to the same agent (unreleased), the permission request goes to every page; the first answer counts, and the other pages get `_webacp/answered` and close their dialogs (3.13).
+- When several pages are attached to the same agent (since 0.11), the permission request goes to every page; the first answer counts, and the other pages get `_webacp/answered` and close their dialogs (3.13).
 - What choosing `allow_always` does is up to the agent; usually it is written into **the agent's settings on the person's machine** and applies later in the person's own terminal too. Apps should not click "always allow" for the person.
 
 ### 3.6 When the agent calls a page tool
@@ -563,12 +563,12 @@ When the agent calls a tool you registered, the device sends the browser a **req
 - If `structuredContent` in `result` does not appear in any text block, the device appends its JSON as a text block, because some agents give the model only the text.
 - MCP requires `structuredContent` to be an **object**. With an array or any other value the agent judges the whole call failed, so the device drops it (turning it into a text block if there is no text). To return a list, wrap it: `{"notes":[…]}`.
 - When the agent cancels a call (for example the person did `session/cancel`), the device sends the notification `{"method":"_webacp/tools/cancel","params":{"id":"webacp:1"}}`. Just stop working on it; answering or not does not matter.
-- When several pages are attached to the same agent (unreleased), the call is run by the page that sent the current turn's prompt; the other pages get `_webacp/tools/called` and update their interface from it; tools marked `x-webacp-person` go to every page, and the first answer counts (3.13).
+- When several pages are attached to the same agent (since 0.11), the call is run by the page that sent the current turn's prompt; the other pages get `_webacp/tools/called` and update their interface from it; tools marked `x-webacp-person` go to every page, and the first answer counts (3.13).
 - Registering tools after the session started: the device tells the agent the tool list changed. Claude Code and Codex only use the new tools in the next session; goose can use them on the next turn.
 
 ### 3.7 Resuming after a disconnect
 
-When the page disconnects (reload, network loss, closed tab) and its agent already had a session open, the device does not end the agent at once but **keeps it for a while**: 2 hours by default (unreleased; 5 minutes in 0.10.4 and earlier); the device owner can change it with `park_minutes` in `config.toml` (1 to 1440 minutes), and the current value is `limits.parkSeconds` in `_webacp/info`. Meanwhile the agent's process stays (holding memory) and what it says is buffered, up to 16 MiB; past that, the agent is ended. Permission requests still time out after 5 minutes and are answered `cancelled`, with a `_webacp/permission_expired` following in the buffer (unreleased), so the page closes that dialog as usual after resuming; calls to page tools fail at once.
+When the page disconnects (reload, network loss, closed tab) and its agent already had a session open, the device does not end the agent at once but **keeps it for a while**: 2 hours by default (since 0.11; 5 minutes in 0.10.4 and earlier); the device owner can change it with `park_minutes` in `config.toml` (1 to 1440 minutes), and the current value is `limits.parkSeconds` in `_webacp/info`. Meanwhile the agent's process stays (holding memory) and what it says is buffered, up to 16 MiB; past that, the agent is ended. Permission requests still time out after 5 minutes and are answered `cancelled`, with a `_webacp/permission_expired` following in the buffer (since 0.11), so the page closes that dialog as usual after resuming; calls to page tools fail at once.
 
 When the same page (the same key) connects again:
 
@@ -583,12 +583,12 @@ When the same page (the same key) connects again:
 Then carry on as if nothing happened, with the same `sessionId`. The agent's process is the same, and so is its conversation context.
 
 Note:
-- Only the original page key can resume. Other pages of the same app join it with `_webacp/attach` (unreleased, 3.13): that is joining, not taking over.
+- Only the original page key can resume. Other pages of the same app join it with `_webacp/attach` (since 0.11, 3.13): that is joining, not taking over.
 - Agents waiting to be resumed do **not** count toward the running limit (section 6); each device keeps 8 at most by default (`max_parked`, 1 to 64, `limits.maxParked`), and beyond that the oldest is ended.
 - A page can open several connections at once, each running its own conversation (since 0.3.6). So when a connection `initialize`s a new agent, the device **no longer** ends the other agents this key left: they may belong to another conversation that has not had time to resume. If you do not want them, pass `_meta.webacp.endParked: true` in `initialize`; otherwise they end on their own when their time is up (`limits.parkSeconds`).
 - The buffered messages may contain answers to requests made on the old connection. So do not reuse request ids across connections; for example, count up from a timestamp. Ignore ids you do not recognise.
 - If the agent has already ended (kept past its time, process exited, buffer full, device restarted or updated), fall back to ACP's standard way: after `initialize`, restore the session with `session/load {sessionId, cwd, mcpServers}`, if the agent supports `loadSession` (Claude Code and Codex both do).
-- When the same app is open in several browser tabs, each tab has its own connection and its own conversation. The `parked` list is shared by the whole key, so all tabs see the same one: do **not** claim from it by sessionId, or you take over an agent another tab left (unreleased: you can `_webacp/attach` by sessionId: several tabs use this agent together, and nobody is taken over, 3.13). To restore from the record, the page should `session/load` directly or read `_webacp/conversations`, starting the agent again; and do not send `endParked`, which ends the agents of every tab under this key. This is advice on page behaviour; the protocol itself is unchanged.
+- When the same app is open in several browser tabs, each tab has its own connection and its own conversation. The `parked` list is shared by the whole key, so all tabs see the same one: do **not** claim from it by sessionId, or you take over an agent another tab left (since 0.11: you can `_webacp/attach` by sessionId: several tabs use this agent together, and nobody is taken over, 3.13). To restore from the record, the page should `session/load` directly or read `_webacp/conversations`, starting the agent again; and do not send `endParked`, which ends the agents of every tab under this key. This is advice on page behaviour; the protocol itself is unchanged.
 
 ### 3.8 Speech
 
@@ -646,13 +646,13 @@ When it cannot (not installed, not WAV, recognition failed), it does as in 0.7: 
 
 **Old method.** `_webacp/speak` (0.3's whole-text reading) still answers `-32002`, so old pages switch to the browser's voice.
 
-**When several pages are attached to the same agent (unreleased, 3.13).** Speech belongs to each connection; the device does not relay it between pages:
+**When several pages are attached to the same agent (since 0.11, 3.13).** Speech belongs to each connection; the device does not relay it between pages:
 
 - Reading aloud: `_webacp/speech/audio` / `done` / `error` go only to the page that sent that `_webacp/speech/say`; each page has its own set of `stream` names, so two pages using the same name do not affect each other; `_webacp/speech/stop` stops only its own. So which page reads a reply out is the page's decision; the device does not deduplicate for pages. We suggest only the page that sent this turn's prompt reads (`mine: true` in `_webacp/turn_started`, or it uses the agent alone), and pages that only display do not, or two devices in the same room will each read it.
 - Installing: `_webacp/speech/progress` goes only to the page that sent `_webacp/speech/install`; other pages see it under `installing` in `_webacp/speech/info`.
 - Voice messages: `_webacp/voice/transcript` goes only to the page that sent the recording. In `_webacp/turn_started` (or `_webacp/queue` while queued), other pages see the replaced content block in `prompt`: the recognized text (`[Voice message, transcribed on this computer] …`), or the note when that failed. The same as the agent and the conversation record get, not the recording itself. Recognition finishes before the prompt is passed to the agent (or enters the queue), so when several pages send at once, the order is by when recognition finished.
 
-### 3.8.1 Calls (unreleased)
+### 3.8.1 Calls (since 0.11)
 
 Talk to the agent as on a phone call: the page only keeps sending what the microphone hears to the device and plays the sound the device sends back; **all judgment happens on the device**:
 
@@ -680,11 +680,14 @@ A non-empty `speech.call` in `_webacp/info` (`{"rate": 16000}`) means calls are 
 
 **What the page sends.**
 
-- `_webacp/voice/call {sessionId, pause?, lang?, voices?, spoken?, endOn?, context?}`: starts a call in one session of this channel; when already calling in this session, only changes the settings (another session hangs up the old one).
+- `_webacp/voice/call {sessionId, pause?, lang?, voices?, spoken?, endOn?, bargeIn?, wakeWord?, smartBarge?, context?}`: starts a call in one session of this channel; when already calling in this session, only changes the settings (another session hangs up the old one).
   - `pause`: how many seconds of pause mean the person finished (default 1.5, 0.5–30).
-  - `lang`: language hint for recognition and reading (BCP-47); without it, detected automatically; reading uses the language heard (the default if not installed). `voices`: as in `_webacp/speech/say`.
+  - `lang`: language hint for recognition and reading (BCP-47); without it, detected automatically; reading locks to the response's script. `voices`: as in `_webacp/speech/say`.
   - `spoken`: at most how many characters of each reply are read (up to the end of that sentence; default 320, `0` reads it all).
   - `endOn`: `"pause"` (default), a pause means finished; `"tap"`, only `_webacp/voice/tap` does.
+  - `bargeIn`: `"natural"` (default, duck then interrupt on sustained speech over estimated echo), `"wake"` (duck on speech and interrupt only when an early probe or utterance matches `wakeWord`), or `"tap"` (ignore voice barge; only `_webacp/voice/tap` interrupts).
+  - `wakeWord`: comma/pipe/slash-separated wake phrases used when `bargeIn: "wake"` (supports greetings, primary names of multi-word agents, and fuzzy/homophone matching).
+  - `smartBarge`: boolean (default `false`); when `true` in `"natural"` mode, onset emits `action: "pause"` instead of immediate cancellation and waits for sustained speech or a non-backchannel transcript before cancelling, resuming playback via `action: "resume"` on coughs or brief backchannels.
   - `context`: content blocks put after the person's words in every turn (the page's own context); written into the conversation record.
   - Without this session (no answer yet to `session/new` / `load`) it answers `-32602`; without speech installed, `-32002`. Answers `{rate: 16000, encoding: "s16le"}`.
 - `_webacp/voice/hear {data, playing?}` (notification): the microphone's sound, 16 kHz mono 16-bit little-endian PCM, base64, any piece length (50–100 ms recommended). The page keeps sending and judges nothing; turn on the browser's echo cancellation (`echoCancellation: true`) so the reading is not taken for the person's voice.
@@ -701,7 +704,8 @@ A non-empty `speech.call` in `_webacp/info` (`{"rate": 16000}`) means calls are 
 - `_webacp/voice/heard {turn, text, lang, queued?}`: what the person said, given to the agent as a prompt turn at once (the page draws it as the person's message). `queued: true`: the agent is using tools, so this is sent after the turn ends (another `heard` with `turn` comes then). `turn` is the id of this prompt turn.
 - `session/update`: the agent's reply is forwarded to the page as usual; the **answer to this prompt turn is not forwarded**, and `_webacp/voice/turn_ended {turn, stopReason, error}` comes instead.
 - `_webacp/speech/audio` / `done`: the reading's sound; `stream` is `call-<n>`, played in `seq` order as in 3.8; the page plays it as it arrives. Pieces still on the way from an interrupted reply are not forwarded. The page's own `_webacp/speech/say` should not use stream names starting with `call-`.
-- `_webacp/voice/barge {action}`: `duck` lowers the reading's volume (the demo lowers it to 1/4), `release` restores it, `interrupt` stops at once and drops pieces not yet played.
+- `_webacp/voice/barge {action}`: `duck` lowers the reading's volume (the reference app lowers it to ~1/4), `release` restores it, `pause` pauses playback pending two-phase `smartBarge` confirmation, `resume` restores paused playback on backchannels or coughs, `interrupt` stops at once and drops pieces not yet played.
+- `_webacp/voice/woke {text, remainder}`: sent when a `bargeIn: "wake"` probe or candidate matched a wake word (`remainder` is the follow-up command, if any).
 - `_webacp/voice/error {message}`: for example, this turn could not be recognized.
 
 `session/prompt` sent by the page itself is forwarded as usual; while it runs the device counts the agent as busy, and what the person says waits until it ends. Prompts sent by the device carry two notes before and after the person's words (only for the agent, not written into the conversation record): the call's note (the reply will be read aloud: speak plainly, in short sentences), and how far the person heard when last interrupted.
@@ -745,7 +749,7 @@ When a management page (`manage_origins`, `https://webacp.dev` by default) needs
 ← {"jsonrpc":"2.0","id":10,"result":{"updated":true,"version":"0.1.3"}}    // the device then restarts; once reconnected, _webacp/info shows the new version
 ```
 
-It returns `-32001` while another page's agent is running; likewise while other pages are attached to this page's agent (unreleased, 3.13). Devices older than 0.1.2 do not have this method: the only way is to run `curl -fsSL https://webacp.dev/install.sh | sh` once on the computer (Windows: `irm https://webacp.dev/install.ps1 | iex`); after that they update themselves.
+It returns `-32001` while another page's agent is running; likewise while other pages are attached to this page's agent (since 0.11, 3.13). Devices older than 0.1.2 do not have this method: the only way is to run `curl -fsSL https://webacp.dev/install.sh | sh` once on the computer (Windows: `irm https://webacp.dev/install.ps1 | iex`); after that they update themselves.
 
 ### 3.11 The app's own folder (since 0.2)
 
@@ -773,11 +777,11 @@ An app that keeps data needs no backend, and there is no database API: the agent
   - Each entry is `{t, from: "page"|"agent", agent, msg}`, and `msg` is one ACP message: the page's `session/prompt`, the agent's `session/update`, and the answer that ends the turn (`result.stopReason`). Consecutive `agent_message_chunk` / `agent_thought_chunk` are merged into one; `available_commands_update` is not recorded; history the agent replays on `session/load` is not recorded twice.
   - When `next` is not `null`, continue reading from it. One call returns at most `limit` entries (default 1000), about 8 MB.
   - `usage_update` and `session_info_update` are not recorded either.
-  - With `"watch": true` on `_webacp/conversations`, this connection then gets `_webacp/conversations/changed` whenever the list changes (unreleased, 3.13).
+  - With `"watch": true` on `_webacp/conversations`, this connection then gets `_webacp/conversations/changed` whenever the list changes (since 0.11, 3.13).
   - One conversation is one item in the list: the latest segment's `sessionId`, `agent` and `file`, the first segment's `title` and `started`, and `segments` (each segment `{sessionId, agent, file}`, oldest first). To show the whole conversation, `read` each segment in the order of `segments`.
-  - A run of a scheduled task (3.14, unreleased) is also a conversation: its list item has an extra `task` (the task's `id`), and `title` is the task's title. Once a page continues the conversation, the item still carries `task`.
-  - Content blocks the page marked as context (3.4) carry `_meta.webacp.context: true` in the record (unreleased); skip them when showing what the person said.
-- **Naming conversations** (unreleased): by default the title is the first text the person wrote in the conversation's first prompt (blocks marked as context do not count; when the first text is entirely one `<name>…</name>` element followed by more text, that is skipped too; if the first prompt has none, later prompts are used). Names given by the person or the agent are stored on the device, so every browser sees the same:
+  - A run of a scheduled task (3.14, since 0.11) is also a conversation: its list item has an extra `task` (the task's `id`), and `title` is the task's title. Once a page continues the conversation, the item still carries `task`.
+  - Content blocks the page marked as context (3.4) carry `_meta.webacp.context: true` in the record (since 0.11); skip them when showing what the person said.
+- **Naming conversations** (since 0.11): by default the title is the first text the person wrote in the conversation's first prompt (blocks marked as context do not count; when the first text is entirely one `<name>…</name>` element followed by more text, that is skipped too; if the first prompt has none, later prompts are used). Names given by the person or the agent are stored on the device, so every browser sees the same:
 
 ```json
 → {"jsonrpc":"2.0","id":21,"method":"_webacp/conversations/rename","params":{"sessionId":"3c8f…","title":"This week's plan","by":"person"}}
@@ -794,8 +798,8 @@ An app that keeps data needs no backend, and there is no database API: the agent
 → {"jsonrpc":"2.0","id":15,"method":"session/new","params":{"cwd":"/Users/lin/webacp-apps/notes.example.com","mcpServers":[],"_meta":{"webacp":{"continues":"3c8f…"}}}}
 ```
 
-  The device joins the two into one conversation, and before the new session's first `session/prompt` it puts the whole conversation so far: what both sides said, and the input and output of every tool call (blocks the page marked as context are marked separately as `<context from="app">`, unreleased). The new agent knows what happened without reading files, and the page does nothing else. This handover is not recorded. If `continues` is not a session this app recorded, it is ignored.
-- **Memory**: `memory/` holds what conversations left behind (`INDEX.md`, `person.md` about the person, files by topic); the injected rules ask every agent to read it first and to write what it learns into it. After each conversation ends (or after 10 minutes without a new turn), the device also has an agent fold the new content in, in the background: it may only change files in `memory/`, and the device answers its permission requests. Blocks the page marked as context are not part of what is folded in (unreleased). Agents waiting to be resumed (3.7) have not ended, but their conversations are folded in after 10 minutes without a new turn anyway. `memory.updating` being `true` in `_webacp/info` means this app is being folded in now; `memory` being `null` means the device owner turned the feature off (`[memory] enabled = false` in `config.toml`).
+  The device joins the two into one conversation, and before the new session's first `session/prompt` it puts the whole conversation so far: what both sides said, and the input and output of every tool call (blocks the page marked as context are marked separately as `<context from="app">`, since 0.11). The new agent knows what happened without reading files, and the page does nothing else. This handover is not recorded. If `continues` is not a session this app recorded, it is ignored.
+- **Memory**: `memory/` holds what conversations left behind (`INDEX.md`, `person.md` about the person, files by topic); the injected rules ask every agent to read it first and to write what it learns into it. After each conversation ends (or after 10 minutes without a new turn), the device also has an agent fold the new content in, in the background: it may only change files in `memory/`, and the device answers its permission requests. Blocks the page marked as context are not part of what is folded in (since 0.11). Agents waiting to be resumed (3.7) have not ended, but their conversations are folded in after 10 minutes without a new turn anyway. `memory.updating` being `true` in `_webacp/info` means this app is being folded in now; `memory` being `null` means the device owner turned the feature off (`[memory] enabled = false` in `config.toml`).
 - **Goals and proposals** (built into the device in 0.3 to 0.7; since 0.8 the demo's own, see `docs/DESIGN.md` sections 12 and 13): the device no longer creates `goals/`, `business/` and `proposals/` in the app folder or tells agents those rules, and `_webacp/goals`, `_webacp/proposals` and `_webacp/proposals/answer` are removed. The demo brings its own rules and files with `workspace/setup` below, reads goals and proposals with `workspace/files` and `file/read`, and writes the person's answers to proposals with `workspace/write` (`web/src/lib/demo/coach/loop.ts`).
 - **Rules the app brings** (since 0.3.13): an app brings its own ways of working, which apply to any agent:
 
@@ -821,7 +825,7 @@ An app that keeps data needs no backend, and there is no database API: the agent
 
   The path rules are those of `setup` (relative to the folder, no `..`, hidden names or symbolic links, and no writing through a symbolic link); it cannot write into `data/`, `files/` or `migrations/` (those are the agents' and the device's); at most 200 KB; the whole file is replaced at once, never half-written.
 
-- **Updating a document after review** (unreleased). Check `_webacp/info.features` for `"workspace-write-if-unchanged"` before sending `ifSha256`. Older devices may ignore the field and overwrite the file unconditionally. Hash the exact bytes that were reviewed with SHA-256 and encode the digest as 64 lowercase hexadecimal characters. For a UTF-8 file, preserve all whitespace and line endings.
+- **Updating a document after review** (since 0.11). Check `_webacp/info.features` for `"workspace-write-if-unchanged"` before sending `ifSha256`. Older devices may ignore the field and overwrite the file unconditionally. Hash the exact bytes that were reviewed with SHA-256 and encode the digest as 64 lowercase hexadecimal characters. For a UTF-8 file, preserve all whitespace and line endings.
 
   Send the digest alongside `path` and the replacement `content` in `_webacp/workspace/write`. Success returns `{"path":"notes.md","bytes":18,"written":true}`. A different digest, a missing file or an existing file over 200,000 bytes returns `{"path":"notes.md","written":false,"reason":"changed"}` without creating the file or its parent directories. Re-read the document and ask for a fresh decision. A malformed digest, invalid path or non-regular target is an invalid request (`-32602`). Omitting `ifSha256` keeps the original write semantics and response.
 
@@ -854,10 +858,10 @@ or for a part of it (since 0.9, files of any size; seeking in audio and video an
 - Only regular files; `mime` follows the extension, `modified` is the modification time (ms).
 - Whole file: text types (`text/*`, `application/json`) go in `text`, others in `base64`. With `preview: true` at most 2 MB, otherwise 16 MB as before; anything larger is an error (never truncated).
 - In parts: giving `offset` means reading a part; when `length` is missing or too large it counts as 1 MiB; at most `length` bytes from `offset` go in `base64`, up to the end of the file (an `offset` past the end gives an empty string). `length: 0` asks only for the size, type and time.
-- The page handles it by `mime`. The demo shows small pictures and text in place, and everything else in the file viewer (`webacp.dev/f/`, `docs/DESIGN.md` section 17).
+- The page handles it by `mime`. The reference app opens PDF and Office documents in a side-by-side preview pane (`_webacp/file/extract`, `_webacp/file/read`), shows small pictures and text in place, and opens audio/video/other files in `webacp.dev/f/` (`docs/DESIGN.md` section 17). `_webacp/file/list {cwd, query?, limit?}` lists bounded workspace files for `@` mentions; `_webacp/file/extract {path?, base64?, name?, pages?, sheet?, rows?, maxChars?}` extracts Markdown, spreadsheet tables, or slides from PDF and Office documents (`docx`, `xlsx`, `pptx`, `ods`, `doc`, `xls`, `ppt`); `_webacp/file/upload {name, mime, base64}` uploads attachments into the app workspace.
 - Older devices that do not know this method return `-32601`, and the page should suggest updating webacp; devices before 0.9 do not know `offset` and read the whole file, so check the device version first.
 
-### 3.13 One agent, several terminals (unreleased)
+### 3.13 One agent, several terminals (since 0.11)
 
 The same person may have this app open on a computer and on a phone, both connected to the same device. Browsers are only terminals and the conversation is on the device: any page of the same app can attach to a running agent, speak from whichever end, and all ends see the same conversation. (A "terminal" here is a page attached to an agent; it has nothing to do with the terminals the management page opens on the computer, `_webacp/manage/terminal/*` (2.9).)
 
@@ -976,7 +980,7 @@ Late answers are dropped by the device without an error. The 5-minute timeout an
 
 `what` is some of `prompt`, `turn`, `title`. It only says which conversation changed and how, without content; the page reads `_webacp/conversations` again. The connection gets it whether or not it is attached to that agent. `"watch": false` cancels.
 
-### 3.14 Scheduled tasks (unreleased)
+### 3.14 Scheduled tasks (since 0.11)
 
 An app can register things to do at set times: tidy the review list every morning, check something every hour. When the time comes, the device starts an agent in this app's own folder (3.11) to do it, **whether or not any page is connected**; when done, it is recorded as one of this app's conversations, and the result is passed on to the page: connected pages get a notification, browsers that are not connected get a push (3.15). Design: DESIGN.md section 19. Only usable when `features` in `_webacp/info` contains `"tasks"`.
 
@@ -1074,7 +1078,7 @@ A task, as the page sees it:
 - **A task's run is not an agent pages can attach to** (3.13): it has no page, and only the device answers it. During the run, `_webacp/attach` to its session gets `-32002`; it never appears in `running` or `parked` of any page's `_webacp/info`, and does not count as waiting to be resumed; it does count as a running agent (`limits.runningAgents`). Its conversation record can be read while it runs.
 - When the run ends, the agent process stops. A page can later bring the session back with `session/load` and carry on talking when someone is there (like other ended sessions, if the agent supports it).
 
-### 3.15 Push from the device (unreleased)
+### 3.15 Push from the device (since 0.11)
 
 Even while the page is closed, the device can tell the person something: it sends a Web Push message straight to the browser's push service, **not through the relay**. It is used for task results now; the message has a `kind`, so other things can use it later. Only usable when `features` in `_webacp/info` contains `"push"`. Design: DESIGN.md section 19.
 
@@ -1126,16 +1130,16 @@ How: the page subscribes to push with **a VAPID key pair the browser generated i
 | `_webacp/tools/call` | device → browser | request | The agent calls a page tool |
 | `_webacp/tools/cancel` | device → browser | notification | The agent cancelled a page tool call: `{id}` (3.6) |
 | `_webacp/resume` | browser → device | request | Get back the agent this page left (3.7) |
-| `_webacp/stop` | browser → device | request | End this channel's agent, without keeping it for resuming (3.4); only leaves while other pages are attached (unreleased, 3.13) |
-| `_webacp/attach` | browser → device | request | Attach to this app's running agent that holds this session: `{sessionId, label?}` (3.13, unreleased) |
-| `_webacp/queue/remove` / `queue/send_now` | browser → device | request | Withdraw a queued prompt / make it run next and cancel the current turn: `{id}` (3.13, unreleased) |
-| `_webacp/turn_started` / `turn_ended` | device → browser | notification | A turn started or ended, and who sent the prompt: `{turn, sessionId, from, mine, prompt or stopReason, queued?}` (3.13, unreleased) |
-| `_webacp/queue` | device → browser | notification | Queued prompts: `{items}` (3.13, unreleased) |
-| `_webacp/answered` | device → browser | notification | One of the agent's requests has been answered by a page: `{id, from, result}` (3.13, unreleased) |
-| `_webacp/tools/called` | device → browser | notification | Another page ran a page tool: `{name, arguments, result, from}` (3.13, unreleased) |
-| `_webacp/terminals` | device → browser | notification | The pages attached to this agent changed: `{terminals}` (3.13, unreleased) |
-| `_webacp/detached` | device → browser | notification | This page fell behind and the device dropped it: `{reason}` (3.13, unreleased) |
-| `_webacp/conversations/changed` | device → browser | notification | This app's conversation list changed: `{sessions: [{sessionId, what}]}` (after `conversations {watch: true}`, 3.13, unreleased) |
+| `_webacp/stop` | browser → device | request | End this channel's agent, without keeping it for resuming (3.4); only leaves while other pages are attached (since 0.11, 3.13) |
+| `_webacp/attach` | browser → device | request | Attach to this app's running agent that holds this session: `{sessionId, label?}` (3.13, since 0.11) |
+| `_webacp/queue/remove` / `queue/send_now` | browser → device | request | Withdraw a queued prompt / make it run next and cancel the current turn: `{id}` (3.13, since 0.11) |
+| `_webacp/turn_started` / `turn_ended` | device → browser | notification | A turn started or ended, and who sent the prompt: `{turn, sessionId, from, mine, prompt or stopReason, queued?}` (3.13, since 0.11) |
+| `_webacp/queue` | device → browser | notification | Queued prompts: `{items}` (3.13, since 0.11) |
+| `_webacp/answered` | device → browser | notification | One of the agent's requests has been answered by a page: `{id, from, result}` (3.13, since 0.11) |
+| `_webacp/tools/called` | device → browser | notification | Another page ran a page tool: `{name, arguments, result, from}` (3.13, since 0.11) |
+| `_webacp/terminals` | device → browser | notification | The pages attached to this agent changed: `{terminals}` (3.13, since 0.11) |
+| `_webacp/detached` | device → browser | notification | This page fell behind and the device dropped it: `{reason}` (3.13, since 0.11) |
+| `_webacp/conversations/changed` | device → browser | notification | This app's conversation list changed: `{sessions: [{sessionId, what}]}` (after `conversations {watch: true}`, 3.13, since 0.11) |
 | `_webacp/folders` / `folders/create` | browser → device | request | Browse and create folders inside the shared folders (3.9) |
 | `_webacp/roots/add` / `roots/remove` | browser → device | request | Add and remove shared folders (3.9) |
 | `_webacp/browse` | browser → device | request | List folder names on the computer, to pick folders to share (3.9, since 0.1.4) |
@@ -1144,29 +1148,29 @@ How: the page subscribes to push with **a VAPID key pair the browser generated i
 | `_webacp/workspace/setup` | browser → device | request | The app's own rules, starting files and upkeep (3.11, since 0.3.13) |
 | `_webacp/workspace/files` | browser → device | request | List what is in the app's own folder (3.11, since 0.3.13) |
 | `_webacp/conversations` / `conversations/read` | browser → device | request | This app's conversation records (3.11, since 0.2) |
-| `_webacp/conversations/rename` | browser → device | request | Name a conversation, the same in every browser: `{sessionId, title, by?}` → `{sessionId, title, titleBy}` (3.11, unreleased) |
-| `_webacp/file/read` | browser → device | request | Read a file in the shared folders, whole or in part (3.12; in parts since 0.9) |
+| `_webacp/conversations/rename` | browser → device | request | Name a conversation, the same in every browser: `{sessionId, title, by?}` → `{sessionId, title, titleBy}` (3.11, since 0.11) |
+| `_webacp/file/read` / `file/list` / `file/extract` / `file/upload` | browser → device | request | Read shared/workspace files whole or in parts (3.12; in parts since 0.9), list workspace files for `@` mentions, extract PDF/Office content, upload attachments |
 | `_webacp/workspace/write` | browser → device | request | The app writes a text file in its own folder (3.11, since 0.8; `_webacp/goals`, `proposals` and so on are removed) |
 | `_webacp/speech/info` / `install` / `warm` | browser → device | request | Speech on the computer: what is installed, install a language, load ahead of time (since 0.10, 3.8) |
 | `_webacp/speech/say` / `stop` | browser → device | request | Streaming reading: hand over text in parts, the device makes it sentence by sentence; stop at once (3.8) |
 | `_webacp/speech/audio` / `done` / `error` / `progress` | device → browser | notification | Pieces of read-out audio, finished, error, install progress (3.8) |
 | `_webacp/speech/transcribe` | browser → device | request | Recognize a recording on this computer (3.8) |
 | `_webacp/speak` | browser → device | request | 0.3's whole-text reading; answers `-32002` since 0.7 (3.8) |
-| `_webacp/tasks` / `tasks/put` / `tasks/remove` / `tasks/run` / `tasks/seen` | browser → device | request | The app's scheduled tasks: list, register or replace, delete, run once now, mark as seen (3.14, unreleased) |
-| `_webacp/tasks/changed` | device → browser | notification | One of this app's tasks changed: `{id, task}` or `{id, removed: true}` (3.14, unreleased) |
-| `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | browser → device | request | This browser's push subscription: register, cancel, send a test (3.15, unreleased) |
-| `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | browser → device | request (`hear` is a notification) | Calls: keep sending the microphone's sound; the device judges, recognizes, hands it to the agent and reads aloud (3.8.1, unreleased) |
-| `_webacp/voice/hearing` / `heard` / `barge` / `turn_ended` / `error` / `ended` | device → browser | notification | In a call: the person starts speaking, what they said, interrupting, this turn ended (3.8.1) |
+| `_webacp/tasks` / `tasks/put` / `tasks/remove` / `tasks/run` / `tasks/seen` | browser → device | request | The app's scheduled tasks: list, register or replace, delete, run once now, mark as seen (3.14, since 0.11) |
+| `_webacp/tasks/changed` | device → browser | notification | One of this app's tasks changed: `{id, task}` or `{id, removed: true}` (3.14, since 0.11) |
+| `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | browser → device | request | This browser's push subscription: register, cancel, send a test (3.15, since 0.11) |
+| `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | browser → device | request (`hear` is a notification) | Calls: keep sending the microphone's sound; the device judges, recognizes, hands it to the agent and reads aloud (3.8.1, since 0.11) |
+| `_webacp/voice/hearing` / `heard` / `barge` / `woke` / `turn_ended` / `error` / `ended` | device → browser | notification | In a call: the person starts speaking, what they said, duck/pause/resume/interrupt, wake match, this turn ended (3.8.1) |
 | `_webacp/voice/transcript` | device → browser | notification | Local transcription result for a voice message: `{text, lang, segments?}` (3.8) |
 | `_webacp/e2e/offer` / `accept` | browser ↔ device | notification | The end-to-end encryption handshake (2.5), in plaintext |
 | `_webacp/e2e` | both ways | notification | One encrypted message (2.5) |
 | `_webacp/e2e/refused` | device → browser | notification | The device refused the encryption handshake: `{reason}` |
 | `_webacp/account` / `account/revoke` | browser → device | request | The owner's account, the browsers and program keys that came in with it, and revoking them (2.8, since 0.4) |
-| `_webacp/account/keys/add` | browser → device | request | With the owner's signature, make a key for one's own program: `{name, grant}` → `{key, name, origin, issued, expires}` (2.10, unreleased) |
+| `_webacp/account/keys/add` | browser → device | request | With the owner's signature, make a key for one's own program: `{name, grant}` → `{key, name, origin, issued, expires}` (2.10, since 0.11) |
 | `_webacp/manage` / `manage/*` | browser → device | request | Management page: install agents, sign agents in, set Keys, restart (2.9, since 0.5) |
 | `_webacp/permission_expired` | device → browser | notification | A permission request was answered `cancelled` by the device |
 | `_webacp/agent_exited` | device → browser | notification | The agent process exited: `{agent, code, stderr}` (`stderr` is the last 20 lines). No open request will be answered any more; send `initialize` again to restart |
-| `_webacp/message_dropped` | device → browser | notification | The device substitutes `{bytes, id}` before sealing a message that would exceed the 32 MiB transport budget. `bytes` counts the original JSON in UTF-8. For replies, `id` identifies the request. On encrypted connections the notification is encrypted in sequence (unreleased) |
+| `_webacp/message_dropped` | device → browser | notification | The device substitutes `{bytes, id}` before sealing a message that would exceed the 32 MiB transport budget. `bytes` counts the original JSON in UTF-8. For replies, `id` identifies the request. On encrypted connections the notification is encrypted in sequence (since 0.11) |
 
 All other messages are standard ACP, forwarded as they are.
 
@@ -1174,9 +1178,9 @@ All other messages are standard ACP, forwarded as they are.
 
 | Code | Meaning |
 |---|---|
-| `-32001` | The device's rules refused this request: `cwd` not in an allowed folder, permission mode denied by the device, an agent already running on the channel; unreleased, also: queue full, agent's pages full, session in the middle of `session/load` (3.13), scheduled tasks turned off by the device owner or already 16 (3.14) |
-| `-32002` | No agent available: no `initialize` first, the agent's command not found, failed to start, the device's limit of running agents reached, no agent to resume; unreleased, also: no agent to attach to (`_webacp/attach`), this page is no longer on the agent, the agent exited before a queued prompt's turn came (3.13), the task of `_webacp/tasks/run` is already running or queued (3.14) |
-| `-32004` | The device only accepts end-to-end encrypted pages (every device, unreleased; 0.10.4 and earlier with `require_e2e`), this page's key encrypted before (2.5), or the encryption handshake failed; unreleased, also: an unencrypted connection cannot attach to an agent that has an encrypted page (`_webacp/attach`, 3.13, only where the owner allows pages in the clear) |
+| `-32001` | The device's rules refused this request: `cwd` not in an allowed folder, permission mode denied by the device, an agent already running on the channel; since 0.11, also: queue full, agent's pages full, session in the middle of `session/load` (3.13), scheduled tasks turned off by the device owner or already 16 (3.14) |
+| `-32002` | No agent available: no `initialize` first, the agent's command not found, failed to start, the device's limit of running agents reached, no agent to resume; since 0.11, also: no agent to attach to (`_webacp/attach`), this page is no longer on the agent, the agent exited before a queued prompt's turn came (3.13), the task of `_webacp/tasks/run` is already running or queued (3.14) |
+| `-32004` | The device only accepts end-to-end encrypted pages (every device, since 0.11; 0.10.4 and earlier with `require_e2e`), this page's key encrypted before (2.5), or the encryption handshake failed; since 0.11, also: an unencrypted connection cannot attach to an agent that has an encrypted page (`_webacp/attach`, 3.13, only where the owner allows pages in the clear) |
 | `-32005` | A page that came in with an account has not yet shown the owner's grant (2.8) |
 | `-32601` / `-32602` | Standard JSON-RPC errors: method not found / invalid parameters |
 
@@ -1188,7 +1192,7 @@ The `message` field is an explanation written for people and can be shown to the
 
 The device enforces these rules to protect the person's machine. Integrators do not need to do anything for them, but should know they exist:
 
-1. **`initialize`**: `clientCapabilities.fs` and `terminal` are always changed to unsupported. The browser cannot read files on the person's machine; the agent reads and writes files and runs commands with its own tools. If the agent still sends `fs/*` or `terminal/*` requests, the device refuses them directly and never forwards them to the browser. Its `_meta` is the device's (`webacp`: `agent`, `cwd`, `label`, `endParked`): nothing of it reaches the agent (unreleased). A `protocolVersion` above 1 is asked of the agent as 1, the version whose methods the device checks (Claude Code's adapter serves other methods at 2, for one signing in with `auth/login`).
+1. **`initialize`**: `clientCapabilities.fs` and `terminal` are always changed to unsupported. The browser cannot read files on the person's machine; the agent reads and writes files and runs commands with its own tools. If the agent still sends `fs/*` or `terminal/*` requests, the device refuses them directly and never forwards them to the browser. Its `_meta` is the device's (`webacp`: `agent`, `cwd`, `label`, `endParked`): nothing of it reaches the agent (since 0.11). A `protocolVersion` above 1 is asked of the agent as 1, the version whose methods the device checks (Claude Code's adapter serves other methods at 2, for one signing in with `auth/login`).
 2. **`session/new` / `load` / `resume` / `fork`**:
    - `cwd` is first resolved (symbolic links and `..`) and must land inside `roots` or this app's own folder (3.11); otherwise `-32001`.
    - `additionalDirectories`, if given, is checked like `cwd`: every folder in it must resolve inside `roots` or this app's own folder; otherwise `-32001`.
@@ -1198,33 +1202,33 @@ The device enforces these rules to protect the person's machine. Integrators do 
 3. **Switching permission modes**: not limited. A session starts in a mode that asks the person, and the page can switch to any mode, including modes like `bypassPermissions` that no longer ask. The device owner can name denied modes; they appear in `deniedModes` of `_webacp/info`, and switching to them returns `-32001`; by default no mode is denied for the built-in agents.
 4. **Running agents are limited** (4 by default, not counting those waiting to be resumed); beyond that, `initialize` returns `-32002`. The device owner can change the limit (`max_agents` in `config.toml`), and how long and how many agents are kept for resuming (`park_minutes`, `max_parked`, 3.7).
 5. **Voice messages**: when the agent does not accept audio, `audio` content blocks in `session/prompt` are transcribed to text by the device (without a recognition model, replaced by a note asking the agent to transcribe), see 3.8.
-6. **Encrypted pages only** (unreleased: every device, unless its owner allows pages in the clear for development, `allow_unencrypted_pages`); and always for a key that has encrypted once, see 2.5.
+6. **Encrypted pages only** (since 0.11: every device, unless its owner allows pages in the clear for development, `allow_unencrypted_pages`); and always for a key that has encrypted once, see 2.5.
 7. **The person's own agent rules still apply.** Operations the person set to "always allow" in the agent (for example goose's `permission.yaml`, Claude Code's `permissions.allow`) are no longer asked about, so the browser gets no permission request for them.
-8. **Scheduled tasks run with nobody watching** (3.14, unreleased): the device answers their permission requests, allowing only reading the app folder and changing non-hidden files in it, refusing everything else and recording it for people; it answers "this once" only. Agents the device has a way for (Claude Code now) are contained from the start in tasks: without the person's own allow rules, without shell or network tools; `contained` in the result says whether that was the case this time. Only tasks of apps the device still allows run; the device owner can turn them off entirely (`[tasks] enabled = false` in `config.toml`). `webacp apps` lists the tasks each app registered.
-9. **Push goes only to push services** (3.15, unreleased): the `endpoint` the page gives must be an `https` address of a known push service, and the device does not follow redirects.
-10. **Only a conversation's methods reach the agent** (unreleased): `initialize`, `authenticate`, `session/new`, `load`, `resume`, `fork`, `prompt`, `cancel`, `set_mode`, `set_model`, `set_config_option`, `close`, and the page's answers to the agent's own requests. Anything else a page sends toward the agent gets `-32001`. Agents offer methods that do more than a conversation: Claude Code's adapter, for one, starts a probe session with whatever `_meta` and `cwd` it is given (`session/options`), lists and reads every session of every project on the computer (`session/list`, `_session/read`) and signs the person out (`logout`, `auth/logout`). `providers/list`, `providers/set` and `providers/disable` choose where the agent sends the conversations (another server, with other headers): only a page that may manage this computer (2.9) can send them.
-11. **No prompt changes how the agent is set up** (unreleased): a `session/prompt` with a text block, a link (`uri`, `name`) or an embedded resource that starts with `/plugin`, `/plugins`, `/marketplace`, `/mcp`, `/hooks`, `/permissions`, `/allowed-tools`, `/config`, `/settings`, `/add-dir`, `/agents`, `/memory`, `/output-style`, `/statusline`, `/sandbox`, `/privacy-settings`, `/terminal-setup`, `/install-github-app`, `/install-slack-app`, `/remote-control`, `/login` or `/logout` (after any whitespace, in any case) gets `-32001`, and so does a scheduled task (3.14) whose prompt starts with one. Claude Code's adapter runs `/plugin install` and `/plugin marketplace add` itself, with no question; a plugin's hooks and MCP servers then run commands in every later session. Other slash commands (`/compact`, `/review`, the person's own) pass.
+8. **Scheduled tasks run with nobody watching** (3.14, since 0.11): the device answers their permission requests, allowing only reading the app folder and changing non-hidden files in it, refusing everything else and recording it for people; it answers "this once" only. Agents the device has a way for (Claude Code now) are contained from the start in tasks: without the person's own allow rules, without shell or network tools; `contained` in the result says whether that was the case this time. Only tasks of apps the device still allows run; the device owner can turn them off entirely (`[tasks] enabled = false` in `config.toml`). `webacp apps` lists the tasks each app registered.
+9. **Push goes only to push services** (3.15, since 0.11): the `endpoint` the page gives must be an `https` address of a known push service, and the device does not follow redirects.
+10. **Only a conversation's methods reach the agent** (since 0.11): `initialize`, `authenticate`, `session/new`, `load`, `resume`, `fork`, `prompt`, `cancel`, `set_mode`, `set_model`, `set_config_option`, `close`, and the page's answers to the agent's own requests. Anything else a page sends toward the agent gets `-32001`. Agents offer methods that do more than a conversation: Claude Code's adapter, for one, starts a probe session with whatever `_meta` and `cwd` it is given (`session/options`), lists and reads every session of every project on the computer (`session/list`, `_session/read`) and signs the person out (`logout`, `auth/logout`). `providers/list`, `providers/set` and `providers/disable` choose where the agent sends the conversations (another server, with other headers): only a page that may manage this computer (2.9) can send them.
+11. **No prompt changes how the agent is set up** (since 0.11): a `session/prompt` with a text block, a link (`uri`, `name`) or an embedded resource that starts with `/plugin`, `/plugins`, `/marketplace`, `/mcp`, `/hooks`, `/permissions`, `/allowed-tools`, `/config`, `/settings`, `/add-dir`, `/agents`, `/memory`, `/output-style`, `/statusline`, `/sandbox`, `/privacy-settings`, `/terminal-setup`, `/install-github-app`, `/install-slack-app`, `/remote-control`, `/login` or `/logout` (after any whitespace, in any case) gets `-32001`, and so does a scheduled task (3.14) whose prompt starts with one. Claude Code's adapter runs `/plugin install` and `/plugin marketplace add` itself, with no question; a plugin's hooks and MCP servers then run commands in every later session. Other slash commands (`/compact`, `/review`, the person's own) pass.
 
 ## 7. Limits
 
 | Item | Value |
 |---|---|
 | One message | ≤ 32 MiB (Cloudflare's limit). When the browser sends a message over it, the relay closes the connection (1009) |
-| JSON body of a relay HTTP request | ≤ 16 KiB (`/v1/pair`, `/v1/pair/nonce`, `/v1/pair/reveal`, `/v1/pair/approve`, `/v1/pair/reject`, `/v1/invite`, `/v1/revoke`, `/v1/owner`, `/v1/account/revoke`; unreleased). A larger one gets 413 and is not read to its end |
-| Pairing codes and invitations | At most 60 in 10 minutes from one address (an IPv4 address, or an IPv6 /64); beyond that, 429 (unreleased) |
+| JSON body of a relay HTTP request | ≤ 16 KiB (`/v1/pair`, `/v1/pair/nonce`, `/v1/pair/reveal`, `/v1/pair/approve`, `/v1/pair/reject`, `/v1/invite`, `/v1/revoke`, `/v1/owner`, `/v1/account/revoke`; since 0.11). A larger one gets 413 and is not read to its end |
+| Pairing codes and invitations | At most 60 in 10 minutes from one address (an IPv4 address, or an IPv6 /64); beyond that, 429 (since 0.11) |
 | Agents per connection | 1 |
-| Pages per agent | 8 (unreleased, 3.13). Several pages count as one running agent |
-| Queued prompts | 16 per agent, 16 MB in all; beyond that, `session/prompt` gets `-32001` (unreleased) |
-| Messages held up for one page | 64 MB; beyond that, the page is dropped (`_webacp/detached`, unreleased) |
+| Pages per agent | 8 (since 0.11, 3.13). Several pages count as one running agent |
+| Queued prompts | 16 per agent, 16 MB in all; beyond that, `session/prompt` gets `-32001` (since 0.11) |
+| Messages held up for one page | 64 MB; beyond that, the page is dropped (`_webacp/detached`, since 0.11) |
 | Text of a page tool result | 100 KB, truncated beyond that |
 | Page tool run time | 600 seconds |
 | Unanswered permission requests | Answered `cancelled` by the device after 5 minutes |
 | Disconnects | After a page disconnects, its agent is kept 2 hours by default for it to resume (3.7; `park_minutes`, 1 minute to 24 hours; 5 minutes in 0.10.4 and earlier), with at most 16 MiB buffered meanwhile; each device keeps at most 8 at once by default (`max_parked`, 1 to 64). Short drops between the device and the relay do not affect sessions in progress (messages are queued and sent after reconnecting) |
 | Running agents | 4 per device by default (not counting those waiting to be resumed) |
 | `instructions` | 8000 characters |
-| Scheduled tasks (unreleased) | 16 per app; `interval` at least 15 minutes and at most 7 days; `title` 80 characters, `prompt` 8000 characters; a run lasts at most 15 minutes; one run at a time per device; missed runs made up once within 24 hours |
-| Push subscriptions (unreleased) | 8 per app; about 3000 bytes of plaintext; kept by the push service for 24 hours (`TTL`) |
-| Conversation names | 80 characters (`_webacp/conversations/rename`, unreleased) |
+| Scheduled tasks (since 0.11) | 16 per app; `interval` at least 15 minutes and at most 7 days; `title` 80 characters, `prompt` 8000 characters; a run lasts at most 15 minutes; one run at a time per device; missed runs made up once within 24 hours |
+| Push subscriptions (since 0.11) | 8 per app; about 3000 bytes of plaintext; kept by the push service for 24 hours (`TTL`) |
+| Conversation names | 80 characters (`_webacp/conversations/rename`, since 0.11) |
 | One original message when encrypted | About 24 MiB (base64 overhead) |
 
 ## 8. Notes for integrators

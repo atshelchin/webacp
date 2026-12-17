@@ -218,7 +218,18 @@
 			<Icon name="x" size={15} />
 		</button>
 	</div>
-	<div class="screen" bind:this={screen} style:height={maximized ? '100%' : `${height}px`}></div>
+	<div
+		class="screen"
+		bind:this={screen}
+		role="application"
+		aria-label={t.title}
+		tabindex="-1"
+		onpointerdown={() => {
+			if (activeTerm) activeTerm.focus();
+			else screen?.focus({ preventScroll: true });
+		}}
+		style:height={maximized ? '100%' : `${height}px`}
+	></div>
 </section>
 
 <style>

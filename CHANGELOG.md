@@ -4,7 +4,30 @@ What changed in each release of webacp (the `webacp` command, the relay and the 
 
 ## [Unreleased]
 
-These device changes came in with GenUI (`genui/`) on 2026-12-15. They are merged but not yet released, and are marked unreleased in the protocol.
+## [0.11.0] - 2026-12-17
+
+Includes all protocol, GenUI, security, and performance work previously staged under Unreleased, plus voice call, streaming TTS, keyboard guard, document preview, and zero-signup onboarding improvements:
+
+### Added (Voice, Files & UX)
+- **Full-duplex voice call hardening**:
+  - Inter-sentence gaps (< 500 ms) keep the echo floor hot without resetting the grace window, onset learning is capped (`0.22`), ducked playback scales effective echo thresholds, and `pcm-worklet.js` applies a 4th-order 7 kHz Butterworth anti-aliasing low-pass filter at hardware sample rates.
+  - Two-phase `smartBarge` (`pause` → `resume` on coughs/backchannels, `interrupt`/`session/cancel` on sustained or substantive speech) with Web Audio `suspend()`/`resume()` in `DeviceVoice`.
+  - Early `WakeProbe` at `640 ms` (`480 ms` silence window) with ducking during wake capture, `promote_wake_to_turn()` keeping continuous post-wake speech, and expanded `matchWakeWord` supporting multi-greeting stripping, primary words of multi-word agent names, space/hyphen tolerances, edit-distance-1 typos on ≥6-char Latin words, and Chinese homophones.
+  - Read-only (`read`) `allow_once` auto-approval and `attention` chime during unmuted voice calls.
+- **Streaming TTS acoustic continuity (`webacp-speech`)**:
+  - Disables aggressive 8-CJK-char comma splits on frame-streaming engines (`moss`, `canto`, `pocket`).
+  - Coalesces compatible queued sentences up to 420 chars per synthesis batch, varies deterministic sampling seeds across batches (`set_take`), inserts 140 ms inter-batch breath pauses, applies 6 ms / 8 ms raised-cosine de-click fades, matches inter-batch voiced RMS loudness, and locks mixed-script replies to a multilingual speaker when available.
+- **Unified side-by-side PDF/Office previews & `@` workspace attachments**:
+  - Clicking agent-referenced PDF and Office documents opens them directly in `AttachmentPreview` (modal or docked split pane) via `_webacp/file/extract` and chunked `_webacp/file/read`.
+  - `Files.attachWorkspaceFile` preserves `workspacePath` and previews/extracts PDF and Office files cleanly without redundant uploads.
+  - Standalone `/f/` links also extract and render Office documents via `_webacp/file/extract`.
+- **Zero-signup CLI onboarding**: Removed blocking first-run wallet login prompts from `webacp pair` and `webacp up`; pairing works without an account while `webacp login` remains optional for multi-browser sync.
+
+### Fixed (Keyboard & Documentation)
+- **Strict keyboard shortcut guards**: `VoiceBar` (`Space`, `M`, `Escape`) now checks modifier keys, `isComposing`, `composedPath()` + `activeElement`, modals (`aria-modal="true"`), editable controls, `.terminal`/`.xterm`, `.doc-pane`, popovers, and forms; `TerminalDrawer` focuses on pointer down, and overlays (`FolderPicker`, `ShareTree`, `Composer` sheet, `VoiceBar` popover) set `aria-modal="true"` and stop `Escape` propagation.
+- Updated `README.md`, `README_zh.md`, `docs/USAGE.md`, `docs/PROTOCOL.md`, `docs/PROTOCOL.en.md`, `SECURITY.md`, `scripts/install.{sh,ps1}`, and `/llms.txt` to point to `webacp.dev/app`, document 0.11.0 APIs, and reflect zero-signup pairing.
+
+**Device changes that came in with GenUI (`genui/`) on 2026-12-15:**
 
 ### Added
 - Devices advertise `workspace-write-if-unchanged` for conditional `_webacp/workspace/write` requests. The demo uses `ifSha256` to bind each proposal decision to the text the person reviewed. A conflict refreshes the document for a new decision.
@@ -327,7 +350,8 @@ These device changes came in with GenUI (`genui/`) on 2026-12-15. They are merge
 - First release: the `webacp` command, the relay on Cloudflare (Worker and Durable Objects) and the demo. Pairing, signed connections, revocation, end-to-end encryption and a background service.
 - The installers are served from webacp.dev: `curl -fsSL "https://webacp.dev/install.sh?pair=<code>" | sh` and `install.ps1` for Windows.
 
-[Unreleased]: https://github.com/atshelchin/webacp/compare/v0.10.4...HEAD
+[Unreleased]: https://github.com/atshelchin/webacp/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/atshelchin/webacp/compare/v0.10.4...v0.11.0
 [0.10.4]: https://github.com/atshelchin/webacp/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/atshelchin/webacp/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/atshelchin/webacp/compare/v0.10.1...v0.10.2

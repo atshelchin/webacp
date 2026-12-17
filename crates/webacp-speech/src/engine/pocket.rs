@@ -138,6 +138,7 @@ pub struct Pocket {
     temperature: f32,
     lsd_steps: usize,
     rng: Rng,
+    seed_offset: u64,
 }
 
 /// The int8 graph when the bundle has one, as the reference does.
@@ -181,6 +182,7 @@ impl Pocket {
             temperature: opt("temperature", 0.7) as f32,
             lsd_steps: (opt("lsd_steps", 1.0) as usize).max(1),
             rng: Rng::new(SEED),
+            seed_offset: 0,
         })
     }
 
@@ -462,6 +464,10 @@ impl Synthesizer for Pocket {
         self.bundle.sample_rate
     }
 
+    fn set_take(&mut self, take: u64) {
+        self.seed_offset = take;
+    }
+
     fn speak(
         &mut self,
         text: &str,
@@ -472,8 +478,8 @@ impl Synthesizer for Pocket {
         if text.trim().is_empty() {
             return Ok(());
         }
-        // The same sentence, the same take.
-        self.rng = Rng::new(SEED);
+        // Batch 0 uses SEED; consecutive batches vary prosody deterministically.
+        self.rng = Rng::new(SEED ^ self.seed_offset.wrapping_mul(SEED));
         let state = self.voice_state(voice)?;
         for chunk in self.chunks(text)? {
             if chunk.trim().is_empty() {

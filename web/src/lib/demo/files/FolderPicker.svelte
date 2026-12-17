@@ -122,7 +122,10 @@
 	}
 
 	function onKey(event: KeyboardEvent) {
-		if (event.key === 'Escape') return onclose();
+		if (event.key === 'Escape') {
+			event.stopPropagation();
+			return onclose();
+		}
 		if (event.key === 'ArrowDown') {
 			event.preventDefault();
 			active = Math.min(shown.length - 1, active + 1);
@@ -147,7 +150,7 @@
 	});
 </script>
 
-<div class="picker demo-folders" role="dialog" aria-label={t.chooseFolder}>
+<div class="picker demo-folders" role="dialog" aria-modal="true" aria-label={t.chooseFolder}>
 	{#if !sharingMode}
 		<FolderNav {legacy} {loading} onleave={onclose} bind:input bind:query onkeydown={onKey} places={recent} onchoose={(place) => pick(place.path)} />
 	{/if}

@@ -98,6 +98,7 @@
 			if (isPath) share(filter.trim());
 			else if (chosen && !chosen.shared) share(chosen.path);
 		} else if (event.key === 'Escape') {
+			event.stopPropagation();
 			onback();
 		}
 	}

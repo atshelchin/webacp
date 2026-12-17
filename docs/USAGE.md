@@ -18,7 +18,7 @@ It installs `webacp`, shows the website and a six-digit check code the page show
 webacp status             # device, relay, folders, paired apps, what is running now
 webacp agents             # which agents this computer has
 webacp link               # QR code for an app to scan: use this computer from your phone or another browser, no new install
-webacp login              # register this computer with your wallet account
+webacp login              # optional: register this computer with your wallet account for multi-browser sync
 webacp logout             # detach this computer from the wallet account
 webacp update             # update now (it also updates itself)
 webacp apps               # paired web apps and programs
@@ -41,7 +41,7 @@ An app that wants to keep data asks for its own folder (`_webacp/workspace`) and
 
 ### Files
 
-A page can read a file inside the shared folders (or its own folder), whole or in parts of up to 1 MiB (`_webacp/file/read`, `docs/PROTOCOL.en.md` §3.12). Files that hold passwords or keys are never sent, even from a shared folder: `.env` files, SSH and GPG keys, cloud credentials, certificates' private keys, password stores, `.git/`, webacp's own settings. The demo opens the files an agent names in the file viewer, `webacp.dev/f/`: pictures, audio and video (seekable), PDFs and text, read through the encrypted connection and never cached. A viewer link names a computer and a path, so it can be shared with your other browsers; each one opens it only if it is paired with that computer or signed in with the same wallet. Nothing in a file runs on webacp.dev: web pages and SVG are drawn on another origin, `preview.webacp.dev`, with their pictures and styles from their own folder but no scripts, no forms and nothing from other sites, and their source is one click away (`docs/DESIGN.md` §17). The demo's widgets and 3D model renderer (`forma-3d`) run on `preview.webacp.dev` too, sandboxed, so every page of webacp.dev runs only its own scripts.
+A page can read a file inside the shared folders (or its own folder), whole or in parts of up to 1 MiB (`_webacp/file/read`, `docs/PROTOCOL.en.md` §3.12), extract structured text/tables/slides from PDF and Office documents (`_webacp/file/extract`), and search workspace files for `@` mentions (`_webacp/file/list`). Files that hold passwords or keys are never sent, even from a shared folder: `.env` files, SSH and GPG keys, cloud credentials, certificates' private keys, password stores, `.git/`, webacp's own settings. The demo opens PDF and Office documents in a side-by-side preview pane (`AttachmentPreview`) and other files in `webacp.dev/f/`: pictures, audio and video (seekable), PDFs and text, read through the encrypted connection and never cached. A viewer link names a computer and a path, so it can be shared with your other browsers; each one opens it only if it is paired with that computer or signed in with the same wallet. Nothing in a file runs on webacp.dev: web pages and SVG are drawn on another origin, `preview.webacp.dev`, with their pictures and styles from their own folder but no scripts, no forms and nothing from other sites, and their source is one click away (`docs/DESIGN.md` §17). The demo's widgets and 3D model renderer (`forma-3d`) run on `preview.webacp.dev` too, sandboxed, so every page of webacp.dev runs only its own scripts.
 
 ### Agents
 
@@ -73,10 +73,7 @@ env = { MY_AGENT_LOG = "debug" }
 
 ### Voice
 
-Speech runs on this computer, in a separate program (`webacp-speech`, ONNX Runtime on the CPU), with no online
-service (docs/DESIGN.md §18). The installer turns it on: on its first start webacp downloads the speech program and
-the models for the computer's language in the background. A page can then have replies read aloud sentence by
-sentence as the agent writes them (the next sentence is made while one plays), and voice messages are heard here.
+Speech runs on this computer, in a separate program (`webacp-speech`, ONNX Runtime on the CPU), with no online service (`docs/DESIGN.md` §18). The installer turns it on: on its first start webacp downloads the speech program and the models for the computer's language in the background. A page can then hold full-duplex voice calls (`_webacp/voice/call`, with Natural smart barge-in, Wake-word interruption, or Tap-to-stop), have replies read aloud as a continuous spoken stream as the agent writes them, and transcribe voice messages locally.
 
 ```sh
 webacp speech              # languages, installed or not, and the voice each uses

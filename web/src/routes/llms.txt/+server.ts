@@ -14,8 +14,8 @@ Browser / Web App  ⇄  Blind Relay (wss://relay.webacp.dev)  ⇄  webacp CLI (u
 
 - **No SDK on purpose**: Implement plain JSON-RPC 2.0 over WebSocket using WebCrypto (\`Ed25519\`, \`X25519\`, \`HKDF-SHA256\`, \`AES-256-GCM\`).
 - **Two ways a browser connects**:
-  1. **One-time pairing code / QR code**: \`POST /v1/pair\` with commit-then-reveal 6-digit check code (\`webacp pair\` or \`webacp link\`).
-  2. **Same wallet account (auto-connect)**: Computer runs \`webacp login\`; browser signs in via sub3 (\`https://sub3.dev\`) and receives a 30-day grant for every computer owned by that wallet.
+  1. **One-time pairing code / QR code (no account required)**: \`POST /v1/pair\` with commit-then-reveal 6-digit check code (\`webacp pair\` or \`webacp link\`).
+  2. **Same wallet account (optional auto-connect)**: Computer runs \`webacp login\`; browser signs in via sub3 (\`https://sub3.dev\`) and receives a 30-day grant for every computer owned by that wallet.
 
 ## Critical Implementation Rules for AI Agents
 
@@ -36,7 +36,7 @@ Do NOT improvise cryptography or skip verification steps when generating a webac
    - Send ACP \`initialize\` (passing \`_meta.webacp: { agent, cwd }\`), then \`session/new\`, then \`session/prompt\`. Handle streaming \`session/update\` notifications and \`session/request_permission\` requests from the agent.
 5. **Security Boundary**:
    - Never inject untrusted agent HTML/SVG/widgets directly into your app origin. Render active agent output inside a sandboxed opaque origin (as \`webacp.dev\` does with \`preview.webacp.dev\`).
-   - \`_webacp/manage*\` endpoints only accept requests from origins listed in the user's \`config.toml\` \`manage_origins\` (\`["https://webacp.dev"]\` by default). Third-party apps get standard ACP + \`_webacp/workspace/*\` + \`_webacp/file/*\` + \`_webacp/speech/*\` only.
+   - \`_webacp/manage*\` endpoints only accept requests from origins listed in the user's \`config.toml\` \`manage_origins\` (\`["https://webacp.dev"]\` by default). Third-party apps get standard ACP + \`_webacp/workspace/*\` + \`_webacp/file/*\` (\`read\`, \`list\`, \`extract\`, \`upload\`) + \`_webacp/speech/*\` + \`_webacp/voice/*\` only.
 
 ## Integration Tracks
 

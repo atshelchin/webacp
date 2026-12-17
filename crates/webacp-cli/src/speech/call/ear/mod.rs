@@ -29,9 +29,18 @@ pub const BARGE_IN: f32 = 0.12;
 /// Voice over the threshold this long (summed, short gaps allowed): the person has the floor.
 const BARGE_CONFIRM_MS: f64 = 200.0;
 /// Quiet this long before that: only a sound (a knock); the voice comes back up.
-const BARGE_RELEASE_MS: f64 = 200.0;
+const BARGE_RELEASE_MS: f64 = 240.0;
 /// After the agent's voice starts, this long only learns its echo.
 const BARGE_GRACE_MS: f64 = 250.0;
+/// Maximum echo floor learned during the initial grace window so user onset
+/// speech cannot permanently saturate the barge threshold.
+const BARGE_GRACE_MAX_ECHO: f32 = 0.22;
+/// Inter-sentence silence shorter than this keeps the echo model hot without
+/// re-entering the initial grace window.
+const BARGE_GAP_MS: f64 = 500.0;
+/// Sustained speech duration after barge interrupt before emitting a hard commit
+/// (skipping pause/resume backchannel recovery).
+const BARGE_HARD_COMMIT_MS: f64 = 800.0;
 /// The threshold stays this many times over the echo the mic still hears …
 const ECHO_MARGIN: f32 = 2.0;
 /// … held at its peak, fading with this time constant …
@@ -61,7 +70,9 @@ pub const MAX_S: f64 = 300.0;
 const SOFT_S: f64 = MAX_S - 30.0;
 const SPLIT_PAUSE_S: f64 = 0.4;
 /// Shorter pause before testing a wake-word candidate while the agent is speaking.
-const WAKE_SILENCE_MS: f64 = 750.0;
+const WAKE_SILENCE_MS: f64 = 480.0;
+/// Early wake-word probe threshold while the speaker may still be continuing.
+const WAKE_PROBE_MS: f64 = 640.0;
 const MAX_WAKE_WINDOW_MS: f64 = 12_000.0;
 /// Nobody talking this long: what was heard is dropped (no minutes of silence kept).
 const FORCE_RESTART_S: f64 = 120.0;
@@ -214,6 +225,7 @@ enum Verdict {
 #[derive(Default)]
 struct Barge {
     playing_since: Option<f64>,
+    stopped_at: Option<f64>,
     echo: f32,
     ducked: bool,
     voiced: f64,
@@ -229,7 +241,12 @@ impl Barge {
         } else {
             VOICE_IN
         };
-        BARGE_MAX.min(base.max(self.echo * ECHO_MARGIN))
+        let eff_echo = if self.ducked {
+            self.echo * 0.5
+        } else {
+            self.echo
+        };
+        BARGE_MAX.min(base.max(eff_echo * ECHO_MARGIN))
     }
 
     fn feed(&mut self, level: f32, now: f64, playing: bool) -> Option<Verdict> {
@@ -237,9 +254,15 @@ impl Barge {
         self.echo *= (-dt / ECHO_TAU_MS).exp() as f32;
         self.playing = playing;
         if !playing {
-            self.playing_since = None;
-        } else if self.playing_since.is_none() {
-            self.playing_since = Some(now);
+            let stopped = *self.stopped_at.get_or_insert(now);
+            if now - stopped >= BARGE_GAP_MS {
+                self.playing_since = None;
+            }
+        } else {
+            self.stopped_at = None;
+            if self.playing_since.is_none() {
+                self.playing_since = Some(now);
+            }
         }
         let threshold = self.threshold();
         if !self.ducked {
@@ -247,7 +270,7 @@ impl Barge {
             if let Some(since) = self.playing_since
                 && now - since < BARGE_GRACE_MS
             {
-                self.echo = self.echo.max(level);
+                self.echo = self.echo.max(level.min(BARGE_GRACE_MAX_ECHO));
                 return None;
             }
             if level <= threshold {
@@ -326,12 +349,17 @@ pub enum Heard {
     Duck,
     /// … only a sound: back up.
     Release,
+    /// Early utterance slice sent during ongoing speech in `BargeMode::Wake`
+    /// without resetting the active recording buffer.
+    WakeProbe { audio: Vec<i16> },
     /// An utterance captured while the agent held the floor in `BargeMode::Wake`,
     /// sent for wake-word verification before interrupting.
     Candidate { audio: Vec<i16> },
     /// The person took the floor: the agent's voice and turn stop.
     /// `continued`: they were going on with what they had just said.
     Interrupt { continued: bool },
+    /// Sustained post-interrupt speech confirmed a real barge-in (not a cough/backchannel).
+    CommitBarge,
     /// The person finished a turn: their words (16 kHz, long pauses cut short).
     Turn { audio: Vec<i16> },
 }
@@ -346,6 +374,9 @@ pub struct Ear {
     wake_from: usize,
     wake_speech_ms: f64,
     wake_last_speech: usize,
+    wake_probe_sent: bool,
+    wake_ducked: bool,
+    barge_pending_commit: bool,
     patience: Patience,
     /// A pause ends a turn (false: only `tap` does).
     pub auto: bool,
@@ -384,6 +415,9 @@ impl Ear {
             wake_from: 0,
             wake_speech_ms: 0.0,
             wake_last_speech: 0,
+            wake_probe_sent: false,
+            wake_ducked: false,
+            barge_pending_commit: false,
             patience,
             auto: true,
             muted: false,
@@ -490,6 +524,14 @@ impl Ear {
             self.last_speech = self.take.len();
         }
         self.judge(speech, now, floor);
+        if self.barge_pending_commit
+            && self.person
+            && self.turns.heard
+            && self.speech_ms >= BARGE_HARD_COMMIT_MS
+        {
+            self.barge_pending_commit = false;
+            self.out.push(Heard::CommitBarge);
+        }
         self.show();
     }
 
@@ -508,7 +550,7 @@ impl Ear {
                     None => {}
                 },
                 BargeMode::Tap => {}
-                BargeMode::Wake => self.feed_wake(level, now),
+                BargeMode::Wake => self.feed_wake(level, now, floor.playing),
             }
             return;
         }
@@ -559,6 +601,7 @@ impl Ear {
         let started = self.barge.started_at;
         let continued = self.continued(started);
         self.person = true;
+        self.barge_pending_commit = true;
         self.turns = Turns::new(self.end_wait(), self.patience);
         self.turns.heard = true;
         self.turns.started_at = started;
@@ -605,13 +648,48 @@ impl Ear {
         self.take.clear();
         self.turns = Turns::new(self.end_wait(), self.patience);
         self.reset_wake();
+        self.barge_pending_commit = false;
         self.person = false;
         self.from = 0;
         self.speech_ms = 0.0;
         self.last_speech = 0;
     }
 
-    fn feed_wake(&mut self, level: f32, now: f64) {
+    /// Promote an active wake capture (after a wake-word probe matched) into
+    /// a normal person turn without discarding any audio already recorded.
+    pub fn promote_wake_to_turn(&mut self) -> Vec<Heard> {
+        let continued = self.continued(if self.wake_turns.heard {
+            self.wake_turns.started_at
+        } else {
+            self.now()
+        });
+        self.barge_pending_commit = false;
+        if self.wake_turns.heard && self.wake_from < self.take.len() {
+            let started = self.wake_turns.started_at;
+            self.person = true;
+            self.turns = Turns::new(self.end_wait(), self.patience);
+            self.turns.heard = true;
+            self.turns.started_at = started;
+            self.from = self.wake_from;
+            self.speech_ms = self.wake_speech_ms;
+            self.last_speech = self.wake_last_speech;
+        }
+        self.reset_wake_state();
+        self.out.push(Heard::Interrupt { continued });
+        self.show();
+        std::mem::take(&mut self.out)
+    }
+
+    /// Restore playback volume after a wake probe or candidate was rejected.
+    pub fn release_wake_duck(&mut self) -> Vec<Heard> {
+        if self.wake_ducked {
+            self.wake_ducked = false;
+            self.out.push(Heard::Release);
+        }
+        std::mem::take(&mut self.out)
+    }
+
+    fn feed_wake(&mut self, level: f32, now: f64, playing: bool) {
         if level > VOICE_IN {
             self.wake_speech_ms += FRAME_MS;
             self.wake_last_speech = self.take.len();
@@ -622,6 +700,11 @@ impl Ear {
             self.wake_from = self.start_of(now, self.wake_turns.started_at);
             self.wake_speech_ms = FRAME_MS * 4.0;
             self.wake_last_speech = self.take.len();
+            self.wake_probe_sent = false;
+            if playing && !self.wake_ducked {
+                self.wake_ducked = true;
+                self.out.push(Heard::Duck);
+            }
         }
         if !self.wake_turns.heard {
             if self.take.len() > Self::samples(FORCE_RESTART_S * 1000.0) {
@@ -629,6 +712,19 @@ impl Ear {
                 self.last_speech = 0;
             }
             return;
+        }
+        if !over
+            && !self.wake_probe_sent
+            && self.wake_speech_ms >= MIN_SPEECH_MS
+            && now - self.wake_turns.started_at >= WAKE_PROBE_MS
+        {
+            self.wake_probe_sent = true;
+            let to = self.take.len();
+            let from = self.wake_from.min(to);
+            if to > from {
+                let audio = self.take[from..to].to_vec();
+                self.out.push(Heard::WakeProbe { audio });
+            }
         }
         let too_long =
             self.take.len().saturating_sub(self.wake_from) > Self::samples(MAX_WAKE_WINDOW_MS);
@@ -646,17 +742,31 @@ impl Ear {
         }
     }
 
-    fn reset_wake(&mut self) {
+    fn reset_wake_state(&mut self) {
         let p = Patience::new(WAKE_SILENCE_MS);
         self.wake_turns = Turns::new(WAKE_SILENCE_MS, p);
         self.wake_from = 0;
         self.wake_speech_ms = 0.0;
         self.wake_last_speech = 0;
+        self.wake_probe_sent = false;
+        self.wake_ducked = false;
+    }
+
+    fn reset_wake(&mut self) {
+        let was_ducked = self.wake_ducked;
+        self.reset_wake_state();
+        if was_ducked {
+            self.out.push(Heard::Release);
+        }
     }
 
     fn unduck(&mut self) {
         if self.barge.ducked {
             self.barge.reset();
+            self.out.push(Heard::Release);
+        }
+        if self.wake_ducked {
+            self.wake_ducked = false;
             self.out.push(Heard::Release);
         }
     }

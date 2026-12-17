@@ -4,7 +4,15 @@
 
 import { get } from 'svelte/store';
 import { lang, ui } from '../../i18n.ts';
-import { dataOf, formatUploadedAttachmentPrompt, MAX_BINARY_BYTES, MAX_KEPT_BINARY_BYTES, type Attachment, type UploadExtractedInfo } from '../files/files.ts';
+import {
+	dataOf,
+	formatUploadedAttachmentPrompt,
+	isExtractableDocument,
+	MAX_BINARY_BYTES,
+	MAX_KEPT_BINARY_BYTES,
+	type Attachment,
+	type UploadExtractedInfo
+} from '../files/files.ts';
 import { placedInMessage } from '../render/blocks.ts';
 import type { Recording } from '../voice/voice.ts';
 import type { Item, Queued, WaitingItem } from './types.ts';
@@ -164,7 +172,33 @@ export class Turns extends ChatPart {
 			const userItem = pushedUsers[mi];
 			for (let ai = 0; ai < msg.attachments.length; ai++) {
 				const a = msg.attachments[ai];
-				if (a.kind !== 'other' || !a.base64) continue;
+				if (a.kind !== 'other') continue;
+				if (a.workspacePath) {
+					let extracted: UploadExtractedInfo | undefined;
+					if (isExtractableDocument(a.mime, a.name)) {
+						try {
+							const doc = await chat.files.extractDocument({ path: a.workspacePath });
+							extracted = {
+								format: doc.format,
+								pageCount: doc.pageCount,
+								sheets: doc.sheets?.map((s) => ({ name: s.name, totalRows: s.totalRows, totalCols: s.totalCols })),
+								markdown: doc.markdown,
+								truncated: doc.truncated,
+								emptyTextLayer: doc.emptyTextLayer,
+								hint: doc.hint
+							};
+						} catch {
+							// Agent can still read the file directly at workspacePath.
+						}
+					}
+					results.set(a, { savedPath: a.workspacePath, extracted });
+					if (userItem?.attachments?.[ai]) {
+						userItem.attachments[ai].path = a.workspacePath;
+						chat.keeping?.scheduleSave?.();
+					}
+					continue;
+				}
+				if (!a.base64) continue;
 				try {
 					const saved = await chat.conn.request<{
 						path: string;

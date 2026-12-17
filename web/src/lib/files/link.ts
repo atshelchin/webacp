@@ -2,6 +2,7 @@
 // worker that plays them. A link names a computer and a path, nothing else: who may open it is decided by the
 // computer, by this browser's pairing or wallet sign-in, every time. Bytes come through the end-to-end encrypted
 // connection in parts (`_webacp/file/read` with `offset`), so audio and video seek and large files never load whole.
+import type { ExtractedDoc } from '../../../../clients/ts/attachments.ts';
 import { unb64 } from '../../../../clients/ts/base64url.ts';
 
 export const PUBLIC_RELAY = 'wss://relay.webacp.dev';
@@ -53,7 +54,11 @@ export function servedType(mime: string): string {
 export type Part = { size: number; mime: string; name: string; modified: number; bytes: Uint8Array };
 
 /** Reads parts of files on one computer. */
-export type Reader = { device: string; read(path: string, offset: number, length: number): Promise<Part> };
+export type Reader = {
+	device: string;
+	read(path: string, offset: number, length: number): Promise<Part>;
+	extract?: (path: string) => Promise<ExtractedDoc>;
+};
 
 /** Reads through a connection to the computer (webacp.ts `WebAcp`). */
 export function connectionReader(device: string, request: (method: string, params: unknown) => Promise<any>): Reader {
@@ -64,6 +69,9 @@ export function connectionReader(device: string, request: (method: string, param
 			// Before 0.9 a computer ignores `offset` and sends the whole file.
 			if (r.offset === undefined) throw new Error('Update webacp on that computer to open files here (0.9 or later)');
 			return { size: r.size, mime: r.mime, name: r.name, modified: r.modified ?? 0, bytes: unb64(r.base64 ?? '') };
+		},
+		extract(path) {
+			return request('_webacp/file/extract', { path });
 		}
 	};
 }

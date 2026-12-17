@@ -3304,7 +3304,7 @@ dependencies = [
 
 [[package]]
 name = "webacp-cli"
-version = "0.10.4"
+version = "0.11.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3342,7 +3342,7 @@ dependencies = [
 
 [[package]]
 name = "webacp-proto"
-version = "0.10.4"
+version = "0.11.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -3353,7 +3353,7 @@ dependencies = [
 
 [[package]]
 name = "webacp-relay"
-version = "0.10.4"
+version = "0.11.0"
 dependencies = [
  "futures-util",
  "serde",
@@ -3364,7 +3364,7 @@ dependencies = [
 
 [[package]]
 name = "webacp-speech"
-version = "0.10.4"
+version = "0.11.0"
 dependencies = [
  "base64 0.22.1",
  "canto-hk-g2p",

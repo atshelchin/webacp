@@ -85,7 +85,7 @@ if ($taskFound -and $task.IndexOf($WebacpExe, [StringComparison]::OrdinalIgnoreC
 }
 
 if (-not $WebacpPair) {
-    Write-Host "Next: run 'webacp pair <code>' with the code the web app shows you."
+    Write-Host "Next: open https://webacp.dev/app (click Add a computer) or run 'webacp pair <code>'."
     return
 }
 $WebacpArgs = @('pair', $WebacpPair)

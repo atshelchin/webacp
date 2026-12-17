@@ -83,6 +83,7 @@ export class Speech extends ChatPart {
 			pause: opts.pause,
 			voices: voicePrefs(),
 			bargeIn: opts.bargeIn,
+			smartBarge: true,
 			...(opts.wakeWord.trim() ? { wakeWord: opts.wakeWord.trim() } : {})
 		});
 		chat.callActive = true;
@@ -134,6 +135,7 @@ export class Speech extends ChatPart {
 		chat.callActive = false;
 		chat.callHearing = false;
 		chat.callDucked = false;
+		chat.voiceMuted = false;
 		chat.callQueuedText = '';
 		chat.callWokeText = '';
 		chat.callError = '';
@@ -161,6 +163,12 @@ export class Speech extends ChatPart {
 			} else if (action === 'release') {
 				chat.callDucked = false;
 				this.#voice?.duck(false);
+			} else if (action === 'pause') {
+				chat.callDucked = false;
+				this.#voice?.pause(true);
+			} else if (action === 'resume') {
+				chat.callDucked = false;
+				this.#voice?.pause(false);
 			} else if (action === 'interrupt') {
 				chat.callDucked = false;
 				this.#voice?.stop();
@@ -428,8 +436,9 @@ export class Speech extends ChatPart {
 		const delta = text.slice(stream.sent, end);
 		stream.sent = end;
 		stream.done = final || text.length > 600;
-		if (this.#heardLang) stream.item.lang = this.#heardLang;
-		if (delta || stream.done) this.chat.speaker.stream('reply-' + id, delta, stream.done, this.#heardLang ? { lang: this.#heardLang } : {});
+		const replyLang = inferScriptLang(text, this.#heardLang);
+		if (replyLang) stream.item.lang = replyLang;
+		if (delta || stream.done) this.chat.speaker.stream('reply-' + id, delta, stream.done, replyLang ? { lang: replyLang } : {});
 	}
 
 	#say(item: Reply, final: boolean) {
@@ -440,4 +449,21 @@ export class Speech extends ChatPart {
 			if (this.#spokenChars >= 320) break;
 		}
 	}
+}
+
+function inferScriptLang(text: string, hint: string): string {
+	if (!hint) return '';
+	let cjk = 0;
+	let latin = 0;
+	for (const ch of text) {
+		if (ch >= '\u4e00' && ch <= '\u9fff') cjk++;
+		else if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) latin++;
+	}
+	if (cjk >= 2 || (cjk > 0 && latin === 0)) {
+		return /^(zh|yue|ja|ko)/i.test(hint) ? hint : 'zh';
+	}
+	if (latin >= 3) {
+		return !/^(zh|yue|ja|ko)/i.test(hint) ? hint : 'en';
+	}
+	return hint;
 }

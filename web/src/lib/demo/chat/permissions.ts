@@ -2,6 +2,7 @@
 // answer, including during voice conversations (PROTOCOL §3.5).
 
 import { NO_REPLY, type RpcId } from '../../../../../clients/ts/rpc.ts';
+import { playEarcon } from '../voice/voice.ts';
 import type { Item, PermissionOption } from './types.ts';
 import { ChatPart, nextId } from './util.ts';
 
@@ -34,7 +35,10 @@ export class Permissions extends ChatPart {
 		chat.turns.closeThought();
 		this.expire(rpcId, 'Replaced by a newer request');
 		const options: PermissionOption[] = params.options ?? [];
-		const allow = this.isTurbo() ? pickAllowOption(options) : undefined;
+		const inVoice = !!(chat.voiceMode || chat.callActive);
+		const readOnlyVoice = inVoice && !chat.voiceMuted && params.toolCall?.kind === 'read';
+		const readAllow = readOnlyVoice ? options.find((o) => o.kind === 'allow_once' || o.optionId === 'allow_once') : undefined;
+		const allow = this.isTurbo() ? pickAllowOption(options) : readAllow;
 		if (allow) {
 			chat.items.push({
 				kind: 'permission',
@@ -48,6 +52,7 @@ export class Permissions extends ChatPart {
 			});
 			return Promise.resolve({ outcome: { outcome: 'selected', optionId: allow.optionId } });
 		}
+		if (inVoice && !chat.voiceMuted) playEarcon('attention');
 		return new Promise((resolve) => {
 			const id = nextId();
 			this.#answers.set(rpcId, { itemId: id, resolve });

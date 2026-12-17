@@ -6,7 +6,7 @@
 [![ci](https://github.com/atshelchin/webacp/actions/workflows/ci.yml/badge.svg)](https://github.com/atshelchin/webacp/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[在 webacp.dev 试用](https://webacp.dev/demo) · [English](README.md) · [协议](docs/PROTOCOL.md) · [安全](SECURITY.md)
+[在 webacp.dev 试用](https://webacp.dev/app) · [English](README.md) · [协议](docs/PROTOCOL.md) · [安全](SECURITY.md)
 
 ```
 浏览器（任何应用） ⇄ relay（Cloudflare，只转发密文） ⇄ webacp（你的电脑） ⇄ agent
@@ -14,14 +14,13 @@
 
 ## 快速试用
 
-1. 打开 [webacp.dev/demo](https://webacp.dev/demo)，点 **Connect your computer**。
+1. 打开 [webacp.dev/app](https://webacp.dev/app)，点 **Connect your computer**。
 2. 在装着 agent 的电脑上，把页面给出的那一行粘进终端：
    ```sh
    curl -fsSL "https://webacp.dev/install.sh?pair=K7QM-2XPD" | sh     # macOS / Linux
    irm "https://webacp.dev/install.ps1?pair=K7QM-2XPD" | iex          # Windows
    ```
-3. 如果电脑还没有所有者，也从未配对，首次在交互式终端运行时会打开钱包登录，以登记这台电脑。配对码有效期为 10 分钟，登录期间若已过期，请在页面重新获取命令。
-4. 核对终端和页面上的六位校验码一致，回答 y。选一个 agent，开始对话。
+3. 无需注册账号或绑定钱包：核对终端与页面上的六位校验码一致后按 y 确认，选一个 agent 即可开始对话（仅在需要多浏览器钱包同步时再运行 `webacp login`）。
 
 手机上用：在电脑上运行 `webacp link`，用手机扫二维码，不用再装一遍。
 
@@ -43,8 +42,8 @@
 - **任何 [ACP](https://agentclientprotocol.com) agent。** Claude Code、Codex、Antigravity、OpenCode、goose、Grok Build、DeepSeek Harness、WorkBuddy Code 自动发现；其他的写进 `config.toml` 即可。
 - **在浏览器里确认。** 页面会显示 agent 发出的授权请求。已配对页面可以切换权限模式，部分模式和已有放行规则允许操作直接执行。请只配对可信页面。
 - **多台电脑、多个 agent 同时跑**；刷新页面或断网后对话接着来（agent 默认等你两小时）。
-- **文件与隔离预览。** agent 做出来的图片、PDF、音视频、网页、3D 模型，在对话里直接打开。文件接口会过滤 `.env`、SSH 密钥等敏感路径；HTML、SVG、组件和 3D 模型运行在独立的 `preview.webacp.dev` 源下。agent 自身仍使用本机权限。
-- **语音在本机。** 十种语言的语音识别和流式朗读都在你的电脑上跑，不经过任何在线服务。
+- **文件与分屏隔离预览。** agent 引用或生成的图片、PDF、Office 文档（Word / Excel / PowerPoint）、音视频、网页、3D 模型都可以在对话里直接打开或分栏并排对照阅读，也支持在输入框用 `@` 快速引用工作区文件。文件接口会过滤 `.env`、SSH 密钥等敏感路径；HTML、SVG、组件和 3D 模型运行在独立的 `preview.webacp.dev` 源下。agent 自身仍使用本机权限。
+- **本机实时语音通话。** 支持全双工语音通话（自然插话与停顿/插嘴回复恢复、唤醒词打断、手动打断），十种语言的语音识别和流式朗读都在你的电脑上运行，不经过任何在线服务。
 - **后台服务、自动更新。** `webacp service install` 之后就不用管了。
 - **自己的 relay 或公共 relay。** 公共的是 `wss://relay.webacp.dev`；也可以在自己的 Cloudflare 账号上[自建一个](docs/SELF-HOSTING.md)。
 

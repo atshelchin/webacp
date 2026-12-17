@@ -210,7 +210,7 @@ export function saveVoiceCallPrefs(next: Partial<VoiceCallPrefs>, defaultWakeWor
 }
 
 /** Gentle, low-gain harmonic cues matching hardware smart speakers (skipped when muted/headless). */
-export function playEarcon(kind: 'open' | 'wake' | 'send' | 'end') {
+export function playEarcon(kind: 'open' | 'wake' | 'send' | 'end' | 'attention') {
 	if (!voiceCallPrefs().chime || typeof AudioContext === 'undefined') return;
 	let ctx: AudioContext | null = null;
 	try {
@@ -223,7 +223,8 @@ export function playEarcon(kind: 'open' | 'wake' | 'send' | 'end') {
 			open: [523.25, 659.25],
 			wake: [587.33, 880],
 			send: [659.25],
-			end: [523.25, 392]
+			end: [523.25, 392],
+			attention: [587.33, 783.99]
 		};
 		const now = ctx.currentTime;
 		const seq = notes[kind];
@@ -256,7 +257,8 @@ export class PcmStreamer {
 	#closed = false;
 
 	async start(stream: MediaStream, onChunk: (data: string) => void) {
-		const ctx = new AudioContext({ sampleRate: RATE });
+		// Use the hardware sample rate so browser AEC keeps phase alignment; pcm-worklet filters and resamples to 16 kHz.
+		const ctx = new AudioContext();
 		this.#context = ctx;
 		await ctx.resume().catch(() => {});
 		if (this.#closed) return this.close();
@@ -352,6 +354,7 @@ export class DeviceVoice {
 	/** Call streams interrupted mid-flight so late chunks are dropped while newer `call-*` streams play. */
 	#stoppedStreams = new Set<string>();
 	#generation = 0;
+	#paused = false;
 	inCall = false;
 	onchange: (busy: boolean) => void = () => {};
 
@@ -369,11 +372,22 @@ export class DeviceVoice {
 				this.#gain.connect(this.#context.destination);
 			}
 		}
-		this.#context.resume().catch(() => {});
+		if (!this.#paused) this.#context.resume().catch(() => {});
 	}
 
 	get busy() {
 		return this.#open.size > 0 || this.#sources.size > 0;
+	}
+
+	/** Pause or resume playback in place (via Web Audio clock suspend/resume) for two-phase smart barge-in. */
+	pause(on: boolean) {
+		this.#paused = on;
+		if (!this.#context) return;
+		if (on) {
+			void this.#context.suspend?.().catch?.(() => {});
+		} else {
+			void this.#context.resume?.().catch?.(() => {});
+		}
 	}
 
 	/** Lower or restore playback volume smoothly when the user may be talking over a reply. */
@@ -390,7 +404,7 @@ export class DeviceVoice {
 
 	/** Which `{ stream, seq }` chunk is currently playing, sent with `_webacp/voice/hear`. */
 	playingNow(): { stream: string; seq?: number } | undefined {
-		if (!this.#context || !this.#segments.length) return undefined;
+		if (this.#paused || !this.#context || !this.#segments.length) return undefined;
 		const now = this.#context.currentTime;
 		const seg =
 			this.#segments.find((s) => s.start <= now && now <= s.end) ??
@@ -416,6 +430,7 @@ export class DeviceVoice {
 
 	stop() {
 		this.#generation++;
+		this.#paused = false;
 		for (const s of this.#open) {
 			if (s.startsWith('call-')) this.#stoppedStreams.add(s);
 		}
@@ -430,6 +445,7 @@ export class DeviceVoice {
 		this.#segments = [];
 		this.#at = 0;
 		this.duck(false);
+		void this.#context?.resume?.().catch?.(() => {});
 		this.request('_webacp/speech/stop', {}).catch(() => {});
 		this.onchange(false);
 	}

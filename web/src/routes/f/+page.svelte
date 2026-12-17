@@ -6,7 +6,7 @@
 	// through the demo's connection. Nothing in a file runs on this site (link.ts, service-worker.ts).
 	import { onMount } from 'svelte';
 	import { lang, ui } from '#lib/i18n.ts';
-	import { formatSize } from '#lib/demo/files/files.ts';
+	import { formatSize, officeDocumentKind, type ExtractedDoc } from '#lib/demo/files/files.ts';
 	import { fileLink, kindOf, parseLink, PART, PUBLIC_RELAY, Served, servedType, useWorker, type FileLink, type Kind, type Reader } from '#lib/files/link.ts';
 	import { open, reach, signInHere } from '#lib/files/connect.ts';
 	import PreviewFrame from '#lib/files/PreviewFrame.svelte';
@@ -22,6 +22,7 @@
 	let raw = $state('');
 	let download = $state('');
 	let text = $state('');
+	let extracted = $state<ExtractedDoc | null>(null);
 	let cut = $state(false);
 	let copied = $state(false);
 	let signedIn = $state(false);
@@ -86,11 +87,14 @@
 			meta = { name: first.name, size: first.size, mime: first.mime, modified: first.modified };
 			kind = kindOf(first.mime);
 			document.title = `${first.name} · webacp`;
+			extracted = null;
 			const viaWorker = await worker;
 			if (kind === 'text' || kind === 'page') {
 				const part = await reader.read(link.path, 0, PART);
 				text = new TextDecoder().decode(part.bytes);
 				cut = first.size > part.bytes.length;
+			} else if (kind === 'other' && officeDocumentKind(first.mime, first.name) !== null && reader.extract) {
+				extracted = await reader.extract(link.path).catch(() => null);
 			}
 			if (viaWorker) {
 				raw = served.url(link.path, first.name);
@@ -186,6 +190,8 @@
 		{:else if kind === 'text' || kind === 'page'}
 			{#if cut}<p class="hint">{t.truncated(formatSize(PART), formatSize(meta?.size ?? 0))}</p>{/if}
 			<pre>{text}</pre>
+		{:else if kind === 'other' && extracted}
+			<pre>{extracted.markdown || extracted.hint || ''}</pre>
 		{:else}
 			<div class="panel">
 				<p>{t.noPreview(meta?.mime ?? '')}</p>

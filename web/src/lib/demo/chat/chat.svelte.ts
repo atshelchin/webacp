@@ -110,9 +110,21 @@ export class Chat implements Host {
 	callActive = $state(false);
 	callHearing = $state(false);
 	callDucked = $state(false);
+	voiceMuted = $state(false);
 	callQueuedText = $state('');
 	callWokeText = $state('');
 	callError = $state('');
+	/** Active side-by-side / modal document preview opened from chat links. */
+	previewDoc = $state<{
+		name: string;
+		mime: string;
+		size: number;
+		text?: string;
+		url?: string;
+		workspacePath?: string;
+		loading?: boolean;
+		error?: string;
+	} | null>(null);
 	/** The agent and its session are being made ready before the person
 	 * writes (`prepare`): nothing to show for it. */
 	warming = $state(false);

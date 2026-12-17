@@ -14,7 +14,6 @@ use crate::device::{account, hostname, pairing, status};
 use crate::pages::{channel, push, relay};
 use crate::{speech, ui, workspace};
 
-use super::login::first_login;
 use super::relay_or_config;
 
 /// `webacp up`: the folders to share are the ones given, else the config's,
@@ -26,7 +25,6 @@ pub async fn up_command(
     log_file: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     let relay = relay_or_config(relay, &home)?;
-    first_login(&home, &relay).await?;
     let config = home.config()?;
     let roots = if !roots.is_empty() {
         roots

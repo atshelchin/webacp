@@ -294,6 +294,7 @@ pub struct Moss {
     /// Per voice, the prompt rows before the text (template and voice codes).
     voices: HashMap<String, Vec<i32>>,
     rng: Rng,
+    seed_offset: u64,
 }
 
 impl Moss {
@@ -397,6 +398,7 @@ impl Moss {
             offered: model.voices.iter().map(|v| v.id.clone()).collect(),
             voices: HashMap::new(),
             rng: Rng::new(SEED),
+            seed_offset: 0,
         })
     }
 
@@ -722,6 +724,10 @@ impl Synthesizer for Moss {
         self.rate
     }
 
+    fn set_take(&mut self, take: u64) {
+        self.seed_offset = take;
+    }
+
     fn speak(
         &mut self,
         text: &str,
@@ -730,8 +736,8 @@ impl Synthesizer for Moss {
         out: &mut dyn FnMut(&[f32]) -> bool,
     ) -> Result<()> {
         let prompt = self.voice(voice)?.to_vec();
-        // The same sentence, the same take.
-        self.rng = Rng::new(SEED);
+        // Batch 0 uses SEED; consecutive batches vary prosody deterministically.
+        self.rng = Rng::new(SEED ^ self.seed_offset.wrapping_mul(SEED));
         for (ids, pause) in self.front.chunks(text)? {
             let mut rows = prompt.clone();
             for &id in &ids {

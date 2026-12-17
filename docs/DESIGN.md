@@ -90,7 +90,7 @@ webacp 就是把这条 stdio 通道接到网上：
 | `session/request_permission` | agent→浏览器 | 原样转发。浏览器断开或 5 分钟没回答时，设备代答"拒绝" |
 | `_webacp/*` | 浏览器→设备 | 不转给 agent，由设备自己回答：`agents`（本机可用的 agent）、`roots`、`tools/register` 等 |
 
-进程管理：每个"浏览器频道 + agent"对应一个 agent 进程，在第一次 `initialize` 时启动（未发布：同一个应用的其他频道可以接到这个进程上，见第 15 节）。频道断开后保留一段时间（`park_minutes`，默认 2 小时；未发布，0.10.4 及以前是 5 分钟），方便断线重连后 `session/load` 继续，超时后结束整个进程组。设备配置可以限制并发进程数。
+进程管理：每个"浏览器频道 + agent"对应一个 agent 进程，在第一次 `initialize` 时启动（0.11 起：同一个应用的其他频道可以接到这个进程上，见第 15 节）。频道断开后保留一段时间（`park_minutes`，默认 2 小时；0.11 起，0.10.4 及以前是 5 分钟），方便断线重连后 `session/load` 继续，超时后结束整个进程组。设备配置可以限制并发进程数。
 
 agent 的发现、启动、登录 shell 的 `PATH` 查找、进程组清理，这些在 kajimi-acp 里都做过，并在真实 agent 上验证过（`registry.rs`、`process.rs`、`shell_env.rs`）。kajimi-acp 的 `AgentConnection` 会把消息解析成类型化的数据，而这里要的是原样转发，所以只复制这三块，不依赖整个 crate。
 
@@ -239,7 +239,7 @@ webacp 第一次创建这个目录时只写 `AGENTS.md` 的骨架、`CLAUDE.md` 
 - 这个应用的每个会话都记（0.3.13 起，所有者 2026-12-10："所有对话都记进应用目录"；之前只记 `cwd` 在应用目录里的，开在项目目录的对话换设备、换 agent 都接不上），记到应用目录的 `.webacp/conversations/<sessionId>.jsonl`，索引里带 `cwd`，每行一条：`{"t":<Unix 毫秒>,"from":"page"|"agent","agent":"claude","msg":<ACP 消息>}`。
 - 记的内容：页面发的 `session/prompt`，agent 发的 `session/update`，以及这一轮的结果（`stopReason`）。连续的 `agent_message_chunk` / `agent_thought_chunk` 先合并成一条再写，记录才读得下去：下一个 agent 要读的就是它。
 - `session/load` 时 agent 重放的历史不重复记；`available_commands_update`（agent 的斜杠命令列表）与对话无关，不记。
-- `.webacp/conversations/index.json` 记每个对话的 `{sessionId, agent, title, started, updated}`，标题取第一条提示的前 80 个字；这只是兜底，演示页里 agent 或用户起的名字优先（11.6.3）。未发布：页面标作上下文的块（`_meta.webacp.context`）和开头一整段 `<名字>…</名字>` 不当标题；起的名字可以存回设备（`_webacp/conversations/rename`，索引里 `titleBy` 为 `person` / `agent`，`agent` 改不掉 `person`），换个浏览器也一样。
+- `.webacp/conversations/index.json` 记每个对话的 `{sessionId, agent, title, started, updated}`，标题取第一条提示的前 80 个字；这只是兜底，演示页里 agent 或用户起的名字优先（11.6.3）。0.11 起：页面标作上下文的块（`_meta.webacp.context`）和开头一整段 `<名字>…</名字>` 不当标题；起的名字可以存回设备（`_webacp/conversations/rename`，索引里 `titleBy` 为 `person` / `agent`，`agent` 改不掉 `person`），换个浏览器也一样。
 - **`_webacp/conversations`**（新方法）：列出这个应用的对话；**`_webacp/conversations/read {sessionId, offset?, limit?}`** 分段读出记录。页面不用 agent 也能显示历史。
 
 另外 `usage_update`、`session_info_update`（计费和状态）也不记。
@@ -544,7 +544,7 @@ sub3（sub3.dev）是钱包登录和 USDC 会员服务：签名的私钥在用�
 
 **已知的界限**：电脑列表来自 relay。relay 作恶时可以把一台不属于你的电脑塞进列表，你若连上它，泄露的是你发给它的内容（拿不到你电脑上的东西）。页面会显示每台电脑的名字和登录时间，新电脑出现时提示。第一次登录那一刻是信任的起点：如果当时打开的 sub3 页面本身被篡改，挡不住（和配对一样）。
 
-### 14.8 程序钥匙（所有者，2026-12-11；未发布）
+### 14.8 程序钥匙（所有者，2026-12-11；0.11 起）
 
 用户用钱包登录过的网页，可以给用户**自己的程序**（没有浏览器、没有界面）做一把钥匙：程序拿着它连到这台电脑，身份就是这个网页应用、这个账号，能做网页能做的事。做一把要用钱包现签一次名；默认 30 天，可选 90、365 天，最长 366 天，没有永久的。协议见 PROTOCOL.md 2.10。
 
@@ -561,7 +561,7 @@ sub3（sub3.dev）是钱包登录和 USDC 会员服务：签名的私钥在用�
 
 **离线时剩下什么**：`logout` 或 `revoke` 时连不上 relay，relay 上的程序配对会留着。它只能让那把钥匙连到 relay、问到电脑在不在线（2.7）；电脑看不到对应的授权，每次都关掉它，碰不到 agent。所以是无害的残留，下次联网时撤掉即可（到期的由 `webacp up` 每小时清理）。反过来，电脑离线时页面吊销了程序钥匙，只有 relay 知道：relay 上可选的一处改动（不带 `Origin` 的配对连接也查账号的吊销列表）能先挡住它，最长 31 天；没有这处改动，电脑重新上线后、在有页面再把吊销发给它之前，仍会接受这把钥匙。
 
-## 15. 一个 agent，多个终端（未发布，所有者，2026-12-10）
+## 15. 一个 agent，多个终端（0.11 起，所有者，2026-12-10）
 
 "同一个人手机和电脑都开着，都连同一台机器；在电脑上说一句，再在手机上说一句，要能安全、正确地接着聊，因为浏览器只是终端，数据真正在 webacp 这边。""忙时另一端发来的消息：排队，而不是打断当前这一轮。并且显示吧。"
 
@@ -768,7 +768,7 @@ agent 和文件做出来的、要跑或要渲染的东西，都不在 webacp.dev
 - 法语的 Pocket：能下到的 ONNX 只有 KevinAHM 导出的 24 层版（2026-04），比 Kyutai 现在的法语权重旧。实测四句话各合成三遍，96 次里 69 次能听懂，其余一直静音或含糊到帧数上限（Python 参考实现同样如此，不是移植的问题）。所以法语暂时用 Supertonic 3（所有者的评测里法语错误率为 0）。用 Kyutai 现在的法语权重重新导出 ONNX 后，在清单里把 `fr` 改回 `pocket-fr` 即可。
 - 普通话也可以考虑 M5-TTS（ASLP-lab，Apache-2.0）：所有者的实验室里字错率 3.7%（MOSS 5.8%），但实时率 0.79（MOSS 0.29）。粤语它不如 canto-tts-nano（15.4% 对 6.9%）。
 
-## 19. 定时任务和设备发出的推送（未发布）
+## 19. 定时任务和设备发出的推送（0.11 起）
 
 日期：2026-12-15。状态：**提案，已按此实现**（`crates/webacp-cli/src/workspace/tasks/`、`pages/push/`），由一个接入方（GenUI）提出，等所有者定。协议见 PROTOCOL.md 3.14、3.15。
 

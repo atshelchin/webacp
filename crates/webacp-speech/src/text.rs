@@ -37,7 +37,6 @@ const ABBREVIATIONS: &[&str] = &[
 
 /// Sentences out of text that arrives in pieces (an agent's reply as it is
 /// written). Code blocks are left out.
-#[derive(Default)]
 pub struct Splitter {
     pending: String,
     #[cfg(test)]
@@ -49,11 +48,35 @@ pub struct Splitter {
     fence_line: bool,
     in_fence: bool,
     emitted: bool,
+    /// Cut the very first clause at a comma once `FIRST_MIN` weight is reached
+    /// (helpful for high-latency full-utterance models; disabled for frame-streaming
+    /// models so the first sentence isn't sliced unnaturally after 8 CJK chars).
+    comma_start: bool,
+}
+
+impl Default for Splitter {
+    fn default() -> Self {
+        Splitter {
+            pending: String::new(),
+            #[cfg(test)]
+            scanned: std::cell::Cell::new(0),
+            head: String::new(),
+            mid_line: false,
+            fence_line: false,
+            in_fence: false,
+            emitted: false,
+            comma_start: true,
+        }
+    }
 }
 
 impl Splitter {
     pub fn new() -> Splitter {
         Splitter::default()
+    }
+
+    pub fn set_comma_start(&mut self, on: bool) {
+        self.comma_start = on;
     }
 
     pub fn push(&mut self, text: &str) -> Vec<String> {
@@ -192,8 +215,8 @@ impl Splitter {
             if PAUSES.contains(&c) {
                 last_pause = Some(end);
                 // The first piece: at the first comma well in, so the first
-                // sound comes quickly.
-                if first && seen >= FIRST_MIN {
+                // sound comes quickly (when `comma_start` is enabled).
+                if first && self.comma_start && seen >= FIRST_MIN {
                     return complete(end);
                 }
             }
@@ -246,6 +269,10 @@ fn ended(piece: &str) -> String {
     } else {
         piece.to_string()
     }
+}
+
+pub fn join_pieces(a: &str, b: &str) -> String {
+    join(a, b)
 }
 
 fn join(a: &str, b: &str) -> String {
@@ -503,6 +530,17 @@ mod tests {
         assert_eq!(sentence_lang("你好。", "ja", &st), "ja");
         let pocket: Vec<String> = vec!["fr".into()];
         assert_eq!(sentence_lang("Bonjour à tous.", "fr", &pocket), "fr");
+    }
+
+    #[test]
+    fn frame_streaming_mode_skips_early_comma_split() {
+        let mut s = Splitter::new();
+        s.set_comma_start(false);
+        assert!(
+            s.push("根据气象部门的预计，未来三天本市将迎来一次明显的降温过程")
+                .is_empty()
+        );
+        assert_eq!(s.push("，请市民注意添衣保暖。下一步").len(), 1);
     }
 
     #[test]

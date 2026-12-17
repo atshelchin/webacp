@@ -122,21 +122,6 @@ pub async fn unregister_programs(home: &Home, relay: &str, keys: &[String]) {
     }
 }
 
-/// The first time webacp is used on a computer (no owner, no pairing), and
-/// someone is at the terminal: sign in first.
-pub async fn first_login(home: &Home, relay: &str) -> anyhow::Result<()> {
-    use std::io::IsTerminal as _;
-    if home.owner()?.is_some() || !home.pairings()?.is_empty() || !std::io::stdin().is_terminal() {
-        return Ok(());
-    }
-    let p = ui::Paint::err();
-    eprintln!();
-    eprintln!("  {}", p.bold("First, sign in with your wallet."));
-    eprintln!("    {}", p.dim("Web apps signed in with the same wallet can use this computer. You can also pair trusted pages."));
-    eprintln!();
-    login(home, relay).await
-}
-
 /// A running `up` picks up a new owner by restarting (the service), or is told to.
 fn restart_if_sharing(home: &Home) {
     if status::read(home).is_none() {

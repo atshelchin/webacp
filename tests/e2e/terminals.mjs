@@ -66,7 +66,7 @@ try {
   check(info.features?.includes("terminals"), "info.features has terminals", info.features);
   check(info.limits?.parkSeconds === 60 && info.limits?.maxParked === 8 && info.limits?.terminals === 8 && info.limits?.queued === 16, "limits: park_minutes = 1 from config.toml, the rest by default", info.limits);
   check(info.speech?.engine === "webacp-speech" && info.speech?.languages?.length === 0, "0.10's speech in info, nothing installed", info.speech);
-  check(info.version === "0.10.4", "version 0.10.4", info.version);
+  check(info.version === "0.11.0", "version 0.11.0", info.version);
 
   // --- one page alone: nothing new on the wire ---
   const dir = (await a.request("_webacp/workspace"))?.result?.path;

@@ -35,6 +35,13 @@
 	let sustainedVoiceFrames = 0;
 
 	const defaultWake = $derived(chat.agentName || chat.agent?.name || 'Antigravity');
+	const primaryWake = $derived.by(() => {
+		const first = defaultWake.split(/[\s-]+/)[0] ?? '';
+		const generic = new Set(['code', 'cli', 'agent', 'assistant', 'bot', 'ai', 'app']);
+		return first && first.length < defaultWake.length && [...first].length >= 4 && !generic.has(first.toLowerCase())
+			? first
+			: defaultWake;
+	});
 	const initialPrefs = voiceCallPrefs();
 	let bargeIn = $state<BargeInMode>(initialPrefs.bargeIn);
 	let wakeWord = $state<string>(initialPrefs.wakeWord);
@@ -133,15 +140,15 @@
 		const now = mic?.level() ?? 0;
 		level = level * 0.6 + now * 0.4;
 		if (phase !== 'muted' && chat.speaking && bargeIn === 'natural') {
-			// Require ~5 consecutive voiced frames (~80ms) so clicks/knocks never cut off speech.
-			if (now > 0.12) {
+			// Require ~200 ms (12 frames) sustained voice above threshold so clicks/knocks never cut off speech.
+			if (now > 0.16) {
 				sustainedVoiceFrames++;
-				if (sustainedVoiceFrames >= 5) {
+				if (sustainedVoiceFrames >= 12) {
 					sustainedVoiceFrames = 0;
 					chat.speech.stopReply();
 				}
 			} else {
-				sustainedVoiceFrames = 0;
+				sustainedVoiceFrames = Math.max(0, sustainedVoiceFrames - 1);
 			}
 		} else {
 			sustainedVoiceFrames = 0;
@@ -253,31 +260,84 @@
 		mic = null;
 	}
 
+	$effect(() => {
+		chat.voiceMuted = phase === 'muted';
+	});
+
 	function close() {
 		releaseMic();
+		chat.voiceMuted = false;
 		if (hasDeviceCall) void chat.speech.endDeviceCall();
 		chat.setVoiceMode(false);
 	}
 
+	function isGuardedTarget(node: unknown): boolean {
+		if (!(node instanceof Element)) return false;
+		if (
+			node instanceof HTMLInputElement ||
+			node instanceof HTMLTextAreaElement ||
+			node instanceof HTMLSelectElement ||
+			(node instanceof HTMLElement && node.isContentEditable)
+		) {
+			return true;
+		}
+		return !!node.closest(
+			'[contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="searchbox"], [role="combobox"], button, a[href], summary, details, [role="button"], [role="slider"], [role="menuitem"], [role="option"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], .terminal, .xterm, .doc-pane, .turn-pop, .popover, .composer, .sheet, .picker, form'
+		);
+	}
+
+	function focusInGuardedArea(event: KeyboardEvent): boolean {
+		const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+		for (const item of path) {
+			if (isGuardedTarget(item)) return true;
+		}
+		const active = document.activeElement;
+		if (isGuardedTarget(active)) return true;
+		const shadowActive = (active as HTMLElement | null)?.shadowRoot?.activeElement;
+		return isGuardedTarget(shadowActive);
+	}
+
 	function onWindowKey(event: KeyboardEvent) {
-		if (event.defaultPrevented || event.isComposing) return;
-		if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
-		const target = event.target;
-		if (target instanceof HTMLElement && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable)) {
-			if (event.key === 'Escape' && settingsOpen) {
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+		const hasModal = !!document.querySelector('[aria-modal="true"], dialog[open]');
+		if (hasModal) {
+			if (event.key === 'Escape' && settingsOpen && !event.ctrlKey && !event.metaKey && !event.altKey) {
 				event.preventDefault();
 				settingsOpen = false;
 			}
 			return;
 		}
-		if (event.key === 'Escape') {
+		if (focusInGuardedArea(event)) {
+			if (event.key === 'Escape' && settingsOpen && !event.ctrlKey && !event.metaKey && !event.altKey) {
+				event.preventDefault();
+				settingsOpen = false;
+			}
+			return;
+		}
+		if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey) {
 			event.preventDefault();
 			if (settingsOpen) settingsOpen = false;
 			else close();
-		} else if (event.code === 'Space' && !event.repeat && phase !== 'error' && phase !== 'starting') {
+		} else if (
+			event.code === 'Space' &&
+			!event.repeat &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey &&
+			!event.shiftKey &&
+			phase !== 'error' &&
+			phase !== 'starting'
+		) {
 			event.preventDefault();
 			tapMic();
-		} else if ((event.key === 'm' || event.key === 'M') && !event.ctrlKey && !event.metaKey && !event.altKey && phase !== 'error' && phase !== 'starting') {
+		} else if (
+			(event.key === 'm' || event.key === 'M') &&
+			!event.ctrlKey &&
+			!event.metaKey &&
+			!event.altKey &&
+			phase !== 'error' &&
+			phase !== 'starting'
+		) {
 			event.preventDefault();
 			toggleMute();
 		}
@@ -317,7 +377,7 @@
 			return amp;
 		})
 	);
-	const wakePresets = $derived([...new Set([defaultWake, '小智', 'Jarvis'])].filter(Boolean));
+	const wakePresets = $derived([...new Set([primaryWake, defaultWake, '小智', 'Jarvis'])].filter(Boolean));
 </script>
 
 <svelte:window onkeydown={onWindowKey} />
@@ -325,7 +385,7 @@
 <div class="voice-wrap">
 	{#if settingsOpen}
 		<button class="pop-scrim" aria-label={t.voiceSettings} onclick={() => (settingsOpen = false)}></button>
-		<div class="popover" role="dialog" aria-label={t.voiceSettings}>
+		<div class="popover" role="dialog" aria-modal="true" aria-label={t.voiceSettings}>
 			<div class="pop-head">
 				<strong>{t.voiceSettings}</strong>
 				<button type="button" class="pop-close demo-icon" onclick={() => (settingsOpen = false)} aria-label="Close"><Icon name="x" size={14} /></button>

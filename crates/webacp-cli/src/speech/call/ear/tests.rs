@@ -350,28 +350,96 @@ fn real_audio_through_silero() {
 }
 
 #[test]
-fn wake_and_tap_modes_capture_candidates_or_wait_for_tap_without_ducking() {
+fn wake_and_tap_modes_duck_and_probe_or_wait_for_tap() {
     let mut tap = Script::new(1500.0);
     tap.ear.barge_mode = BargeMode::Tap;
     tap.run(0.5, 0.95, 1000.0, SPEAKING);
     assert!(!tap.heard.iter().any(|h| matches!(
         h.1,
-        Heard::Duck | Heard::Interrupt { .. } | Heard::Candidate { .. }
+        Heard::Duck | Heard::Interrupt { .. } | Heard::Candidate { .. } | Heard::WakeProbe { .. }
     )));
 
     let mut wake = Script::new(1500.0);
     wake.ear.barge_mode = BargeMode::Wake;
-    wake.run(0.45, 0.95, 700.0, SPEAKING);
+    wake.run(0.45, 0.95, 768.0, SPEAKING);
+    assert!(
+        wake.heard.iter().any(|h| h.1 == Heard::Duck),
+        "wake mode should duck playback as soon as speech starts"
+    );
+    assert!(
+        wake.heard
+            .iter()
+            .any(|h| matches!(h.1, Heard::WakeProbe { .. })),
+        "wake mode should emit an early probe while speech continues"
+    );
     assert!(
         !wake
             .heard
             .iter()
-            .any(|h| matches!(h.1, Heard::Duck | Heard::Interrupt { .. }))
+            .any(|h| matches!(h.1, Heard::Interrupt { .. })),
+        "probe alone must not interrupt until wake-word match"
     );
-    wake.run(0.003, 0.01, 900.0, SPEAKING);
+    wake.run(0.003, 0.01, 700.0, SPEAKING);
     assert!(
         wake.heard
             .iter()
             .any(|h| matches!(h.1, Heard::Candidate { .. }))
+    );
+    assert!(
+        wake.heard.iter().any(|h| h.1 == Heard::Release),
+        "candidate completion restores ducked volume when unpromoted"
+    );
+}
+
+#[test]
+fn inter_sentence_pause_does_not_rearm_grace_and_sustained_barge_commits() {
+    let mut s = Script::new(1500.0);
+    // Agent speaks loudly for 320 ms (past grace), pauses 160 ms between sentences,
+    // then resumes speaking while user barges in.
+    s.run(0.08, 0.1, 320.0, SPEAKING);
+    let pause = Floor {
+        playing: false,
+        agent: true,
+    };
+    s.run(0.003, 0.01, 160.0, pause);
+    // User speaks cleanly over sentence 2 right from frame 1 — must NOT be swallowed by a reset grace period.
+    s.run(0.6, 0.95, 960.0, SPEAKING);
+    assert!(
+        s.heard
+            .iter()
+            .any(|h| h.1 == Heard::Interrupt { continued: false }),
+        "inter-sentence gap < 500 ms must not reset BARGE_GRACE_MS"
+    );
+    assert!(
+        s.heard.iter().any(|h| h.1 == Heard::CommitBarge),
+        "sustained speech after interrupt must emit CommitBarge"
+    );
+}
+
+#[test]
+fn wake_probe_promotes_to_full_turn_without_dropping_audio() {
+    let mut s = Script::new(1500.0);
+    s.ear.barge_mode = BargeMode::Wake;
+    s.run(0.45, 0.95, 768.0, SPEAKING);
+    assert!(
+        s.heard
+            .iter()
+            .any(|h| matches!(h.1, Heard::WakeProbe { .. }))
+    );
+
+    let promoted = s.ear.promote_wake_to_turn();
+    assert!(
+        promoted
+            .iter()
+            .any(|h| matches!(h, Heard::Interrupt { .. }))
+    );
+    // User continues speaking after the wake word while agent has yielded the floor.
+    s.run(0.45, 0.95, 600.0, NOBODY);
+    s.run(0.003, 0.01, 1700.0, NOBODY);
+    let turns = s.turns();
+    assert_eq!(turns.len(), 1);
+    assert!(
+        turns[0] as f64 / 16_000.0 > 1.2,
+        "promoted turn should retain both wake prefix and follow-up command"
     );
 }

@@ -27,6 +27,8 @@ pub type Result<T> = std::result::Result<T, String>;
 pub trait Synthesizer: Send {
     /// The rate of the samples it gives.
     fn rate(&self) -> u32;
+    /// Set deterministic per-batch seed offset for the active stream (`0` for Batch 0).
+    fn set_take(&mut self, _take: u64) {}
     /// Say one sentence in `lang` with `voice` (a preset of the model).
     /// `out` gets the speech in successive chunks as it is made; when it
     /// returns false, stop.

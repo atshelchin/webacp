@@ -46,9 +46,7 @@ the digits: `webacp pair --yes` approves without comparing and is meant for scri
   widgets (HTTP CSP `sandbox allow-scripts allow-forms`, user-activation gated `reply`/`copy`), and the `forma-3d` 3D
   WASM engine from a separate origin (`preview.webacp.dev`) with a strict Content-Security-Policy so zero third-party
   CDN scripts run in `webacp.dev`'s paired origin (`docs/DESIGN.md` §17).
-- **Voice conversations.** During a voice call in GenUI, only explicit read-only actions (`read`, `search`, `think`)
-  are allowed once automatically while unmuted; shell commands, file edits, deletes, moves, and network fetches still
-  wait for your explicit approval.
+- **Voice conversations.** During an unmuted voice call (`webacp.dev/app` and GenUI), only explicit read-only actions (`read`, plus `search` and `think` in GenUI) are allowed once automatically; shell commands, file edits, deletes, moves, and network fetches still wait for your explicit approval.
 - **Agents that do not ask.** A paired page can switch modes and existing allow rules still apply.
   Use `denied_modes` in the agent configuration to block unwanted modes. The working directory checks and
   file API filters do not sandbox the agent process. Limit its access using the agent's own settings and OS permissions.
@@ -63,7 +61,7 @@ the digits: `webacp pair --yes` approves without comparing and is meant for scri
 - **Accounts.** When you sign in with a wallet instead of pairing, the list of your computers comes from the relay. A
   malicious relay could add a computer that is not yours; connecting to it leaks what you send to it, not what is on
   your computers. The page shows each computer's name and sign-in time (`docs/DESIGN.md` §14.7).
-- **Scheduled tasks** (unreleased) run with nobody watching: the device answers their permission requests and allows
+- **Scheduled tasks** (since 0.11) run with nobody watching: the device answers their permission requests and allows
   only reading the app's folder and changing files in it (`docs/PROTOCOL.md` §6).
 - **Someone who can write to your own files** (the webacp folder, your data folder, the binary) can change what
   webacp runs. webacp does not defend against your own account.
@@ -73,7 +71,7 @@ the digits: `webacp pair --yes` approves without comparing and is meant for scri
 The installer (`curl … | sh`, `irm … | iex`) downloads the binary over HTTPS (TLS 1.2+) from this repository's GitHub
 releases and checks its 64-character SHA-256 before installing. Release archives are built by GitHub Actions from the
 tagged commit (verifying the tag matches `Cargo.toml`, with write/OIDC/attestation permissions scoped strictly to the
-publishing job); from the release after 0.10.4 on, with build provenance attestations:
+publishing job); from 0.11.0 on, release archives include signed build provenance attestations:
 `gh attestation verify <archive> --repo atshelchin/webacp` shows which workflow run and commit produced it. To avoid
 piping a script to a shell, download the archive from the
 [releases page](https://github.com/atshelchin/webacp/releases), verify it, and run `webacp pair <code>`.

@@ -60,6 +60,7 @@ pub struct Supertonic {
     steps: usize,
     speed: f32,
     rng: Rng,
+    seed_offset: u64,
 }
 
 fn flatten(v: &serde_json::Value, out: &mut Vec<f32>) {
@@ -95,6 +96,7 @@ impl Supertonic {
             steps: opt("steps", 8.0) as usize,
             speed: opt("speed", 1.05) as f32,
             rng: Rng::new(SEED),
+            seed_offset: 0,
         })
     }
 
@@ -142,6 +144,10 @@ impl Synthesizer for Supertonic {
         self.config.ae.sample_rate
     }
 
+    fn set_take(&mut self, take: u64) {
+        self.seed_offset = take;
+    }
+
     fn speak(
         &mut self,
         text: &str,
@@ -150,8 +156,8 @@ impl Synthesizer for Supertonic {
         out: &mut dyn FnMut(&[f32]) -> bool,
     ) -> Result<()> {
         let ids = self.ids(text, lang);
-        // The same sentence, the same take.
-        self.rng = Rng::new(SEED);
+        // Batch 0 uses SEED; consecutive batches vary prosody deterministically.
+        self.rng = Rng::new(SEED ^ self.seed_offset.wrapping_mul(SEED));
         let n = ids.len();
         let (steps, speed, rate) = (self.steps, self.speed, self.config.ae.sample_rate);
         let base = self.config.ae.base_chunk_size;

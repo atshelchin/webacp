@@ -2,7 +2,7 @@
 
 English: [PROTOCOL.en.md](PROTOCOL.en.md)
 
-版本：0.10.4（2026-12-16）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。按本文写的参考实现是 `clients/ts/`：webacp.dev（`web/`）和 GenUI（`genui/`）共用的浏览器端代码，两个应用按路径引用，不是发布的包。其中 `pairing.ts` 是配对与签名，`e2e.ts` 是端到端加密，`connection.ts` 是连接与 JSON-RPC。
+版本：0.11.0（2026-12-17）。适用于想在自己的 Web 应用里使用用户本机 agent 的开发者。webacp 不提供 SDK，照本文实现即可。按本文写的参考实现是 `clients/ts/`：webacp.dev（`web/`）和 GenUI（`genui/`）共用的浏览器端代码，两个应用按路径引用，不是发布的包。其中 `pairing.ts` 是配对与签名，`e2e.ts` 是端到端加密，`connection.ts` 是连接与 JSON-RPC。
 
 ## 1. 一句话
 
@@ -12,7 +12,7 @@ English: [PROTOCOL.en.md](PROTOCOL.en.md)
 浏览器（你的应用） ⇄ relay（只转发） ⇄ 设备上的 webacp ⇄ agent（Claude Code、Codex、goose …）
 ```
 
-公共 relay 的地址是 `wss://relay.webacp.dev`（HTTP 接口在 `https://relay.webacp.dev`），文中的 `<relay>` 指的就是它。你也可以自己部署一个（`crates/webacp-relay`）。演示页在 https://webacp.dev/demo 。
+公共 relay 的地址是 `wss://relay.webacp.dev`（HTTP 接口在 `https://relay.webacp.dev`），文中的 `<relay>` 指的就是它。你也可以自己部署一个（`crates/webacp-relay`）。参考应用在 https://webacp.dev/app 。
 
 ## 2. 配对与连接
 
@@ -141,8 +141,8 @@ webacp/connect/v1
 
 （三行，用 `\n` 连接，末尾没有换行。）relay 会检查签名、`ts` 与它的时钟相差不超过 5 分钟、这个公钥与这台设备有配对、`Origin` 与配对时一致。设备收到后，再按它自己的配对列表检查一遍。
 
-- 一条连接对应一个**频道**，一个频道最多运行**一个 agent 进程**。要换一个 agent 或者重新开始，就关掉连接再连一次。未发布：同一个应用的其他连接可以接到这个 agent 上，一起用它（3.13）。
-- 连接关闭时（浏览器离开、网络断开），agent 会保留一段时间（默认 2 小时，设备主人可以改；未发布，0.10.4 及以前是 5 分钟），等同一个页面回来续接（3.7），之后才结束。
+- 一条连接对应一个**频道**，一个频道最多运行**一个 agent 进程**。要换一个 agent 或者重新开始，就关掉连接再连一次。0.11 起：同一个应用的其他连接可以接到这个 agent 上，一起用它（3.13）。
+- 连接关闭时（浏览器离开、网络断开），agent 会保留一段时间（默认 2 小时，设备主人可以改；0.11 起，0.10.4 及以前是 5 分钟），等同一个页面回来续接（3.7），之后才结束。
 
 每一帧 WebSocket 文本消息就是**一条完整的 JSON-RPC 消息**，不分批发送，大小不超过 32 MiB（第 7 节）。
 
@@ -185,7 +185,7 @@ relay 主动结束一条连接时，会**先**发一条通知，再关闭 WebSoc
 
 ### 2.5 端到端加密（必须）
 
-每个页面都要端到端加密：relay 只转发密文。设备拒绝不加密的页面（未发布；0.10.4 及以前只在设了 `require_e2e` 时拒绝）：它们的请求收到 `-32004` 和原因，其他消息一概不收。否则运营 relay 的人能读到对话，而且设备只能听 relay 说是哪把钥匙连进来的，relay 也就能冒充页面写消息。电脑的主人可以为在这台电脑上开发页面而放行明文页面（`config.toml` 里 `allow_unencrypted_pages = true`，`webacp up` 每次启动都会警告）；页面不能指望它。`require_e2e = false` 不再能关掉加密。
+每个页面都要端到端加密：relay 只转发密文。设备拒绝不加密的页面（0.11 起；0.10.4 及以前只在设了 `require_e2e` 时拒绝）：它们的请求收到 `-32004` 和原因，其他消息一概不收。否则运营 relay 的人能读到对话，而且设备只能听 relay 说是哪把钥匙连进来的，relay 也就能冒充页面写消息。电脑的主人可以为在这台电脑上开发页面而放行明文页面（`config.toml` 里 `allow_unencrypted_pages = true`，`webacp up` 每次启动都会警告）；页面不能指望它。`require_e2e = false` 不再能关掉加密。
 
 **握手。** 每次收到 `_webacp/status` 的 `online` 后（设备可能重启过），先完成握手，再发别的消息：
 
@@ -246,7 +246,7 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 → {"online":true}
 ```
 
-签名方式和连接时完全相同（2.3）。没有配对的公钥会收到 403；格式不对的设备 ID 或公钥收到 400（未发布）。
+签名方式和连接时完全相同（2.3）。没有配对的公钥会收到 403；格式不对的设备 ID 或公钥收到 400（0.11 起）。
 
 ### 2.8 用账号连接（0.4 起）
 
@@ -281,9 +281,9 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 
 | 方法 | 用途 |
 |---|---|
-| `_webacp/account` | `{owner, since, grants: [{key, origin, label, issued, expires, firstUsed, lastUsed, this, kind, name?}], revokedBefore}`；`kind` 是 `"browser"` 或 `"program"`（未发布，2.10），程序钥匙还有 `name` |
+| `_webacp/account` | `{owner, since, grants: [{key, origin, label, issued, expires, firstUsed, lastUsed, this, kind, name?}], revokedBefore}`；`kind` 是 `"browser"` 或 `"program"`（0.11 起，2.10），程序钥匙还有 `name` |
 | `_webacp/account/revoke {key}` 或 `{before}` | 吊销一把钥匙，或某时间（Unix 毫秒）之前签的全部（程序钥匙也算在内）；用这把钥匙的连接立即断开。回答同上 |
-| `_webacp/account/keys/add {name, grant}` | 给程序做一把钥匙（未发布，2.10） |
+| `_webacp/account/keys/add {name, grant}` | 给程序做一把钥匙（0.11 起，2.10） |
 
 吊销也要告诉 relay，这样不在线的电脑也挡得住：`POST https://<relay>/v1/account/revoke`，带同样的 `Authorization`，body `{key}` 或 `{before}`。被吊销的钥匙不能再用，页面要换一把新钥匙重新登录。
 
@@ -313,7 +313,7 @@ GET https://<relay>/v1/presence?device=<设备 ID>&key=<公钥>&ts=<Unix 毫秒>
 
 页面轮询 `_webacp/manage/job` 看进度：`url` 让人打开，`code` 显示给人，`prompt: "code"` 时让人把网页上拿到的代码粘贴进来。
 
-### 2.10 程序钥匙（未发布）
+### 2.10 程序钥匙（0.11 起）
 
 用户在网页上（用账号登录过的电脑，2.8）可以给**自己的一个程序**做一把钥匙：没有浏览器、没有界面的脚本或服务，拿着它连到这台电脑，身份就是这个网页应用、这个账号，能做网页能做的事（管理这台电脑除外）。做一把钥匙要用钱包现签一次名；钥匙最长 366 天，没有永久的。设计和理由见 DESIGN.md 14.8。
 
@@ -434,12 +434,12 @@ wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
 - `deniedModes`：设备不允许切换到的权限模式（第 6 节），默认为空。
 - `running`：这个频道上正在运行的 agent。
 - `parked`：这个页面之前留下、还在等它回来的 agent（3.7）。
-- `limits`：设备同时运行 agent 的上限，以及当前的数量（不含等待续接的）。`parkSeconds`、`maxParked`（未发布）：页面离开后 agent 保留多少秒、每台设备最多保留几个（3.7）；没有这两个字段的设备保留 300 秒、最多 8 个。
+- `limits`：设备同时运行 agent 的上限，以及当前的数量（不含等待续接的）。`parkSeconds`、`maxParked`（0.11 起）：页面离开后 agent 保留多少秒、每台设备最多保留几个（3.7）；没有这两个字段的设备保留 300 秒、最多 8 个。
 - `name`：设备的名字。
-- `features`（未发布）：字符串数组，版本号之外设备能做什么，每样一个名字，不讲先后。`"terminals"`：几个页面可以用同一个 agent（3.13）；`"tasks"`：定时任务（3.14），设备主人关掉时没有这一项；`"push"`：设备直接发 Web Push（3.15）。带 `"workspace-write-if-unchanged"` 的设备支持按文件内容有条件地写入（3.11）。以前的设备没有这个字段，当作空数组。`limits.terminals`、`limits.queued`：每个 agent 最多接几个页面、最多排几条提示。
+- `features`（0.11 起）：字符串数组，版本号之外设备能做什么，每样一个名字，不讲先后。`"terminals"`：几个页面可以用同一个 agent（3.13）；`"tasks"`：定时任务（3.14），设备主人关掉时没有这一项；`"push"`：设备直接发 Web Push（3.15）。带 `"workspace-write-if-unchanged"` 的设备支持按文件内容有条件地写入（3.11）。以前的设备没有这个字段，当作空数组。`limits.terminals`、`limits.queued`：每个 agent 最多接几个页面、最多排几条提示。
 - `lockRoots`、`autoUpdate`（0.1.2 起）：页面能否增删共享目录（3.9）、设备是否自动更新（3.10）。
 - `speech`（0.1.1 起）：0.7–0.9 为 `{"engine": null}`；0.10 起若本机安装了 `webacp-speech`，返回 `{"engine": "webacp-speech", "languages": …, "call": {"rate": 16000}}`（见 3.8）。
-- `programKeys`（未发布）：为 `true` 时可以给程序做钥匙（2.10）；程序钥匙的连接上还有 `program: {origin, name, expires}`。
+- `programKeys`（0.11 起）：为 `true` 时可以给程序做钥匙（2.10）；程序钥匙的连接上还有 `program: {origin, name, expires}`。
 
 ### 3.2 注册页面提供的工具（可选）
 
@@ -453,8 +453,8 @@ wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
 ← {"jsonrpc":"2.0","id":2,"result":{"registered":1}}
 ```
 
-- **文件参数**（0.1.7 起）：在某个参数的 schema 里加 `"x-webacp-file": true`，agent 就只需要传文件路径（相对会话目录，或共享目录内的绝对路径）。设备转发给页面之前读出这个文件，把参数换成 `{"path": "...", "bytes": 1234, "base64": "..."}`。文件必须在共享目录内，一次调用的全部附件合计最多 16 MB（未发布），而且不能是存着密码或钥匙的文件（同 `_webacp/file/read`，3.12）；找不到、超出共享目录、是这类文件或太大时，设备直接给 agent 回错误，不转发。agent 搬运不了大段二进制，这样它生成的模型、图片、文档才能交给页面。
-- **等人回答的工具**（未发布）：在 `inputSchema` 顶层加 `"x-webacp-person": true`。几个页面接在同一个 agent 上时，这样的调用发给每个页面，人在哪一端就在哪一端回答（3.13）。
+- **文件参数**（0.1.7 起）：在某个参数的 schema 里加 `"x-webacp-file": true`，agent 就只需要传文件路径（相对会话目录，或共享目录内的绝对路径）。设备转发给页面之前读出这个文件，把参数换成 `{"path": "...", "bytes": 1234, "base64": "..."}`。文件必须在共享目录内，一次调用的全部附件合计最多 16 MB（0.11 起），而且不能是存着密码或钥匙的文件（同 `_webacp/file/read`，3.12）；找不到、超出共享目录、是这类文件或太大时，设备直接给 agent 回错误，不转发。agent 搬运不了大段二进制，这样它生成的模型、图片、文档才能交给页面。
+- **等人回答的工具**（0.11 起）：在 `inputSchema` 顶层加 `"x-webacp-person": true`。几个页面接在同一个 agent 上时，这样的调用发给每个页面，人在哪一端就在哪一端回答（3.13）。
 - `instructions`（可选，最多 8000 个字符）：告诉 agent 这些工具是干什么的、什么时候该用。它会作为 `webacp` MCP 服务的 `instructions` 交给 agent（Claude Code 会放进系统提示）。演示页用它告诉 agent：可以用 `show_widget` 在对话里画出可交互的界面、用 `ask_user` 弹出表单，等等（`web/src/lib/demo/tools/tools.ts`）。
 
 - 每个工具的格式就是 MCP 的 `Tool`：`name`、`description`、`inputSchema`（必须是对象）。
@@ -503,7 +503,7 @@ wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
 
 注意整条消息不能超过单条上限（第 7 节），大图片先在页面里缩小。
 
-**应用自己的上下文（未发布）。** 应用常把自己的说明放进提示（比如第一条提示前面一段 `<app-guide>…</app-guide>`）。给这样的内容块加上 `"_meta":{"webacp":{"context":true}}`，设备就知道它不是这个人说的话：
+**应用自己的上下文（0.11 起）。** 应用常把自己的说明放进提示（比如第一条提示前面一段 `<app-guide>…</app-guide>`）。给这样的内容块加上 `"_meta":{"webacp":{"context":true}}`，设备就知道它不是这个人说的话：
 
 ```json
 → {"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"3c8f…","prompt":[
@@ -522,9 +522,9 @@ wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
 
 **断线重连。** 页面的连接断开时（手机休眠、换网络、relay 重启），应当自动重连：先快后慢（1、2、4…秒，最多 30 秒），网络恢复（`online` 事件）或页面重新可见时立即重连。重连后用 `_webacp/resume` 接回原来的 agent（3.7），对话照常继续，用户不需要做任何事。
 
-**连续发送。** ACP 的 agent 一次只处理一个 `session/prompt`。agent 还在忙时用户又发了消息，页面应当先把它排队，等这一轮的结果回来后再发（多条可以合成一个 `prompt`）；想立刻发送，就先 `session/cancel`。演示页就是这样做的。未发布：设备自己也排队：忙时发来的提示不转给 agent，等这一轮结束再一条一条地发，几个页面都看得到这个队列（3.13）。
+**连续发送。** ACP 的 agent 一次只处理一个 `session/prompt`。agent 还在忙时用户又发了消息，页面应当先把它排队，等这一轮的结果回来后再发（多条可以合成一个 `prompt`）；想立刻发送，就先 `session/cancel`。演示页就是这样做的。0.11 起：设备自己也排队：忙时发来的提示不转给 agent，等这一轮结束再一条一条地发，几个页面都看得到这个队列（3.13）。
 
-**换一个对话。** 想结束当前的 agent、开始新对话时，发 `_webacp/stop`（请求，回答 `{"stopped":true|false}`），然后重新 `initialize`。它和断开重连不同：agent 立即结束，不会留下来等续接（3.7）。未发布：还有别的页面接在这个 agent 上时，只是这个页面离开，agent 不结束（回答 `{"stopped":true,"ended":false}`，3.13）。
+**换一个对话。** 想结束当前的 agent、开始新对话时，发 `_webacp/stop`（请求，回答 `{"stopped":true|false}`），然后重新 `initialize`。它和断开重连不同：agent 立即结束，不会留下来等续接（3.7）。0.11 起：还有别的页面接在这个 agent 上时，只是这个页面离开，agent 不结束（回答 `{"stopped":true,"ended":false}`，3.13）。
 
 ### 3.5 权限请求
 
@@ -544,7 +544,7 @@ agent 在执行命令、修改文件、调用工具之前，会向浏览器发 A
   ```json
   ← {"jsonrpc":"2.0","method":"_webacp/permission_expired","params":{"id":0}}
   ```
-- 几个页面接在同一个 agent 上时（未发布），权限请求发给每个页面，第一个回答的算，其他页面收到 `_webacp/answered` 关掉对话框（3.13）。
+- 几个页面接在同一个 agent 上时（0.11 起），权限请求发给每个页面，第一个回答的算，其他页面收到 `_webacp/answered` 关掉对话框（3.13）。
 - 选择 `allow_always` 的后果由 agent 自己决定，通常会写进**用户本机的 agent 配置**，以后在用户自己的终端里也会生效。应用不要替用户点"总是允许"。
 
 ### 3.6 页面工具被调用
@@ -563,12 +563,12 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 - `result` 里的 `structuredContent` 如果没有出现在任何一段文本里，设备会把它的 JSON 作为一段文本附上，因为有的 agent 只把文本交给模型。
 - MCP 要求 `structuredContent` 是一个**对象**。给数组或其他值时，agent 会把整次调用判为失败，所以设备会把它去掉（没有文本时改成一段文本）。要返回列表，就包一层：`{"notes":[…]}`。
 - agent 取消调用时（比如用户 `session/cancel`），设备会发通知 `{"method":"_webacp/tools/cancel","params":{"id":"webacp:1"}}`。这时你停止执行即可，回不回答都无所谓。
-- 几个页面接在同一个 agent 上时（未发布），调用由发出当前这一轮提示的页面执行，其他页面收到 `_webacp/tools/called` 照着更新界面；`x-webacp-person` 的工具发给每个页面，先答的算（3.13）。
+- 几个页面接在同一个 agent 上时（0.11 起），调用由发出当前这一轮提示的页面执行，其他页面收到 `_webacp/tools/called` 照着更新界面；`x-webacp-person` 的工具发给每个页面，先答的算（3.13）。
 - 会话建立之后再注册工具：设备会通知 agent 工具列表变了。Claude Code 和 Codex 要到下一个会话才会用到新工具，goose 下一轮就能用。
 
 ### 3.7 断线续接
 
-页面断开时（刷新、网络断开、关掉标签页），如果它的 agent 已经开过会话，设备不会马上结束这个 agent，而是**保留一段时间**：默认 2 小时（未发布；0.10.4 及以前是 5 分钟），设备主人可以在 `config.toml` 里用 `park_minutes` 改（1 到 1440 分钟），现在的值在 `_webacp/info` 的 `limits.parkSeconds`。期间 agent 的进程一直在（占着内存），它说的话缓存起来，上限 16 MiB，超过就结束这个 agent；权限请求照旧按 5 分钟超时，到时代答 `cancelled`，并在缓存里跟一条 `_webacp/permission_expired`（未发布），页面续接后照常关掉那个对话框；调用页面工具会立即失败。
+页面断开时（刷新、网络断开、关掉标签页），如果它的 agent 已经开过会话，设备不会马上结束这个 agent，而是**保留一段时间**：默认 2 小时（0.11 起；0.10.4 及以前是 5 分钟），设备主人可以在 `config.toml` 里用 `park_minutes` 改（1 到 1440 分钟），现在的值在 `_webacp/info` 的 `limits.parkSeconds`。期间 agent 的进程一直在（占着内存），它说的话缓存起来，上限 16 MiB，超过就结束这个 agent；权限请求照旧按 5 分钟超时，到时代答 `cancelled`，并在缓存里跟一条 `_webacp/permission_expired`（0.11 起），页面续接后照常关掉那个对话框；调用页面工具会立即失败。
 
 同一个页面（同一把密钥）重新连上后：
 
@@ -583,12 +583,12 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 之后像什么都没发生一样，继续使用原来的 `sessionId`。agent 的进程没变，对话上下文也还在。
 
 注意以下几点：
-- 只有当初那把页面密钥才能续接。同一个应用的其他页面用 `_webacp/attach` 接上它（未发布，3.13）：那是加入，不是接走。
+- 只有当初那把页面密钥才能续接。同一个应用的其他页面用 `_webacp/attach` 接上它（0.11 起，3.13）：那是加入，不是接走。
 - 等待续接的 agent **不占**同时运行的名额（第 6 节）；每台设备默认最多保留 8 个（`max_parked`，1 到 64，`limits.maxParked`），再多就结束最早的那个。
 - 页面可以同时开几条连接、各跑一个对话（0.3.6 起）。所以一条连接 `initialize` 新 agent 时，设备**不再**结束这把密钥留下的其他 agent：它们可能属于另一个还没来得及续接的对话。不要它们了，就在 `initialize` 里带 `_meta.webacp.endParked: true`；否则它们到时（`limits.parkSeconds`）自己结束。
 - 缓存的消息里可能有对旧连接上请求的回答。所以请求 id 在多次连接之间不要重复，比如用时间戳做起点递增。认不出的 id 直接忽略即可。
 - 如果 agent 已经结束（超过保留时间、进程退出、缓存满了、设备重启或更新过），换用 ACP 的标准做法：`initialize` 之后用 `session/load {sessionId, cwd, mcpServers}` 恢复会话，前提是 agent 支持 `loadSession`（Claude Code 和 Codex 都支持）。
-- 同一个应用开在多个浏览器标签页时，每个标签页是自己的连接、自己的对话。那张 `parked` 表按整把密钥共享，几个标签页看到的是同一份：**不要**按 sessionId 去认领它，否则会接走别的标签页留下的 agent（未发布：可以按 sessionId `_webacp/attach`：几个标签页一起用这个 agent，谁也不会被接走，3.13）。页面要从记录恢复就直接 `session/load` 或读 `_webacp/conversations`，agent 重新起；也不要发 `endParked`，那会结束这把密钥下所有标签页的 agent。这条是页面行为的建议，协议本身不变。
+- 同一个应用开在多个浏览器标签页时，每个标签页是自己的连接、自己的对话。那张 `parked` 表按整把密钥共享，几个标签页看到的是同一份：**不要**按 sessionId 去认领它，否则会接走别的标签页留下的 agent（0.11 起：可以按 sessionId `_webacp/attach`：几个标签页一起用这个 agent，谁也不会被接走，3.13）。页面要从记录恢复就直接 `session/load` 或读 `_webacp/conversations`，agent 重新起；也不要发 `endParked`，那会结束这把密钥下所有标签页的 agent。这条是页面行为的建议，协议本身不变。
 
 ### 3.8 语音
 
@@ -646,13 +646,13 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
 **旧方法。** `_webacp/speak`（0.3 的整段朗读）仍回答 `-32002`，旧页面据此改用浏览器的声音。
 
-**几个页面接在同一个 agent 上时（未发布，3.13）。** 语音是每条连接自己的事，设备不在页面之间转发：
+**几个页面接在同一个 agent 上时（0.11 起，3.13）。** 语音是每条连接自己的事，设备不在页面之间转发：
 
 - 朗读：`_webacp/speech/audio` / `done` / `error` 只发给发那次 `_webacp/speech/say` 的页面；`stream` 的名字各页面各自一套，两个页面用同一个名字互不相干；`_webacp/speech/stop` 只停自己的。所以一条回复由谁读出来由页面决定，设备不替页面去重。建议只让发出这一轮提示的页面读（`_webacp/turn_started` 的 `mine: true`，或者它单独用着 agent），照着显示的页面不读，否则同一间屋子里的两台设备会各读一遍。
 - 安装：`_webacp/speech/progress` 只发给发 `_webacp/speech/install` 的页面；别的页面在 `_webacp/speech/info` 的 `installing` 里看到。
 - 语音消息：`_webacp/voice/transcript` 只发给发这段录音的页面。别的页面在 `_webacp/turn_started`（排着队时在 `_webacp/queue`）的 `prompt` 里看到的是换好的内容块：识别出的文字（`[Voice message, transcribed on this computer] …`），做不到时是那段说明。和 agent、对话记录里的一样，不是录音本身。识别在这条提示转给 agent（或进队列）之前做完，所以几个页面同时发时，先后按识别完的时间算。
 
-### 3.8.1 通话（未发布）
+### 3.8.1 通话（0.11 起）
 
 像打电话一样跟 agent 说话：页面只管把麦克风听到的声音一直发给设备，再把设备发来的声音放出来，**判断都在设备上**：
 
@@ -680,11 +680,14 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
 **页面发的。**
 
-- `_webacp/voice/call {sessionId, pause?, lang?, voices?, spoken?, endOn?, context?}`：在这个频道的一个会话里开始通话；已经在这个会话里通话时，只改设置（换会话就挂掉原来的）。
+- `_webacp/voice/call {sessionId, pause?, lang?, voices?, spoken?, endOn?, bargeIn?, wakeWord?, smartBarge?, context?}`：在这个频道的一个会话里开始通话；已经在这个会话里通话时，只改设置（换会话就挂掉原来的）。
   - `pause`：停顿多少秒算说完（默认 1.5，0.5–30）。
-  - `lang`：识别和朗读用的语言提示（BCP-47），不给就自动判别；朗读用听到的语言（没装就用默认的）。`voices`：同 `_webacp/speech/say`。
+  - `lang`：识别和朗读用的语言提示（BCP-47），不给就自动判别；朗读按回复自身脚本锁定语言。`voices`：同 `_webacp/speech/say`。
   - `spoken`：每个回复最多念多少个字符（到那一句的句末；默认 320，`0` 全念）。
   - `endOn`：`"pause"`（默认）停顿就算说完；`"tap"` 只有 `_webacp/voice/tap` 才算。
+  - `bargeIn`：`"natural"`（默认，先轻声避让再按持续人声打断）、`"wake"`（开口先避让并提前探测唤醒词，匹配 `wakeWord` 才打断）或 `"tap"`（仅点击/按键打断）。
+  - `wakeWord`：当 `bargeIn: "wake"` 时匹配的唤醒词（支持逗号/竖线/斜杠分隔，支持常用问候语、多词 agent 主名与拼写/谐音容错）。
+  - `smartBarge`：布尔值（默认 `false`）；开启后在 `"natural"` 模式下插话先发 `action: "pause"` 暂停播报而不立即取消后端，确认是有效语义指令后才真正中断，若是咳嗽或简短反馈词（如“嗯”“uh-huh”）则发 `action: "resume"` 恢复朗读。
   - `context`：每一轮都放在这个人的话后面的内容块（页面自己的上下文），会写进对话记录。
   - 没有这个会话（还没 `session/new` / `load` 的回答）时回答 `-32602`，没装语音时回答 `-32002`。回答 `{rate: 16000, encoding: "s16le"}`。
 - `_webacp/voice/hear {data, playing?}`（通知）：麦克风的声音，16 kHz 单声道 16 位小端 PCM，base64，每段多长都行（建议 50–100 毫秒）。页面一直发，不做任何判断；要打开浏览器的回声消除（`echoCancellation: true`），朗读的声音就不会被当成这个人的。
@@ -701,7 +704,8 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 - `_webacp/voice/heard {turn, text, lang, queued?}`：这个人说的话，马上作为一轮提示交给 agent（页面把它画成这个人的消息）。`queued: true`：agent 正在用工具，这句话等这一轮结束后再发（那时再来一个带 `turn` 的 `heard`）。`turn` 是这一轮提示的 id。
 - `session/update`：agent 的回复照常转给页面；这一轮提示的**回答不转给页面**，换成 `_webacp/voice/turn_ended {turn, stopReason, error}`。
 - `_webacp/speech/audio` / `done`：朗读的声音，`stream` 是 `call-<n>`，和 3.8 一样按 `seq` 排着放；页面收到就放。被打断的那个回复还在路上的片段，设备不再转给页面。页面自己的 `_webacp/speech/say` 不要用 `call-` 开头的流名。
-- `_webacp/voice/barge {action}`：`duck` 把朗读的音量压低（演示页压到 1/4），`release` 恢复，`interrupt` 立刻停下、扔掉还没放的片段。
+- `_webacp/voice/barge {action}`：`duck` 把朗读的音量压低（参考应用压到约 1/4），`release` 恢复，`pause` 在开启 `smartBarge` 时先暂停播报等待确认，`resume` 在确认仅是咳嗽或口头反馈时恢复播报，`interrupt` 立刻停下、扔掉还没放的片段。
+- `_webacp/voice/woke {text, remainder}`：`bargeIn: "wake"` 探测或完整句子命中唤醒词时发送（`remainder` 为去掉唤醒词后的后续指令）。
 - `_webacp/voice/error {message}`：比如这一轮没能识别。
 
 页面自己发的 `session/prompt` 照常转发；它进行时设备当作 agent 在忙，这个人说的话等它结束。设备发的提示在这个人的话前后还带两段说明（只给 agent，不写进对话记录）：通话的说明（回复会被念出来，用口语、短句），和上次被打断时这个人听到了哪里。
@@ -745,7 +749,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 ← {"jsonrpc":"2.0","id":10,"result":{"updated":true,"version":"0.1.3"}}    // 随后设备重启，连接恢复后 _webacp/info 里是新版本
 ```
 
-其他页面的 agent 正在运行时返回 `-32001`；还有别的页面接在这个页面的 agent 上时也一样（未发布，3.13）。0.1.2 之前的设备没有这个方法：只能在电脑上运行一次 `curl -fsSL https://webacp.dev/install.sh | sh`（Windows：`irm https://webacp.dev/install.ps1 | iex`），之后就会自己更新。
+其他页面的 agent 正在运行时返回 `-32001`；还有别的页面接在这个页面的 agent 上时也一样（0.11 起，3.13）。0.1.2 之前的设备没有这个方法：只能在电脑上运行一次 `curl -fsSL https://webacp.dev/install.sh | sh`（Windows：`irm https://webacp.dev/install.ps1 | iex`），之后就会自己更新。
 
 ### 3.11 应用自己的目录（0.2 起）
 
@@ -773,11 +777,11 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
   - 每条记录是 `{t, from: "page"|"agent", agent, msg}`，`msg` 是一条 ACP 消息：页面发的 `session/prompt`、agent 的 `session/update`、结束这一轮的回答（`result.stopReason`）。连续的 `agent_message_chunk` / `agent_thought_chunk` 已合并成一条；`available_commands_update` 不记；`session/load` 时 agent 重放的历史不重复记。
   - `next` 不为 `null` 时，从它接着读。一次最多返回 `limit` 条（默认 1000）、约 8 MB。
   - `usage_update`、`session_info_update` 也不记。
-  - `_webacp/conversations` 带 `"watch": true` 时，之后列表一变，这条连接就收到 `_webacp/conversations/changed`（未发布，3.13）。
+  - `_webacp/conversations` 带 `"watch": true` 时，之后列表一变，这条连接就收到 `_webacp/conversations/changed`（0.11 起，3.13）。
   - 列表里一段对话是一项：最新那一段的 `sessionId`、`agent`、`file`，第一段的 `title` 和 `started`，以及 `segments`（按时间先后的各段 `{sessionId, agent, file}`）。显示整段对话时，按 `segments` 的顺序逐段 `read`。
-  - 定时任务的一次运行（3.14，未发布）也是一段对话：列表项多一个 `task`（任务的 `id`），`title` 是任务的标题。页面接着它聊下去以后，这一项仍然带着 `task`。
-  - 页面标作上下文的内容块（3.4）在记录里带着 `_meta.webacp.context: true`（未发布）；显示这个人说的话时跳过它。
-- **给对话起名**（未发布）：标题默认取这段对话第一条提示里这个人写的第一段文字（标作上下文的块不算；开头一段文字整个是一个 `<名字>…</名字>` 元素、后面还有文字时，也跳过它；第一条提示里没有，就取之后的提示）。这个人或 agent 起的名字存在设备上，所有浏览器看到的都一样：
+  - 定时任务的一次运行（3.14，0.11 起）也是一段对话：列表项多一个 `task`（任务的 `id`），`title` 是任务的标题。页面接着它聊下去以后，这一项仍然带着 `task`。
+  - 页面标作上下文的内容块（3.4）在记录里带着 `_meta.webacp.context: true`（0.11 起）；显示这个人说的话时跳过它。
+- **给对话起名**（0.11 起）：标题默认取这段对话第一条提示里这个人写的第一段文字（标作上下文的块不算；开头一段文字整个是一个 `<名字>…</名字>` 元素、后面还有文字时，也跳过它；第一条提示里没有，就取之后的提示）。这个人或 agent 起的名字存在设备上，所有浏览器看到的都一样：
 
 ```json
 → {"jsonrpc":"2.0","id":21,"method":"_webacp/conversations/rename","params":{"sessionId":"3c8f…","title":"这周的计划","by":"person"}}
@@ -794,8 +798,8 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 → {"jsonrpc":"2.0","id":15,"method":"session/new","params":{"cwd":"/Users/lin/webacp-apps/notes.example.com","mcpServers":[],"_meta":{"webacp":{"continues":"3c8f…"}}}}
 ```
 
-  设备把两段串成同一段对话，并在新会话的第一条 `session/prompt` 前面放上到目前为止的整段对话：双方说的话、每次工具调用的输入和输出（页面标作上下文的块单独标作 `<context from="app">`，未发布）。新 agent 不需要读文件就知道之前发生了什么，页面也不需要做别的。这段交接不进记录。`continues` 不是这个应用记录过的会话时，忽略。
-- **记忆**：`memory/` 放从对话里沉淀下来的东西（`INDEX.md`、关于这个人的 `person.md`、按主题分的文件），注入的规矩要求每个 agent 先读它、学到东西就写进去。每段对话结束（或 10 分钟没有新的一轮）后，设备还会在后台让一个 agent 把新内容整理进去：它只能改 `memory/` 里的文件，由设备代答它的权限请求。页面标作上下文的块不在整理的内容里（未发布）。等待续接的 agent（3.7）还没结束，它的对话照样在 10 分钟没有新的一轮后整理。`_webacp/info` 的 `memory.updating` 为 `true` 时表示正在整理这个应用；`memory` 为 `null` 表示设备主人关掉了这个功能（`config.toml` 的 `[memory] enabled = false`）。
+  设备把两段串成同一段对话，并在新会话的第一条 `session/prompt` 前面放上到目前为止的整段对话：双方说的话、每次工具调用的输入和输出（页面标作上下文的块单独标作 `<context from="app">`，0.11 起）。新 agent 不需要读文件就知道之前发生了什么，页面也不需要做别的。这段交接不进记录。`continues` 不是这个应用记录过的会话时，忽略。
+- **记忆**：`memory/` 放从对话里沉淀下来的东西（`INDEX.md`、关于这个人的 `person.md`、按主题分的文件），注入的规矩要求每个 agent 先读它、学到东西就写进去。每段对话结束（或 10 分钟没有新的一轮）后，设备还会在后台让一个 agent 把新内容整理进去：它只能改 `memory/` 里的文件，由设备代答它的权限请求。页面标作上下文的块不在整理的内容里（0.11 起）。等待续接的 agent（3.7）还没结束，它的对话照样在 10 分钟没有新的一轮后整理。`_webacp/info` 的 `memory.updating` 为 `true` 时表示正在整理这个应用；`memory` 为 `null` 表示设备主人关掉了这个功能（`config.toml` 的 `[memory] enabled = false`）。
 - **目标和提议**（0.3 到 0.7 是设备内置的，0.8 起是演示页自己的，见 `docs/DESIGN.md` 第 12、13 节）：设备不再给应用目录建 `goals/`、`business/`、`proposals/`，不再告诉 agent 那套规矩，`_webacp/goals`、`_webacp/proposals`、`_webacp/proposals/answer` 也已删除。演示页用下面的 `workspace/setup` 带上自己的规矩和文件，用 `workspace/files`、`file/read` 读出目标和提议，用 `workspace/write` 写下这个人对提议的回答（`web/src/lib/demo/coach/loop.ts`）。
 - **应用自带规矩**（0.3.13 起）：应用带上自己的做法，对任何 agent 都生效：
 
@@ -821,7 +825,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 
   路径规则同 `setup`（目录内相对路径，没有 `..`、隐藏名和符号链接，也不能写过符号链接），不能写进 `data/`、`files/`、`migrations/`（那是 agent 和设备的），最多 200 KB；整个文件一次替换，不会写出半个。
 
-- **审阅后更新文档**（未发布）。先检查 `_webacp/info.features` 是否含 `"workspace-write-if-unchanged"`。旧设备可能忽略 `ifSha256` 并直接覆盖文件。对审阅时文件的原始字节计算 SHA-256，写成 64 位小写十六进制字符串。UTF-8 文本须保留空白和原来的换行符。
+- **审阅后更新文档**（0.11 起）。先检查 `_webacp/info.features` 是否含 `"workspace-write-if-unchanged"`。旧设备可能忽略 `ifSha256` 并直接覆盖文件。对审阅时文件的原始字节计算 SHA-256，写成 64 位小写十六进制字符串。UTF-8 文本须保留空白和原来的换行符。
 
   调用 `_webacp/workspace/write` 时，在 `path` 和新正文 `content` 之外带上摘要 `ifSha256`。写入成功返回 `{"path":"notes.md","bytes":18,"written":true}`。摘要不符、文件已删除或原文件超过 200,000 字节时，返回 `{"path":"notes.md","written":false,"reason":"changed"}`，不会新建文件或父目录。此时应重新读取并请用户再次确认。摘要格式错误、路径无效或目标不是普通文件时，返回参数错误 `-32602`。省略 `ifSha256` 时写入行为和返回格式保持不变。
 
@@ -854,10 +858,10 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 - 只给普通文件；`mime` 按扩展名给，`modified` 是修改时间（毫秒）。
 - 整个读：文本类（`text/*`、`application/json`）放在 `text`，其他放在 `base64`。`preview: true` 时最多 2 MB，否则沿用 16 MB；超过就报错（不截断）。
 - 分段读：给了 `offset` 就是分段读，`length` 缺省或超过时按 1 MiB 算；从 `offset` 起最多 `length` 字节放在 `base64`，读到文件末尾为止（`offset` 在末尾之后就是空串）。`length: 0` 只问大小、类型和时间。
-- 页面据 `mime` 处理。演示页：小的图片和文本就地显示，其他放进文件查看页（`webacp.dev/f/`，`docs/DESIGN.md` 第 17 节）。
+- 页面据 `mime` 处理。参考应用会把 PDF 和 Office 文档直接在分栏预览面板中并排打开（`_webacp/file/extract`、`_webacp/file/read`），小图和文本就地显示，音视频等其他文件放进 `webacp.dev/f/`（`docs/DESIGN.md` 第 17 节）。`_webacp/file/list {cwd, query?, limit?}` 用于 `@` 工作区文件搜索；`_webacp/file/extract {path?, base64?, name?, pages?, sheet?, rows?, maxChars?}` 从 PDF 与 Office 文档（`docx`/`xlsx`/`pptx`/`ods`/`doc`/`xls`/`ppt`）提取 Markdown、表格或幻灯片；`_webacp/file/upload {name, mime, base64}` 用于将附件上传到应用工作区。
 - 不认识这个方法的旧设备返回 `-32601`，页面提示更新 webacp；0.9 以前的设备不认识 `offset`，会把它当整个读，所以页面先看设备版本。
 
-### 3.13 同一个 agent，多个终端（未发布）
+### 3.13 同一个 agent，多个终端（0.11 起）
 
 同一个人可能在电脑和手机上都开着这个应用，连着同一台设备。浏览器只是终端，对话在设备上：同一个应用的任何页面都可以接到一个正在运行的 agent 上，在哪一端说话都行，几端看到的是同一段对话。（这里的"终端"是接在 agent 上的页面，和管理页面在电脑上开的终端 `_webacp/manage/terminal/*`（2.9）无关。）
 
@@ -976,7 +980,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 
 `what` 是 `prompt`、`turn`、`title` 中的几个。只说哪段变了、怎么变的，不带内容；页面据此重新读 `_webacp/conversations`。这条连接接没接在那个 agent 上都会收到。`"watch": false` 取消。
 
-### 3.14 定时任务（未发布）
+### 3.14 定时任务（0.11 起）
 
 应用可以登记一些到点就做的事：每天早上整理复习清单，每小时检查一次。到点时设备在这个应用自己的目录（3.11）里启动一个 agent 去做，**不管有没有页面连着**；做完记成这个应用的一段对话，再把结果告诉页面：连着的页面收到通知，没连着的浏览器收到推送（3.15）。设计见 DESIGN.md 第 19 节。`_webacp/info` 的 `features` 里有 `"tasks"` 才能用。
 
@@ -1074,7 +1078,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 - **任务的运行不是可以接上去的 agent**（3.13）：它没有页面，只有设备回答它。运行期间 `_webacp/attach` 它的会话得到 `-32002`，它不出现在任何页面的 `_webacp/info` 的 `running`、`parked` 里，也不算等续接的 agent；它算一个运行中的 agent（`limits.runningAgents`）。它的对话记录在运行期间就读得到。
 - 运行结束后 agent 进程就停了。页面以后可以用 `session/load` 把这段会话接回来，有人在的时候接着聊（和别的已经结束的会话一样，前提是 agent 支持）。
 
-### 3.15 设备发出的推送（未发布）
+### 3.15 设备发出的推送（0.11 起）
 
 页面关着的时候，设备也能告诉这个人一件事：它把一条 Web Push 消息直接发给浏览器的推送服务，**不经过 relay**。现在用来发任务的结果；消息里有 `kind`，以后别的事也可以用。`_webacp/info` 的 `features` 里有 `"push"` 才能用。设计见 DESIGN.md 第 19 节。
 
@@ -1126,16 +1130,16 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/tools/call` | 设备 → 浏览器 | 请求 | agent 调用页面工具 |
 | `_webacp/tools/cancel` | 设备 → 浏览器 | 通知 | agent 取消了某次页面工具调用：`{id}`（3.6） |
 | `_webacp/resume` | 浏览器 → 设备 | 请求 | 接回这个页面留下的 agent（3.7） |
-| `_webacp/stop` | 浏览器 → 设备 | 请求 | 结束这个频道的 agent，不保留等续接（3.4）；还有别的页面接着时只是离开（未发布，3.13） |
-| `_webacp/attach` | 浏览器 → 设备 | 请求 | 接到这个应用正在运行、拿着这个会话的 agent 上：`{sessionId, label?}`（3.13，未发布） |
-| `_webacp/queue/remove` / `queue/send_now` | 浏览器 → 设备 | 请求 | 撤回一条排队的提示 / 让它下一个跑并取消当前这一轮：`{id}`（3.13，未发布） |
-| `_webacp/turn_started` / `turn_ended` | 设备 → 浏览器 | 通知 | 一轮开始、结束，提示是谁发的：`{turn, sessionId, from, mine, prompt 或 stopReason, queued?}`（3.13，未发布） |
-| `_webacp/queue` | 设备 → 浏览器 | 通知 | 排队的提示：`{items}`（3.13，未发布） |
-| `_webacp/answered` | 设备 → 浏览器 | 通知 | agent 的某个请求已经有页面回答了：`{id, from, result}`（3.13，未发布） |
-| `_webacp/tools/called` | 设备 → 浏览器 | 通知 | 另一个页面执行了页面工具：`{name, arguments, result, from}`（3.13，未发布） |
-| `_webacp/terminals` | 设备 → 浏览器 | 通知 | 接在这个 agent 上的页面变了：`{terminals}`（3.13，未发布） |
-| `_webacp/detached` | 设备 → 浏览器 | 通知 | 这个页面跟不上，设备放下了它：`{reason}`（3.13，未发布） |
-| `_webacp/conversations/changed` | 设备 → 浏览器 | 通知 | 这个应用的对话列表变了：`{sessions: [{sessionId, what}]}`（先 `conversations {watch: true}`，3.13，未发布） |
+| `_webacp/stop` | 浏览器 → 设备 | 请求 | 结束这个频道的 agent，不保留等续接（3.4）；还有别的页面接着时只是离开（0.11 起，3.13） |
+| `_webacp/attach` | 浏览器 → 设备 | 请求 | 接到这个应用正在运行、拿着这个会话的 agent 上：`{sessionId, label?}`（3.13，0.11 起） |
+| `_webacp/queue/remove` / `queue/send_now` | 浏览器 → 设备 | 请求 | 撤回一条排队的提示 / 让它下一个跑并取消当前这一轮：`{id}`（3.13，0.11 起） |
+| `_webacp/turn_started` / `turn_ended` | 设备 → 浏览器 | 通知 | 一轮开始、结束，提示是谁发的：`{turn, sessionId, from, mine, prompt 或 stopReason, queued?}`（3.13，0.11 起） |
+| `_webacp/queue` | 设备 → 浏览器 | 通知 | 排队的提示：`{items}`（3.13，0.11 起） |
+| `_webacp/answered` | 设备 → 浏览器 | 通知 | agent 的某个请求已经有页面回答了：`{id, from, result}`（3.13，0.11 起） |
+| `_webacp/tools/called` | 设备 → 浏览器 | 通知 | 另一个页面执行了页面工具：`{name, arguments, result, from}`（3.13，0.11 起） |
+| `_webacp/terminals` | 设备 → 浏览器 | 通知 | 接在这个 agent 上的页面变了：`{terminals}`（3.13，0.11 起） |
+| `_webacp/detached` | 设备 → 浏览器 | 通知 | 这个页面跟不上，设备放下了它：`{reason}`（3.13，0.11 起） |
+| `_webacp/conversations/changed` | 设备 → 浏览器 | 通知 | 这个应用的对话列表变了：`{sessions: [{sessionId, what}]}`（先 `conversations {watch: true}`，3.13，0.11 起） |
 | `_webacp/folders` / `folders/create` | 浏览器 → 设备 | 请求 | 浏览、新建共享目录里的目录（3.9） |
 | `_webacp/roots/add` / `roots/remove` | 浏览器 → 设备 | 请求 | 增删共享目录（3.9） |
 | `_webacp/browse` | 浏览器 → 设备 | 请求 | 列出电脑上的目录名，用来挑选要共享的目录（3.9，0.1.4 起） |
@@ -1144,29 +1148,29 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/workspace/setup` | 浏览器 → 设备 | 请求 | 应用带自己的规矩、起始文件和后台整理要求（3.11，0.3.13 起） |
 | `_webacp/workspace/files` | 浏览器 → 设备 | 请求 | 列出应用自己目录里的内容（3.11，0.3.13 起） |
 | `_webacp/conversations` / `conversations/read` | 浏览器 → 设备 | 请求 | 这个应用的对话记录（3.11，0.2 起） |
-| `_webacp/conversations/rename` | 浏览器 → 设备 | 请求 | 给对话起名，所有浏览器一样：`{sessionId, title, by?}` → `{sessionId, title, titleBy}`（3.11，未发布） |
-| `_webacp/file/read` | 浏览器 → 设备 | 请求 | 读共享目录里的一个文件，整个或一段（3.12；分段 0.9 起） |
+| `_webacp/conversations/rename` | 浏览器 → 设备 | 请求 | 给对话起名，所有浏览器一样：`{sessionId, title, by?}` → `{sessionId, title, titleBy}`（3.11，0.11 起） |
+| `_webacp/file/read` / `file/list` / `file/extract` / `file/upload` | 浏览器 → 设备 | 请求 | 读共享/工作区文件（整读或分段，3.12）、按 `@` 列工作区文件、提取 PDF/Office 内容、上传附件 |
 | `_webacp/workspace/write` | 浏览器 → 设备 | 请求 | 应用写自己目录里的一个文本文件（3.11，0.8 起；`_webacp/goals`、`proposals` 等已删除） |
 | `_webacp/speech/info` / `install` / `warm` | 浏览器 → 设备 | 请求 | 电脑上的语音：装了什么、装一种语言、提前载入（0.10 起，3.8） |
 | `_webacp/speech/say` / `stop` | 浏览器 → 设备 | 请求 | 流式朗读：分批给文字，设备逐句合成；立刻停（3.8） |
 | `_webacp/speech/audio` / `done` / `error` / `progress` | 设备 → 浏览器 | 通知 | 朗读出的音频段、读完、出错、安装进度（3.8） |
 | `_webacp/speech/transcribe` | 浏览器 → 设备 | 请求 | 在这台电脑上识别一段录音（3.8） |
 | `_webacp/speak` | 浏览器 → 设备 | 请求 | 0.3 的整段朗读，0.7 起回答 `-32002`（3.8） |
-| `_webacp/tasks` / `tasks/put` / `tasks/remove` / `tasks/run` / `tasks/seen` | 浏览器 → 设备 | 请求 | 应用的定时任务：列出、登记或替换、删除、现在跑一次、标为已看（3.14，未发布） |
-| `_webacp/tasks/changed` | 设备 → 浏览器 | 通知 | 这个应用的一个任务变了：`{id, task}` 或 `{id, removed: true}`（3.14，未发布） |
-| `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | 浏览器 → 设备 | 请求 | 这个浏览器的推送订阅：登记、取消、发一条测试（3.15，未发布） |
-| `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | 浏览器 → 设备 | 请求（`hear` 是通知） | 通话：一直发麦克风的声音，设备判断、识别、交给 agent、朗读（3.8.1，未发布） |
-| `_webacp/voice/hearing` / `heard` / `barge` / `turn_ended` / `error` / `ended` | 设备 → 浏览器 | 通知 | 通话里这个人开口、说的话、插话、这一轮结束（3.8.1） |
+| `_webacp/tasks` / `tasks/put` / `tasks/remove` / `tasks/run` / `tasks/seen` | 浏览器 → 设备 | 请求 | 应用的定时任务：列出、登记或替换、删除、现在跑一次、标为已看（3.14，0.11 起） |
+| `_webacp/tasks/changed` | 设备 → 浏览器 | 通知 | 这个应用的一个任务变了：`{id, task}` 或 `{id, removed: true}`（3.14，0.11 起） |
+| `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | 浏览器 → 设备 | 请求 | 这个浏览器的推送订阅：登记、取消、发一条测试（3.15，0.11 起） |
+| `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | 浏览器 → 设备 | 请求（`hear` 是通知） | 通话：一直发麦克风的声音，设备判断、识别、交给 agent、朗读（3.8.1，0.11 起） |
+| `_webacp/voice/hearing` / `heard` / `barge` / `woke` / `turn_ended` / `error` / `ended` | 设备 → 浏览器 | 通知 | 通话里这个人开口、说的话、避让/暂停/恢复/打断、唤醒词命中、这一轮结束（3.8.1） |
 | `_webacp/voice/transcript` | 设备 → 浏览器 | 通知 | 语音消息的本机转写结果：`{text, lang, segments?}`（3.8） |
 | `_webacp/e2e/offer` / `accept` | 浏览器 ↔ 设备 | 通知 | 端到端加密的握手（2.5），明文 |
 | `_webacp/e2e` | 双向 | 通知 | 一条加密的消息（2.5） |
 | `_webacp/e2e/refused` | 设备 → 浏览器 | 通知 | 设备拒绝了加密握手：`{reason}` |
 | `_webacp/account` / `account/revoke` | 浏览器 → 设备 | 请求 | 主人的账号、用账号进来的浏览器和程序钥匙，以及吊销（2.8，0.4 起） |
-| `_webacp/account/keys/add` | 浏览器 → 设备 | 请求 | 主人签名后，给自己的程序做一把钥匙：`{name, grant}` → `{key, name, origin, issued, expires}`（2.10，未发布） |
+| `_webacp/account/keys/add` | 浏览器 → 设备 | 请求 | 主人签名后，给自己的程序做一把钥匙：`{name, grant}` → `{key, name, origin, issued, expires}`（2.10，0.11 起） |
 | `_webacp/manage` / `manage/*` | 浏览器 → 设备 | 请求 | 管理页面：装 agent、给 agent 登录、设 Key、重启（2.9，0.5 起） |
 | `_webacp/permission_expired` | 设备 → 浏览器 | 通知 | 某个权限请求已由设备代答 `cancelled` |
 | `_webacp/agent_exited` | 设备 → 浏览器 | 通知 | agent 进程退出：`{agent, code, stderr}`（`stderr` 为最后 20 行）。所有未完成的请求都不会再有回答；再发一次 `initialize` 可以重新启动 |
-| `_webacp/message_dropped` | 设备 → 浏览器 | 通知 | 设备在加密前判断消息封装后将超过 32 MiB 的传输预算，改发 `{bytes, id}`。`bytes` 是原 JSON 的 UTF-8 字节数。若为响应，`id` 标识原请求。加密通道中的通知也加密，序号连续（未发布） |
+| `_webacp/message_dropped` | 设备 → 浏览器 | 通知 | 设备在加密前判断消息封装后将超过 32 MiB 的传输预算，改发 `{bytes, id}`。`bytes` 是原 JSON 的 UTF-8 字节数。若为响应，`id` 标识原请求。加密通道中的通知也加密，序号连续（0.11 起） |
 
 其他所有消息都是标准 ACP，原样转发。
 
@@ -1174,9 +1178,9 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 
 | 代码 | 含义 |
 |---|---|
-| `-32001` | 设备的规则拒绝了这个请求：`cwd` 不在允许的目录里、权限模式被设备禁止、频道里已经有 agent 在运行；未发布的还有：排队已满、agent 上的页面已满、会话正在 `session/load`（3.13），定时任务被设备主人关掉或已满 16 个（3.14） |
-| `-32002` | 没有可用的 agent：没先 `initialize`、找不到 agent 的命令、启动失败、设备同时运行的 agent 已达上限、没有可以续接的 agent；未发布的还有：没有可以接上的 agent（`_webacp/attach`）、这个页面已经不在 agent 上、排着的提示没轮到 agent 就退出了（3.13），`_webacp/tasks/run` 的任务已经在跑或在排队（3.14） |
-| `-32004` | 设备只接受端到端加密的页面（未发布：所有设备；0.10.4 及以前在设了 `require_e2e` 时），这个页面的钥匙以前加密过（2.5），或者加密握手失败；未发布的还有：没有加密的连接接不上有加密页面的 agent（`_webacp/attach`，3.13，只在主人放行明文页面时会遇到） |
+| `-32001` | 设备的规则拒绝了这个请求：`cwd` 不在允许的目录里、权限模式被设备禁止、频道里已经有 agent 在运行；0.11 起还有：排队已满、agent 上的页面已满、会话正在 `session/load`（3.13），定时任务被设备主人关掉或已满 16 个（3.14） |
+| `-32002` | 没有可用的 agent：没先 `initialize`、找不到 agent 的命令、启动失败、设备同时运行的 agent 已达上限、没有可以续接的 agent；0.11 起还有：没有可以接上的 agent（`_webacp/attach`）、这个页面已经不在 agent 上、排着的提示没轮到 agent 就退出了（3.13），`_webacp/tasks/run` 的任务已经在跑或在排队（3.14） |
+| `-32004` | 设备只接受端到端加密的页面（0.11 起：所有设备；0.10.4 及以前在设了 `require_e2e` 时），这个页面的钥匙以前加密过（2.5），或者加密握手失败；0.11 起还有：没有加密的连接接不上有加密页面的 agent（`_webacp/attach`，3.13，只在主人放行明文页面时会遇到） |
 | `-32005` | 用账号连进来的页面还没出示主人的许可（2.8） |
 | `-32601` / `-32602` | JSON-RPC 标准错误：方法不存在 / 参数不对 |
 
@@ -1188,7 +1192,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 
 设备执行这些规则，保护用户的机器。接入方不需要做任何配合，但要知道它们的存在：
 
-1. **`initialize`**：`clientCapabilities.fs` 和 `terminal` 一律改为不支持。浏览器读不到用户机器上的文件，agent 会用它自己的工具读写文件、运行命令。agent 如果仍然发来 `fs/*`、`terminal/*` 请求，设备直接回绝，不会转给浏览器。它的 `_meta` 是设备的（`webacp`：`agent`、`cwd`、`label`、`endParked`），一点也不会传给 agent（未发布）。大于 1 的 `protocolVersion` 按 1 交给 agent，这是设备核对过其方法的版本（例如 Claude Code 的适配器在 2 里有别的方法，登录用 `auth/login`）。
+1. **`initialize`**：`clientCapabilities.fs` 和 `terminal` 一律改为不支持。浏览器读不到用户机器上的文件，agent 会用它自己的工具读写文件、运行命令。agent 如果仍然发来 `fs/*`、`terminal/*` 请求，设备直接回绝，不会转给浏览器。它的 `_meta` 是设备的（`webacp`：`agent`、`cwd`、`label`、`endParked`），一点也不会传给 agent（0.11 起）。大于 1 的 `protocolVersion` 按 1 交给 agent，这是设备核对过其方法的版本（例如 Claude Code 的适配器在 2 里有别的方法，登录用 `auth/login`）。
 2. **`session/new` / `load` / `resume` / `fork`**：
    - `cwd` 会先解析掉符号链接和 `..`，必须落在 `roots` 之内或这个应用自己的目录里（3.11），否则返回 `-32001`。
    - 给了 `additionalDirectories` 时，按 `cwd` 的规则检查：里面每个目录解析后都必须在 `roots` 之内或这个应用自己的目录里，否则返回 `-32001`。
@@ -1198,33 +1202,33 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 3. **切换权限模式**：不限制。会话从会询问用户的模式开始，页面可以切换到任何模式，包括 `bypassPermissions` 这类不再询问的模式。设备的主人可以指定禁止的模式，这些模式会出现在 `_webacp/info` 的 `deniedModes` 里，切换时返回 `-32001`；内置的 agent 默认都不禁止。
 4. **同时运行的 agent 有上限**（默认 4 个，等待续接的不算），超出时 `initialize` 返回 `-32002`。设备主人可以修改这个上限（`config.toml` 的 `max_agents`），以及等待续接的 agent 保留多久、最多几个（`park_minutes`、`max_parked`，3.7）。
 5. **语音消息**：agent 不接受音频时，`session/prompt` 里的 `audio` 内容块由设备转写成文字（没有识别模型时换成一段请 agent 转写的说明），见 3.8。
-6. **只接受加密的页面**（未发布：所有设备，除非主人为开发放行了明文页面，`allow_unencrypted_pages`）；加密过一次的钥匙总是只接受加密连接，见 2.5。
+6. **只接受加密的页面**（0.11 起：所有设备，除非主人为开发放行了明文页面，`allow_unencrypted_pages`）；加密过一次的钥匙总是只接受加密连接，见 2.5。
 7. **用户自己的 agent 规则仍然有效。** 用户在 agent 里设过"总是允许"的操作（例如 goose 的 `permission.yaml`、Claude Code 的 `permissions.allow`），agent 不会再询问，浏览器也就收不到对应的权限请求。
-8. **定时任务没有人看着**（3.14，未发布）：它的权限请求由设备代答，只放行读应用目录、改应用目录里不隐藏的文件，其余一律拒绝并记下来给人看；只回答"这一次"。设备有办法的 agent（现在是 Claude Code）在任务里从一开始就被关住：不带用户自己的放行规则，没有 Shell 和联网的工具；结果里的 `contained` 说明这一次是不是这样。只有设备现在还放行的应用的任务才会跑；设备主人可以整个关掉（`config.toml` 的 `[tasks] enabled = false`）。`webacp apps` 列出每个应用登记了哪些任务。
-9. **推送只发给推送服务**（3.15，未发布）：页面给的 `endpoint` 必须是已知推送服务的 `https` 地址，设备不跟随重定向。
-10. **只有对话的方法才到得了 agent**（未发布）：`initialize`、`authenticate`、`session/new`、`load`、`resume`、`fork`、`prompt`、`cancel`、`set_mode`、`set_model`、`set_config_option`、`close`，以及页面对 agent 自己的请求的回答。页面发往 agent 的其他东西都收到 `-32001`。agent 提供的方法不只是对话：例如 Claude Code 的适配器会用给它的任意 `_meta` 和 `cwd` 启动一个试探会话（`session/options`），列出并读取这台电脑上所有项目的所有会话（`session/list`、`_session/read`），还能让用户退出登录（`logout`、`auth/logout`）。`providers/list`、`providers/set` 和 `providers/disable` 决定 agent 把对话发到哪里（别的服务器、别的请求头）：只有能管理这台电脑的页面（2.9）才能发。
-11. **提示不能改 agent 的设置**（未发布）：`session/prompt` 里有文本块、链接（`uri`、`name`）或嵌入的资源以 `/plugin`、`/plugins`、`/marketplace`、`/mcp`、`/hooks`、`/permissions`、`/allowed-tools`、`/config`、`/settings`、`/add-dir`、`/agents`、`/memory`、`/output-style`、`/statusline`、`/sandbox`、`/privacy-settings`、`/terminal-setup`、`/install-github-app`、`/install-slack-app`、`/remote-control`、`/login` 或 `/logout` 开头（前面可有空白，不分大小写）时，收到 `-32001`；提示以它们开头的定时任务（3.14）也一样。Claude Code 的适配器会自己执行 `/plugin install` 和 `/plugin marketplace add`，不询问用户；插件的 hooks 和 MCP 服务之后会在每个会话里运行命令。其他斜杠命令（`/compact`、`/review`、用户自己的）照常通过。
+8. **定时任务没有人看着**（3.14，0.11 起）：它的权限请求由设备代答，只放行读应用目录、改应用目录里不隐藏的文件，其余一律拒绝并记下来给人看；只回答"这一次"。设备有办法的 agent（现在是 Claude Code）在任务里从一开始就被关住：不带用户自己的放行规则，没有 Shell 和联网的工具；结果里的 `contained` 说明这一次是不是这样。只有设备现在还放行的应用的任务才会跑；设备主人可以整个关掉（`config.toml` 的 `[tasks] enabled = false`）。`webacp apps` 列出每个应用登记了哪些任务。
+9. **推送只发给推送服务**（3.15，0.11 起）：页面给的 `endpoint` 必须是已知推送服务的 `https` 地址，设备不跟随重定向。
+10. **只有对话的方法才到得了 agent**（0.11 起）：`initialize`、`authenticate`、`session/new`、`load`、`resume`、`fork`、`prompt`、`cancel`、`set_mode`、`set_model`、`set_config_option`、`close`，以及页面对 agent 自己的请求的回答。页面发往 agent 的其他东西都收到 `-32001`。agent 提供的方法不只是对话：例如 Claude Code 的适配器会用给它的任意 `_meta` 和 `cwd` 启动一个试探会话（`session/options`），列出并读取这台电脑上所有项目的所有会话（`session/list`、`_session/read`），还能让用户退出登录（`logout`、`auth/logout`）。`providers/list`、`providers/set` 和 `providers/disable` 决定 agent 把对话发到哪里（别的服务器、别的请求头）：只有能管理这台电脑的页面（2.9）才能发。
+11. **提示不能改 agent 的设置**（0.11 起）：`session/prompt` 里有文本块、链接（`uri`、`name`）或嵌入的资源以 `/plugin`、`/plugins`、`/marketplace`、`/mcp`、`/hooks`、`/permissions`、`/allowed-tools`、`/config`、`/settings`、`/add-dir`、`/agents`、`/memory`、`/output-style`、`/statusline`、`/sandbox`、`/privacy-settings`、`/terminal-setup`、`/install-github-app`、`/install-slack-app`、`/remote-control`、`/login` 或 `/logout` 开头（前面可有空白，不分大小写）时，收到 `-32001`；提示以它们开头的定时任务（3.14）也一样。Claude Code 的适配器会自己执行 `/plugin install` 和 `/plugin marketplace add`，不询问用户；插件的 hooks 和 MCP 服务之后会在每个会话里运行命令。其他斜杠命令（`/compact`、`/review`、用户自己的）照常通过。
 
 ## 7. 限制
 
 | 项目 | 值 |
 |---|---|
 | 单条消息 | ≤ 32 MiB（Cloudflare 的上限）。浏览器发出超限的消息时，relay 会关闭这条连接（1009） |
-| relay HTTP 请求的 JSON 正文 | ≤ 16 KiB（`/v1/pair`、`/v1/pair/nonce`、`/v1/pair/reveal`、`/v1/pair/approve`、`/v1/pair/reject`、`/v1/invite`、`/v1/revoke`、`/v1/owner`、`/v1/account/revoke`；未发布）。超过的收到 413，不会被读完 |
-| 配对码和邀请 | 同一个地址（IPv4 地址，或 IPv6 的 /64）10 分钟内最多建 60 个，再多收到 429（未发布） |
+| relay HTTP 请求的 JSON 正文 | ≤ 16 KiB（`/v1/pair`、`/v1/pair/nonce`、`/v1/pair/reveal`、`/v1/pair/approve`、`/v1/pair/reject`、`/v1/invite`、`/v1/revoke`、`/v1/owner`、`/v1/account/revoke`；0.11 起）。超过的收到 413，不会被读完 |
+| 配对码和邀请 | 同一个地址（IPv4 地址，或 IPv6 的 /64）10 分钟内最多建 60 个，再多收到 429（0.11 起） |
 | 每条连接的 agent 数 | 1 |
-| 每个 agent 接的页面 | 8（未发布，3.13）。几个页面只算一个运行中的 agent |
-| 排队的提示 | 每个 agent 16 条、共 16 MB，超出时 `session/prompt` 回 `-32001`（未发布） |
-| 积压给一个页面的消息 | 64 MB，超出就放下这个页面（`_webacp/detached`，未发布） |
+| 每个 agent 接的页面 | 8（0.11 起，3.13）。几个页面只算一个运行中的 agent |
+| 排队的提示 | 每个 agent 16 条、共 16 MB，超出时 `session/prompt` 回 `-32001`（0.11 起） |
+| 积压给一个页面的消息 | 64 MB，超出就放下这个页面（`_webacp/detached`，0.11 起） |
 | 页面工具结果的文本 | 100 KB，超出截断 |
 | 页面工具运行时长 | 600 秒 |
 | 未回答的权限请求 | 5 分钟后由设备代答 `cancelled` |
 | 断线 | 页面断开后，agent 默认保留 2 小时等它续接（3.7；`park_minutes`，1 分钟到 24 小时；0.10.4 及以前是 5 分钟），期间缓存最多 16 MiB；每台设备默认最多同时保留 8 个（`max_parked`，1 到 64）。设备与 relay 之间的短暂断线不影响正在进行的会话（消息会排队，重连后补发） |
 | 同时运行的 agent | 每台设备默认 4 个（不含等待续接的） |
 | `instructions` | 8000 个字符 |
-| 定时任务（未发布） | 每个应用 16 个；`interval` 最短 15 分钟、最长 7 天；`title` 80 个字符，`prompt` 8000 个字符；一次运行最多 15 分钟；整台设备一次跑一个；错过的在 24 小时内补一次 |
-| 推送订阅（未发布） | 每个应用 8 个；明文约 3000 字节；推送服务保留 24 小时（`TTL`） |
-| 对话的名字 | 80 个字符（`_webacp/conversations/rename`，未发布） |
+| 定时任务（0.11 起） | 每个应用 16 个；`interval` 最短 15 分钟、最长 7 天；`title` 80 个字符，`prompt` 8000 个字符；一次运行最多 15 分钟；整台设备一次跑一个；错过的在 24 小时内补一次 |
+| 推送订阅（0.11 起） | 每个应用 8 个；明文约 3000 字节；推送服务保留 24 小时（`TTL`） |
+| 对话的名字 | 80 个字符（`_webacp/conversations/rename`，0.11 起） |
 | 加密后的单条原文 | 约 24 MiB（base64 的开销） |
 
 ## 8. 给接入方的提醒

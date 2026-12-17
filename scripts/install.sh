@@ -116,7 +116,7 @@ case ":$PATH:" in
 esac
 
 if [ -z "$PAIR" ]; then
-	say "Next: run 'webacp pair <code>' with the code the web app shows you."
+	say "Next: open https://webacp.dev/app (click Add a computer) or run 'webacp pair <code>'."
 	exit 0
 fi
 

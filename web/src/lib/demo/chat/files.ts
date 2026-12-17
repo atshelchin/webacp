@@ -6,7 +6,16 @@ import { get } from 'svelte/store';
 import { lang, ui } from '../../i18n.ts';
 import { RpcError } from '../../../../../clients/ts/rpc.ts';
 import { fileLink, kindOf } from '../../files/link.ts';
-import type { Attachment, ExtractedDoc } from '../files/files.ts';
+import {
+	attachmentPreviewKind,
+	base64ToBytes,
+	inferAttachmentMime,
+	isExtractableDocument,
+	MAX_BINARY_BYTES,
+	safeBlobMime,
+	type Attachment,
+	type ExtractedDoc
+} from '../files/files.ts';
 import { withoutLine } from '../files/path.ts';
 import type { FolderList, WorkspaceFileEntry } from './types.ts';
 import { ChatPart, atLeast, message, nextId, saveJson } from './util.ts';
@@ -79,13 +88,63 @@ export class Files extends ChatPart {
 		chat.conn
 			.request<{ path: string; name: string; mime: string; size: number }>('_webacp/file/read', { path, offset: 0, length: 0 })
 			.then((file) => {
-				const kind = kindOf(file.mime);
+				const mime = inferAttachmentMime(file.name, file.mime);
+				const kind = kindOf(mime);
 				const link = fileLink({ device, path: file.path, relay: chat.relay });
+				// PDF and Office docs open in the unified side-by-side AttachmentPreview pane.
+				if (isExtractableDocument(mime, file.name)) {
+					const isPdf = attachmentPreviewKind(mime, file.name) === 'pdf';
+					if (chat.previewDoc?.url?.startsWith('blob:')) URL.revokeObjectURL(chat.previewDoc.url);
+					const doc = {
+						name: file.name,
+						mime,
+						size: file.size,
+						workspacePath: file.path,
+						loading: isPdf && file.size <= MAX_BINARY_BYTES,
+						error: ''
+					};
+					chat.previewDoc = doc;
+					if (isPdf && file.size <= MAX_BINARY_BYTES) {
+						void this.#loadPdfBlob(file.path, file.size, mime, file.name, doc);
+					}
+					return;
+				}
 				// Small pictures (SVG too, as a picture: no script runs in one) and text stay in the conversation.
-				if ((kind === 'image' || kind === 'text' || file.mime === 'image/svg+xml') && file.size <= 2_000_000) return this.#openWhole(file.path, link);
-				chat.items.push({ kind: 'viewer', id: nextId(), link, name: file.name, mime: file.mime, size: file.size });
+				if ((kind === 'image' || kind === 'text' || mime === 'image/svg+xml') && file.size <= 2_000_000) return this.#openWhole(file.path, link);
+				chat.items.push({ kind: 'viewer', id: nextId(), link, name: file.name, mime, size: file.size });
 			})
 			.catch(failed);
+	}
+
+	async #loadPdfBlob(
+		path: string,
+		size: number,
+		mime: string,
+		name: string,
+		target: NonNullable<typeof this.chat.previewDoc>
+	) {
+		const chat = this.chat;
+		try {
+			const PART = 1 << 20;
+			const parts: Uint8Array<ArrayBuffer>[] = [];
+			for (let offset = 0; offset < size; ) {
+				const part = await chat.conn!.request<{ base64?: string }>('_webacp/file/read', { path, offset, length: PART });
+				const bytes = base64ToBytes(part.base64 ?? '');
+				if (!bytes.length) break;
+				parts.push(bytes);
+				offset += bytes.length;
+			}
+			const url = URL.createObjectURL(new Blob(parts, { type: safeBlobMime(mime, name) }));
+			if (chat.previewDoc === target) {
+				chat.previewDoc = { ...target, url, loading: false };
+			} else {
+				URL.revokeObjectURL(url);
+			}
+		} catch (e) {
+			if (chat.previewDoc === target) {
+				chat.previewDoc = { ...target, loading: false, error: message(e) };
+			}
+		}
 	}
 
 	/** A path the agent wrote, as the computer reads it: a relative one from this conversation's folder (agents write
@@ -222,15 +281,48 @@ export class Files extends ChatPart {
 		});
 		const id = -(this.#remoteAttId++);
 		const name = file.name || path.split(/[\\/]/).pop() || pathOrRel;
-		const mime = file.mime || 'application/octet-stream';
+		const mime = inferAttachmentMime(name, file.mime);
 		const size = Number.isFinite(file.size) ? file.size : 0;
+		const workspacePath = file.path || path;
 		if (mime.startsWith('image/') && file.base64) {
-			return { id, name, mime, size, kind: 'image', dataUrl: `data:${mime};base64,${file.base64}` };
+			return { id, name, mime, size, kind: 'image', dataUrl: `data:${mime};base64,${file.base64}`, workspacePath };
 		}
 		if (file.text !== undefined) {
-			return { id, name, mime, size, kind: 'text', text: file.text };
+			return { id, name, mime, size, kind: 'text', text: file.text, workspacePath };
 		}
-		return { id, name, mime, size, kind: 'other' };
+		let blobUrl: string | undefined;
+		if (typeof URL?.createObjectURL === 'function') {
+			if (file.base64) {
+				blobUrl = URL.createObjectURL(new Blob([base64ToBytes(file.base64)], { type: safeBlobMime(mime, name) }));
+			} else if (attachmentPreviewKind(mime, name) === 'pdf' && size > 0 && size <= 8 * 1024 * 1024) {
+				try {
+					const PART = 1 << 20;
+					const parts: Uint8Array<ArrayBuffer>[] = [];
+					for (let offset = 0; offset < size; ) {
+						const part = await chat.conn.request<{ base64?: string }>('_webacp/file/read', { path: workspacePath, offset, length: PART });
+						const bytes = base64ToBytes(part.base64 ?? '');
+						if (!bytes.length) break;
+						parts.push(bytes);
+						offset += bytes.length;
+					}
+					if (parts.length) {
+						blobUrl = URL.createObjectURL(new Blob(parts, { type: safeBlobMime(mime, name) }));
+					}
+				} catch {
+					// Extraction still works via workspacePath.
+				}
+			}
+		}
+		return {
+			id,
+			name,
+			mime,
+			size,
+			kind: 'other',
+			workspacePath,
+			...(file.base64 !== undefined ? { base64: file.base64 } : {}),
+			...(blobUrl ? { blobUrl } : {})
+		};
 	}
 }
 

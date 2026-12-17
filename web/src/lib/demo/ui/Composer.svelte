@@ -424,12 +424,14 @@
 	function onWindowKey(event: KeyboardEvent) {
 		if (previewingAtt && event.key === 'Escape') {
 			event.preventDefault();
+			event.stopPropagation();
 			previewingAtt = null;
 			return;
 		}
 		if (recorder && !preparing) {
 			if (event.key === 'Escape') {
 				event.preventDefault();
+				event.stopPropagation();
 				cancelRecording();
 			} else if (event.key === 'Enter' && !event.shiftKey) {
 				event.preventDefault();
@@ -611,7 +613,7 @@
 	{/if}
 	{#if sheetOpen}
 		<button class="scrim sheet-scrim" aria-label="Close" onclick={() => (sheetOpen = false)}></button>
-		<div class="sheet" role="dialog" aria-label={t.attachOptionsLabel}>
+		<div class="sheet" role="dialog" aria-modal="true" aria-label={t.attachOptionsLabel}>
 			<div class="grabber" aria-hidden="true"></div>
 			<div class="tiles">
 				<button class="tile" onclick={() => ((sheetOpen = false), picker?.click())} disabled={!ready}><Icon name="paperclip" size={22} /><span>{t.filesTile}</span></button>
@@ -867,8 +869,11 @@
 		text={previewingAtt.text}
 		pasted={previewingAtt.pasted}
 		url={previewingAtt.blobUrl}
-		extract={chat.status === 'online' && isExtractableDocument(previewingAtt.mime, previewingAtt.name) && previewingAtt.base64
-			? (opts) => chat.extractDocument({ name: previewingAtt!.name, base64: previewingAtt!.base64, ...(opts ?? {}) })
+		extract={chat.status === 'online' && isExtractableDocument(previewingAtt.mime, previewingAtt.name) && (previewingAtt.workspacePath || previewingAtt.base64)
+			? (opts) =>
+					previewingAtt!.workspacePath
+						? chat.extractDocument({ path: previewingAtt!.workspacePath, ...(opts ?? {}) })
+						: chat.extractDocument({ name: previewingAtt!.name, base64: previewingAtt!.base64, ...(opts ?? {}) })
 			: undefined}
 		onclose={() => (previewingAtt = null)}
 	/>

@@ -566,7 +566,7 @@ const DICT = {
 			duckedSpeech: 'Lowering voice — keep talking to interrupt',
 			speakingWake: (w: string) => `Speaking — say “${w}” to interrupt`,
 			speakingTap: 'Speaking — press Space or tap to stop',
-			listeningWake: (w: string) => `Listening — say “${w}” anytime`,
+			listeningWake: (w: string) => `Listening — speak freely (say “${w}” to interrupt)`,
 			listeningTap: 'Listening — press Space or tap mic to send'
 		},
 		voiceBubble: {
@@ -1304,7 +1304,7 @@ const DICT = {
 			duckedSpeech: '已轻声避让 — 继续说话即可打断',
 			speakingWake: (w: string) => `正在朗读 — 喊「${w}」可随时打断追问`,
 			speakingTap: '正在朗读 — 按空格或点击停止',
-			listeningWake: (w: string) => `正在聆听 — 说「${w}」即可随时插话`,
+			listeningWake: (w: string) => `正在聆听 — 可直接说话（朗读时喊「${w}」打断）`,
 			listeningTap: '正在聆听 — 说完点发送或按空格'
 		},
 		voiceBubble: {
