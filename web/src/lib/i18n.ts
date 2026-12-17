@@ -14,8 +14,16 @@ function initialLang(): Lang {
 
 export const lang = writable<Lang>(initialLang());
 
+function syncDocLang(next: Lang): void {
+	if (typeof document !== 'undefined') {
+		document.documentElement.dataset.lang = next;
+		document.documentElement.lang = next === 'zh' ? 'zh-CN' : 'en';
+	}
+}
+
 export function setLang(next: Lang): void {
 	lang.set(next);
+	syncDocLang(next);
 	try {
 		globalThis.localStorage?.setItem('webacp.lang', next);
 	} catch {
@@ -27,6 +35,7 @@ if (typeof window !== 'undefined') {
 	window.addEventListener('storage', (event) => {
 		if (event.key === 'webacp.lang' && (event.newValue === 'en' || event.newValue === 'zh')) {
 			lang.set(event.newValue);
+			syncDocLang(event.newValue);
 		}
 	});
 }
@@ -38,11 +47,10 @@ const DICT = {
 			today: 'Today',
 			week: 'Previous 7 days',
 			older: 'Older',
-			notifyTitle: 'Get told when a conversation needs you',
-			notifySub: 'Even with this app in another tab.',
+			notifyTitle: 'Notify when a conversation needs you',
 			turnOn: 'Turn on',
 			notNow: 'Not now',
-			empty: 'Your conversations with this computer show up here. Click one to reopen it.',
+			empty: 'No conversations yet.',
 			addComputer: 'Add a computer',
 			settings: 'Settings',
 			console: 'Console',
@@ -102,20 +110,10 @@ const DICT = {
 			heroOfflineSub2: ', or ',
 			heroOfflineSub3: ' to keep it shared.',
 			heroPrompt: (name: string) => `What should ${name} do?`,
-			heroSubPrefix: 'It works in ',
-			heroSubMid: ' on ',
-			heroSubSuffix: '. Some actions may run without asking.',
 			thisAppFolder: "this app's own folder",
 			resumeFrom: 'is still running on',
 			resumeAgo: (s: number) => `you left it ${s} s ago.`,
 			pickItUp: 'Pick it up',
-			fineStart: 'Runs on your computer.',
-			fineMode: 'Current mode:',
-			fineEnd: 'Permissions depend on your agent settings.',
-			fineLine: (modeName?: string) =>
-				modeName
-					? `Runs on your computer · Mode: ${modeName} (Shift+Tab) · Permissions depend on agent settings.`
-					: 'Runs on your computer. Permissions depend on your agent settings.',
 			installMissing: (name: string) => `${name} isn’t on this computer yet.`,
 			installRemote: 'Install on this computer',
 			installingRemote: 'Installing…',
@@ -124,9 +122,9 @@ const DICT = {
 			dismiss: 'Dismiss',
 			copy: 'Copy',
 			copied: 'Copied',
-			noAgentsTitle: 'No ACP agents installed on this computer yet',
-			noAgentsSub: 'Install an agent remotely right from here — no need to switch back to your computer.',
-			needsSignInBanner: (name: string) => `${name} is installed, but isn’t signed in yet.`,
+			noAgentsTitle: 'No agents installed yet',
+			noAgentsSub: 'Install one remotely:',
+			needsSignInBanner: (name: string) => `${name} isn’t signed in.`,
 			signInNow: 'Sign in',
 			setApiKey: 'API key',
 			openConsole: 'Open Console',
@@ -144,57 +142,60 @@ const DICT = {
 			dropAnywhere: 'Drop files or images anywhere to attach'
 		},
 		pairing: {
-			step1: '01 Connect',
-			step2: '02 Verify code',
-			step3: '03 Ready',
 			titleNew: 'Connect your computer',
-			titleAdd: 'Add another computer',
-			lead: 'Run Claude Code, Codex, Antigravity, or OpenCode on your own machine from any browser. Pair only pages you trust.',
+			titleAdd: 'Add a computer',
 			currentRelay: 'Relay',
-			usePublicRelay: 'Switch to relay.webacp.dev',
-			signedInAs: 'Signed in with wallet',
+			usePublicRelay: 'Use official relay',
+			signedInAs: 'Wallet',
 			signOut: 'Sign out',
 			refreshComputers: 'Refresh computers',
 			refreshingComputers: 'Checking…',
-			autoConnectHint: 'Computers that ran webacp login and webacp up on this relay connect automatically — no pairing code needed.',
-			devRelayCmdHint: (relay: string) => `Using a custom relay? On your computer run: webacp login --relay ${relay} && webacp up --relay ${relay}`,
-			cmdTitle: 'First-time setup or pairing code',
+			autoConnectHint: 'Run webacp login && webacp up on your computer to connect automatically.',
+			devRelayCmdHint: (relay: string) => `webacp login --relay ${relay} && webacp up --relay ${relay}`,
+			cmdTitle: 'Terminal command',
 			connectPrimary: 'Connect your computer',
 			connectAgain: 'Get a new code',
-			connectHint: 'Generates a one-line install & pair command for a computer without wallet login.',
-			orWays: 'Or pair directly',
-			scanTitle: 'Already set up?',
-			scanHint: 'Run webacp link on your computer and scan the QR code.',
+			connectHint: 'One command to install webacp and pair.',
+			scanHint: 'Ran webacp link in terminal?',
 			scanBtn: 'Scan a QR code',
-			walletTitle: 'Same account, auto-connect',
-			walletHint: 'Ran webacp login on your computer? Sign in here to connect automatically — no terminal step needed.',
+			walletTitle: 'Auto-connect',
+			walletHint: 'Already ran webacp login? Sign in to connect.',
 			walletBtn: 'Sign in with your wallet',
-			walletWaiting: 'Waiting for your wallet…',
+			walletWaiting: 'Waiting for wallet…',
 			relayAskTitle: (host: string) => `This invitation pairs through another relay: ${host}`,
-			relayAskDesc: (host: string) =>
-				`That relay would carry your messages with this one computer (encrypted end to end) and see when you use it. Everything else stays on ${host}. Continue only if you or the computer's owner run that relay.`,
+			relayAskDesc: (host: string) => `Messages stay encrypted end to end. Continue only if you trust ${host}.`,
 			relayAskBtn: (host: string) => `Pair through ${host}`,
-			checkLead: 'Your computer now shows a check code. It must match this one:',
-			checkHint: 'Match? Answer y in the terminal. Different? Answer no and cancel immediately.',
-			checkWaiting: 'Waiting for you to confirm on the computer',
-			joining: 'Connecting to your computer…',
-			joiningHint: 'As soon as it answers, both screens show a six-digit check code.',
+			checkLead: 'Match this code in your terminal:',
+			checkHint: 'Enter y in terminal if it matches; n to cancel.',
+			joining: 'Connecting…',
+			joiningHint: 'A 6-digit check code will appear on both screens.',
 			gettingCode: 'Getting a pairing code…',
 			pasteInto: (os: 'unix' | 'windows') =>
-				`Paste this into ${os === 'windows' ? 'PowerShell' : 'a terminal'} on the computer with your agents:`,
+				`Run in ${os === 'windows' ? 'PowerShell' : 'terminal'} on your computer:`,
 			copy: 'Copy',
 			copied: 'Copied',
 			copyManual: 'Couldn’t copy automatically. Select the command above and copy it manually.',
-			alreadyInstalled: 'Already installed?',
-			waitingCode: 'Waiting for your computer · code',
+			alreadyInstalled: 'Installed:',
+			waitingCode: 'Waiting · code',
 			expiresIn: (m: string, s: string) => `Expires in ${m}:${s}`,
 			cancel: 'Cancel',
 			openingScanner: 'Opening scanner…',
 			cancelScan: 'Cancel scan',
 			scannerError: 'Couldn’t load the scanner. Check your connection and try again.',
 			dismiss: 'Dismiss',
-			pairedBanner: (name: string, code: string) =>
-				`Paired with ${name}, check code ${code}. Everything between this page and it is encrypted end to end.`
+			pairedBanner: (name: string, code: string) => `Connected to ${name} (code ${code}).`,
+			qr: {
+				dialogLabel: 'Scan the QR code',
+				title: 'Scan QR code',
+				close: 'Close',
+				howBefore: 'Run ',
+				howAfter: ' on your computer.',
+				photo: 'Choose a photo',
+				notInvite: 'That QR code is not a webacp invitation.',
+				noCamera: (msg: string) => `Camera unavailable (${msg}). Choose a photo instead.`,
+				noCode: 'No QR code found in that image.',
+				readErr: (msg: string) => `Could not read image: ${msg}`
+			}
 		},
 		settings: {
 			title: 'Settings',
@@ -213,7 +214,7 @@ const DICT = {
 				unsupported: (v: string) =>
 					`This computer runs webacp ${v}. Update it (webacp update) to manage agents remotely.`,
 				originDenied: (origin: string) =>
-					`Remote management is restricted to trusted origins (https://webacp.dev by default). To allow ${origin}, add this to ~/.config/webacp/config.toml on your computer and restart webacp:`,
+					`To allow remote management from ${origin}, add to ~/.config/webacp/config.toml and restart webacp:`,
 				copy: 'Copy',
 				copied: 'Copied',
 				refresh: 'Refresh',
@@ -239,7 +240,7 @@ const DICT = {
 				save: 'Save',
 				remove: 'Remove',
 				cancel: 'Cancel',
-				keyNote: 'Sent encrypted to the computer and kept there; it is never shown again.',
+				keyNote: 'Saved encrypted on your computer.',
 				keyReplace: 'set: type a new one to replace it',
 				keyPaste: 'paste the key',
 				worksReply: (reply: string, sec: number, ago: string) => `It works · replied “${reply}” · ${sec} s · ${ago}`,
@@ -289,7 +290,7 @@ const DICT = {
 				heading: 'Account',
 				signIn: 'Sign in with your wallet',
 				signingIn: 'Waiting for your wallet…',
-				signInHint: 'Reach every computer that ran webacp login with the same wallet, without pairing.',
+				signInHint: 'Run webacp login on your computer with the same wallet to auto-connect.',
 				signOut: 'Sign out',
 				member: 'Member',
 				memberUntil: (d: string) => `Member until ${d}`,
@@ -330,12 +331,12 @@ const DICT = {
 			},
 			voice: {
 				needUpdate: (computer: string) =>
-					`Replies are read with this browser's voice, and voice messages go to the agent as recordings. Update webacp on ${computer} (0.10 or later) to have it read aloud and hear you, in natural voices, on the computer.`,
+					`Update webacp on ${computer} (0.10+) to enable local voice models.`,
 				needOnline: (computer: string) => `Connect to ${computer} to choose its voices.`,
 				readyDesc: (computer: string) =>
-					`${computer} reads replies aloud and hears your voice messages locally: nothing goes to an online voice service.`,
+					`Speech recognition and reading run locally on ${computer}.`,
 				notReadyDesc: (computer: string) =>
-					`${computer} has no speech models installed yet. Until it has, this browser's voice reads replies and voice messages go to the agent as recordings.`,
+					`Install a language pack for local voice; uses browser speech until then.`,
 				nativeTag: "this computer's language",
 				voiceFor: (name: string) => `Voice for ${name}`,
 				listenTo: (name: string) => `Listen to the voice for ${name}`,
@@ -343,9 +344,7 @@ const DICT = {
 				getting: (name: string) => `Getting ${name}`,
 				starting: 'Starting…',
 				of: 'of',
-				install: 'Install',
-				footnote: (computer: string) =>
-					`Voices and recognizers are open models, downloaded once to ${computer} from models.webacp.dev.`
+				install: 'Install'
 			}
 		},
 		terminal: {
@@ -367,7 +366,7 @@ const DICT = {
 			messageGroup: 'Message',
 			dropFiles: 'Drop files to attach',
 			attachLabel: 'Attach images or files',
-			attachTitle: 'Attach images or files (or paste, or drop them here)',
+			attachTitle: 'Attach, paste, or drop files',
 			appData: 'App data',
 			folder: 'Folder',
 			permissionMode: 'Permission mode',
@@ -432,7 +431,7 @@ const DICT = {
 				turbo: 'Switch to Turbo mode (auto-approve this session)',
 				plan: 'Switch to Plan mode',
 				default: 'Switch to Default permission mode',
-				voice: 'Start real-time voice conversation',
+				voice: 'Start voice conversation',
 				compact: 'Summarize and compact conversation context',
 				review: 'Ask the agent to review current changes',
 				new: 'Start a new conversation',
@@ -552,10 +551,10 @@ const DICT = {
 			modeNatural: 'Natural barge-in',
 			modeWake: 'Wake word',
 			modeTap: 'Tap only',
-			modeNaturalHint: 'Talk anytime to duck and interrupt — echoes are filtered out.',
-			modeWakeHint: 'Best for Bluetooth speakers: say your wake word to interrupt & ask.',
-			modeTapHint: 'No accidental interruptions in noisy rooms: press Space or tap mic.',
-			wakeWordLabel: 'Wake word / Assistant name',
+			modeNaturalHint: 'Speak anytime to interrupt.',
+			modeWakeHint: 'Best for speakers: say wake word to interrupt.',
+			modeTapHint: 'Press Space or tap mic to interrupt.',
+			wakeWordLabel: 'Wake word (comma-separated)',
 			wakeWordPlaceholder: 'e.g. Antigravity, Jarvis',
 			pauseLabel: 'Pause before sending',
 			pauseFast: 'Fast 1.0s',
@@ -625,8 +624,8 @@ const DICT = {
 			chooseFolder: 'Choose a folder',
 			legacyHint: 'Type a folder inside one your computer shares (update webacp on it to browse folders here).',
 			useThisFolder: 'Use this folder',
-			thisAppFolder: "This app's own folder",
-			thisAppFolderSub: "The agents keep this app's data there, on your computer",
+			thisAppFolder: "App folder",
+			thisAppFolderSub: 'Dedicated folder on your computer',
 			current: 'Current',
 			use: 'Use',
 			where: 'Where',
@@ -647,7 +646,7 @@ const DICT = {
 			anotherFolderHint: 'Another folder starts a new chat.',
 			back: 'Back',
 			shareFolderTitle: 'Share a folder',
-			shareFolderAbout: 'The agent can then work in it and everything inside. Only folder names are shown here.',
+			shareFolderAbout: 'Agent can access this folder and its subfolders.',
 			shareFolderLegacy: 'Update webacp on your computer to browse its folders here; until then, type a path.',
 			workInTitle: 'Work in',
 			close: 'Close',
@@ -667,24 +666,20 @@ const DICT = {
 			shareNamed: (name?: string) => `Share${name ? ` ${name}` : ''}`
 		},
 		toolsPanel: {
-			title: 'This page',
+			title: 'Page tools',
 			close: 'Close',
-			introBefore: 'What the agent on your computer can use here. Each runs in this page, through ',
-			introAfter: '.',
 			tabNotes: 'Notes',
 			tabAccess: 'Agent access',
 			tabLog: 'Activity',
-			notesIntroBefore: "This site's own feature. The agent reads and writes it with ",
-			notesIntroAfter: '; try “Turn my launch plan into a checklist note for next week.”',
 			allNotes: '← All notes',
 			edit: 'Edit',
 			done: 'Done',
 			deleteNote: 'Delete',
 			insertNote: 'Send to chat',
 			untitled: 'Untitled',
-			noNotes: 'No notes. Ask the agent to write one.',
+			noNotes: 'No notes yet. Create one or ask the agent.',
 			newNote: 'New note',
-			accessFoot: 'Changes apply at once; an agent may only notice them on its next turn or session.',
+			accessFoot: 'Applies on the next turn.',
 			clearLog: 'Clear',
 			noCalls: 'No calls yet.'
 		},
@@ -760,6 +755,29 @@ const DICT = {
 			downloadSvg: 'SVG',
 			graphError: (msg: string) => `Could not draw the graph: ${msg}`,
 			resetView: 'Reset the view'
+		},
+		viewer: {
+			badLink: 'This link does not name a file.',
+			otherRelay: (r: string) => `This link is for another relay (${r}). Switch to it in Settings first, then reopen.`,
+			connecting: 'Connecting…',
+			reading: 'Reading file…',
+			readingPct: (pct: number) => `Reading file… ${pct}%`,
+			noSw: 'Large files require Service Worker support (unavailable in some private windows).',
+			showPage: 'Show the page',
+			showSource: 'Show the source',
+			openFull: 'Full screen',
+			download: 'Download',
+			copied: 'Copied',
+			copyLink: 'Copy link',
+			openTab: 'Open in tab',
+			signInTitle: 'Connect to view this file',
+			signInHintBefore: 'Sign in with the same wallet as the computer, or pair first in ',
+			signInApp: 'webacp',
+			signInHintAfter: '.',
+			signInBtn: 'Sign in with your wallet',
+			signInAgainBtn: 'Sign in with your wallet again',
+			truncated: (part: string, total: string) => `The first ${part} of ${total}: download it for the rest.`,
+			noPreview: (mime: string) => `${mime ? `${mime} files` : 'Files of this type'} cannot be previewed here.`
 		}
 	},
 	zh: {
@@ -768,11 +786,10 @@ const DICT = {
 			today: '今天',
 			week: '最近 7 天',
 			older: '更早',
-			notifyTitle: '需要你确认时发送系统通知',
-			notifySub: '即使当前标签页在后台也能收到提醒。',
+			notifyTitle: '后台等待确认时通知我',
 			turnOn: '开启通知',
 			notNow: '暂不开启',
-			empty: '你与这台电脑的对话会显示在这里，点击即可恢复。',
+			empty: '暂无对话',
 			addComputer: '添加电脑',
 			settings: '设置',
 			console: '控制台',
@@ -832,20 +849,10 @@ const DICT = {
 			heroOfflineSub2: '，或使用 ',
 			heroOfflineSub3: ' 保持后台在线。',
 			heroPrompt: (name: string) => `让 ${name} 做点什么？`,
-			heroSubPrefix: '工作目录位于 ',
-			heroSubMid: '（',
-			heroSubSuffix: '）。部分操作可能直接执行而不再二次询问。',
 			thisAppFolder: '本应用专属目录',
 			resumeFrom: '仍在运行中，位于',
 			resumeAgo: (s: number) => `你已离开 ${s} 秒。`,
 			pickItUp: '继续对话',
-			fineStart: '运行在你的本机电脑上，',
-			fineMode: '当前权限模式：',
-			fineEnd: '具体权限取决于 Agent 设置。',
-			fineLine: (modeName?: string) =>
-				modeName
-					? `运行在你的本机电脑上 · 权限模式：${modeName}（Shift+Tab 切换）· 具体权限取决于 Agent 设置`
-					: '运行在你的本机电脑上 · 具体权限取决于 Agent 设置',
 			installMissing: (name: string) => `这台电脑尚未安装 ${name}。`,
 			installRemote: '在电脑上远程安装',
 			installingRemote: '正在安装…',
@@ -854,9 +861,9 @@ const DICT = {
 			dismiss: '忽略',
 			copy: '复制',
 			copied: '已复制',
-			noAgentsTitle: '这台电脑尚未安装任何 ACP Agent',
-			noAgentsSub: '无需回到电脑前，直接从网页远程一键安装并完成登录。',
-			needsSignInBanner: (name: string) => `${name} 已安装，但尚未登录或配置凭证。`,
+			noAgentsTitle: '尚未安装编程 Agent',
+			noAgentsSub: '点击即可远程安装：',
+			needsSignInBanner: (name: string) => `${name} 尚未登录。`,
 			signInNow: '远程登录',
 			setApiKey: '配置 API Key',
 			openConsole: '打开控制台',
@@ -874,57 +881,60 @@ const DICT = {
 			dropAnywhere: '松开即可将文件或图片添加到当前对话'
 		},
 		pairing: {
-			step1: '01 建立连接',
-			step2: '02 核对校验码',
-			step3: '03 加密就绪',
 			titleNew: '连接你的电脑',
-			titleAdd: '添加另一台电脑',
-			lead: '在任何浏览器中使用你电脑上的 Claude Code、Codex、Antigravity 或 OpenCode。仅配对可信页面。',
-			currentRelay: '当前中继',
-			usePublicRelay: '切换至官方中继',
-			signedInAs: '已登录钱包账号',
-			signOut: '退出登录',
+			titleAdd: '添加电脑',
+			currentRelay: '中继',
+			usePublicRelay: '切换官方中继',
+			signedInAs: '已登录',
+			signOut: '退出',
 			refreshComputers: '重新查找电脑',
 			refreshingComputers: '正在查找…',
-			autoConnectHint: '在当前中继上执行过 webacp login 且保持 webacp up 在线的电脑会自动连接，无需配对码或再去电脑确认。',
-			devRelayCmdHint: (relay: string) => `当前使用自定义/本地中继，电脑端需指定同一中继：webacp login --relay ${relay} && webacp up --relay ${relay}`,
-			cmdTitle: '新电脑首次安装 / 配对码连接',
-			connectPrimary: '连接你的电脑',
-			connectAgain: '重新生成配对码',
-			connectHint: '为尚未登录账号的电脑生成一行安装与一次性配对命令。',
-			orWays: '或通过配对码 / 扫码接入',
-			scanTitle: '电脑已有 webacp？',
-			scanHint: '在电脑终端运行 webacp link 并扫码接入。',
+			autoConnectHint: '电脑运行 webacp login && webacp up 后自动连接。',
+			devRelayCmdHint: (relay: string) => `webacp login --relay ${relay} && webacp up --relay ${relay}`,
+			cmdTitle: '命令行安装或配对',
+			connectPrimary: '生成配对命令',
+			connectAgain: '重新生成命令',
+			connectHint: '生成一行命令，自动安装并配对。',
+			scanHint: '已在终端运行 webacp link？',
 			scanBtn: '扫描二维码',
-			walletTitle: '同账号自动直连（免配对）',
-			walletHint: '电脑已执行过 webacp login？在此登录同一账号即可自动连接，无需再到电脑操作。',
+			walletTitle: '同账号直连',
+			walletHint: '电脑已运行 webacp login，登录即连。',
 			walletBtn: '使用钱包登录',
 			walletWaiting: '等待钱包签名…',
 			relayAskTitle: (host: string) => `此邀请将通过另一个中继配对：${host}`,
-			relayAskDesc: (host: string) =>
-				`该中继仅转发这台电脑的端到端加密消息并可见在线时段，其余数据仍留在 ${host}。请确认由你或设备所有者信任该中继。`,
+			relayAskDesc: (host: string) => `消息全程端到端加密，请仅在信任 ${host} 时继续。`,
 			relayAskBtn: (host: string) => `通过 ${host} 配对`,
-			checkLead: '电脑终端现在显示了一组校验码，请确认与下方一致：',
-			checkHint: '一致请在终端输入 y 确认；若不一致请拒绝并立即取消。',
-			checkWaiting: '等待你在电脑终端输入确认',
-			joining: '正在连接你的电脑…',
-			joiningHint: '建立连接后，网页与电脑终端将同时显示六位校验码。',
+			checkLead: '核对电脑终端显示的校验码：',
+			checkHint: '一致请在终端输入 y 确认，不一致请输 n 取消',
+			joining: '正在连接…',
+			joiningHint: '连接后两端将同时显示 6 位校验码。',
 			gettingCode: '正在获取配对码…',
 			pasteInto: (os: 'unix' | 'windows') =>
-				`将以下命令粘贴到运行 Agent 的电脑${os === 'windows' ? ' PowerShell ' : '终端'}中：`,
+				`在电脑${os === 'windows' ? ' PowerShell ' : '终端'}运行：`,
 			copy: '复制',
 			copied: '已复制',
-			copyManual: '未能自动复制，请手动选中上方命令复制。',
-			alreadyInstalled: '已安装 webacp？',
-			waitingCode: '等待电脑响应 · 配对码',
+			copyManual: '未能自动复制，请手动复制上方命令。',
+			alreadyInstalled: '已安装：',
+			waitingCode: '等待连接 · 配对码',
 			expiresIn: (m: string, s: string) => `剩余 ${m}:${s}`,
 			cancel: '取消',
 			openingScanner: '正在打开摄像头…',
 			cancelScan: '取消扫码',
 			scannerError: '无法加载扫码器，请检查网络后重试。',
 			dismiss: '关闭',
-			pairedBanner: (name: string, code: string) =>
-				`已与 ${name} 配对（校验码 ${code}），网页与电脑之间全程端到端加密。`
+			pairedBanner: (name: string, code: string) => `已连接 ${name}（校验码 ${code}）。`,
+			qr: {
+				dialogLabel: 'Scan the QR code',
+				title: '扫描二维码',
+				close: 'Close',
+				howBefore: '在电脑终端运行 ',
+				howAfter: '',
+				photo: '从相册选择图片',
+				notInvite: '该二维码不是有效的 webacp 邀请码。',
+				noCamera: (msg: string) => `摄像头不可用（${msg}），可选择二维码图片。`,
+				noCode: '图片中未识别到二维码。',
+				readErr: (msg: string) => `无法读取图片：${msg}`
+			}
 		},
 		settings: {
 			title: '设置',
@@ -942,7 +952,7 @@ const DICT = {
 				offline: '电脑在线后可从此处远程安装、登录和检测 Agent。',
 				unsupported: (v: string) => `当前电脑运行 webacp ${v}，请更新（webacp update）后启用远程管理。`,
 				originDenied: (origin: string) =>
-					`出于安全保护，远程安装软件与终端默认仅对 https://webacp.dev 开放。如需授权当前页面（${origin}）管理本机，请在电脑 ~/.config/webacp/config.toml 中添加以下配置并重启 webacp：`,
+					`允许 ${origin} 远程管理：添加到电脑 ~/.config/webacp/config.toml 并重启 webacp：`,
 				copy: '复制',
 				copied: '已复制',
 				refresh: '刷新状态',
@@ -968,7 +978,7 @@ const DICT = {
 				save: '保存',
 				remove: '移除',
 				cancel: '取消',
-				keyNote: '经端到端加密发往电脑本地保存，之后不会再发回任何页面。',
+				keyNote: '加密保存在电脑本地。',
 				keyReplace: '已设置：输入新 Key 以覆盖',
 				keyPaste: '粘贴 API Key',
 				worksReply: (reply: string, sec: number, ago: string) => `可用 · 回复「${reply}」· ${sec}s · ${ago}`,
@@ -1018,7 +1028,7 @@ const DICT = {
 				heading: '钱包账号',
 				signIn: '使用钱包登录',
 				signingIn: '等待钱包签名…',
-				signInHint: '在电脑上运行 webacp login 后，用同一钱包登录即可跨设备直连。',
+				signInHint: '电脑执行 webacp login 后，登录同一钱包即可直连。',
 				signOut: '退出登录',
 				member: '会员有效',
 				memberUntil: (d: string) => `会员有效期至 ${d}`,
@@ -1058,12 +1068,12 @@ const DICT = {
 			},
 			voice: {
 				needUpdate: (computer: string) =>
-					`当前由浏览器负责朗读回复，语音消息将以录音文件发送给 Agent。将 ${computer} 上的 webacp 更新到 0.10 及以上即可启用本机离线高自然度语音。`,
+					`更新 ${computer} 上的 webacp（0.10+）以启用本地语音。`,
 				needOnline: (computer: string) => `连接到 ${computer} 后可配置离线语音。`,
 				readyDesc: (computer: string) =>
-					`${computer} 正在本机 CPU 上完成语音识别与流式朗读：不经过云端语音服务，零额外费用。`,
+					`语音识别与朗读均在 ${computer} 本地运行。`,
 				notReadyDesc: (computer: string) =>
-					`${computer} 尚未安装离线语音模型。安装前暂由浏览器朗读，语音消息作为录音文件传给 Agent。`,
+					`安装语言包后启用本地语音；未安装时由浏览器朗读。`,
 				nativeTag: '本机语言',
 				voiceFor: (name: string) => `${name} 音色`,
 				listenTo: (name: string) => `试听 ${name} 音色`,
@@ -1071,9 +1081,7 @@ const DICT = {
 				getting: (name: string) => `正在下载 ${name}`,
 				starting: '准备中…',
 				of: '/',
-				install: '安装',
-				footnote: (computer: string) =>
-					`语音识别与合成均为开源模型，仅从 models.webacp.dev 一次性下载至 ${computer} 本地。`
+				install: '安装'
 			}
 		},
 		terminal: {
@@ -1095,7 +1103,7 @@ const DICT = {
 			messageGroup: '消息输入',
 			dropFiles: '松开即可添加附件',
 			attachLabel: '添加图片或文件',
-			attachTitle: '添加图片或文件（也可直接粘贴或拖拽到这里）',
+			attachTitle: '添加、粘贴或拖拽文件',
 			appData: '本应用目录',
 			folder: '目录',
 			permissionMode: '权限模式',
@@ -1160,7 +1168,7 @@ const DICT = {
 				turbo: '切换为极速全放行 (Turbo) 模式',
 				plan: '切换为仅规划 (Plan) 模式',
 				default: '切换回默认询问模式',
-				voice: '进入实时语音对话（支持蓝牙音箱/唤醒词打断）',
+				voice: '开启实时语音对话',
 				compact: '发送 /compact 压缩上下文摘要',
 				review: '发送 /review 检查当前代码改动',
 				new: '开启一段新对话',
@@ -1280,10 +1288,10 @@ const DICT = {
 			modeNatural: '自然打断',
 			modeWake: '唤醒词打断',
 			modeTap: '按键打断',
-			modeNaturalHint: '说话即自动压低音量并接管对话，自动过滤回声。',
-			modeWakeHint: '最适合蓝牙音箱外放：说出助手名字即可自然打断并继续提问。',
-			modeTapHint: '嘈杂环境防误触：仅按空格或点击麦克风时打断朗读。',
-			wakeWordLabel: '唤醒词 / 助手名字（可用逗号分隔多个）',
+			modeNaturalHint: '开口即打断，自动过滤回声。',
+			modeWakeHint: '适合音箱外放：说出唤醒词打断。',
+			modeTapHint: '仅按空格或点麦克风时打断。',
+			wakeWordLabel: '唤醒词（多个用逗号分隔）',
 			wakeWordPlaceholder: '如 Antigravity, 小智',
 			pauseLabel: '说完停顿判定',
 			pauseFast: '灵敏 1.0s',
@@ -1354,8 +1362,8 @@ const DICT = {
 			chooseFolder: '选择工作目录',
 			legacyHint: '输入电脑已共享目录中的路径（更新电脑上的 webacp 后可在此浏览目录树）。',
 			useThisFolder: '使用此目录',
-			thisAppFolder: '本应用专属目录',
-			thisAppFolderSub: 'Agent 会将本应用数据保存在你电脑上的该目录中',
+			thisAppFolder: '本应用目录',
+			thisAppFolderSub: '保存在电脑本地的专属目录',
 			current: '当前目录',
 			use: '使用',
 			where: '路径',
@@ -1376,7 +1384,7 @@ const DICT = {
 			anotherFolderHint: '切换工作目录将开始一段新对话。',
 			back: '返回',
 			shareFolderTitle: '共享电脑目录',
-			shareFolderAbout: '授权后 Agent 可读写该目录及其子目录，此处仅显示文件夹名称。',
+			shareFolderAbout: '授权后 Agent 可读写该目录及其子目录。',
 			shareFolderLegacy: '更新电脑上的 webacp 后可在此浏览目录树；目前请直接输入路径。',
 			workInTitle: '工作目录',
 			close: '关闭',
@@ -1396,24 +1404,20 @@ const DICT = {
 			shareNamed: (name?: string) => (name ? `共享 ${name}` : '共享目录')
 		},
 		toolsPanel: {
-			title: '本页工具与笔记',
+			title: '本页工具',
 			close: '关闭',
-			introBefore: '电脑上的 Agent 可直接调用这些网页端能力（通过 ',
-			introAfter: ' 注册）。',
 			tabNotes: '笔记',
 			tabAccess: 'Agent 权限',
 			tabLog: '调用记录',
-			notesIntroBefore: '工作台内置笔记能力，Agent 可通过 ',
-			notesIntroAfter: ' 读写笔记；试试“把发布计划整理成下周待办笔记”。',
 			allNotes: '← 全部笔记',
 			edit: '编辑',
 			done: '完成',
 			deleteNote: '删除',
 			insertNote: '填入对话',
 			untitled: '无标题笔记',
-			noNotes: '暂无笔记，可以让 Agent 帮你整理并写入。',
+			noNotes: '暂无笔记，可新建或让 Agent 写入。',
 			newNote: '新建笔记',
-			accessFoot: '权限开关立即生效；部分 Agent 可能需要等到下一轮对话或新会话感知变更。',
+			accessFoot: '更改在下一轮对话生效。',
 			clearLog: '清空',
 			noCalls: '暂无工具调用记录。'
 		},
@@ -1489,6 +1493,29 @@ const DICT = {
 			downloadSvg: '下载 SVG',
 			graphError: (msg: string) => `无法绘制函数图像：${msg}`,
 			resetView: '重置视图'
+		},
+		viewer: {
+			badLink: '此链接未指定文件。',
+			otherRelay: (r: string) => `此链接使用另一个中继（${r}），请先在工作台设置中切换中继后再打开。`,
+			connecting: '正在连接电脑…',
+			reading: '正在读取文件…',
+			readingPct: (pct: number) => `正在读取文件… ${pct}%`,
+			noSw: '当前浏览器环境不支持 Service Worker（如部分无痕窗口），无法加载大文件。',
+			showPage: '预览页面',
+			showSource: '查看源码',
+			openFull: '全屏打开',
+			download: '下载',
+			copied: '已复制',
+			copyLink: '复制链接',
+			openTab: '新标签页打开',
+			signInTitle: '连接电脑以查看文件',
+			signInHintBefore: '使用与电脑相同的钱包登录，或先在 ',
+			signInApp: 'webacp 工作台',
+			signInHintAfter: ' 完成配对。',
+			signInBtn: '使用钱包登录',
+			signInAgainBtn: '重新使用钱包登录',
+			truncated: (part: string, total: string) => `仅展示前 ${part}（共 ${total}），下载可查看完整文件。`,
+			noPreview: (mime: string) => `暂不支持直接预览 ${mime || '此类'} 文件。`
 		}
 	}
 } as const;
@@ -1610,9 +1637,9 @@ export function permissionOptionLabel(l: Lang, name: string, kind?: string): str
 }
 
 const ZH_TOOL_GROUPS: Record<string, { title: string; about: string }> = {
-	interface: { title: '界面交互', about: 'Agent 可在对话中直接渲染并交互的内容。' },
-	app: { title: '本页笔记应用', about: '当前网页自有的功能，以 MCP 工具形式暴露给 Agent。' },
-	device: { title: '浏览器与设备能力', about: '每次调用前均会由你确认或由浏览器征求权限。' }
+	interface: { title: '界面交互', about: '在对话中渲染图表与交互组件。' },
+	app: { title: '本页笔记应用', about: '读写本页笔记。' },
+	device: { title: '设备权限', about: '调用前由你或浏览器确认。' }
 };
 
 const ZH_TOOL_LABELS: Record<string, string> = {

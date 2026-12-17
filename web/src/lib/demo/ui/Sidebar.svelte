@@ -179,7 +179,6 @@
 	{#if chat.device && canAskNotify}
 		<div class="notify-hint">
 			<div class="nh-title"><Icon name="bell" size={15} /> {t.notifyTitle}</div>
-			<div class="nh-sub">{t.notifySub}</div>
 			<div class="row">
 				<button type="button" class="link demo-link" onclick={turnOn}>{t.turnOn}</button>
 				<button type="button" class="link muted demo-link" onclick={notNow}>{t.notNow}</button>
@@ -699,10 +698,6 @@
 		align-items: center;
 		gap: 6px;
 		font-weight: 550;
-	}
-	.nh-sub {
-		color: var(--muted);
-		font-size: 12.5px;
 	}
 	.empty {
 		font-size: 13px;

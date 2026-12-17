@@ -2,7 +2,7 @@
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { lang, modeLabel, ui } from '#lib/i18n.ts';
+	import { lang, ui } from '#lib/i18n.ts';
 	import { Hub } from '#lib/demo/chat/hub.svelte.ts';
 	import Icon from '#lib/demo/ui/Icon.svelte';
 	import Composer from '#lib/demo/ui/Composer.svelte';
@@ -387,7 +387,7 @@
 					{#if chat.status === 'offline'}
 						<p class="sub">{t.workspace.heroOfflineSub1}<code>webacp up</code>{t.workspace.heroOfflineSub2}<code>webacp service install</code>{t.workspace.heroOfflineSub3}</p>
 					{:else}
-						<p class="sub">{t.workspace.heroSubPrefix}<code title={chat.cwd}>{shortCwd || '…'}</code>{t.workspace.heroSubMid}{chat.info?.name ?? 'your computer'}{t.workspace.heroSubSuffix}</p>
+						<p class="sub"><code title={chat.cwd}>{shortCwd || '…'}</code> · {chat.info?.name ?? 'your computer'}</p>
 					{/if}
 					{#if !phone}<div class="hero-composer">{#if chat.voiceMode}{#key chat}<VoiceBar {chat} />{/key}{:else}<Composer bind:this={composer} {chat} autofocus />{/if}</div>{/if}
 					<div class="suggestions">
@@ -413,7 +413,6 @@
 			{/key}
 			<div class="dock">
 				{#if chat.voiceMode}{#key chat}<VoiceBar {chat} />{/key}{:else}<Composer bind:this={composer} {chat} />{/if}
-				<p class="fine">{t.workspace.fineLine(chat.modes ? modeLabel($lang, chat.modes.available.find((m) => m.id === chat.modes?.current) ?? { id: chat.modes.current, name: chat.modes.current }) : undefined)}</p>
 			</div>
 		{/if}
 
@@ -838,17 +837,10 @@
 		}
 	}
 	.dock > :global(.composer),
-	.dock > :global(.voice-wrap),
-	.dock > .fine {
+	.dock > :global(.voice-wrap) {
 		max-width: 760px;
 		margin-left: auto;
 		margin-right: auto;
-	}
-	.fine {
-		text-align: center;
-		font-size: 12px;
-		color: var(--muted);
-		margin: 8px auto 0;
 	}
 	.toasts {
 		position: fixed;
@@ -994,9 +986,6 @@
 		}
 		.dock {
 			padding: 0 10px max(8px, env(safe-area-inset-bottom));
-		}
-		.fine {
-			display: none;
 		}
 		.resume {
 			flex-direction: column;

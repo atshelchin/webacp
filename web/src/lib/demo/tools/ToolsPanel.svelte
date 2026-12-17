@@ -17,7 +17,6 @@
 		<h2>{t.title}</h2>
 		<button class="close" onclick={onclose} aria-label={t.close}><Icon name="x" size={16} /></button>
 	</div>
-	<p class="intro">{t.introBefore}<code>_webacp/tools/register</code>{t.introAfter}</p>
 	<div class="tabs" role="tablist">
 		<button role="tab" aria-selected={tab === 'notes'} class:on={tab === 'notes'} onclick={() => (tab = 'notes')}>{t.tabNotes}</button>
 		<button role="tab" aria-selected={tab === 'access'} class:on={tab === 'access'} onclick={() => (tab = 'access')}>{t.tabAccess}</button>
@@ -25,7 +24,6 @@
 	</div>
 
 	{#if tab === 'notes'}
-		<p class="intro">{t.notesIntroBefore}<code>notes_*</code>{t.notesIntroAfter}</p>
 		{#if note}
 			<div class="note">
 				<div class="note-head">
@@ -60,10 +58,10 @@
 		{#each GROUPS as group (group.id)}
 			<section>
 				<h3>{toolGroupTitle($lang, group)}</h3>
-				<p class="intro">{toolGroupAbout($lang, group)}</p>
+				{#if group.id === 'device'}<p class="intro">{toolGroupAbout($lang, group)}</p>{/if}
 				{#each TOOLS.filter((tool) => tool.group === group.id) as tool (tool.name)}
 					<label class="toggle">
-						<span><strong>{toolLabel($lang, tool)}</strong><code>{tool.name}</code></span>
+						<span title={tool.name}>{toolLabel($lang, tool)}</span>
 						<input type="checkbox" role="switch" checked={on(tool.name)} onchange={(e) => chat.setEnabled(tool.name, e.currentTarget.checked)} />
 					</label>
 				{/each}
@@ -232,13 +230,8 @@
 		cursor: pointer;
 	}
 	.toggle span {
-		display: grid;
-		gap: 2px;
 		font-size: 13px;
-	}
-	.toggle code {
-		font-size: 11.5px;
-		color: var(--muted);
+		font-weight: 500;
 	}
 	.toggle input {
 		appearance: none;

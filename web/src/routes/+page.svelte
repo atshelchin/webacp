@@ -4,7 +4,8 @@
 
 	type Lang = 'en' | 'zh';
 	type Os = 'unix' | 'windows';
-	type DemoState = 'waiting' | 'running' | 'approved' | 'rejected';
+	type DemoState = 'idle' | 'running' | 'done';
+	type DemoAgentId = 'claude' | 'codex' | 'antigravity';
 
 	const GITHUB = 'https://github.com/atshelchin/webacp';
 	const LINKS = {
@@ -12,19 +13,13 @@
 			protocol: `${GITHUB}/blob/main/docs/PROTOCOL.en.md`,
 			security: `${GITHUB}/blob/main/SECURITY.md`,
 			selfHost: `${GITHUB}/blob/main/docs/SELF-HOSTING.md`,
-			usage: `${GITHUB}/blob/main/docs/USAGE.md`,
-			minimal: `${GITHUB}/blob/main/examples/minimal/index.html`,
-			clients: `${GITHUB}/tree/main/clients/ts`,
-			genui: `${GITHUB}/tree/main/genui`
+			usage: `${GITHUB}/blob/main/docs/USAGE.md`
 		},
 		zh: {
 			protocol: `${GITHUB}/blob/main/docs/PROTOCOL.md`,
 			security: `${GITHUB}/blob/main/SECURITY.md`,
 			selfHost: `${GITHUB}/blob/main/docs/SELF-HOSTING.md`,
-			usage: `${GITHUB}/blob/main/docs/USAGE.md`,
-			minimal: `${GITHUB}/blob/main/examples/minimal/index.html`,
-			clients: `${GITHUB}/tree/main/clients/ts`,
-			genui: `${GITHUB}/tree/main/genui`
+			usage: `${GITHUB}/blob/main/docs/USAGE.md`
 		}
 	};
 
@@ -140,132 +135,104 @@
 		}
 	];
 
-	const WAVE_BARS = [24, 46, 72, 38, 86, 62, 94, 54, 78, 42, 66, 34, 52, 22];
+	const DEMO_AGENT_IDS: DemoAgentId[] = ['claude', 'codex', 'antigravity'];
+	const DEMO_AGENTS = DEMO_AGENT_IDS.map((id) => AGENTS.find((a) => a.id === id)!);
 
 	const COPY = {
 		en: {
 			title: 'webacp · Your local coding agents, from any browser or phone',
 			description:
-				'Control the coding agents running on your computer from any browser or phone. End-to-end encrypted, zero open ports, using your local files and subscriptions.',
-			nav: { demo: 'Workspace', pricing: 'Pricing', protocol: 'Protocol', github: 'GitHub' },
+				'Use the coding agents on your own computer from any browser or phone. They run on your own machine using your existing subscriptions, with no signup, no cloud VM, and no second bill.',
+			nav: { demo: 'Workspace', pricing: 'Pricing', github: 'GitHub' },
 			hero: {
 				h1Line1: 'Your local coding agents,',
 				h1Line2: 'from any browser or phone',
-				lead: 'End-to-end encrypted with zero open ports. Your code and keys stay on disk, running on the subscriptions you already pay for.',
+				lead: 'They run on your own machine, using the subscriptions you’re already signed into. No signup, no cloud VM, no second bill.',
 				ctaPrimary: 'Open Workspace',
-				ctaSecondary: 'Install CLI',
-				agentsLabel: 'Auto-detected locally',
+				ctaSecondary: 'Install CLI ↓',
+				agentsLabel: 'Supports',
 				scene: {
-					interactiveHint: 'Live preview: tap "Allow once"',
-					termTitle: 'macbook-pro · ~/code/webacp',
-					termFound: 'Edit src/auth.rs (+12 -4)',
-					termWaiting: 'Waiting for approval from iPhone…',
-					termApproved: 'Approved from iPhone (E2E)',
-					termRunning: '$ cargo test auth_retry',
-					termPassed: 'test result: ok. 4 passed (0.42s)',
-					termRejected: 'Cancelled from iPhone (not run)',
+					label: 'Interactive preview: phone driving local Mac agent',
+					termTitle: 'MacBook Pro · ~/work/shop',
+					termLocalFile: 'git: src/checkout.ts (uncommitted)',
+					termReading: 'Editing src/checkout.ts…',
+					termCmd: '$ pnpm test checkout',
+					termEdited: 'Edited src/checkout.ts (+6 -2)',
+					termPassed: '$ pnpm test checkout · PASS (0.38s)',
+					bridge: 'E2E ⇄',
 					phoneDevice: 'iPhone · webacp.dev',
-					phoneEncrypted: 'E2E',
-					phonePrompt: 'Fix the flaky retry test in auth.rs',
-					permTitle: 'Run shell command',
-					permCmd: 'cargo test auth_retry',
-					allowBtn: 'Allow once',
-					rejectBtn: 'Reject',
-					allowedBadge: 'Allowed once',
-					rejectedBadge: 'Rejected',
-					replyOk: 'Done. All 4 auth tests pass locally.',
-					replyNo: 'Stopped. Nothing was executed.',
-					replayBtn: 'Replay'
+					agentsLabel: 'Local agent on MacBook Pro',
+					phonePrompt: 'Fix checkout.ts and run tests',
+					sendBtn: 'Send ↑',
+					replyRunning: 'Running on MacBook Pro…',
+					replyOk: 'Fixed and tested on your Mac.',
+					replayBtn: 'Replay',
+					agents: {
+						claude: { cli: 'claude', sub: 'using local subscription' },
+						codex: { cli: 'codex', sub: 'using local subscription' },
+						antigravity: { cli: 'agy', sub: 'using local account' }
+					}
 				}
 			},
 			features: {
 				heading: 'Leave your desk. Keep your local setup.',
-				securityLink: 'Security & blind relay',
-				voice: {
-					chip: 'CPU · ONNX · 10 LANGS',
-					title: 'Talk to your agent, hands-free',
-					desc: '10-language speech recognition and streaming TTS on your CPU, with natural barge-in and no speech API keys.'
-				},
-				preview: {
-					leftLabel: 'webacp.dev',
-					leftNote: 'Paired origin',
-					rightLabel: 'preview.webacp.dev',
-					rightNote: 'Docs · Apps · 3D',
-					title: 'Docs & sandboxed previews',
-					desc: 'Read PDFs and Office files beside chat. Generated pages, charts, and 3D models run on a separate preview domain, away from .env and ~/.ssh.'
-				},
-				sessions: {
-					rows: [
-						{ name: 'auth-retry', state: 'live', detail: 'Claude Code · MacBook' },
-						{ name: 'design-audit', state: 'parked', detail: 'Codex · parked 2h' },
-						{ name: 'api-bench', state: 'synced', detail: 'OpenCode · Mac mini' }
-					],
-					title: 'Close the tab. Work keeps running.',
-					desc: 'Sessions stay warm for 2 hours across network drops. Transcripts and memory live as plain files on your disk.'
-				}
+				items: [
+					{
+						title: 'Voice chat on your CPU',
+						desc: '10-language voice input and TTS run locally on CPU, with natural barge-in.'
+					},
+					{
+						title: 'Docs & isolated previews',
+						desc: 'Read PDFs and Office docs beside chat; preview apps and 3D on a separate domain, away from .env and SSH keys.'
+					},
+					{
+						title: 'Close the tab, work continues',
+						desc: 'Sessions stay warm for 2 hours across network drops, saved as plain local files.'
+					}
+				]
 			},
 			pricing: {
-				heading: 'MIT open source. Pay only for zero-setup multi-device sync.',
-				lead: 'No VC lock-in, no token cut, and no gated CLI features. Subscriptions fund the global blind relay and protocol maintenance.',
+				heading: 'Self-host for free, or sync with zero setup.',
 				free: {
 					tag: 'SELF-HOST · MIT',
 					price: '$0',
-					period: 'forever · on your Cloudflare',
-					desc: 'Deploy the open-source Rust/WASM relay Worker to your own free Cloudflare account in minutes.',
+					period: 'your own Cloudflare',
 					points: [
-						'Every local feature: multi-agent, CPU voice, docs & sandbox',
-						'Connect via 6-digit pairing codes or phone QR',
-						'No membership check; routing metadata stays yours'
+						'Every CLI feature included, nothing gated',
+						'Connect via pairing code or phone QR',
+						'Deploy the MIT Worker in minutes'
 					],
-					cta: 'Self-hosting guide →'
+					cta: 'Self-host guide →'
 				},
 				hosted: {
-					tag: 'OFFICIAL RELAY · NO AUTO-RENEW',
+					tag: 'OFFICIAL RELAY',
 					price: '7 days free',
-					period: 'then $10 / mo · manual renewal via sub3',
-					desc: 'Your laptop, desktop, and phone connect automatically like Bluetooth headphones, with zero server or domain setup.',
+					period: 'then $10 / mo · no auto-renew',
 					points: [
-						'Instant multi-device discovery without pairing codes',
-						'Lock-screen push alerts when a run finishes or needs approval',
-						'1-click lost-device revocation; switch --relay to self-host anytime'
+						'Bind one identity; your computers and phone connect on open',
+						'Global blind relay; revoke a lost device in one click',
+						'Saves domain & code hassle while funding the public relay'
 					],
-					whyQ: 'Why sign with a key (Passkey / wallet) instead of password?',
-					whyA: 'A password database lets a compromised relay mint tokens and impersonate you. Signing ownership once via sub3 lets your computer verify every browser locally, so even our relay cannot forge access.',
+					whyQ: 'Why sign with a key instead of a password?',
+					whyA: 'A breached password database could impersonate you. Asymmetric key signatures are verified locally by your computer, so even the relay cannot forge access.',
 					cta: 'Start 7-day trial →'
 				}
 			},
 			closing: {
 				installTitle: 'Connect in 30 seconds.',
-				installLead: 'Tip: opening Workspace directly generates a one-line install and auto-pair command.',
 				unix: 'macOS / Linux',
 				windows: 'Windows',
 				copy: 'Copy',
 				copied: 'Copied',
 				copyFail: 'Copy manually',
-				installNote: '~/.local/bin · SHA-256 verified · No sudo.',
-				scriptLink: 'Inspect script',
-				releasesLink: 'Checksums',
-				allCli: 'CLI docs',
-				quickCmds: [
-					['webacp up', 'Start sharing'],
-					['webacp link', 'Phone QR'],
-					['webacp service install', 'Auto-start']
-				],
-				devTag: 'OPEN PROTOCOL · NO SDK',
-				devLead: 'Build static web apps powered by visitors’ own local agents: standard JSON-RPC, zero backend or token bill.',
-				devLinks: [
-					{ label: 'llms.txt', kind: 'llms' as const },
-					{ label: '595-line HTML demo', kind: 'minimal' as const },
-					{ label: 'Protocol spec', kind: 'protocol' as const },
-					{ label: 'clients/ts', kind: 'clients' as const },
-					{ label: 'genui', kind: 'genui' as const }
-				]
+				installNoteUnix: '~/.local/bin · SHA-256 verified · No sudo',
+				installNoteWin: '%LOCALAPPDATA%\\webacp\\bin · SHA-256 verified · No admin',
+				scriptLink: 'Inspect script'
 			},
 			footer: {
-				license: 'MIT Open Source',
+				license: 'MIT',
 				demo: 'Workspace',
-				pricing: 'Pricing',
-				usage: 'Usage',
+				usage: 'Docs',
 				protocol: 'Protocol',
 				security: 'Security',
 				selfHost: 'Self-host',
@@ -273,139 +240,131 @@
 			}
 		},
 		zh: {
-			title: 'webacp · 你电脑上的编程 Agent，手机与任意浏览器直连',
+			title: 'webacp · 你电脑上的编程 Agent，打开手机或网页就能用',
 			description:
-				'在手机或任意浏览器里直连你电脑上的编程 Agent。端到端加密、公网零监听端口、代码不离机，直接用你本机已有的目录、密钥与包月订阅。',
-			nav: { demo: '工作台', pricing: '开源与定价', protocol: '协议', github: 'GitHub' },
+				'你电脑上的编程 Agent，打开手机或网页就能用。代码就在你电脑里跑，直接用本机现成订阅；免注册、不用上云，不交第二份钱。',
+			nav: { demo: '工作台', pricing: '定价', github: 'GitHub' },
 			hero: {
 				h1Line1: '你电脑上的编程 Agent，',
-				h1Line2: '手机与浏览器直连',
-				lead: '端到端加密、不暴露任何端口；代码与密钥留在本机，直接用你现成的包月订阅。',
+				h1Line2: '打开手机或网页就能用',
+				lead: '代码就在你电脑里跑，直接用本机现成订阅；免注册、不用上云，不交第二份钱。',
 				ctaPrimary: '打开工作台',
-				ctaSecondary: '安装 CLI',
-				agentsLabel: '自动识别本机已装',
+				ctaSecondary: '安装 CLI ↓',
+				agentsLabel: '自动识别',
 				scene: {
-					interactiveHint: '实时互动：点「仅此次允许」试试',
-					termTitle: 'macbook-pro · ~/code/webacp',
-					termFound: '已修改 src/auth.rs (+12 -4)',
-					termWaiting: '等待 iPhone 端批准执行…',
-					termApproved: 'iPhone 已放行 (E2E)',
-					termRunning: '$ cargo test auth_retry',
-					termPassed: 'test result: ok. 4 passed (0.42s)',
-					termRejected: '已在 iPhone 取消（未执行）',
+					label: '交互演示：手机操控电脑上的 Agent',
+					termTitle: 'MacBook Pro · ~/work/shop',
+					termLocalFile: 'git: src/checkout.ts (未提交)',
+					termReading: '正在修改 src/checkout.ts…',
+					termCmd: '$ pnpm test checkout',
+					termEdited: '已修改 src/checkout.ts (+6 -2)',
+					termPassed: '$ pnpm test checkout · PASS (0.38s)',
+					bridge: 'E2E ⇄',
 					phoneDevice: 'iPhone · webacp.dev',
-					phoneEncrypted: '端到端加密',
-					phonePrompt: '修复 auth.rs 里偶发失败的重试测试',
-					permTitle: '请求执行终端命令',
-					permCmd: 'cargo test auth_retry',
-					allowBtn: '仅此次允许',
-					rejectBtn: '拒绝',
-					allowedBadge: '已允许',
-					rejectedBadge: '已拒绝',
-					replyOk: '搞定，4 个 auth 测试在本机全部跑通。',
-					replyNo: '已中止，未执行任何命令。',
-					replayBtn: '重播'
+					agentsLabel: '选择电脑上的 Agent',
+					phonePrompt: '修好 checkout.ts 报错并跑测试',
+					sendBtn: '发送 ↑',
+					replyRunning: 'MacBook Pro 正在执行…',
+					replyOk: '已在本机修好，测试通过。',
+					replayBtn: '重播',
+					agents: {
+						claude: { cli: 'claude', sub: '复用本机订阅' },
+						codex: { cli: 'codex', sub: '复用本机订阅' },
+						antigravity: { cli: 'agy', sub: '复用本机账号' }
+					}
 				}
 			},
 			features: {
 				heading: '离开工位，不离开本机环境。',
-				securityLink: '安全模型与盲中继',
-				voice: {
-					chip: 'CPU · ONNX · 10 语种',
-					title: '像打电话一样聊代码',
-					desc: '十语种识别与朗读全在本机 CPU 跑，随时开口插话打断，不用配云端语音 Key。'
-				},
-				preview: {
-					leftLabel: 'webacp.dev',
-					leftNote: '已配对主源',
-					rightLabel: 'preview.webacp.dev',
-					rightNote: '文档 · 应用 · 3D',
-					title: '边聊边看文档与作品',
-					desc: 'PDF 与 Office 文档并排阅读；Agent 生成的网页、图表与 3D 在独立沙箱域名预览，碰不到 .env 与私钥。'
-				},
-				sessions: {
-					rows: [
-						{ name: 'auth-retry', state: 'live', detail: 'Claude Code · MacBook' },
-						{ name: 'design-audit', state: 'parked', detail: 'Codex · 后台保活 2h' },
-						{ name: 'api-bench', state: 'synced', detail: 'OpenCode · Mac mini' }
-					],
-					title: '关掉网页，任务照跑',
-					desc: '锁屏、切网或进电梯都不会中断执行，后台会话默认等你两小时；记录与记忆全存本机普通目录。'
-				}
+				items: [
+					{
+						title: '像打电话一样聊代码',
+						desc: '十语种识别与朗读全跑在本机 CPU，随时开口插话打断。'
+					},
+					{
+						title: '边聊边看文档与作品',
+						desc: '并排看 PDF 与 Office；网页与 3D 在独立域名运行，碰不到本机 .env 与 SSH 密钥。'
+					},
+					{
+						title: '关掉网页，任务照跑',
+						desc: '锁屏或断网不中断，后台保活两小时，记录全存本机普通文件。'
+					}
+				]
 			},
 			pricing: {
-				heading: '核心全部开源，只为多设备无感直连付费。',
-				lead: '不拿风投、不抽 Token 分成、不阉割本机功能；你的订阅直接用于维持全球公共盲中继节点与开源协议维护。',
+				heading: '免费自建，或用官方免配直连。',
 				free: {
-					tag: '自建中继 · MIT 开源',
+					tag: 'MIT 开源自建',
 					price: '免费',
-					period: '永久 · 部署到你自己的 Cloudflare',
-					desc: '几分钟把开源中继 Worker 部署到你自己的免费 Cloudflare 账号，完全不依赖官方节点。',
+					period: '部署到你的 Cloudflare',
 					points: [
-						'多 Agent、本机语音与沙箱预览全开放',
-						'6 位校验码或手机扫码直连',
-						'无会员校验，路由元数据归你自己'
+						'本机功能全部开放，与托管版完全一致',
+						'配对码或手机扫码连接',
+						'开源 Worker，几分钟免费部署'
 					],
-					cta: '查看自建指南 →'
+					cta: '自建指南 →'
 				},
 				hosted: {
-					tag: '官方托管服务 · 到期不自动扣费',
+					tag: '官方托管',
 					price: '免费 7 天',
-					period: '之后 $10 / 月 · 通过 sub3 按需手动续期',
-					desc: '免配服务器与域名，办公室电脑、家里主机与手机像连蓝牙耳机一样打开即连。',
+					period: '之后 $10 / 月 · 到期不自动扣费',
 					points: [
-						'同身份多设备自动在线互连，免输配对码',
-						'锁屏系统级推送：任务完成或卡在权限时立刻提醒',
-						'丢机一键远程吊销；不绑信用卡，随时可切回自建'
+						'绑定同一身份，多台电脑与手机打开即连',
+						'全球盲中继转发密文，设备遗失可一键撤销授权',
+						'省去配域名与每次输码，同时支持公共盲中继持续运营'
 					],
-					whyQ: '为什么用私钥签名（Passkey / 钱包）而非邮箱密码？',
-					whyA: '一旦有中心化密码库，中继就能签发令牌冒充你操控电脑。通过 sub3 用非对称私钥签名绑定设备后，你的电脑在本地独立验签，哪怕官方中继失陷也无法伪造指令。',
-					cta: '打开工作台免费试用 →'
+					whyQ: '为什么用非对称密钥签名而非密码？',
+					whyA: '密码库一旦被黑即可冒充你；使用非对称密钥签名授权后，由你的电脑在本地独立验签，中继失陷也无法伪造指令。',
+					cta: '免费试用 7 天 →'
 				}
 			},
 			closing: {
 				installTitle: '30 秒连上你的电脑。',
-				installLead: '提示：也可以直接点顶部「打开工作台」，自动生成带配对的一键安装命令。',
 				unix: 'macOS / Linux',
 				windows: 'Windows',
 				copy: '复制',
 				copied: '已复制',
 				copyFail: '请手动复制',
-				installNote: '默认装入 ~/.local/bin · 自动校验 SHA-256 · 无需 sudo。',
-				scriptLink: '查看脚本',
-				releasesLink: '校验和',
-				allCli: 'CLI 文档',
-				quickCmds: [
-					['webacp up', '启动服务'],
-					['webacp link', '手机扫码即连'],
-					['webacp service install', '开机后台自启']
-				],
-				devTag: '开放协议 · 无需 SDK',
-				devLead: '让你的静态网页直接接入访客本机 Agent：标准 JSON-RPC，零后端与算力账单。',
-				devLinks: [
-					{ label: 'llms.txt', kind: 'llms' as const },
-					{ label: '单文件 HTML 示例', kind: 'minimal' as const },
-					{ label: '协议规范', kind: 'protocol' as const },
-					{ label: 'clients/ts', kind: 'clients' as const },
-					{ label: 'genui', kind: 'genui' as const }
-				]
+				installNoteUnix: '~/.local/bin · SHA-256 校验 · 无需 sudo',
+				installNoteWin: '%LOCALAPPDATA%\\webacp\\bin · SHA-256 校验 · 免管理员',
+				scriptLink: '查看脚本'
 			},
 			footer: {
-				license: 'MIT 开源协议',
+				license: 'MIT',
 				demo: '工作台',
-				pricing: '开源与定价',
-				usage: '使用文档',
-				protocol: '协议',
+				usage: '文档',
+				protocol: '协议规范',
 				security: '安全',
-				selfHost: '自建中继',
+				selfHost: '自建',
 				github: 'GitHub'
 			}
 		}
 	} as const;
 
-	let lang = $state<Lang>('en');
+	const LANGS: Lang[] = ['en', 'zh'];
+
+	function syncDocLang(next: Lang) {
+		if (typeof document !== 'undefined') {
+			document.documentElement.dataset.lang = next;
+			document.documentElement.lang = next === 'zh' ? 'zh-CN' : 'en';
+		}
+	}
+
+	function detectLang(): Lang {
+		if (typeof window === 'undefined') return 'en';
+		const attr = document.documentElement.dataset.lang;
+		if (attr === 'en' || attr === 'zh') return attr;
+		try {
+			const saved = localStorage.getItem('webacp.lang');
+			if (saved === 'en' || saved === 'zh') return saved;
+		} catch {}
+		return navigator.language?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+	}
+
+	let lang = $state<Lang>(detectLang());
 	let os = $state<Os>('unix');
-	let demoState = $state<DemoState>('waiting');
+	let demoAgent = $state<DemoAgentId>('claude');
+	let demoState = $state<DemoState>('idle');
 	let linkFlash = $state(false);
 	let copyState = $state<'idle' | 'copied' | 'failed'>('idle');
 
@@ -414,15 +373,18 @@
 	let flashTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const t = $derived(COPY[lang]);
-	const links = $derived(LINKS[lang]);
 
 	onMount(() => {
-		try {
-			const saved = localStorage.getItem('webacp.lang');
-			if (saved === 'en' || saved === 'zh') lang = saved;
-			else if (typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('zh')) lang = 'zh';
-		} catch {}
+		syncDocLang(lang);
+		const onStorage = (e: StorageEvent) => {
+			if (e.key === 'webacp.lang' && (e.newValue === 'en' || e.newValue === 'zh')) {
+				lang = e.newValue;
+				syncDocLang(e.newValue);
+			}
+		};
+		window.addEventListener('storage', onStorage);
 		return () => {
+			window.removeEventListener('storage', onStorage);
 			if (copyTimer) clearTimeout(copyTimer);
 			if (demoTimer) clearTimeout(demoTimer);
 			if (flashTimer) clearTimeout(flashTimer);
@@ -431,6 +393,7 @@
 
 	function setLang(next: Lang) {
 		lang = next;
+		syncDocLang(next);
 		try {
 			localStorage.setItem('webacp.lang', next);
 		} catch {}
@@ -444,24 +407,28 @@
 		}, 900);
 	}
 
-	function allowDemo() {
+	function sendDemo() {
 		if (demoTimer) clearTimeout(demoTimer);
 		triggerFlash();
 		demoState = 'running';
 		demoTimer = setTimeout(() => {
-			demoState = 'approved';
+			demoState = 'done';
 		}, 520);
 	}
 
-	function rejectDemo() {
-		if (demoTimer) clearTimeout(demoTimer);
-		triggerFlash();
-		demoState = 'rejected';
+	function pickDemoAgent(next: DemoAgentId) {
+		const changed = demoAgent !== next;
+		demoAgent = next;
+		if (demoState === 'done' || demoState === 'running') {
+			sendDemo();
+		} else if (changed) {
+			triggerFlash();
+		}
 	}
 
 	function replayDemo() {
 		if (demoTimer) clearTimeout(demoTimer);
-		demoState = 'waiting';
+		demoState = 'idle';
 	}
 
 	async function copyInstall() {
@@ -484,388 +451,346 @@
 	<link rel="alternate" type="text/plain" href="/llms.txt" title="webacp LLM documentation" />
 </svelte:head>
 
-<div class="landing" lang={lang}>
+<div class="landing">
 	<!-- Sticky Architectural Topbar -->
 	<nav class="topbar" aria-label="Primary">
-		<div class="shell topbar-inner">
-			<a class="brand" href="/">
-				<LogoMark size={20} />
-				<span>webacp</span>
-			</a>
+		{#each LANGS as l (l)}
+			{@const c = COPY[l]}
+			<div class="shell topbar-inner i18n-{l}" lang={l}>
+				<a class="brand" href="/">
+					<LogoMark size={20} />
+					<span>webacp</span>
+				</a>
 
-			<div class="nav-right">
-				<div class="nav-links">
-					<a href="/app">{t.nav.demo}</a>
-					<a href="#pricing">{t.nav.pricing}</a>
-					<a href={links.protocol}>{t.nav.protocol}</a>
-					<a href={GITHUB}>{t.nav.github}</a>
-				</div>
-				<div class="lang-switch" role="group" aria-label="Language">
-					<button
-						type="button"
-						class="lang-btn"
-						aria-pressed={lang === 'en'}
-						onclick={() => setLang('en')}
-					>EN</button>
-					<span class="lang-sep" aria-hidden="true">/</span>
-					<button
-						type="button"
-						class="lang-btn"
-						aria-pressed={lang === 'zh'}
-						onclick={() => setLang('zh')}
-					>中文</button>
+				<div class="nav-right">
+					<div class="nav-links">
+						<a href="/app">{c.nav.demo}</a>
+						<a href="#pricing">{c.nav.pricing}</a>
+						<a href={GITHUB}>{c.nav.github}</a>
+					</div>
+					<div class="lang-switch" role="group" aria-label="Language">
+						<button
+							type="button"
+							class="lang-btn"
+							aria-pressed={l === 'en'}
+							onclick={() => setLang('en')}
+						>EN</button>
+						<span class="lang-sep" aria-hidden="true">/</span>
+						<button
+							type="button"
+							class="lang-btn"
+							aria-pressed={l === 'zh'}
+							onclick={() => setLang('zh')}
+						>中文</button>
+					</div>
 				</div>
 			</div>
-		</div>
+		{/each}
 	</nav>
 
 	<!-- Band 1: Hero + Live Dual-Device Interactive Scene -->
 	<header class="hero-band">
-		<div class="shell hero-shell">
-			<div class="hero-grid">
-				<div class="hero-copy">
-					<h1>
-						<span>{t.hero.h1Line1}</span>
-						<span>{t.hero.h1Line2}<span class="period" aria-hidden="true">{lang === 'zh' ? '。' : '.'}</span></span>
-					</h1>
-					<p class="hero-lead">{t.hero.lead}</p>
-					<div class="cta-row">
-						<a class="btn-primary" href="/app">{t.hero.ctaPrimary}</a>
-						<a class="btn-secondary" href="#start">{t.hero.ctaSecondary}</a>
-					</div>
-				</div>
-
-				<!-- Interactive Show-Don't-Tell Product Diorama -->
-				<div class="scene" aria-label={t.hero.scene.interactiveHint}>
-					<div class="scene-caption">
-						<span class="live-dot" aria-hidden="true"></span>
-						<span>{t.hero.scene.interactiveHint}</span>
+		{#each LANGS as l (l)}
+			{@const c = COPY[l]}
+			<div class="shell hero-shell i18n-{l}" lang={l}>
+				<div class="hero-grid">
+					<div class="hero-copy">
+						<h1>
+							<span>{c.hero.h1Line1}</span>
+							<span>{c.hero.h1Line2}<span class="period" aria-hidden="true">{l === 'zh' ? '。' : '.'}</span></span>
+						</h1>
+						<p class="hero-lead">{c.hero.lead}</p>
+						<div class="cta-row">
+							<a class="btn-primary" href="/app">{c.hero.ctaPrimary}</a>
+							<a class="btn-secondary" href="#start">{c.hero.ctaSecondary}</a>
+						</div>
 					</div>
 
-					<div class="scene-stage">
-						<!-- Local Machine Terminal -->
-						<div class="term-win">
-							<div class="term-bar">
-								<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-								<span class="term-title">{t.hero.scene.termTitle}</span>
-							</div>
-							<div class="term-body">
-								<div class="t-line t-dim">claude-code · ACP session #4</div>
-								<div class="t-line"><span class="t-ok">●</span> {t.hero.scene.termFound}</div>
-								{#if demoState === 'waiting'}
-									<div class="t-line t-wait">
-										<span class="t-pulse" aria-hidden="true"></span>
-										{t.hero.scene.termWaiting}
+					<!-- Interactive Show-Don't-Tell Product Diorama -->
+					<div class="scene" aria-label={c.hero.scene.label}>
+						<div class="scene-stage">
+							<!-- Local Machine Terminal -->
+							<div class="term-win">
+								<div class="term-bar">
+									<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+									<span class="term-title">{c.hero.scene.termTitle}</span>
+								</div>
+								<div class="term-body">
+									{#if demoState === 'idle'}
+										<div class="t-line t-dim">$ webacp up</div>
+									{/if}
+									<div class="t-line">
+										<span class="t-ok">●</span>
+										<span class="t-cmd">{c.hero.scene.agents[demoAgent].cli}</span>
+										<span class="t-dim">· {c.hero.scene.agents[demoAgent].sub}</span>
 									</div>
-								{:else if demoState === 'running'}
-									<div class="t-line t-blue">✓ {t.hero.scene.termApproved}</div>
-									<div class="t-line t-cmd">{t.hero.scene.termRunning}</div>
-									<div class="t-line t-dim">running 4 tests…</div>
-								{:else if demoState === 'approved'}
-									<div class="t-line t-blue">✓ {t.hero.scene.termApproved}</div>
-									<div class="t-line t-cmd">{t.hero.scene.termRunning}</div>
-									<div class="t-line t-ok">{t.hero.scene.termPassed}</div>
-								{:else}
-									<div class="t-line t-warn">× {t.hero.scene.termRejected}</div>
-								{/if}
+									{#if demoState === 'idle'}
+										<div class="t-line t-dim">{c.hero.scene.termLocalFile}</div>
+									{:else if demoState === 'running'}
+										<div class="t-line t-wait">
+											<span class="t-pulse" aria-hidden="true"></span>
+											{c.hero.scene.termReading}
+										</div>
+										<div class="t-line t-dim">{c.hero.scene.termCmd}</div>
+									{:else}
+										<div class="t-line t-blue">✓ {c.hero.scene.termEdited}</div>
+										<div class="t-line t-ok">{c.hero.scene.termPassed}</div>
+									{/if}
+								</div>
 							</div>
-						</div>
 
-						<!-- Encrypted Link Bridge -->
-						<div class="scene-bridge" class:flashing={linkFlash} aria-hidden="true">
-							<span>E2E ⇄</span>
-						</div>
-
-						<!-- Phone Browser Permission Card -->
-						<div class="phone-card">
-							<div class="phone-bar">
-								<span class="phone-dev">{t.hero.scene.phoneDevice}</span>
-								<span class="phone-e2e">{t.hero.scene.phoneEncrypted}</span>
+							<!-- Encrypted Link Bridge -->
+							<div class="scene-bridge" class:flashing={linkFlash} aria-hidden="true">
+								<span>{c.hero.scene.bridge}</span>
 							</div>
-							<div class="phone-body">
-								<div class="p-user">{t.hero.scene.phonePrompt}</div>
 
-								<div class="perm-box">
-									<div class="perm-head">
-										<span class="perm-title">{t.hero.scene.permTitle}</span>
-										{#if demoState === 'approved' || demoState === 'running'}
-											<span class="perm-tag ok">{t.hero.scene.allowedBadge}</span>
-										{:else if demoState === 'rejected'}
-											<span class="perm-tag no">{t.hero.scene.rejectedBadge}</span>
-										{/if}
+							<!-- Phone Browser Controlling Local Agent -->
+							<div class="phone-card">
+								<div class="phone-bar">
+									<span class="phone-dev">{c.hero.scene.phoneDevice}</span>
+								</div>
+								<div class="phone-body">
+									<div class="phone-agents" role="group" aria-label={c.hero.scene.agentsLabel}>
+										{#each DEMO_AGENTS as agent (agent.id)}
+											<button
+												type="button"
+												class="p-agent"
+												style="--brand: {agent.brand}"
+												aria-pressed={demoAgent === agent.id}
+												onclick={() => pickDemoAgent(agent.id as DemoAgentId)}
+											>
+												<svg
+													class="p-agent-icon"
+													viewBox={agent.viewBox}
+													fill="currentColor"
+													fill-rule={agent.fillRule}
+													aria-hidden="true"
+												>
+													{#each agent.paths as p, i (i)}
+														<path d={p.d} opacity={p.opacity} fill-rule={p.fillRule} />
+													{/each}
+													{#if agent.rects}
+														{#each agent.rects as r, i (i)}
+															<rect
+																x={r.x}
+																y={r.y}
+																width={r.width}
+																height={r.height}
+																rx={r.rx}
+																transform={r.transform}
+															/>
+														{/each}
+													{/if}
+												</svg>
+												<span>{agent.name}</span>
+											</button>
+										{/each}
 									</div>
-									<code class="perm-cmd">{t.hero.scene.permCmd}</code>
 
-									{#if demoState === 'waiting'}
-										<div class="perm-actions">
-											<button type="button" class="perm-allow" onclick={allowDemo}>{t.hero.scene.allowBtn}</button>
-											<button type="button" class="perm-reject" onclick={rejectDemo}>{t.hero.scene.rejectBtn}</button>
+									{#if demoState === 'idle'}
+										<div class="p-composer">
+											<span class="p-draft">{c.hero.scene.phonePrompt}</span>
+											<button type="button" class="p-send" onclick={sendDemo}>{c.hero.scene.sendBtn}</button>
+										</div>
+									{:else}
+										<div class="p-user">{c.hero.scene.phonePrompt}</div>
+										<div class="p-reply">
+											{#if demoState === 'running'}
+												<span class="p-running">{c.hero.scene.replyRunning}</span>
+											{:else}
+												<span>{c.hero.scene.replyOk}</span>
+												<button type="button" class="replay-btn" onclick={replayDemo}>{c.hero.scene.replayBtn}</button>
+											{/if}
 										</div>
 									{/if}
 								</div>
-
-								{#if demoState === 'approved'}
-									<div class="p-reply">
-										<span>{t.hero.scene.replyOk}</span>
-										<button type="button" class="replay-btn" onclick={replayDemo}>{t.hero.scene.replayBtn}</button>
-									</div>
-								{:else if demoState === 'rejected'}
-									<div class="p-reply">
-										<span>{t.hero.scene.replyNo}</span>
-										<button type="button" class="replay-btn" onclick={replayDemo}>{t.hero.scene.replayBtn}</button>
-									</div>
-								{/if}
 							</div>
 						</div>
 					</div>
 				</div>
-			</div>
 
-			<!-- Quiet Single-Row Agents Roster -->
-			<div class="agents-bar">
-				<span class="agents-label">{t.hero.agentsLabel}</span>
-				<ul class="agents-list">
-					{#each AGENTS as agent (agent.id)}
-						<li style="--brand: {agent.brand}">
-							<svg
-								class="agent-icon"
-								viewBox={agent.viewBox}
-								fill="currentColor"
-								fill-rule={agent.fillRule}
-								aria-hidden="true"
-							>
-								{#each agent.paths as p, i (i)}
-									<path d={p.d} opacity={p.opacity} fill-rule={p.fillRule} />
-								{/each}
-								{#if agent.rects}
-									{#each agent.rects as r, i (i)}
-										<rect
-											x={r.x}
-											y={r.y}
-											width={r.width}
-											height={r.height}
-											rx={r.rx}
-											transform={r.transform}
-										/>
+				<!-- Quiet Single-Row Agents Roster -->
+				<div class="agents-bar">
+					<span class="agents-label">{c.hero.agentsLabel}</span>
+					<ul class="agents-list">
+						{#each AGENTS as agent (agent.id)}
+							<li style="--brand: {agent.brand}">
+								<svg
+									class="agent-icon"
+									viewBox={agent.viewBox}
+									fill="currentColor"
+									fill-rule={agent.fillRule}
+									aria-hidden="true"
+								>
+									{#each agent.paths as p, i (i)}
+										<path d={p.d} opacity={p.opacity} fill-rule={p.fillRule} />
 									{/each}
-								{/if}
-							</svg>
-							<span>{agent.name}</span>
-						</li>
-					{/each}
-				</ul>
+									{#if agent.rects}
+										{#each agent.rects as r, i (i)}
+											<rect
+												x={r.x}
+												y={r.y}
+												width={r.width}
+												height={r.height}
+												rx={r.rx}
+												transform={r.transform}
+											/>
+										{/each}
+									{/if}
+								</svg>
+								<span>{agent.name}</span>
+							</li>
+						{/each}
+					</ul>
+				</div>
 			</div>
-		</div>
+		{/each}
 	</header>
 
 	<main>
-		<!-- Band 2: Three Visual Capability Cards (Graphic Swiss Bento) -->
+		<!-- Band 2: Two-Layer Architectural Feature Columns -->
 		<section class="band band-surface" id="features">
-			<div class="shell">
-				<div class="feat-head">
-					<h2>{t.features.heading}</h2>
-					<a class="feat-sec-link" href={links.security}>{t.features.securityLink} →</a>
+			{#each LANGS as l (l)}
+				{@const c = COPY[l]}
+				<div class="shell i18n-{l}" lang={l}>
+					<h2>{c.features.heading}</h2>
+					<div class="feat-grid">
+						{#each c.features.items as item (item.title)}
+							<article class="feat-col">
+								<h3>{item.title}</h3>
+								<p>{item.desc}</p>
+							</article>
+						{/each}
+					</div>
 				</div>
-
-				<div class="bento">
-					<!-- Card 1: Offline Voice Waveform -->
-					<article class="bento-card">
-						<div class="bento-art art-voice" aria-hidden="true">
-							<div class="wave">
-								{#each WAVE_BARS as h, idx (idx)}
-									<span class="wave-bar" class:accent={idx >= 4 && idx <= 8} style:height={`${h}%`}></span>
-								{/each}
-							</div>
-							<span class="art-chip">{t.features.voice.chip}</span>
-						</div>
-						<div class="bento-copy">
-							<h3>{t.features.voice.title}</h3>
-							<p>{t.features.voice.desc}</p>
-						</div>
-					</article>
-
-					<!-- Card 2: Origin Isolation Schematic -->
-					<article class="bento-card">
-						<div class="bento-art art-iso" aria-hidden="true">
-							<div class="iso-box iso-main">
-								<span class="iso-host">{t.features.preview.leftLabel}</span>
-								<span class="iso-sub">{t.features.preview.leftNote}</span>
-							</div>
-							<div class="iso-wall"></div>
-							<div class="iso-box iso-sandbox">
-								<span class="iso-host">{t.features.preview.rightLabel}</span>
-								<span class="iso-sub">{t.features.preview.rightNote}</span>
-							</div>
-						</div>
-						<div class="bento-copy">
-							<h3>{t.features.preview.title}</h3>
-							<p>{t.features.preview.desc}</p>
-						</div>
-					</article>
-
-					<!-- Card 3: Parallel Warm Sessions -->
-					<article class="bento-card">
-						<div class="bento-art art-sessions" aria-hidden="true">
-							{#each t.features.sessions.rows as row (row.name)}
-								<div class="sess-row">
-									<span class="sess-dot" class:live={row.state === 'live'} class:parked={row.state === 'parked'}></span>
-									<span class="sess-name">{row.name}</span>
-									<span class="sess-detail">{row.detail}</span>
-								</div>
-							{/each}
-						</div>
-						<div class="bento-copy">
-							<h3>{t.features.sessions.title}</h3>
-							<p>{t.features.sessions.desc}</p>
-						</div>
-					</article>
-				</div>
-
-			</div>
+			{/each}
 		</section>
 
 		<!-- Band 3: Honest Open Source vs Hosted Convenience -->
 		<section class="band" id="pricing">
-			<div class="shell">
-				<h2>{t.pricing.heading}</h2>
-				<p class="band-lead">{t.pricing.lead}</p>
+			{#each LANGS as l (l)}
+				{@const c = COPY[l]}
+				{@const lnk = LINKS[l]}
+				<div class="shell i18n-{l}" lang={l}>
+					<h2>{c.pricing.heading}</h2>
 
-				<div class="tiers-grid">
-					<article class="tier-card">
-						<span class="tier-tag">{t.pricing.free.tag}</span>
-						<div class="tier-price-row">
-							<span class="tier-price">{t.pricing.free.price}</span>
-							<span class="tier-period">{t.pricing.free.period}</span>
-						</div>
-						<p class="tier-desc">{t.pricing.free.desc}</p>
-						<ul class="tier-checks">
-							{#each t.pricing.free.points as pt (pt)}
-								<li>{pt}</li>
-							{/each}
-						</ul>
-						<a class="tier-link" href={links.selfHost}>{t.pricing.free.cta}</a>
-					</article>
+					<div class="tiers-grid">
+						<article class="tier-card tier-free">
+							<span class="tier-tag">{c.pricing.free.tag}</span>
+							<div class="tier-price-row">
+								<span class="tier-price">{c.pricing.free.price}</span>
+								<span class="tier-period">{c.pricing.free.period}</span>
+							</div>
+							<ul class="tier-checks">
+								{#each c.pricing.free.points as pt (pt)}
+									<li>{pt}</li>
+								{/each}
+							</ul>
+							<a class="tier-link" href={lnk.selfHost}>{c.pricing.free.cta}</a>
+						</article>
 
-					<article class="tier-card tier-hosted">
-						<span class="tier-tag accent">{t.pricing.hosted.tag}</span>
-						<div class="tier-price-row">
-							<span class="tier-price">{t.pricing.hosted.price}</span>
-							<span class="tier-period">{t.pricing.hosted.period}</span>
-						</div>
-						<p class="tier-desc">{t.pricing.hosted.desc}</p>
-						<ul class="tier-checks">
-							{#each t.pricing.hosted.points as pt (pt)}
-								<li>{pt}</li>
-							{/each}
-						</ul>
-						<details class="why-key">
-							<summary>{t.pricing.hosted.whyQ}</summary>
-							<p>{t.pricing.hosted.whyA}</p>
-						</details>
-						<a class="tier-link" href="/app">{t.pricing.hosted.cta}</a>
-					</article>
+						<article class="tier-card tier-hosted">
+							<span class="tier-tag accent">{c.pricing.hosted.tag}</span>
+							<div class="tier-price-row">
+								<span class="tier-price">{c.pricing.hosted.price}</span>
+								<span class="tier-period">{c.pricing.hosted.period}</span>
+							</div>
+							<ul class="tier-checks">
+								{#each c.pricing.hosted.points as pt (pt)}
+									<li>{pt}</li>
+								{/each}
+							</ul>
+							<details class="why-key">
+								<summary>{c.pricing.hosted.whyQ}</summary>
+								<p>{c.pricing.hosted.whyA}</p>
+							</details>
+							<a class="tier-cta-btn" href="/app">{c.pricing.hosted.cta}</a>
+						</article>
+					</div>
 				</div>
-			</div>
+			{/each}
 		</section>
 
-		<!-- Band 4: Focused Install Stage + Compact Open Protocol Strip -->
+		<!-- Band 4: Single-Column Install Stage -->
 		<section class="band band-surface" id="start">
-			<div class="shell">
-				<div class="install-stage">
-					<h2>{t.closing.installTitle}</h2>
-					<p class="band-lead">{t.closing.installLead}</p>
-					<div class="cmd-box">
-						<div class="cmd-head">
-							<div class="os-tabs" role="tablist" aria-label="Operating system">
-								<button
-									type="button"
-									role="tab"
-									class="os-tab"
-									aria-selected={os === 'unix'}
-									onclick={() => ((os = 'unix'), (copyState = 'idle'))}
-								>{t.closing.unix}</button>
-								<button
-									type="button"
-									role="tab"
-									class="os-tab"
-									aria-selected={os === 'windows'}
-									onclick={() => ((os = 'windows'), (copyState = 'idle'))}
-								>{t.closing.windows}</button>
+			{#each LANGS as l (l)}
+				{@const c = COPY[l]}
+				<div class="shell i18n-{l}" lang={l}>
+					<div class="install-stage">
+						<h2>{c.closing.installTitle}</h2>
+						<div class="cmd-box">
+							<div class="cmd-head">
+								<div class="os-tabs" role="tablist" aria-label="Operating system">
+									<button
+										type="button"
+										role="tab"
+										class="os-tab"
+										aria-selected={os === 'unix'}
+										onclick={() => ((os = 'unix'), (copyState = 'idle'))}
+									>{c.closing.unix}</button>
+									<button
+										type="button"
+										role="tab"
+										class="os-tab"
+										aria-selected={os === 'windows'}
+										onclick={() => ((os = 'windows'), (copyState = 'idle'))}
+									>{c.closing.windows}</button>
+								</div>
+								<button type="button" class="copy-btn" aria-live="polite" onclick={copyInstall}>
+									{#if copyState === 'copied'}
+										{c.closing.copied}
+									{:else if copyState === 'failed'}
+										{c.closing.copyFail}
+									{:else}
+										{c.closing.copy}
+									{/if}
+								</button>
 							</div>
-							<button type="button" class="copy-btn" aria-live="polite" onclick={copyInstall}>
-								{#if copyState === 'copied'}
-									{t.closing.copied}
-								{:else if copyState === 'failed'}
-									{t.closing.copyFail}
-								{:else}
-									{t.closing.copy}
-								{/if}
-							</button>
+							<pre class="cmd-code"><code>{INSTALL[os]}</code></pre>
 						</div>
-						<pre class="cmd-code"><code>{INSTALL[os]}</code></pre>
-					</div>
 
-					<div class="install-meta">
-						<span>{t.closing.installNote}</span>
-						<div class="install-links">
-							<a href={`${GITHUB}/blob/main/scripts/${os === 'unix' ? 'install.sh' : 'install.ps1'}`}>{t.closing.scriptLink} →</a>
-							<a href={`${GITHUB}/releases`}>{t.closing.releasesLink} →</a>
-							<a href={links.usage}>{t.closing.allCli} →</a>
+						<div class="install-meta">
+							<span>{os === 'unix' ? c.closing.installNoteUnix : c.closing.installNoteWin}</span>
+							<a href={`${GITHUB}/blob/main/scripts/${os === 'unix' ? 'install.sh' : 'install.ps1'}`}>{c.closing.scriptLink}</a>
 						</div>
 					</div>
-
-					<div class="quick-cmds">
-						{#each t.closing.quickCmds as [cmd, gloss] (cmd)}
-							<div class="q-item">
-								<code>{cmd}</code>
-								<span>{gloss}</span>
-							</div>
-						{/each}
-					</div>
 				</div>
-
-				<div class="proto-strip" id="developers">
-					<div class="proto-copy">
-						<span class="proto-tag">{t.closing.devTag}</span>
-						<p>{t.closing.devLead}</p>
-					</div>
-					<div class="proto-links">
-						{#each t.closing.devLinks as item (item.kind)}
-							<a
-								class="proto-pill"
-								href={item.kind === 'llms' ? '/llms.txt' : links[item.kind]}
-							>{item.label} →</a>
-						{/each}
-					</div>
-				</div>
-			</div>
+			{/each}
 		</section>
 	</main>
 
 	<!-- Footer -->
 	<footer class="foot">
-		<div class="shell foot-inner">
-			<div class="foot-brand">
-				<LogoMark size={18} />
-				<span>webacp</span>
-				<span class="foot-dot" aria-hidden="true">·</span>
-				<span class="foot-license">{t.footer.license}</span>
+		{#each LANGS as l (l)}
+			{@const c = COPY[l]}
+			{@const lnk = LINKS[l]}
+			<div class="shell foot-inner i18n-{l}" lang={l}>
+				<div class="foot-brand">
+					<LogoMark size={18} />
+					<span>webacp</span>
+					<span class="foot-dot" aria-hidden="true">·</span>
+					<span class="foot-license">{c.footer.license}</span>
+				</div>
+				<div class="foot-links">
+					<a href="/app">{c.footer.demo}</a>
+					<a href={lnk.usage}>{c.footer.usage}</a>
+					<a href={lnk.protocol}>{c.footer.protocol}</a>
+					<a href="/llms.txt">llms.txt</a>
+					<a href={lnk.security}>{c.footer.security}</a>
+					<a href={lnk.selfHost}>{c.footer.selfHost}</a>
+					<a href={GITHUB}>{c.footer.github}</a>
+				</div>
 			</div>
-			<div class="foot-links">
-				<a href="/app">{t.footer.demo}</a>
-				<a href="#pricing">{t.footer.pricing}</a>
-				<a href="/llms.txt">llms.txt</a>
-				<a href={links.usage}>{t.footer.usage}</a>
-				<a href={links.protocol}>{t.footer.protocol}</a>
-				<a href={links.security}>{t.footer.security}</a>
-				<a href={links.selfHost}>{t.footer.selfHost}</a>
-				<a href={GITHUB}>{t.footer.github}</a>
-			</div>
-		</div>
+		{/each}
 	</footer>
 </div>
 
 <style>
+	:global(html[data-lang='zh']) .i18n-en,
+	:global(html:not([data-lang='zh'])) .i18n-zh {
+		display: none !important;
+	}
+
 	.landing {
 		--paper: #fafaf8;
 		--surface: #f2f2ee;
@@ -896,7 +821,12 @@
 	}
 
 	@media (prefers-color-scheme: dark) {
-		.landing {
+		:global(html[data-lang='zh']) .i18n-en,
+	:global(html:not([data-lang='zh'])) .i18n-zh {
+		display: none !important;
+	}
+
+	.landing {
 			--paper: #101114;
 			--surface: #16181d;
 			--ink: #f3f3ef;
@@ -1018,13 +948,11 @@
 	}
 
 	.hero-shell {
-		min-height: min(calc(100svh - 63px), 840px);
 		display: flex;
 		flex-direction: column;
-		justify-content: space-between;
-		padding-top: clamp(36px, 6vh, 72px);
-		padding-bottom: 24px;
-		gap: clamp(36px, 6vh, 64px);
+		padding-top: clamp(72px, 12.5vh, 136px);
+		padding-bottom: clamp(64px, 11vh, 120px);
+		gap: clamp(56px, 9.5vh, 96px);
 	}
 
 	.hero-grid {
@@ -1040,7 +968,7 @@
 	}
 
 	.hero-copy h1 {
-		margin: 0 0 20px;
+		margin: 0 0 24px;
 		font-size: clamp(30px, 3.1vw, 42px);
 		line-height: 1.08;
 		letter-spacing: -0.038em;
@@ -1048,7 +976,7 @@
 		color: var(--ink);
 	}
 
-	.landing[lang='zh'] .hero-copy h1 {
+	.i18n-zh .hero-copy h1 {
 		font-size: clamp(30px, 3.3vw, 46px);
 		line-height: 1.16;
 		letter-spacing: -0.02em;
@@ -1066,7 +994,7 @@
 	.hero-lead {
 		margin: 0;
 		font-size: clamp(16.5px, 1.55vw, 19px);
-		line-height: 1.55;
+		line-height: 1.65;
 		color: var(--slate);
 		text-wrap: balance;
 	}
@@ -1074,8 +1002,9 @@
 	.cta-row {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 12px;
-		margin-top: 30px;
+		align-items: center;
+		gap: 14px;
+		margin-top: 36px;
 	}
 
 	.btn-primary,
@@ -1084,14 +1013,14 @@
 		align-items: center;
 		justify-content: center;
 		height: 46px;
-		padding: 0 22px;
 		font-size: 14.5px;
-		font-weight: 600;
 		border-radius: 3px;
-		transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+		transition: background-color 140ms ease, color 140ms ease;
 	}
 
 	.landing .btn-primary {
+		padding: 0 22px;
+		font-weight: 600;
 		background: var(--klein);
 		color: #ffffff;
 		border: 1px solid var(--klein);
@@ -1104,44 +1033,31 @@
 	}
 
 	.landing .btn-secondary {
+		padding: 0 10px;
 		background: transparent;
-		color: var(--ink);
-		border: 1px solid var(--rule-strong);
+		color: var(--slate);
+		font-weight: 500;
+		border: none;
 	}
 
 	.landing .btn-secondary:hover {
-		border-color: var(--ink);
+		color: var(--ink);
 	}
 
 	/* Live Dual-Device Diorama */
 	.scene {
 		display: flex;
 		flex-direction: column;
-		gap: 10px;
-	}
-
-	.scene-caption {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		font-family: var(--mono-face);
-		font-size: 11.5px;
-		color: var(--slate);
-	}
-
-	.live-dot {
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: var(--klein);
-		display: inline-block;
-		flex-shrink: 0;
 	}
 
 	.scene-stage {
 		display: flex;
 		flex-direction: column;
 		gap: 0;
+		padding: 16px;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: 8px;
 	}
 
 	.term-win {
@@ -1186,7 +1102,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 7px;
-		min-height: 118px;
+		min-height: 106px;
 	}
 
 	.t-line {
@@ -1212,10 +1128,6 @@
 	.t-cmd {
 		color: #ffffff;
 		font-weight: 600;
-	}
-
-	.t-warn {
-		color: #ff8080;
 	}
 
 	.t-wait {
@@ -1253,7 +1165,7 @@
 		z-index: 1;
 		padding: 2px 10px;
 		border: 1px solid var(--rule-strong);
-		background: var(--paper);
+		background: var(--surface);
 		color: var(--slate);
 		font-family: var(--mono-face);
 		font-size: 11px;
@@ -1292,20 +1204,95 @@
 		font-weight: 600;
 	}
 
-	.phone-e2e {
-		padding: 1px 7px;
-		background: var(--klein-tint);
-		color: var(--klein);
-		border-radius: 2px;
-		font-size: 11px;
-		font-weight: 600;
-	}
-
 	.phone-body {
 		padding: 14px 16px 16px;
 		display: flex;
 		flex-direction: column;
 		gap: 11px;
+		min-height: 126px;
+	}
+
+	.phone-agents {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+
+	.p-agent {
+		height: 28px;
+		padding: 0 9px;
+		border: 1px solid var(--rule);
+		border-radius: 3px;
+		background: var(--surface);
+		color: var(--slate);
+		font: inherit;
+		font-size: 12px;
+		font-weight: 500;
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		gap: 5.5px;
+		transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+	}
+
+	.p-agent:hover {
+		border-color: var(--rule-strong);
+		color: var(--ink);
+	}
+
+	.p-agent[aria-pressed='true'] {
+		border-color: var(--ink);
+		background: var(--paper);
+		color: var(--ink);
+		font-weight: 600;
+	}
+
+	.p-agent-icon {
+		width: 13px;
+		height: 13px;
+		flex-shrink: 0;
+		color: currentColor;
+	}
+
+	.p-agent[aria-pressed='true'] .p-agent-icon {
+		color: var(--brand, var(--ink));
+	}
+
+	.p-composer {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		padding: 10px 10px 10px 13px;
+		border: 1px solid var(--rule-strong);
+		border-radius: 4px;
+		background: var(--surface);
+	}
+
+	.p-draft {
+		font-size: 13.5px;
+		line-height: 1.45;
+		color: var(--ink);
+	}
+
+	.p-send {
+		height: 34px;
+		padding: 0 14px;
+		background: var(--ink);
+		color: var(--paper);
+		border: 1px solid var(--ink);
+		border-radius: 3px;
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		cursor: pointer;
+		flex-shrink: 0;
+		white-space: nowrap;
+		transition: opacity 140ms ease;
+	}
+
+	.p-send:hover {
+		opacity: 0.84;
 	}
 
 	.p-user {
@@ -1318,96 +1305,6 @@
 		color: var(--ink);
 	}
 
-	.perm-box {
-		border: 1px solid var(--rule-strong);
-		border-left: 3px solid var(--klein);
-		padding: 12px 14px;
-		background: var(--paper);
-		border-radius: 3px;
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-	}
-
-	.perm-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 10px;
-	}
-
-	.perm-title {
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--ink);
-	}
-
-	.perm-tag {
-		font-family: var(--mono-face);
-		font-size: 11px;
-		font-weight: 600;
-		padding: 1px 7px;
-		border-radius: 2px;
-	}
-
-	.perm-tag.ok {
-		background: color-mix(in srgb, var(--ok) 14%, transparent);
-		color: var(--ok);
-	}
-
-	.perm-tag.no {
-		background: color-mix(in srgb, #d63333 14%, transparent);
-		color: #c92a2a;
-	}
-
-	.perm-cmd {
-		font-family: var(--mono-face);
-		font-size: 12.5px;
-		padding: 6px 9px;
-		background: var(--surface);
-		border-radius: 2px;
-		color: var(--ink);
-		display: block;
-	}
-
-	.perm-actions {
-		display: flex;
-		gap: 8px;
-		margin-top: 2px;
-	}
-
-	.perm-allow,
-	.perm-reject {
-		height: 32px;
-		padding: 0 14px;
-		font: inherit;
-		font-size: 13px;
-		font-weight: 600;
-		border-radius: 3px;
-		cursor: pointer;
-	}
-
-	.perm-allow {
-		background: var(--klein);
-		color: #ffffff;
-		border: 1px solid var(--klein);
-	}
-
-	.perm-allow:hover {
-		background: var(--klein-hover);
-	}
-
-	.perm-reject {
-		background: transparent;
-		color: var(--slate);
-		border: 1px solid var(--rule-strong);
-	}
-
-	.perm-reject:hover {
-		color: var(--ink);
-		border-color: var(--ink);
-	}
-
 	.p-reply {
 		display: flex;
 		align-items: center;
@@ -1415,6 +1312,10 @@
 		gap: 12px;
 		font-size: 13.5px;
 		color: var(--ink);
+	}
+
+	.p-running {
+		color: var(--slate);
 	}
 
 	.replay-btn {
@@ -1439,9 +1340,9 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		justify-content: space-between;
-		gap: 12px 20px;
-		padding-top: 18px;
+		justify-content: flex-start;
+		gap: 10px 20px;
+		padding-top: 24px;
 		border-top: 1px solid var(--rule);
 	}
 
@@ -1463,8 +1364,8 @@
 		margin: 0;
 		padding: 0;
 		font-size: 13px;
-		font-weight: 500;
-		color: var(--ink);
+		font-weight: 450;
+		color: var(--slate);
 	}
 
 	.agents-list li {
@@ -1475,11 +1376,15 @@
 		transition: color 140ms ease;
 	}
 
+	.agents-list li:hover {
+		color: var(--ink);
+	}
+
 	.agent-icon {
 		width: 15px;
 		height: 15px;
 		flex-shrink: 0;
-		color: color-mix(in srgb, var(--ink) 72%, var(--slate));
+		color: color-mix(in srgb, var(--slate) 85%, transparent);
 		transition: color 150ms ease;
 	}
 
@@ -1489,7 +1394,7 @@
 
 	/* Bands (natural breathing, zero awkward dead air) */
 	.band {
-		padding: clamp(64px, 9vh, 112px) 0;
+		padding: clamp(96px, 18vh, 184px) 0;
 		border-bottom: 1px solid var(--rule);
 	}
 
@@ -1498,7 +1403,7 @@
 	}
 
 	.band h2 {
-		margin: 0 0 10px;
+		margin: 0;
 		font-size: clamp(26px, 3.2vw, 38px);
 		line-height: 1.12;
 		letter-spacing: -0.03em;
@@ -1507,38 +1412,65 @@
 		text-wrap: balance;
 	}
 
-	.landing[lang='zh'] .band h2 {
+	.band .i18n-zh h2 {
 		letter-spacing: -0.02em;
 		line-height: 1.22;
 	}
 
-	.band-lead {
+	/* Band 2: Two-Layer Architectural Feature Columns */
+	.feat-grid {
+		margin-top: clamp(40px, 6vh, 60px);
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: clamp(32px, 4.5vw, 56px);
+	}
+
+	.feat-col {
+		padding-top: 22px;
+		border-top: 1px solid var(--rule-strong);
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.feat-col h3 {
 		margin: 0;
-		font-size: 16px;
+		font-size: 18.5px;
+		letter-spacing: -0.02em;
+		font-weight: 600;
+		color: var(--ink);
+	}
+
+	.feat-col p {
+		margin: 0;
+		font-size: 14.5px;
+		line-height: 1.68;
 		color: var(--slate);
 		text-wrap: pretty;
 	}
 
-	/* Band 3: Open Source vs Hosted Convenience */
+	/* Band 3: Recessed Self-Host Baseline vs Elevated Hosted Protagonist */
 	.tiers-grid {
-		margin-top: 28px;
+		margin-top: clamp(40px, 6vh, 56px);
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 20px;
+		gap: clamp(22px, 2.6vw, 32px);
 	}
 
 	.tier-card {
-		border: 1px solid var(--rule-strong);
+		border: 1px solid var(--rule);
 		border-radius: 4px;
-		background: var(--paper);
-		padding: 28px 30px;
+		background: var(--surface);
+		padding: clamp(28px, 3vw, 38px);
 		display: flex;
 		flex-direction: column;
-		gap: 14px;
+		gap: 18px;
 	}
 
 	.tier-hosted {
-		border-color: color-mix(in srgb, var(--klein) 45%, var(--rule-strong));
+		background: var(--paper);
+		border: 1.5px solid var(--ink);
+		box-shadow: 0 14px 34px rgb(0 0 0 / 0.06);
 	}
 
 	.tier-tag {
@@ -1549,7 +1481,7 @@
 		letter-spacing: 0.06em;
 		padding: 2px 8px;
 		border-radius: 2px;
-		background: var(--surface);
+		background: var(--paper);
 		color: var(--slate);
 	}
 
@@ -1580,22 +1512,14 @@
 		color: var(--slate);
 	}
 
-	.tier-desc {
-		margin: 0;
-		font-size: 14.5px;
-		line-height: 1.55;
-		color: var(--slate);
-		text-wrap: pretty;
-	}
-
 	.tier-checks {
 		list-style: none;
-		margin: 4px 0 0;
-		padding: 14px 0 0;
+		margin: 2px 0 0;
+		padding: 18px 0 0;
 		border-top: 1px solid var(--rule);
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
+		gap: 11px;
 		font-size: 14px;
 		line-height: 1.45;
 		color: var(--ink);
@@ -1609,11 +1533,15 @@
 
 	.tier-checks li::before {
 		content: '✓';
-		color: var(--klein);
+		color: var(--slate);
 		font-family: var(--mono-face);
 		font-weight: 700;
 		font-size: 12.5px;
 		flex-shrink: 0;
+	}
+
+	.tier-hosted .tier-checks li::before {
+		color: var(--klein);
 	}
 
 	.why-key {
@@ -1645,219 +1573,40 @@
 		padding-top: 8px;
 		font-size: 14px;
 		font-weight: 600;
-		color: var(--klein);
+		color: var(--ink);
 	}
 
 	.tier-link:hover {
 		text-decoration: underline;
 	}
 
-	/* Band 3: Visual Bento Cards */
-	.feat-head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 10px 24px;
-		margin-bottom: 28px;
-	}
-
-	.feat-head h2 {
-		margin: 0;
-	}
-
-	.feat-sec-link {
+	.tier-cta-btn {
+		align-self: flex-start;
+		margin-top: auto;
+		display: inline-flex;
+		align-items: center;
+		height: 40px;
+		padding: 0 18px;
+		border-radius: 3px;
+		background: var(--klein);
+		color: #ffffff;
 		font-size: 14px;
 		font-weight: 600;
-		color: var(--klein);
-		white-space: nowrap;
+		transition: background-color 140ms ease;
 	}
 
-	.feat-sec-link:hover {
-		text-decoration: underline;
+	.tier-cta-btn:hover {
+		background: var(--klein-hover);
+		color: #ffffff;
 	}
 
-	.bento {
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 20px;
-	}
-
-	.bento-card {
-		border: 1px solid var(--rule-strong);
-		border-radius: 4px;
-		background: var(--paper);
-		overflow: hidden;
-		display: flex;
-		flex-direction: column;
-	}
-
-	.bento-art {
-		height: 156px;
-		padding: 18px 20px;
-		background: var(--surface);
-		border-bottom: 1px solid var(--rule);
-		display: flex;
-		flex-direction: column;
-		justify-content: center;
-	}
-
-	/* Art 1: Voice Waveform */
-	.art-voice {
-		align-items: center;
-		gap: 14px;
-	}
-
-	.wave {
-		height: 62px;
-		display: flex;
-		align-items: center;
-		gap: 6px;
-	}
-
-	.wave-bar {
-		width: 4px;
-		border-radius: 2px;
-		background: var(--rule-strong);
-		display: block;
-	}
-
-	.wave-bar.accent {
-		background: var(--klein);
-	}
-
-	.art-chip {
-		font-family: var(--mono-face);
-		font-size: 11px;
-		letter-spacing: 0.06em;
-		color: var(--slate);
-	}
-
-	/* Art 2: Origin Isolation */
-	.art-iso {
-		flex-direction: row;
-		align-items: center;
-		gap: 10px;
-	}
-
-	.iso-box {
-		flex: 1;
-		min-width: 0;
-		padding: 12px 10px;
-		border-radius: 3px;
-		border: 1px solid var(--rule-strong);
-		background: var(--paper);
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-	}
-
-	.iso-sandbox {
-		border-style: dashed;
-		border-color: var(--klein);
-		background: var(--klein-tint);
-	}
-
-	.iso-host {
-		font-family: var(--mono-face);
-		font-size: 11px;
-		font-weight: 600;
-		color: var(--ink);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.iso-sandbox .iso-host {
-		color: var(--klein);
-	}
-
-	.iso-sub {
-		font-size: 11.5px;
-		color: var(--slate);
-	}
-
-	.iso-wall {
-		width: 2px;
-		height: 54px;
-		background: var(--ink);
-		opacity: 0.25;
-		flex-shrink: 0;
-	}
-
-	/* Art 3: Parallel Sessions */
-	.art-sessions {
-		gap: 8px;
-	}
-
-	.sess-row {
-		display: grid;
-		grid-template-columns: 8px auto 1fr;
-		align-items: center;
-		gap: 8px;
-		padding: 6px 10px;
-		background: var(--paper);
-		border: 1px solid var(--rule);
-		border-radius: 3px;
-		font-family: var(--mono-face);
-		font-size: 11.5px;
-	}
-
-	.sess-dot {
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: var(--slate);
-	}
-
-	.sess-dot.live {
-		background: var(--ok);
-	}
-
-	.sess-dot.parked {
-		background: var(--klein);
-	}
-
-	.sess-name {
-		font-weight: 600;
-		color: var(--ink);
-	}
-
-	.sess-detail {
-		text-align: right;
-		color: var(--slate);
-		font-size: 11px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.bento-copy {
-		padding: 18px 20px 20px;
-	}
-
-	.bento-copy h3 {
-		margin: 0 0 6px;
-		font-size: 17px;
-		letter-spacing: -0.02em;
-		font-weight: 600;
-	}
-
-	.bento-copy p {
-		margin: 0;
-		font-size: 14.5px;
-		line-height: 1.55;
-		color: var(--slate);
-		text-wrap: pretty;
-	}
-
-	/* Band 5: Focused Install Stage + Open Protocol Strip */
+	/* Band 4: Single-Column Install Stage */
 	.install-stage {
-		max-width: 720px;
+		max-width: 660px;
 	}
 
 	.cmd-box {
-		margin-top: 20px;
+		margin-top: clamp(32px, 4.5vh, 44px);
 		border: 1px solid var(--rule-strong);
 		border-radius: 4px;
 		overflow: hidden;
@@ -1922,7 +1671,7 @@
 	}
 
 	.install-meta {
-		margin-top: 12px;
+		margin-top: 16px;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: baseline;
@@ -1933,108 +1682,19 @@
 	}
 
 	.install-meta a {
-		color: var(--klein);
-		font-weight: 600;
-	}
-
-	.install-links {
-		display: inline-flex;
-		flex-wrap: wrap;
-		gap: 14px;
+		color: var(--slate);
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 
 	.install-meta a:hover {
-		text-decoration: underline;
-	}
-
-	.quick-cmds {
-		margin-top: 18px;
-		display: flex;
-		flex-wrap: wrap;
-		gap: 10px;
-	}
-
-	.q-item {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		padding: 6px 11px;
-		border: 1px solid var(--rule);
-		background: var(--paper);
-		border-radius: 3px;
-		font-size: 12.5px;
-	}
-
-	.q-item code {
-		font-family: var(--mono-face);
-		font-weight: 600;
 		color: var(--ink);
-	}
-
-	.q-item span {
-		color: var(--slate);
-	}
-
-	.proto-strip {
-		margin-top: 48px;
-		padding-top: 28px;
-		border-top: 1px solid var(--rule);
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 16px 32px;
-	}
-
-	.proto-copy {
-		display: flex;
-		flex-direction: column;
-		gap: 5px;
-		max-width: 580px;
-	}
-
-	.proto-tag {
-		font-family: var(--mono-face);
-		font-size: 11px;
-		font-weight: 600;
-		letter-spacing: 0.08em;
-		color: var(--slate);
-	}
-
-	.proto-copy p {
-		margin: 0;
-		font-size: 14px;
-		color: var(--slate);
-		line-height: 1.5;
-	}
-
-	.proto-links {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-	}
-
-	.proto-pill {
-		padding: 6px 12px;
-		border: 1px solid var(--rule-strong);
-		border-radius: 3px;
-		background: var(--paper);
-		font-family: var(--mono-face);
-		font-size: 12.5px;
-		font-weight: 600;
-		color: var(--ink);
-		transition: border-color 140ms ease, color 140ms ease;
-	}
-
-	.proto-pill:hover {
-		border-color: var(--klein);
-		color: var(--klein);
 	}
 
 	/* Footer */
 	.foot {
 		background: var(--paper);
-		padding: 26px 0;
+		padding: 36px 0;
 	}
 
 	.foot-inner {
@@ -2090,13 +1750,21 @@
 	/* Responsive */
 	@media (max-width: 980px) {
 		.hero-grid,
-		.bento,
+		.feat-grid,
 		.tiers-grid {
 			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 
 	@media (max-width: 680px) {
+		.hero-shell {
+			padding-top: 48px;
+			padding-bottom: 44px;
+			gap: 40px;
+		}
+		.band {
+			padding: 80px 0;
+		}
 		.nav-links {
 			gap: 14px;
 			font-size: 13px;

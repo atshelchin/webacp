@@ -113,7 +113,9 @@
 			{/if}
 		</div>
 
-		<span class="hint">{t.browserValidUntil(day(chat.account.keyExpiresAt * 1000))}</span>
+		{#if !list}
+			<span class="hint">{t.browserValidUntil(day(chat.account.keyExpiresAt * 1000))}</span>
+		{/if}
 
 		{#if list?.owner === null}
 			<span class="hint">{t.noOwner(computer)}</span>

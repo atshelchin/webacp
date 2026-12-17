@@ -24,10 +24,6 @@
 		}
 	};
 
-	const activeStep = $derived(
-		chat.pairCheck && chat.pairState === 'waiting' ? 2 : 1
-	);
-
 	const checkGroups = $derived.by(() => {
 		const digits = (chat.pairCheck ?? '').replace(/\s+/g, '');
 		if (digits.length === 6) return [digits.slice(0, 3).split(''), digits.slice(3, 6).split('')];
@@ -60,17 +56,8 @@
 </script>
 
 <div class="pair">
-	<ol class="stepper" aria-label="Connection steps">
-		<li class:active={activeStep === 1} class:done={activeStep > 1}><span>{t.step1}</span></li>
-		<li class="sep" aria-hidden="true"></li>
-		<li class:active={activeStep === 2}><span>{t.step2}</span></li>
-		<li class="sep" aria-hidden="true"></li>
-		<li><span>{t.step3}</span></li>
-	</ol>
-
 	<div class="head-block">
 		<h1>{chat.adding ? t.titleAdd : t.titleNew}</h1>
-		<p class="lead">{t.lead}</p>
 		{#if customRelay}
 			<div class="relay-bar">
 				<span class="relay-pill">{t.currentRelay}: <code>{chat.relay}</code></span>
@@ -107,8 +94,7 @@
 					</div>
 				{/if}
 			</div>
-			<p class="hint">{t.checkHint}</p>
-			<div class="waiting"><span class="pulse"></span>{t.checkWaiting}</div>
+			<div class="waiting"><span class="pulse"></span>{t.checkHint}</div>
 		</div>
 	{:else if chat.joining && (chat.pairState === 'waiting' || chat.pairState === 'starting')}
 		<div class="panel-card joining">
@@ -121,6 +107,7 @@
 		{@const command = commands[os]}
 		{@const copied = feedback?.command === command && feedback.copied}
 		<div class="panel-card steps">
+			<p class="step-note">{t.pasteInto(os)}</p>
 			<div class="cmd-box">
 				<div class="cmd-head">
 					<div class="tabs" role="group" aria-label="Operating system">
@@ -135,7 +122,6 @@
 					<code>{command}</code>
 				</div>
 			</div>
-			<p class="step-note">{t.pasteInto(os)}</p>
 			{#if feedback?.command === command && !feedback.copied}
 				<p class="note" role="alert">{t.copyManual}</p>
 			{/if}
@@ -166,23 +152,14 @@
 				</button>
 			</div>
 
-			<div class="or"><span>{t.orWays}</span></div>
-			<div class="secondary-grid">
-				<div class="alt-card">
-					<div class="alt-title">{t.cmdTitle}</div>
-					<p class="hint">{t.connectHint}</p>
-					<button type="button" class="secondary scan" onclick={() => chat.beginPairing(chat.adding)} disabled={chat.signingIn}>
-						<Icon name="terminal" size={15} />
-						{chat.pairState === 'ended' ? t.connectAgain : t.connectPrimary}
-					</button>
-				</div>
-				<div class="alt-card">
-					<div class="alt-title">{t.scanTitle}</div>
-					<p class="hint">{t.scanHint}</p>
-					<button type="button" class="secondary scan" disabled={chat.signingIn} onclick={() => (scanning = true)}>
-						<Icon name="scan" size={15} /> {t.scanBtn}
-					</button>
-				</div>
+			<div class="alt-actions">
+				<button type="button" class="secondary alt-btn" onclick={() => chat.beginPairing(chat.adding)} disabled={chat.signingIn}>
+					<Icon name="terminal" size={14} />
+					{chat.pairState === 'ended' ? t.connectAgain : t.connectPrimary}
+				</button>
+				<button type="button" class="secondary alt-btn" disabled={chat.signingIn} onclick={() => (scanning = true)}>
+					<Icon name="scan" size={14} /> {t.scanBtn}
+				</button>
 			</div>
 		{:else}
 			<div class="dual-grid">
@@ -205,17 +182,11 @@
 				</div>
 			</div>
 
-			<div class="or"><span>{t.orWays}</span></div>
-			<div class="alt-card compact">
-				<div class="alt-inline">
-					<div>
-						<div class="alt-title">{t.scanTitle}</div>
-						<p class="hint">{t.scanHint}</p>
-					</div>
-					<button type="button" class="secondary scan-inline" disabled={chat.signingIn} onclick={() => (scanning = true)}>
-						<Icon name="scan" size={15} /> {t.scanBtn}
-					</button>
-				</div>
+			<div class="qr-footer">
+				<span>{t.scanHint}</span>
+				<button type="button" class="link-btn qr-link" disabled={chat.signingIn} onclick={() => (scanning = true)}>
+					<Icon name="scan" size={14} /> {t.scanBtn}
+				</button>
 			</div>
 		{/if}
 	{/if}
@@ -246,43 +217,18 @@
 	.pair {
 		min-width: 0;
 		width: 100%;
-		max-width: 600px;
+		max-width: 580px;
 		margin: auto;
 		display: flex;
 		flex-direction: column;
 		align-items: stretch;
-		gap: 16px;
+		gap: 20px;
 		padding: 20px 4px;
 		overflow-wrap: anywhere;
 	}
-	.stepper {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		font-family: var(--mono);
-		font-size: 11px;
-		letter-spacing: 0.04em;
-		color: var(--muted);
-	}
-	.stepper li.active {
-		color: var(--accent);
-		font-weight: 700;
-	}
-	.stepper li.done {
-		color: var(--ok);
-	}
-	.stepper .sep {
-		flex: 1;
-		height: 1px;
-		background: var(--line);
-		min-width: 12px;
-	}
 	.head-block {
 		display: grid;
-		gap: 6px;
+		gap: 8px;
 	}
 	h1 {
 		margin: 0;
@@ -290,12 +236,6 @@
 		font-weight: 650;
 		letter-spacing: -0.03em;
 		line-height: 1.15;
-	}
-	.lead {
-		margin: 0;
-		color: var(--muted);
-		line-height: 1.55;
-		font-size: 14.5px;
 	}
 	.relay-bar {
 		display: flex;
@@ -320,17 +260,16 @@
 	.link-btn:hover {
 		text-decoration: underline;
 	}
-	.dual-grid,
-	.secondary-grid {
+	.dual-grid {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 10px;
+		gap: 12px;
 	}
 	.primary-card {
 		display: flex;
 		flex-direction: column;
-		gap: 10px;
-		padding: 16px;
+		gap: 12px;
+		padding: 20px;
 		border: 1px solid var(--line);
 		border-radius: 10px;
 		background: var(--card);
@@ -389,62 +328,39 @@
 		background: var(--accent-hover);
 		border-color: var(--accent-hover);
 	}
-	.or {
+	.alt-actions {
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		color: var(--muted);
-		font-family: var(--mono);
-		font-size: 11px;
-		text-transform: uppercase;
-		letter-spacing: 0.08em;
-	}
-	.or::before,
-	.or::after {
-		content: '';
-		flex: 1;
-		border-top: 1px solid var(--line);
-	}
-	.alt-card {
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-		padding: 14px;
-		border: 1px solid var(--line);
-		border-radius: 8px;
-		background: var(--panel);
-		min-width: 0;
-	}
-	.alt-card.compact {
-		padding: 12px 14px;
-	}
-	.alt-inline {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
 		flex-wrap: wrap;
 	}
-	.alt-title {
-		font-size: 13.5px;
-		font-weight: 600;
-		color: var(--text);
-	}
-	.alt-card .hint {
+	.alt-btn {
 		flex: 1;
-	}
-	.scan,
-	.scan-inline {
+		min-width: 160px;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		gap: 7px;
+		height: 38px;
+		padding: 0 14px;
 		border-radius: 6px;
-		padding: 8px 12px;
 		font-size: 13px;
 	}
-	.scan {
-		width: 100%;
+	.qr-footer {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 10px;
+		flex-wrap: wrap;
+		padding-top: 4px;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.qr-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		font-size: 13px;
 	}
 	.panel-card {
 		display: grid;
@@ -623,11 +539,10 @@
 			padding: 10px 0;
 			gap: 12px;
 		}
-		.dual-grid,
-		.secondary-grid {
+		.dual-grid {
 			grid-template-columns: 1fr;
 		}
-		.scan-inline {
+		.alt-btn {
 			width: 100%;
 		}
 		.digit {

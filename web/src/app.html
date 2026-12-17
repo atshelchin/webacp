@@ -7,6 +7,25 @@
 		<meta name="theme-color" content="#1b1c20" media="(prefers-color-scheme: dark)" />
 		<meta name="text-scale" content="scale" />
 		%sveltekit.head%
+		<style>
+			html[data-lang='zh'] .i18n-en,
+			html:not([data-lang='zh']) .i18n-zh {
+				display: none !important;
+			}
+		</style>
+		<script>
+			try {
+				var l = localStorage.getItem('webacp.lang');
+				if (l !== 'en' && l !== 'zh') {
+					l = (navigator.language || '').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en';
+				}
+				document.documentElement.lang = l === 'zh' ? 'zh-CN' : 'en';
+				document.documentElement.dataset.lang = l;
+				if (l === 'zh' && location.pathname === '/') {
+					document.title = 'webacp · 你电脑上的编程 Agent，打开手机或网页就能用';
+				}
+			} catch (e) {}
+		</script>
 	</head>
 	<body data-sveltekit-preload-data="hover">
 		<div style="display: contents">%sveltekit.body%</div>

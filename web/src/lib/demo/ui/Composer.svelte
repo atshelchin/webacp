@@ -833,7 +833,7 @@
 				</label>
 			{/each}
 			{#if chat.modes}
-				<label class="chip select" class:turbo={isTurbo} title={modeDesc ?? modeName ?? ''}>
+				<label class="chip select" class:turbo={isTurbo} title={`${modeDesc ?? modeName ?? ''} (Shift+Tab)`.trim()}>
 					<Icon name="shield" size={14} />
 					<span class="shown demo-truncate">{modeName ?? chat.modes.current}</span>
 					<select value={chat.modes.current} onchange={(e) => chat.setMode(e.currentTarget.value)} aria-label={t.permissionMode}>

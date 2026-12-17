@@ -5,6 +5,7 @@
 	// and a path; this browser reaches the computer with its own pairing or wallet sign-in, or, inside the demo,
 	// through the demo's connection. Nothing in a file runs on this site (link.ts, service-worker.ts).
 	import { onMount } from 'svelte';
+	import { lang, ui } from '#lib/i18n.ts';
 	import { formatSize } from '#lib/demo/files/files.ts';
 	import { fileLink, kindOf, parseLink, PART, PUBLIC_RELAY, Served, servedType, useWorker, type FileLink, type Kind, type Reader } from '#lib/files/link.ts';
 	import { open, reach, signInHere } from '#lib/files/connect.ts';
@@ -31,6 +32,7 @@
 	const served = new Served(() => reader);
 	const fallbackRelay = localStorage.getItem('webacp.relay') ?? (import.meta.env.DEV ? 'ws://127.0.0.1:8787' : PUBLIC_RELAY);
 	const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+	const t = $derived(ui($lang).viewer);
 
 	/** The demo's connection, when this viewer is inside the demo and the demo is on the same computer. */
 	function parentReader(device: string): Reader | null {
@@ -46,19 +48,19 @@
 		link = parseLink(location.hash, fallbackRelay);
 		if (!link) {
 			phase = 'error';
-			error = 'This link does not name a file.';
+			error = t.badLink;
 			return;
 		}
 		// A link may name another relay than this browser's; only one this browser already uses (paired or signed
 		// in there): a stranger's relay would be handed the sign-in.
 		if (link.relay !== fallbackRelay && !(await loadPairing(link.relay))) {
 			phase = 'error';
-			error = `This link is for another relay (${link.relay}). If you use it, switch to it in the demo's settings first, then open the link again.`;
+			error = t.otherRelay(link.relay);
 			return;
 		}
 		phase = 'loading';
 		error = '';
-		note = 'Connecting to the computer…';
+		note = t.connecting;
 		const worker = useWorker(import.meta.env.DEV);
 		try {
 			reader = parentReader(link.device);
@@ -79,7 +81,7 @@
 				closeOpened = opened.close;
 				reader = opened.reader;
 			}
-			note = 'Reading the file…';
+			note = t.reading;
 			const first = await reader.read(link.path, 0, 0);
 			meta = { name: first.name, size: first.size, mime: first.mime, modified: first.modified };
 			kind = kindOf(first.mime);
@@ -101,12 +103,12 @@
 					if (!part.bytes.length) break;
 					parts.push(part.bytes);
 					at += part.bytes.length;
-					note = `Reading the file… ${Math.round((100 * at) / first.size)}%`;
+					note = t.readingPct(Math.round((100 * at) / first.size));
 				}
 				raw = download = URL.createObjectURL(new Blob(parts as BlobPart[], { type: servedType(first.mime) }));
 			} else if (kind !== 'text' && kind !== 'page') {
 				kind = 'other';
-				error = 'This browser cannot play or download large files from here (no service worker, as in some private windows).';
+				error = t.noSw;
 			}
 			shownReader = reader;
 			phase = 'shown';
@@ -152,11 +154,11 @@
 		<strong title={link?.path}>{fileName}</strong>
 		{#if meta}<span class="meta">{formatSize(meta.size)}{meta.modified ? ` · ${new Date(meta.modified).toLocaleString()}` : ''}</span>{/if}
 		<span class="spacer"></span>
-		{#if phase === 'shown' && kind === 'page'}<button class="link" onclick={() => (source = !source)}>{source ? 'Show the page' : 'Show the source'}</button>{/if}
-		{#if phase === 'shown' && kind === 'pdf' && raw}<a class="link" href={raw} target="_blank" rel="noopener">Open full screen</a>{/if}
-		{#if phase === 'shown' && download}<a class="button" href={download} download={fileName}>Download</a>{/if}
-		{#if link}<button class="link" onclick={copyLink}>{copied ? 'Copied' : 'Copy link'}</button>{/if}
-		{#if link?.embed}<a class="link" href={fileLink(link)} target="_blank" rel="noopener">Open in a tab</a>{/if}
+		{#if phase === 'shown' && kind === 'page'}<button class="link" onclick={() => (source = !source)}>{source ? t.showPage : t.showSource}</button>{/if}
+		{#if phase === 'shown' && kind === 'pdf' && raw}<a class="link" href={raw} target="_blank" rel="noopener">{t.openFull}</a>{/if}
+		{#if phase === 'shown' && download}<a class="button" href={download} download={fileName}>{t.download}</a>{/if}
+		{#if link}<button class="link" onclick={copyLink}>{copied ? t.copied : t.copyLink}</button>{/if}
+		{#if link?.embed}<a class="link" href={fileLink(link)} target="_blank" rel="noopener">{t.openTab}</a>{/if}
 	</header>
 
 	<main>
@@ -164,12 +166,9 @@
 			<p class="hint">{note}</p>
 		{:else if phase === 'signin'}
 			<div class="panel">
-				<p>This file is on a computer this browser is not connected to.</p>
-				<p class="hint">
-					Sign in with the wallet that computer signed in with (<code>webacp login</code>) and it lets this browser in, after it checks your signature
-					itself. Or pair this browser with it in <a href="/app">the webacp app</a>, then open this link again.
-				</p>
-				<button onclick={signIn}>{signedIn ? 'Sign in with your wallet again' : 'Sign in with your wallet'}</button>
+				<p class="title">{t.signInTitle}</p>
+				<p class="hint">{t.signInHintBefore}<a href="/app">{t.signInApp}</a>{t.signInHintAfter}</p>
+				<button onclick={signIn}>{signedIn ? t.signInAgainBtn : t.signInBtn}</button>
 			</div>
 		{:else if phase === 'error'}
 			<p class="bad">{error}</p>
@@ -185,12 +184,12 @@
 		{:else if kind === 'page' && !source && link && shownReader}
 			<div class="page"><PreviewFrame reader={shownReader} path={link.path} name={fileName} /></div>
 		{:else if kind === 'text' || kind === 'page'}
-			{#if cut}<p class="hint">The first {formatSize(PART)} of {formatSize(meta?.size ?? 0)}: download it for the rest.</p>{/if}
+			{#if cut}<p class="hint">{t.truncated(formatSize(PART), formatSize(meta?.size ?? 0))}</p>{/if}
 			<pre>{text}</pre>
 		{:else}
 			<div class="panel">
-				<p>{meta?.mime ?? ''} files are not shown here.</p>
-				{#if download}<a class="button" href={download} download={fileName}>Download {formatSize(meta?.size ?? 0)}</a>{/if}
+				<p>{t.noPreview(meta?.mime ?? '')}</p>
+				{#if download}<a class="button" href={download} download={fileName}>{t.download} {formatSize(meta?.size ?? 0)}</a>{/if}
 			</div>
 		{/if}
 		{#if phase === 'shown' && error}<p class="bad">{error}</p>{/if}
@@ -285,8 +284,13 @@
 		overflow-wrap: anywhere;
 	}
 	.panel {
-		max-width: 480px;
+		max-width: 440px;
 		text-align: center;
+	}
+	.panel .title {
+		font-weight: 600;
+		font-size: 16px;
+		margin: 0 0 8px;
 	}
 	.bad {
 		color: var(--bad);

@@ -164,7 +164,6 @@
 				<span>{vb.chimeLabel}</span>
 			</label>
 		</div>
-		<p class="foot">{t.footnote(computer)}</p>
 	{/if}
 </section>
 
@@ -174,15 +173,11 @@
 		flex-direction: column;
 		gap: 12px;
 	}
-	.note,
-	.foot {
+	.note {
 		margin: 0;
 		font-size: 13px;
 		line-height: 1.5;
 		color: var(--muted);
-	}
-	.foot {
-		font-size: 12px;
 	}
 	.call-prefs {
 		border: 1px solid var(--line);

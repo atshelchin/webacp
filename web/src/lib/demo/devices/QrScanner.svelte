@@ -7,10 +7,12 @@
 	// its version-23 table corrected, with a pass for codes shown in a
 	// terminal and a ladder of attempts for photos).
 	import { onMount } from 'svelte';
+	import { lang, ui } from '#lib/i18n.ts';
 	import { parseInvitation } from '../../../../../clients/ts/invitation.ts';
 	import { type QrDetector, createQrDetector } from '../../../../../genui/src/scan/qr-detect.ts';
 	import Icon from '../ui/Icon.svelte';
 	let { onresult, onclose }: { onresult: (invite: string, relay?: string) => void; onclose: () => void } = $props();
+	const t = $derived(ui($lang).pairing.qr);
 
 	let video: HTMLVideoElement | undefined = $state();
 	let problem = $state('');
@@ -30,7 +32,7 @@
 		if (!text || done) return false;
 		const parsed = parseInvitation(text);
 		if (!parsed) {
-			problem = 'That QR code is not a webacp invitation.';
+			problem = t.notInvite;
 			return false;
 		}
 		stop();
@@ -62,7 +64,7 @@
 		} catch (error) {
 			releaseCamera();
 			if (done) return;
-			problem = `The camera is not available (${error instanceof Error ? error.message : error}). Choose a photo of the QR code instead.`;
+			problem = t.noCamera(error instanceof Error ? error.message : String(error));
 		}
 	}
 
@@ -78,10 +80,10 @@
 			const run = await detector();
 			if (signal.aborted) return;
 			const text = await run.readPhoto(bitmap, { signal });
-			if (!signal.aborted && !found(text)) problem ||= 'No QR code found in that picture.';
+			if (!signal.aborted && !found(text)) problem ||= t.noCode;
 		} catch (error) {
 			if (signal.aborted) return;
-			problem = `Could not read that picture: ${error instanceof Error ? error.message : error}`;
+			problem = t.readErr(error instanceof Error ? error.message : String(error));
 		} finally {
 			bitmap?.close();
 		}
@@ -106,20 +108,20 @@
 	});
 </script>
 
-<div class="scanner" role="dialog" aria-modal="true" aria-label="Scan the QR code">
+<div class="scanner" role="dialog" aria-modal="true" aria-label={t.dialogLabel}>
 	<div class="top">
-		<strong>Scan the QR code</strong>
-		<button class="x" onclick={() => (stop(), onclose())} aria-label="Close"><Icon name="x" size={20} /></button>
+		<strong>{t.title}</strong>
+		<button class="x" onclick={() => (stop(), onclose())} aria-label={t.close}><Icon name="x" size={20} /></button>
 	</div>
 	<div class="view">
 		<!-- svelte-ignore a11y_media_has_caption -->
 		<video bind:this={video} playsinline muted></video>
 		<div class="frame" aria-hidden="true"></div>
 	</div>
-	<p class="how">On the computer that already has webacp, run <code>webacp link</code> and point this camera at the code it shows.</p>
+	<p class="how">{t.howBefore}<code>webacp link</code>{t.howAfter}</p>
 	{#if problem}<p class="problem">{problem}</p>{/if}
 	<label class="photo">
-		<Icon name="file" size={15} /> Choose a photo of it
+		<Icon name="file" size={15} /> {t.photo}
 		<input type="file" accept="image/*" hidden onchange={(e) => fromPhoto(e.currentTarget.files?.[0])} />
 	</label>
 </div>
