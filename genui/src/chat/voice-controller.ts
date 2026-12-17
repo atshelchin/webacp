@@ -8,7 +8,7 @@ import type { ConversationImpl } from './conversation.ts';
 import { unfinished } from './record.ts';
 import { cueSounding, playCue, unlockCues } from './cues.ts';
 import { fill } from './strings.ts';
-import type { CallPlayer, MicLike, Recording, RecorderLike, Voice, VoiceConversationState, VoiceMessageState } from './types.ts';
+import type { CallPlayer, DictationState, MicLike, Recording, RecorderLike, Voice, VoiceConversationState, VoiceMessageState } from './types.ts';
 import { message } from './util.ts';
 import {
 	Barge,
@@ -59,6 +59,8 @@ export class VoiceController implements Voice {
 	readonly conversing: ReadonlySignal<boolean>;
 	readonly working: ReadonlySignal<string>;
 	readonly needsChat: ReadonlySignal<boolean>;
+	readonly dictation = signal<DictationState | null>(null);
+	readonly canDictate: ReadonlySignal<boolean>;
 
 	#c: ConversationImpl;
 	// The voice message: `#take` is set from the tap until it is sent or dropped.
@@ -108,6 +110,10 @@ export class VoiceController implements Voice {
 			return WORK[tool.toolKind ?? ''] ?? 'other';
 		});
 		this.needsChat = c.thread.needsChat;
+		this.canDictate = computed(() => {
+			const info = c.hub.info?.get();
+			return c.status.get() === 'online' && !!info?.speech?.call && !!info.speech.languages?.length && !!info.features?.includes('voice-dictate');
+		});
 	}
 
 	get #env() {
@@ -214,6 +220,7 @@ export class VoiceController implements Voice {
 		const c = this.#c;
 		if (!on) return this.stop();
 		if (this.conversing.peek() && this.conversation.peek()?.phase !== 'error') return;
+		if (this.#dict) this.#endDictation();
 		if (c.status.peek() !== 'online') return this.#patch({ problem: c.s.deviceOffline });
 		// The computer takes calls: it listens, the page only sends the microphone (webacp docs/notes/voice-call.md).
 		const onDevice = c.callsOnDevice;
@@ -287,9 +294,10 @@ export class VoiceController implements Voice {
 			const player = await this.#env.callPlayer!();
 			call.player = player;
 			if (run !== this.#run) return player.close();
-			const mic = await this.#env.openMic({ pcm: (samples) => this.#callSamples(call, samples), failed: fail });
+			const mic = await this.#env.openMic({ pcm: (samples) => this.#callSamples(call, samples), failed: fail, lost: () => void this.#micLost(run, call) });
 			if (run !== this.#run) return mic.close();
 			this.#talkMic = mic;
+			this.#keepAwake(run);
 			await c.startCall(this.#callSettings(), call);
 			if (run !== this.#run) return;
 			call.live = true;
@@ -319,7 +327,7 @@ export class VoiceController implements Voice {
 
 	/** 32 ms of the microphone (16 kHz): sent two at a time, with the piece of the computer's voice playing meanwhile. */
 	#callSamples(call: DeviceCall, samples: Int16Array) {
-		if (!call.live || call.muted || this.#call !== call) return;
+		if (!call.live || call.muted || (this.#call !== call && this.#dict !== call)) return;
 		// One of our cues is sounding: the computer hears silence, not the tone.
 		if (cueSounding()) samples = new Int16Array(samples.length);
 		call.pending.push(samples);
@@ -353,6 +361,66 @@ export class VoiceController implements Voice {
 		this.#talkFrame = this.#env.frame(() => this.#callMeter(run));
 	}
 
+	// ---- Dictation into the message box (a call that only writes down, `voice-dictate`) ---------------
+	#dict: (DeviceCall & { mic?: MicLike; put: (text: string) => void }) | null = null;
+
+	async dictate(on: boolean, put: (text: string) => void = () => {}) {
+		if (!on) return this.#endDictation();
+		if (this.#dict || this.#call || this.#take || !this.canDictate.peek()) return;
+		const c = this.#c;
+		const call: DeviceCall & { mic?: MicLike; put: (text: string) => void } = { player: null, pending: [], size: 0, live: false, muted: false, requested: false, ended: false, put };
+		this.#dict = call;
+		this.dictation.set({ phase: 'starting', partial: '', problem: '' });
+		const fail = (error: unknown) => {
+			if (this.#dict === call) this.#endDictation(message(error));
+		};
+		try {
+			const mic = await this.#env.openMic({ pcm: (samples) => this.#callSamples(call, samples), failed: fail });
+			if (this.#dict !== call) return mic.close();
+			call.mic = mic;
+			await c.startCall({ pause: this.#callSettings().pause, endOn: 'pause', dictate: true }, call);
+			if (this.#dict !== call) return;
+			call.live = true;
+			this.dictation.set({ phase: 'listening', partial: '', problem: '' });
+		} catch (error) {
+			fail(error);
+		}
+	}
+
+	#dictationNote(method: string, params: any) {
+		const call = this.#dict!;
+		const state = this.dictation.peek();
+		switch (method) {
+			case '_webacp/voice/partial':
+				if (state && typeof params?.text === 'string') this.dictation.set({ ...state, partial: params.text.trim().slice(0, 2000) });
+				return;
+			case '_webacp/voice/hearing':
+				if (state && params?.on !== true && state.partial) this.dictation.set({ ...state, partial: '' });
+				return;
+			case '_webacp/voice/heard': {
+				const text = typeof params?.text === 'string' ? params.text.trim().slice(0, 20_000) : '';
+				if (state) this.dictation.set({ ...state, partial: '' });
+				if (text) call.put(text);
+				return;
+			}
+			case '_webacp/voice/error':
+				if (state) this.dictation.set({ ...state, problem: typeof params?.message === 'string' ? params.message.slice(0, 300) : '' });
+				return;
+			case '_webacp/voice/ended':
+				return this.#endDictation();
+		}
+	}
+
+	#endDictation(problem?: string) {
+		const call = this.#dict;
+		if (!call) return;
+		this.#dict = null;
+		call.ended = true;
+		if (call.live || call.requested) this.#c.callNotify('_webacp/voice/hangup');
+		call.mic?.close();
+		this.dictation.set(problem === undefined ? null : { phase: 'error', partial: '', problem });
+	}
+
 	#quietSince = 0;
 	#thoughtAt = 0;
 	#askedFor: number | null = null;
@@ -379,6 +447,7 @@ export class VoiceController implements Voice {
 
 	/** What the computer says about the call: the person talking, their words, its voice, talking over it. */
 	callNote(method: string, params: any) {
+		if (this.#dict && !this.#call) return this.#dictationNote(method, params);
 		const call = this.#call;
 		if (!call) return;
 		const player = call.player;
@@ -411,7 +480,79 @@ export class VoiceController implements Voice {
 			case '_webacp/voice/error':
 				return this.#patch({ problem: typeof params?.message === 'string' ? params.message.slice(0, 300) : '' });
 			case '_webacp/voice/ended':
+				// The computer has no call for this connection (webacp restarted, the relay put the page back):
+				// the session is still there, so call again (a few times). Its agent gone or the page left it: over.
+				if (typeof params?.reason === 'string' && /no call on this connection/i.test(params.reason)) return void this.#callAgain(call);
 				return this.stop();
+		}
+	}
+
+	// ---- Keeping a call going on a phone ---------------------------------------------------------
+	#awake: { release(): Promise<void> } | null = null;
+	#recalls: number[] = [];
+	/** The connection dropped mid-call: call again once the conversation is back. */
+	#resumeWhenOnline = false;
+
+	/** The screen stays on while the call runs (a phone would lock and take the microphone). */
+	#keepAwake(run: number) {
+		const lock = (globalThis.navigator as any)?.wakeLock;
+		if (!lock || typeof document === 'undefined') return;
+		const take = () => {
+			if (run !== this.#run || this.#awake || document.visibilityState !== 'visible') return;
+			lock.request('screen').then((sentinel: any) => {
+				if (run !== this.#run) return void sentinel.release();
+				this.#awake = sentinel;
+				sentinel.addEventListener?.('release', () => this.#awake === sentinel && (this.#awake = null));
+			}, () => {});
+		};
+		// Released by the system when the page is hidden: taken again on coming back.
+		const visible = () => {
+			if (run !== this.#run) return document.removeEventListener('visibilitychange', visible);
+			take();
+		};
+		document.addEventListener('visibilitychange', visible);
+		take();
+	}
+
+	/** The system took the microphone (the phone locked or rang): open it again, now or when the page is back. */
+	async #micLost(run: number, call: DeviceCall) {
+		if (run !== this.#run || this.#call !== call) return;
+		this.#talkMic = null;
+		this.#patch({ phase: 'starting', heard: false, partial: '' });
+		if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+			await new Promise<void>((resolve) => {
+				const back = () => document.visibilityState === 'visible' && (document.removeEventListener('visibilitychange', back), resolve());
+				document.addEventListener('visibilitychange', back);
+			});
+		}
+		if (run !== this.#run || this.#call !== call) return;
+		try {
+			const mic = await this.#env.openMic({ pcm: (samples) => this.#callSamples(call, samples), failed: (e) => run === this.#run && this.#end(message(e)), lost: () => void this.#micLost(run, call) });
+			if (run !== this.#run || this.#call !== call) return mic.close();
+			this.#talkMic = mic;
+			this.#patch({ phase: call.muted ? 'muted' : 'listening' });
+		} catch (error) {
+			if (run === this.#run) this.#end(message(error));
+		}
+	}
+
+	/** The computer ended the call itself: call again (at most three times a minute), else end here. */
+	async #callAgain(call: DeviceCall) {
+		const run = this.#run;
+		const now = this.#env.now();
+		this.#recalls = this.#recalls.filter((t) => now - t < 60_000);
+		if (this.#recalls.length >= 3 || this.#c.status.peek() !== 'online') return this.stop();
+		this.#recalls.push(now);
+		call.live = false;
+		this.#patch({ phase: 'starting', heard: false, partial: '', speaking: false });
+		call.player?.flush();
+		try {
+			await this.#c.startCall(this.#callSettings(), call);
+			if (run !== this.#run || this.#call !== call) return;
+			call.live = true;
+			this.#patch({ phase: call.muted ? 'muted' : 'listening' });
+		} catch (error) {
+			if (run === this.#run) this.#end(message(error));
 		}
 	}
 
@@ -644,16 +785,31 @@ export class VoiceController implements Voice {
 	stop() {
 		this.#end();
 		if (this.#take) this.discard();
+		this.#endDictation();
 	}
 
 	disconnected() {
+		if (this.#dict) this.#endDictation(this.#c.s.deviceOffline);
 		const state = this.conversation.peek();
-		if (state && state.phase !== 'error') this.#end(this.#c.s.deviceOffline);
+		if (state && state.phase !== 'error') {
+			this.#resumeWhenOnline = !!this.#call;
+			this.#end(this.#c.s.deviceOffline);
+		}
+	}
+
+	/** The conversation is back online after a drop: a call it had starts again (the person did not hang up). */
+	reconnected() {
+		if (!this.#resumeWhenOnline || this.conversation.peek()?.phase !== 'error') return;
+		this.#resumeWhenOnline = false;
+		void this.converse(true);
 	}
 
 	/** Failures release everything like a hangup, keeping only the error and retry control. */
 	#end(problem?: string) {
 		this.#run++;
+		void this.#awake?.release().catch(() => {});
+		this.#awake = null;
+		if (problem === undefined) this.#resumeWhenOnline = false;
 		const call = this.#call;
 		this.#call = null;
 		if (call) {

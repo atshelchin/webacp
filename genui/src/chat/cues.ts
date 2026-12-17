@@ -32,6 +32,11 @@ export function unlockCues() {
 	}
 }
 
+/** The context made in the tap that started the call (its voice plays through it), if any. */
+export function tapAudio(): AudioContext | null {
+	return context && context.state !== 'closed' ? context : null;
+}
+
 export function playCue(kind: Cue) {
 	const ctx = context;
 	if (!ctx || ctx.state === 'closed' || typeof ctx.createOscillator !== 'function') return;

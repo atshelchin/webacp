@@ -348,7 +348,13 @@ export function createSidebar(ctx: Ctx, o: SidebarOptions): View & { search(): v
 	});
 
 	// account + QR
-	const qr = scannerAvailable() ? iconButton('qr-code', s.scanQr, () => void scan(), 'c-qr') : null;
+	// Scanning a code: a row like the others (a code from another computer, or text for the message).
+	const qr = scannerAvailable() ? h('button', 'c-side-row c-scan-row', icon('scan-line', { size: 16 }), h('span', '', s.scanQr)) : null;
+	if (qr) {
+		qr.type = 'button';
+		qr.addEventListener('click', () => void scan());
+		settings.before(qr);
+	}
 	async function scan() {
 		const r = await openScanner({ kinds: ['qr'], title: s.scanQr });
 		if (r?.kind !== 'qr' || hub.join(r.text)) return;
@@ -386,9 +392,8 @@ export function createSidebar(ctx: Ctx, o: SidebarOptions): View & { search(): v
 			b.addEventListener('click', () => account.signIn());
 			parts.push(b);
 		} else parts.push(h('div', 'c-account-space'));
-		if (qr) parts.push(qr);
 		accountRow.replaceChildren(...parts);
-		accountRow.hidden = parts.length === 1 && !qr;
+		accountRow.hidden = parts.length === 1 && parts[0]!.classList.contains('c-account-space');
 	});
 
 	el.append(top, newChat, loop, searchBox, results, sync, history, bottom);

@@ -355,8 +355,6 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 .c-account-address { flex: 1; min-width: 0; overflow: hidden; font-family: var(--font-mono); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .c-plan-badge { flex: none; max-width: 8em; overflow: hidden; padding: 2px 8px; border-radius: 999px; background: var(--c-soft-2); color: var(--color-muted); font-size: 11.5px; font-weight: 560; text-overflow: ellipsis; white-space: nowrap; }
 .c-plan-badge[data-active] { background: color-mix(in srgb, var(--color-primary) 14%, transparent); color: var(--color-link); }
-.c-qr { display: grid; flex: none; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px solid var(--c-line); border-radius: 50%; background: var(--c-raise); color: var(--color-foreground); cursor: pointer; }
-@media (hover: hover) { .c-qr:hover { box-shadow: var(--c-shadow); } }
 
 /* ---- Header -------------------------------------------------------------------------- */
 
@@ -777,9 +775,9 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 	.c-send.c-talk, .c-send.c-queue-send { padding: 0 10px; gap: 4px; font-size: 13px; }
 }
 .c-more { display: none; }
-.c-round.c-attach, .c-round.c-options-btn { border-color: transparent; color: var(--color-muted); }
+.c-round.c-attach, .c-round.c-memo, .c-round.c-options-btn { border-color: transparent; color: var(--color-muted); }
 .c-options-btn[aria-expanded='true'] { color: var(--color-foreground); }
-@media (hover: hover) { .c-round.c-attach:hover:not(:disabled), .c-round.c-options-btn:hover:not(:disabled) { color: var(--color-foreground); } }
+@media (hover: hover) { .c-round.c-attach:hover:not(:disabled), .c-round.c-memo:hover:not(:disabled), .c-round.c-options-btn:hover:not(:disabled) { color: var(--color-foreground); } }
 .c-options-btn[aria-expanded='true'] { background: var(--c-soft-2); }
 .c-options-btn, .c-more { position: relative; }
 /* the permission mode lets the agent act without asking */
@@ -1486,12 +1484,12 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 	background:
 		radial-gradient(circle at 32% 28%, color-mix(in srgb, #fff 70%, var(--color-primary)) 0 8%, transparent 42%),
 		conic-gradient(from 0deg, var(--color-primary), color-mix(in srgb, var(--color-accent, #0ea5e9) 85%, #fff), color-mix(in srgb, var(--color-primary) 75%, #7c3aed), var(--color-primary));
-	transform: scale(calc(0.84 + var(--l) * 0.26));
+	transform: scale(calc(0.86 + var(--l) * 0.2));
 	transition: transform 80ms linear, filter 400ms var(--ease), opacity 400ms var(--ease);
 	animation: c-orb-spin 9s linear infinite;
 }
 .c-orb-glow { background: var(--color-primary); filter: blur(22px); opacity: calc(0.16 + var(--l) * 0.5); transform: scale(calc(0.9 + var(--l) * 0.45)); transition: transform 80ms linear, opacity 120ms linear; }
-.c-orb-shine { inset: 12%; background: radial-gradient(circle at 50% 120%, rgb(255 255 255 / 0.28), transparent 60%); transform: scale(calc(0.84 + var(--l) * 0.26)); transition: transform 80ms linear; pointer-events: none; }
+.c-orb-shine { inset: 12%; background: radial-gradient(circle at 50% 120%, rgb(255 255 255 / 0.28), transparent 60%); transform: scale(calc(0.86 + var(--l) * 0.2)); transition: transform 80ms linear; pointer-events: none; }
 @keyframes c-orb-spin { to { rotate: 360deg; } }
 @keyframes c-orb-breathe { 50% { scale: 1.05; } }
 @keyframes c-orb-think { 0%, 100% { scale: 0.94; filter: saturate(0.9) brightness(1); } 50% { scale: 1.02; filter: saturate(1.2) brightness(1.08); } }
@@ -1702,3 +1700,11 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 	.c-segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 	.c-seg { padding: 0 12px; }
 }
+
+/* Dictation (composer.ts): the mic stays lit and breathes while it listens. */
+.c-mic[data-on] { background: var(--color-error); color: #fff; border-color: transparent; animation: c-dictate 1.6s ease-in-out infinite; }
+@keyframes c-dictate { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-error) 18%, transparent); } }
+.c-input[data-dictating]::placeholder { color: var(--color-error); opacity: 0.8; }
+.c-memo[hidden] { display: none; }
+@media (max-width: 640px) { .c-memo { display: none; } }
+@media (prefers-reduced-motion: reduce) { .c-mic[data-on] { animation: none; } }

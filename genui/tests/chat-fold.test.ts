@@ -26,6 +26,16 @@ describe('foldThread', () => {
 		expect(words(foldThread(items))).toEqual(['user', 'thought', 'tool', 'agent', 'ui']);
 	});
 
+	test('a person\'s turn: the page\'s interface steps that are done are not rows; the block is', () => {
+		const failed = (name: string) => it({ kind: 'tool', callId: `c${n}`, title: `webacp: ${name}`, status: 'failed', content: [], own: name });
+		const running = (name: string) => it({ kind: 'tool', callId: `c${n}`, title: `webacp: ${name}`, status: 'in_progress', content: [], own: name });
+		const items = [user('quiz'), failed('ui_render'), own('ui_guide'), own('ui_render'), block('quiz', 'Quiz'), own('set_conversation_title'), tool('Write notes.md'), agent('Answer below.')];
+		expect(words(foldThread(items))).toEqual(['user', 'ui', 'tool', 'agent']);
+		// A failure never fixed in its turn, and a step still running, stay.
+		const later = [user('again'), failed('ui_render'), agent('I could not draw it.'), user('next'), running('ui_render')];
+		expect(words(foldThread(later))).toEqual(['user', 'tool', 'agent', 'user', 'tool']);
+	});
+
 	test('streaming over a pinned window reads the window, not the hidden history', () => {
 		const list = Array.from({ length: 5000 }, (_, i) => i % 2 ? agent('reply') : user('question'));
 		const first = { at: 4880, id: list[4880]!.id }; // already requested one earlier page

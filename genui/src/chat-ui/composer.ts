@@ -89,8 +89,9 @@ export function createComposer(ctx: Ctx): ComposerView {
 	el.append(picker, camera);
 
 	// ---- the bar -----------------------------------------------------------------
-	const more = iconButton('plus', s.attach, () => openSheet(ctx, more, { files: () => picker.click(), camera: () => camera.click() }), 'c-round c-more');
+	const more = iconButton('plus', s.attach, () => openSheet(ctx, more, { files: () => picker.click(), camera: () => camera.click(), ...(conv().voice.canDictate.peek() ? { voice: () => void recordMessage() } : {}) }), 'c-round c-more');
 	const attach = iconButton('paperclip', s.attach, () => picker.click(), 'c-round c-attach');
+	const memo = iconButton('audio-waveform', s.record, () => void recordMessage(), 'c-round c-memo');
 	const options = iconButton('sliders-horizontal', s.conversationOptions, () => {
 		const open = openOptionsPanel() ?? openFolderPanel();
 		if (open) return open.close(true);
@@ -104,14 +105,21 @@ export function createComposer(ctx: Ctx): ComposerView {
 	optionsBadge.hidden = true;
 	options.append(optionsBadge);
 	const actions = h('div', 'c-actions');
-	bar.append(more, attach, options, actions);
+	bar.append(more, attach, memo, options, actions);
 	scope.add(() => (openOptionsPanel()?.close(), openFolderPanel()?.close()));
 	const send = iconButton('arrow-up', s.send, () => submit(), 'c-send');
 	const queue = iconButton('clock', s.queuePrompt, () => submit(), 'c-send c-queue-send');
 	queue.append(h('span', '', s.queuePrompt));
 	const stop = iconButton('square', s.stop, () => conv().cancel(), 'c-round c-stop', 14);
 	const opening = signal<{ cv: Conversation } | null>(null);
+	// The mic: dictation into the box when the computer can write down what is said (`voice-dictate`),
+	// else a voice message. With dictation, a voice message has its own button (and tile on phones).
 	const mic = iconButton('mic', s.record, async () => {
+		const cv = conv();
+		if (cv.voice.canDictate.peek()) return toggleDictation(cv);
+		await recordMessage();
+	}, 'c-round c-mic');
+	async function recordMessage() {
 		const request = { cv: conv() };
 		opening.set(request);
 		// The trigger is now hidden. Keep Escape available even after a pointer click.
@@ -121,7 +129,28 @@ export function createComposer(ctx: Ctx): ComposerView {
 		} finally {
 			if (opening.peek() === request) opening.set(null);
 		}
-	}, 'c-round c-mic');
+	}
+
+	// ---- dictation: the words arrive in the box as they are said ----
+	let dictBase = '';
+	let dictSaid = '';
+	/** Two pieces of text joined as they are written: a space between words of spaced scripts, none for CJK. */
+	const joinWords = (a: string, b: string) => {
+		if (!a) return b;
+		if (!b) return a;
+		const cjk = /[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/;
+		return cjk.test(a.at(-1)!) || cjk.test(b[0]!) || /\s$/.test(a) ? a + b : `${a} ${b}`;
+	};
+	function toggleDictation(cv: Conversation) {
+		if (cv.voice.dictation.peek()) return void cv.voice.dictate(false);
+		dictBase = input.value.replace(/\s+$/, '');
+		dictSaid = '';
+		void cv.voice.dictate(true, (text) => {
+			dictSaid = joinWords(dictSaid, text);
+			setDraft(joinWords(dictBase, dictSaid));
+		});
+		input.focus({ preventScroll: true });
+	}
 	const talk = iconButton('audio-lines', s.voiceConversation, () => {
 		void conv().voice.converse(true);
 		voiceRow.focus({ preventScroll: true });
@@ -170,6 +199,7 @@ export function createComposer(ctx: Ctx): ComposerView {
 
 	function submit() {
 		if (!hasDraft() || !canSend()) return;
+		if (c.voice.dictation.peek()) void c.voice.dictate(false);
 		const text = input.value;
 		setDraft('');
 		c.recall.reset();
@@ -210,6 +240,8 @@ export function createComposer(ctx: Ctx): ComposerView {
 	scope.on(input, 'input', () => {
 		grow();
 		draftText.set(!!input.value.trim());
+		// Typing takes over from dictation.
+		if (c.voice.dictation.peek()) void c.voice.dictate(false);
 	});
 	scope.on(input, 'paste', (e: ClipboardEvent) => {
 		const files = [...(e.clipboardData?.files ?? [])];
@@ -267,10 +299,20 @@ export function createComposer(ctx: Ctx): ComposerView {
 		sc.effect(() => {
 			const indicator = cv.indicator.get();
 			const agent = cv.agentName.get() || cv.agent.get()?.name || s.yourAgent;
-			const words =
-				indicator === 'unpaired' ? s.placeholderUnpaired : indicator === 'offline' ? s.placeholderOffline : (localized(ctx.app.chat?.placeholder, ctx.lang) ?? t(s.placeholder, { agent }));
+			const words = cv.voice.dictation.get()
+				? s.dictating
+				: indicator === 'unpaired' ? s.placeholderUnpaired : indicator === 'offline' ? s.placeholderOffline : (localized(ctx.app.chat?.placeholder, ctx.lang) ?? t(s.placeholder, { agent }));
 			input.placeholder = words;
 		});
+		// dictation: what is being said shows at the end of the draft until it is final
+		sc.effect(() => {
+			const d = cv.voice.dictation.get();
+			input.toggleAttribute('data-dictating', !!d);
+			if (!d) return;
+			if (d.phase === 'listening') setDraft(joinWords(joinWords(dictBase, dictSaid), d.partial));
+			if (d.phase === 'error' && d.problem) ctx.toast(d.problem, 'error');
+		});
+		sc.add(() => void cv.voice.dictate(false));
 		// attachments
 		sc.effect(() => {
 			const list = cv.draftAttachments.get();
@@ -354,8 +396,16 @@ export function createComposer(ctx: Ctx): ComposerView {
 				queue.title = label;
 			}
 			send.disabled = queue.disabled = !paired;
-			mic.disabled = talk.disabled = !online;
-			setChildren(actions, busy ? (draft ? [stop, queue] : [stop]) : draft ? [send] : [mic, talk]);
+			mic.disabled = talk.disabled = memo.disabled = !online;
+			const dictating = cv.voice.dictation.get();
+			const canDictate = cv.voice.canDictate.get();
+			memo.hidden = !canDictate;
+			const micLabel = dictating ? s.dictateStop : canDictate ? s.dictate : s.record;
+			if (mic.title !== micLabel) (mic.title = micLabel), mic.setAttribute('aria-label', micLabel);
+			mic.toggleAttribute('data-on', !!dictating);
+			mic.setAttribute('aria-pressed', String(!!dictating));
+			// Dictating: its stop stays beside Send (the words already make a draft).
+			setChildren(actions, dictating ? (draft ? [mic, busy ? queue : send] : [mic]) : busy ? (draft ? [stop, queue] : [stop]) : draft ? [send] : [mic, talk]);
 		});
 		// a voice message being recorded, and a voice conversation: their rows are
 		// built once when they start and only patched while they run. The engine

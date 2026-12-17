@@ -68,10 +68,11 @@ export function foldThread(items: readonly Item[], from = 0): ThreadRow[] {
 	}
 	const rows: ThreadRow[] = [];
 	let i = groupStart(items, from);
+	const hidden = doneInterfaceSteps(items, i);
 	while (i < items.length) {
 		const item = items[i]!;
 		if (item.kind !== 'action') {
-			rows.push({ kind: 'item', key: `i${item.id}`, item, at: i });
+			if (!hidden.has(item.id)) rows.push({ kind: 'item', key: `i${item.id}`, item, at: i });
 			i++;
 			continue;
 		}
@@ -101,4 +102,31 @@ export function foldThread(items: readonly Item[], from = 0): ThreadRow[] {
 		}
 	}
 	return rows;
+}
+
+/** Steps that only drew or read what the person sees: once done, the block itself is what they did. */
+const INTERFACE_STEPS: ReadonlySet<string> = new Set(['ui_render', 'ui_patch', 'ui_get', 'ui_guide', 'ui_toast', 'set_conversation_title']);
+
+/**
+ * In a person's turn, the page's own interface steps that are done are not shown one by one:
+ * finished ones, and failed ones the agent then did again successfully in the same turn (a
+ * rejected render it fixed). Running ones and failures it never fixed stay.
+ */
+export function doneInterfaceSteps(items: readonly Item[], from = 0): Set<number> {
+	const hide = new Set<number>();
+	let failed = new Map<string, number[]>();
+	// Only the window, from the start of the turn it begins in (a long thread is not read whole).
+	let start = Math.min(from, items.length);
+	while (start > 0 && !startsTurn(items[start]!)) start--;
+	for (let i = start; i < items.length; i++) {
+		const item = items[i]!;
+		if (startsTurn(item)) failed = new Map();
+		if (item.kind !== 'tool' || !item.own || !INTERFACE_STEPS.has(item.own)) continue;
+		if (item.status === 'completed') {
+			hide.add(item.id);
+			for (const id of failed.get(item.own) ?? []) hide.add(id);
+			failed.delete(item.own);
+		} else if (item.status === 'failed') failed.set(item.own, [...(failed.get(item.own) ?? []), item.id]);
+	}
+	return hide;
 }

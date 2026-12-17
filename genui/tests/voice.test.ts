@@ -947,6 +947,8 @@ describe('long pauses are sent short (less to send and transcribe)', () => {
 /** The page as only microphone and speaker: the computer takes calls. */
 function callSetup() {
 	let pcm: ((s: Int16Array) => void) | undefined;
+	let lost: (() => void) | undefined;
+	let opened = 0;
 	const mic = { closed: false, level: () => 0.2, record: () => ({}) as any, close: () => void (mic.closed = true) };
 	const player = {
 		played: [] as [string, number][],
@@ -967,6 +969,9 @@ function callSetup() {
 	const calls: any[] = [];
 	const t = setup(async (options) => {
 		pcm = options?.pcm;
+		lost = options?.lost;
+		opened++;
+		mic.closed = false;
 		return mic;
 	}, 'auto');
 	t.hub.voicePause = signal(1.5);
@@ -975,7 +980,7 @@ function callSetup() {
 	t.c.startCall = async (settings: unknown) => { calls.push(settings); };
 	t.c.callNotify = (method: string, params: unknown = {}) => void notes.push([method, params]);
 	const samples = (v: number) => new Int16Array(512).fill(v);
-	return { ...t, mic, player, notes, calls, feed: (s: Int16Array) => pcm?.(s), samples, tick: () => t.run(1) };
+	return { ...t, mic, player, notes, calls, feed: (s: Int16Array) => pcm?.(s), samples, tick: () => t.run(1), lose: () => lost?.(), opened: () => opened };
 }
 
 async function activeCall() {
@@ -1183,3 +1188,95 @@ describe('a voice call on the computer: the page only sends the microphone and p
 		expect(u.mic.closed && u.player.closed).toBe(true);
 	});
 });
+
+describe('dictation into the message box (a call that only writes down, voice-dictate)', () => {
+	async function dictating() {
+		const u = callSetup();
+		(u.voice as any).canDictate = signal(true);
+		const put: string[] = [];
+		await u.voice.dictate(true, (text) => put.push(text));
+		return { ...u, put };
+	}
+
+	test('it asks the computer to dictate, sends the microphone, shows what is being said, and hands each phrase over', async () => {
+		const u = await dictating();
+		expect(u.calls).toEqual([{ pause: 1.5, endOn: 'pause', dictate: true }]);
+		expect(u.voice.dictation.peek()).toEqual({ phase: 'listening', partial: '', problem: '' });
+		u.feed(u.samples(5));
+		u.feed(u.samples(5));
+		expect(u.notes.map(([m]) => m)).toEqual(['_webacp/voice/hear']);
+		u.voice.callNote('_webacp/voice/partial', { text: '今天我们' });
+		expect(u.voice.dictation.peek()?.partial).toBe('今天我们');
+		u.voice.callNote('_webacp/voice/heard', { text: '今天我们练习一下。', dictated: true });
+		expect(u.put).toEqual(['今天我们练习一下。']);
+		expect(u.voice.dictation.peek()?.partial).toBe('');
+		// Nothing is read aloud and no call view starts.
+		expect(u.voice.conversation.peek()).toBeNull();
+	});
+
+	test('stopping hangs up and releases the microphone; a voice call ends dictation first', async () => {
+		const u = await dictating();
+		await u.voice.dictate(false);
+		expect(u.notes.at(-1)).toEqual(['_webacp/voice/hangup', {}]);
+		expect(u.mic.closed).toBe(true);
+		expect(u.voice.dictation.peek()).toBeNull();
+		const v = await dictating();
+		await v.voice.converse(true);
+		expect(v.voice.dictation.peek()).toBeNull();
+		expect(v.notes.some(([m]) => m === '_webacp/voice/hangup')).toBe(true);
+	});
+
+	test('not offered by a computer that cannot: nothing starts', async () => {
+		const u = callSetup();
+		(u.voice as any).canDictate = signal(false);
+		await u.voice.dictate(true, () => {});
+		expect(u.calls).toEqual([]);
+		expect(u.voice.dictation.peek()).toBeNull();
+	});
+});
+
+describe('a call keeps going on a phone', () => {
+	test('the system takes the microphone (the phone locked or rang): it opens again and the call goes on', async () => {
+		const u = await activeCall();
+		expect(u.opened()).toBe(1);
+		u.lose();
+		await settle();
+		await settle();
+		expect(u.opened()).toBe(2);
+		expect(u.voice.conversation.peek()?.phase).toBe('listening');
+		expect(u.notes.some(([m]) => m === '_webacp/voice/hangup')).toBe(false);
+		expect(u.calls.length).toBe(1);
+	});
+
+	test('the computer has no call for this page any more (webacp restarted): called again, three times a minute at most', async () => {
+		const u = await activeCall();
+		for (let i = 0; i < 3; i++) {
+			u.voice.callNote('_webacp/voice/ended', { reason: 'There is no call on this connection' });
+			await settle();
+			expect(u.voice.conversation.peek()?.phase).toBe('listening');
+		}
+		expect(u.calls.length).toBe(4);
+		u.voice.callNote('_webacp/voice/ended', { reason: 'There is no call on this connection' });
+		await settle();
+		expect(u.voice.conversation.peek()).toBeNull();
+	});
+
+	test('the connection drops mid-call: offline shown; back online, the call starts again by itself', async () => {
+		const u = await activeCall();
+		(u.c as any).status.set('offline');
+		u.voice.disconnected();
+		expect(u.voice.conversation.peek()?.phase).toBe('error');
+		(u.c as any).status.set('online');
+		u.voice.reconnected();
+		await settle();
+		await settle();
+		expect(u.voice.conversation.peek()?.phase).toBe('listening');
+		expect(u.calls.length).toBe(2);
+		// Hung up by the person: nothing comes back.
+		u.voice.stop();
+		u.voice.reconnected();
+		await settle();
+		expect(u.voice.conversation.peek()).toBeNull();
+	});
+});
+

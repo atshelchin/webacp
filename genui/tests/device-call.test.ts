@@ -130,7 +130,7 @@ describe('a voice call on the computer: the conversation', () => {
 		expect(c.voice.conversation.peek()?.phase).toBe('listening');
 	});
 
-	test('losing the connection releases both devices; retry waits for a connection and another tap', async () => {
+	test('losing the connection releases both devices; back online the call starts again by itself', async () => {
 		const { c, mics, closed, world, env } = await withMic();
 		await c.voice.converse(true);
 		world.conns.at(-1)!.dropped();
@@ -142,9 +142,8 @@ describe('a voice call on the computer: the conversation', () => {
 		expect(mics).toHaveLength(1);
 		env.fire('online');
 		await until(() => c.status.peek() === 'online');
-		expect(c.voice.conversation.peek()?.phase).toBe('error');
-		c.voice.tap();
-		await until(() => c.voice.conversation.peek()?.phase === 'listening');
+		// Back online, the call the drop cut starts again by itself (the person never hung up).
+		await until(() => c.voice.conversation.peek()?.phase === 'listening', 'the call again');
 		expect(mics).toHaveLength(2);
 		expect(mics[1].closed).toBe(false);
 	});
@@ -227,6 +226,16 @@ describe('a voice call on the computer: the conversation', () => {
 		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/heard', params: { turn: 't9', text: '不行' } });
 		await until(() => c.items.peek().at(-1)?.kind === 'user', 'their words');
 		expect(c.items.peek().at(-1)).toMatchObject({ kind: 'user', text: '不行' });
+	});
+
+	test('dictated words go to the box, never to the agent as a turn', async () => {
+		const { c, world } = await ready({ calls: true });
+		await c.startCall({ pause: 1.5, endOn: 'pause', dictate: true });
+		const conn = world.conns.at(-1)!;
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/heard', params: { text: 'note to self', dictated: true } });
+		await Bun.sleep(30);
+		expect(c.items.peek().some((i) => i.kind === 'user')).toBe(false);
+		expect(c.busy.peek()).toBe(false);
 	});
 
 	test('hostile call notifications never throw', async () => {

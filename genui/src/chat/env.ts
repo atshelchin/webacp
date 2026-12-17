@@ -1,4 +1,5 @@
 // The browser behind the engine's seams (`ChatEnv`). Tests replace any part.
+import { tapAudio } from './cues.ts';
 import type { Json } from '../core/protocol.ts';
 import { openScanner, scannerAvailable } from '../scan/scan.ts';
 import { createStorage } from '../storage.ts';
@@ -165,7 +166,7 @@ export function browserEnv(appId: string): ChatEnv {
 		shrinkImage: (source, maxSide, quality) => browserCodec.shrink(source, maxSide, quality),
 		// The voice chunk comes with the first use of the microphone or the speaker.
 		openMic: async (options) => (await loadVoiceKit()).openBrowserMic(options),
-		callPlayer: async () => new (await loadVoiceKit()).PcmPlayer(),
+		callPlayer: async () => new (await loadVoiceKit()).PcmPlayer(tapAudio() ?? undefined),
 		audio: lazyAudio(language),
 		download(name, mime, data) {
 			const url = URL.createObjectURL(typeof data === 'string' ? new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: mime }) : data);

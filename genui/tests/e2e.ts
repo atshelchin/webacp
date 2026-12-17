@@ -278,7 +278,7 @@ async function chatPage(page: Page, url: string, world: World, sub3: Awaited<Ret
 		if (!unix.includes(code) || !windows.includes(code) || !installed.includes(code) || !windows.startsWith('irm')) throw new Error(`commands: ${unix} | ${windows} | ${installed}`);
 	});
 	await step('approval on the computer → the check code notice; connected, end-to-end encrypted', async () => {
-		await page.waitFor(`/Check code \\d{3}\\s\\d{3}/.test(${text('.c-check')} ?? '')`, 'check code', 10_000);
+		await page.waitFor(`/check code \\d{3}\\s\\d{3}/i.test(${text('.c-check')} ?? '')`, 'check code', 10_000);
 		await page.waitFor(connected, 'Online · Encrypted', 10_000);
 	});
 	await step('the empty conversation: greeting, suggestions, the composer in the middle', async () => {
@@ -611,7 +611,8 @@ async function twoBrowsers(page: Page, url: string, sub3: Awaited<ReturnType<typ
 			throw new Error(`${e.message}: ${JSON.stringify(state)}`);
 		});
 		await page.waitFor(`!document.querySelector('.c-stop')`, 'turn over', 15_000);
-		await page.waitFor(exists('.c-tool[data-own][data-status=failed]'), 'the refused render');
+		// The refused render the agent then fixed is not a row of its own: the block it drew is what shows.
+		await page.waitFor(`${exists('.c-block [data-id=answer]')} && !${exists('.c-tool[data-own][data-status=failed]')}`, 'the block, not the refused render');
 		await page.click('.c-block [data-id=answer] input');
 		await page.type('I learn every day');
 		await page.key('Enter');

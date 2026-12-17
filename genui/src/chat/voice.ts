@@ -244,6 +244,12 @@ export async function openBrowserMic(options: MicOptions = {}): Promise<MicLike>
 	};
 	// Leaving the page always releases the microphone (and the browser's recording indicator).
 	globalThis.addEventListener?.('pagehide', close);
+	// The system took it away (a phone locked or rang, another app): say so once, closed.
+	stream.getAudioTracks()[0]?.addEventListener('ended', () => {
+		if (closed) return;
+		close();
+		options.lost?.();
+	});
 	const floats = typeof analyser.getFloatTimeDomainData === 'function' ? new Float32Array(analyser.fftSize) : null;
 	const bytes = new Uint8Array(analyser.fftSize);
 	const samples = floats ?? new Float32Array(analyser.fftSize);
@@ -1057,8 +1063,12 @@ export class PcmPlayer {
 	/** The sentence each stream is saying, as its pieces come (a sentence's first piece carries its text). */
 	#sentence = new Map<string, string>();
 
-	constructor() {
-		this.#context = new AudioContext();
+	/** Its own context, closed with it; else one made in the tap that started the call (iOS lets only those play). */
+	#own: boolean;
+
+	constructor(context?: AudioContext) {
+		this.#own = !context;
+		this.#context = context ?? new AudioContext();
 		this.#gain = this.#context.createGain();
 		this.#analyser = this.#context.createAnalyser();
 		this.#analyser.fftSize = 512;
@@ -1144,6 +1154,7 @@ export class PcmPlayer {
 
 	close() {
 		this.flush();
-		this.#context.close().catch(() => {});
+		if (this.#own) this.#context.close().catch(() => {});
+		else (this.#gain.disconnect(), this.#analyser.disconnect());
 	}
 }

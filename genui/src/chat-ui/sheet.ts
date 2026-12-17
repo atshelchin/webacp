@@ -7,7 +7,7 @@ import type { Ctx } from './context.ts';
 import { h, icon } from './dom.ts';
 import { dragToClose } from './sheet-drag.ts';
 
-export function openSheet(ctx: Ctx, anchor: HTMLElement, actions: { files(): void; camera(): void }): void {
+export function openSheet(ctx: Ctx, anchor: HTMLElement, actions: { files(): void; camera(): void; voice?(): void }): void {
 	const { s } = ctx;
 	const d = h('dialog', 'c-sheet c-attach-sheet');
 	d.setAttribute('aria-label', s.attach);
@@ -24,6 +24,7 @@ export function openSheet(ctx: Ctx, anchor: HTMLElement, actions: { files(): voi
 		return b;
 	};
 	const tiles = h('div', 'c-tiles', tile('paperclip', s.files, actions.files), tile('camera', s.camera, actions.camera));
+	if (actions.voice) tiles.append(tile('audio-waveform', s.voiceMessageShort, actions.voice));
 	if (scannerAvailable()) tiles.append(tile('scan-line', s.scanQr, () => void scan()));
 	const grabber = h('button', 'c-grabber');
 	grabber.type = 'button';

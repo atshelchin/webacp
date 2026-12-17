@@ -540,6 +540,18 @@ export interface Voice {
 	readonly needsChat: ReadonlySignal<boolean>;
 	/** Read on every animation frame by the call's picture: the mic's and the computer's voice levels (0–1), and the sentence being said. */
 	live(): { mic: number; out: number; saying: string };
+	/** The computer can write down what is said, for the message box (`voice-dictate`). */
+	readonly canDictate: ReadonlySignal<boolean>;
+	/** Dictation into the message box, or null. `partial`: what is being said now, not final yet. */
+	readonly dictation: ReadonlySignal<DictationState | null>;
+	/** Start dictating (from a tap): each finished phrase goes to `put`; or stop. */
+	dictate(on: boolean, put?: (text: string) => void): Promise<void>;
+}
+
+export interface DictationState {
+	phase: 'starting' | 'listening' | 'error';
+	partial: string;
+	problem: string;
 }
 
 // ---- Conversation ------------------------------------------------------------------------
@@ -1221,6 +1233,8 @@ export interface MicOptions {
 	pcm?(samples: Int16Array): void;
 	/** Those samples cannot come (no AudioWorklet, its script did not load). */
 	failed?(error: unknown): void;
+	/** The system took the microphone away (a phone locked, a phone call, another app): it is closed. */
+	lost?(): void;
 }
 
 export interface MicLike {

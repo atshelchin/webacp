@@ -772,7 +772,7 @@ await runChatPage({
 	// ---- small fixes ----------------------------------------------------------------------------------------
 	await check('settings: Activity lists the most recent first; tool switches show the tool name, not the agent\'s English description', async () => {
 		await T('T.toolLog([["ui_render", "newest"], ["notify", "middle"], ["take_photo", "oldest"]])');
-		await press('.c-side-row:nth-of-type(3)');
+		await press('.c-side-bottom > button.c-side-row:last-of-type');
 		await page.waitFor('T.visible(".c-settings .c-activity-row") === 3', 'activity');
 		const details = await T<string[]>('T.texts(".c-activity-detail")');
 		assert(details.join() === 'newest,middle,oldest', details.join());

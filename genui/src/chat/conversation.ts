@@ -1310,7 +1310,8 @@ export class ConversationImpl implements Conversation {
 			this.#retry = 0;
 			this.#recheck = false;
 			this.reconnecting.set(false);
-			void this.#loadInfo(mine); // again after a device restart: it may be a newer version
+			// Again after a device restart: it may be a newer version. Then a call cut by the drop starts again.
+			void Promise.resolve(this.#loadInfo(mine)).then(() => this.voice.reconnected(), () => {});
 			return;
 		}
 		this.voice.disconnected();
@@ -1392,6 +1393,8 @@ export class ConversationImpl implements Conversation {
 					return this.#voiceTranscript(params);
 				// A voice call (webacp docs/notes/voice-call.md).
 				case '_webacp/voice/heard':
+					// Dictation: the words go to the message box, not to the agent.
+					if (params?.dictated === true) return this.voice.callNote(method, params);
 					// "可以" / "no" while the agent waits for a permission: that answers it, the words do not go on.
 					if (this.#answeredAloud(params)) return this.voice.callNote(method, {});
 					if (params?.queued !== true) this.#callHeard(params);
@@ -1736,15 +1739,34 @@ export class ConversationImpl implements Conversation {
 	 * Starts (or retunes) the call in this conversation's session, made first if need be;
 	 * the guide, when due, goes with the first turn.
 	 */
-	async startCall(settings: { pause: number; endOn: 'pause' | 'tap' }, call?: CallStart) {
+	async startCall(settings: { pause: number; endOn: 'pause' | 'tap'; dictate?: boolean }, call?: CallStart) {
 		await this.#ensureSession();
 		if (call?.ended) return;
 		const conn = this.#conn;
 		const sessionId = this.sessionId.peek();
 		if (!conn || !sessionId) throw new Error(this.s.notConnected);
 		if (call) call.requested = true;
-		await conn.request('_webacp/voice/call', { sessionId, ...settings });
-		if (call?.ended) return;
+		try {
+			await conn.request('_webacp/voice/call', { sessionId, ...settings });
+		} catch (error) {
+			// The agent went away under us (webacp restarted or updated on the computer): reopen the
+			// same session and call again, once (as a prompt does).
+			if (!/No agent is running/.test(message(error)) || call?.ended) throw error;
+			const restored = { sessionId, agent: this.agentId.peek(), cwd: this.cwd.peek() };
+			batch(() => {
+				this.phase.set('idle');
+				this.sessionId.set('');
+			});
+			await this.#exclusive(async () => {
+				await this.#reopen(restored);
+				if (this.phase.peek() === 'idle') await this.#startSession();
+			});
+			if (call?.ended) return;
+			const again = this.sessionId.peek();
+			if (!again || !this.#conn) throw error;
+			await this.#conn.request('_webacp/voice/call', { sessionId: again, ...settings });
+		}
+		if (call?.ended || settings.dictate) return;
 		const guide = this.#guideBlocks();
 		if (guide) await conn.request('_webacp/voice/next', { prompt: guide });
 	}
