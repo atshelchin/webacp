@@ -1882,7 +1882,8 @@ mod tests {
     #[test]
     fn dictation_gives_the_page_text_and_the_agent_nothing() {
         let mut c = Call::new("s1".into(), 7, &json!({ "dictate": true }));
-        c.queue.push_back(("明天上午九点开会".into(), Some("zh".into())));
+        c.queue
+            .push_back(("明天上午九点开会".into(), Some("zh".into())));
         let out = c.flush();
         assert_eq!(
             out,
@@ -1893,7 +1894,9 @@ mod tests {
         );
         assert!(c.prompt.is_none(), "no prompt for the agent");
         // The agent's own turn neither holds the floor nor is read aloud.
-        c.page_prompt(&json!({ "id": 1, "method": "session/prompt", "params": { "sessionId": "s1" } }));
+        c.page_prompt(
+            &json!({ "id": 1, "method": "session/prompt", "params": { "sessionId": "s1" } }),
+        );
         assert!(!c.floor(false).agent);
         assert!(c.agent_said(&chunk("s1", "Hello there.")).is_empty());
         assert!(c.tap().is_empty(), "a tap with nothing said stops nothing");

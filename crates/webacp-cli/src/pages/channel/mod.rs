@@ -223,6 +223,7 @@ pub fn spawn(
             changed_due: None,
             revoked: false,
             call: None,
+            told_no_call: None,
             own_prompts: HashSet::new(),
             speaker: None,
         };
@@ -306,6 +307,8 @@ struct Channel {
     revoked: bool,
     /// The voice call on this channel (§3.8.1).
     call: Option<crate::speech::call::Call>,
+    /// When a page sending audio with no call here was last told so (`_webacp/voice/ended`).
+    told_no_call: Option<std::time::Instant>,
     /// The device's own prompts (a call's turns) still unanswered: their
     /// answers stay here, also after the call ended.
     own_prompts: HashSet<String>,

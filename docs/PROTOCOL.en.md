@@ -698,7 +698,7 @@ A non-empty `speech.call` in `_webacp/info` (`{"rate": 16000}`) means calls are 
 - `_webacp/voice/tap`: the person tapped: if they spoke, that counts as finished; if not, it counts as interrupting (stops the reading and the agent's turn).
 - `_webacp/voice/mute {on}`: mute: everything heard is dropped and nothing is judged.
 - `_webacp/voice/next {prompt}`: content blocks for the next turn only (for example what was just selected on the page).
-- `_webacp/voice/hangup`: ends the call and stops what is being read. The device ends it by itself when the page leaves or the agent exits (for the latter it sends `_webacp/voice/ended {reason}`).
+- `_webacp/voice/hangup`: ends the call and stops what is being read. The device ends it by itself when the page leaves or the agent exits (for the latter it sends `_webacp/voice/ended {reason}`). When `hear` arrives on a connection with no call (say webacp restarted and the relay put the page back on this channel), the device also sends `_webacp/voice/ended {reason}` (unreleased; at most every two seconds), so the page calls again.
 
 **What the device sends.**
 

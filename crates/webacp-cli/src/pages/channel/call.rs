@@ -76,8 +76,20 @@ impl Channel {
                 );
             }
             "_webacp/voice/hear" => {
-                // Audio after the call ended (on its way meanwhile): nothing to hear it.
+                // Audio with no call here: on its way when the call ended, or a page still in a call this
+                // device does not have (webacp restarted, the relay put the page back on the channel).
+                // Say so, now and then, so a page in a call calls again.
                 let Some(call) = self.call.as_mut() else {
+                    if self
+                        .told_no_call
+                        .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2))
+                    {
+                        self.told_no_call = Some(std::time::Instant::now());
+                        self.notify_page(
+                            "_webacp/voice/ended",
+                            json!({ "reason": "There is no call on this connection" }),
+                        );
+                    }
                     return Ok(json!({}));
                 };
                 call.hear(params).map_err(|e| (INVALID_PARAMS, e))?

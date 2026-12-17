@@ -89,6 +89,11 @@
 		mic = source;
 		try {
 			if (!(await source.open()) || mic !== source) return;
+			// A phone stops the microphone when the page goes to the background or a phone call comes in.
+			source.stream?.getAudioTracks()[0]?.addEventListener('ended', () => {
+				if (mic === source) void restart();
+			});
+			void keepAwake();
 			if (hasDeviceCall) {
 				await chat.speech.startDeviceCall({ pause, bargeIn, wakeWord: activeWake });
 				if (mic !== source) return;
@@ -262,8 +267,70 @@
 		stopBrowserWakeRecognizer();
 	}
 
+	// ---- Keeping the call alive on phones ------------------------------------
+	let awake: WakeLockSentinel | null = null;
+	let restarting = false;
+
+	/** The screen stays on while talking, as in a phone call (where the browser can). */
+	async function keepAwake() {
+		if (awake || document.visibilityState !== 'visible' || !('wakeLock' in navigator)) return;
+		try {
+			awake = await navigator.wakeLock.request('screen');
+			awake.addEventListener('release', () => (awake = null));
+		} catch {}
+	}
+
+	/** The microphone or the connection was lost: open it again and call again, the screen as it was. */
+	async function restart() {
+		if (restarting) return;
+		restarting = true;
+		try {
+			releaseMic();
+			if (hasDeviceCall) chat.callActive = false;
+			phase = 'starting';
+			await start();
+		} finally {
+			restarting = false;
+		}
+	}
+
+	function onVisible() {
+		if (document.visibilityState !== 'visible' || phase === 'error') return;
+		void keepAwake();
+		const track = mic?.stream?.getAudioTracks()[0];
+		if (!restarting && mic && (!track || track.readyState === 'ended' || track.muted)) void restart();
+	}
+
+	// The connection dropped: the computer ended the call with it. Call again once the conversation is back
+	// (its session taken up again), not before: a second session on the channel would be refused.
+	// The computer ended the call by itself (`_webacp/voice/ended`: its agent exited, webacp restarted) while
+	// this screen is still a call: call again (with a new session when the agent is gone). Three times in
+	// half a minute, and it is an error the person sees, not a loop.
+	let callLost = $state(false);
+	let restarts: number[] = [];
+	$effect(() => {
+		if (chat.reconnecting || chat.status !== 'online') {
+			if (hasDeviceCall || chat.callActive) callLost = true;
+			return;
+		}
+		if (hasDeviceCall && !chat.callActive && !restarting && (phase === 'listening' || phase === 'muted')) callLost = true;
+		if (callLost && chat.phase !== 'starting' && phase !== 'error' && !restarting) {
+			callLost = false;
+			const now = Date.now();
+			restarts = [...restarts.filter((t) => now - t < 30_000), now];
+			if (restarts.length > 3) {
+				problem = t.callLost;
+				phase = 'error';
+				return releaseMic();
+			}
+			void restart();
+		}
+	});
+
 	function releaseMic() {
 		cancelAnimationFrame(frame);
+		void awake?.release().catch(() => {});
+		awake = null;
 		stopBrowserWakeRecognizer();
 		streamer?.close();
 		streamer = null;
@@ -425,6 +492,7 @@
 </script>
 
 <svelte:window onkeydown={onWindowKey} />
+<svelte:document onvisibilitychange={onVisible} />
 
 {#snippet orb(size: 'big' | 'small')}
 	<button

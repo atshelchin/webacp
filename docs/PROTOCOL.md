@@ -698,7 +698,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 - `_webacp/voice/tap`：这个人点了一下：说了话就算说完；没说话就当插话（停下朗读和 agent 这一轮）。
 - `_webacp/voice/mute {on}`：静音：听到的都扔掉，什么也不判断。
 - `_webacp/voice/next {prompt}`：只放进下一轮的内容块（比如页面上刚选中的东西）。
-- `_webacp/voice/hangup`：结束通话，停下正在念的。页面离开、agent 退出时设备自己结束（后者发 `_webacp/voice/ended {reason}`）。
+- `_webacp/voice/hangup`：结束通话，停下正在念的。页面离开、agent 退出时设备自己结束（后者发 `_webacp/voice/ended {reason}`）。连接上没有通话却收到 `hear`（比如 webacp 重启后 relay 把页面接回了这个频道）时，设备也发 `_webacp/voice/ended {reason}`（未发布；最多两秒一次），页面据此重新发起通话。
 
 **设备发的。**
 
