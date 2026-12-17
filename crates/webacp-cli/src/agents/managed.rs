@@ -265,6 +265,13 @@ async fn install(cfg: &Config, npm_agent: &NpmAgent, version: &str) -> anyhow::R
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
+    // npm has reported success for a tree missing dependencies (its command
+    // there, `@anthropic-ai/claude-agent-sdk` not): every session of that
+    // version then exited at once. Only a complete tree becomes current.
+    if let Err(e) = complete(cfg, &temp).await {
+        let _ = std::fs::remove_dir_all(&temp);
+        bail!("npm install {}@{version}: {e:#}", npm_agent.package);
+    }
     if target.exists() && !in_use(&target) {
         let _ = std::fs::remove_dir_all(&target);
     }
@@ -275,6 +282,32 @@ async fn install(cfg: &Config, npm_agent: &NpmAgent, version: &str) -> anyhow::R
     }
     crate::paths::replace(&base.join("current"), version.as_bytes())?;
     Ok(())
+}
+
+/// Whether every dependency in the tree at `prefix` is there (`npm ls`
+/// fails on a missing one; optional packages of other platforms are fine).
+async fn complete(cfg: &Config, prefix: &Path) -> anyhow::Result<()> {
+    let mut cmd = npm(cfg)?;
+    cmd.args(["ls", "--all", "--loglevel=error", "--prefix"])
+        .arg(prefix);
+    let out = tokio::time::timeout(VIEW_LIMIT, cmd.output())
+        .await
+        .context("npm ls took too long")??;
+    if out.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let missing: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.contains("missing"))
+        .take(3)
+        .collect();
+    let detail = if missing.is_empty() {
+        stderr.trim().to_string()
+    } else {
+        missing.join("; ")
+    };
+    bail!("the installed packages are incomplete: {detail}")
 }
 
 /// Remove the versions no running agent uses, but the newest two (the
@@ -333,7 +366,19 @@ async fn ensure(cfg: &Config, agent: &NpmAgent, background: bool) -> anyhow::Res
 async fn update(cfg: &Config, agent: &NpmAgent, background: bool) -> anyhow::Result<String> {
     let version = latest(cfg, &agent.package).await?;
     let have = installed(&cfg.home, agent);
-    if have.as_ref().is_none_or(|h| h.version != version) {
+    // The current version again when its tree is incomplete (installed
+    // before that was checked, or files removed since): its runs cannot start.
+    let broken = match &have {
+        Some(h) if h.version == version => match complete(cfg, &h.dir).await {
+            Ok(()) => false,
+            Err(e) => {
+                tracing::warn!(package = agent.package, version, "reinstalling: {e:#}");
+                true
+            }
+        },
+        _ => false,
+    };
+    if broken || have.as_ref().is_none_or(|h| h.version != version) {
         tracing::info!(
             package = agent.package,
             from = have.as_ref().map(|h| h.version.as_str()).unwrap_or("-"),
@@ -518,6 +563,7 @@ case "$1" in
     /bin/mkdir -p "$3/node_modules/.bin"
     echo '#!/bin/sh' > "$3/node_modules/.bin/acme"
     /bin/chmod +x "$3/node_modules/.bin/acme" ;;
+  ls) if [ -f "$5/broken" ]; then echo "npm error missing: dep@1, required by @acme/agent@1.0.0" >&2; exit 1; fi ;;
   *) exit 1 ;;
 esac
 "#,
@@ -544,7 +590,12 @@ esac
         let spec = &cfg.agents[0];
         let agent = spec.npm.as_ref().unwrap();
         let calls = root.join("calls");
-        for (step, expected) in [("view", "view\n"), ("install", "view\ninstall\n")] {
+        for (step, expected) in [
+            ("view", "view\n"),
+            ("install", "view\ninstall\n"),
+            // npm said it installed, but the tree is incomplete.
+            ("ls", "view\ninstall\nls\n"),
+        ] {
             let fail = root.join(format!("calls.fail-{step}"));
             std::fs::write(&fail, "").unwrap();
             let (_, _, _, manual) = tokio::join!(
@@ -561,7 +612,10 @@ esac
         }
         ready(&cfg, spec).await;
         assert!(installed(&cfg.home, agent).is_some());
-        assert_eq!(std::fs::read_to_string(calls).unwrap(), "view\ninstall\n");
+        assert_eq!(
+            std::fs::read_to_string(calls).unwrap(),
+            "view\ninstall\nls\n"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -586,7 +640,10 @@ esac
         assert!(spec.available(&cfg.env.path));
         tokio::join!(start(), start(), sweep(&cfg));
         start().await;
-        assert_eq!(std::fs::read_to_string(&calls).unwrap(), "view\ninstall\n");
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap(),
+            "view\ninstall\nls\n"
+        );
         let agent = spec.npm.as_ref().unwrap();
         let base = package_dir(&cfg.home, &agent.package);
         let leftover = base.join(".2.0.installing-other");
@@ -597,8 +654,22 @@ esac
             "an unchanged manual update skips cleanup"
         );
         assert_eq!(
-            std::fs::read_to_string(calls).unwrap(),
-            "view\ninstall\nview\n"
+            std::fs::read_to_string(&calls).unwrap(),
+            "view\ninstall\nls\nview\nls\n"
+        );
+
+        // A current version whose tree is incomplete is installed again.
+        let current = base.join("1.0.0");
+        std::fs::write(current.join("broken"), "").unwrap();
+        assert_eq!(install_now(&cfg, agent).await.unwrap(), "1.0.0");
+        assert!(
+            !current.join("broken").exists(),
+            "replaced by a complete tree"
+        );
+        assert!(installed(&cfg.home, agent).is_some());
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap(),
+            "view\ninstall\nls\nview\nls\nview\nls\ninstall\nls\n"
         );
 
         // No npm available: the original launch command remains usable.
