@@ -2,6 +2,7 @@
 	import { lang, ui } from '#lib/i18n.ts';
 	import { short } from '../chat/util.ts';
 	import Icon from '../ui/Icon.svelte';
+	import LogoMark from '#lib/LogoMark.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 
 	const PUBLIC_RELAY = 'wss://relay.webacp.dev';
@@ -14,6 +15,24 @@
 	const commands = $derived(chat.joining ? null : chat.commands);
 	const t = $derived(ui($lang).pairing);
 	const customRelay = $derived(chat.relay !== PUBLIC_RELAY);
+	// A phone pairs by scanning what `webacp link` shows on the computer; a terminal command is for the
+	// computer itself.
+	const touchQuery = typeof window !== 'undefined' ? window.matchMedia('(hover: none) and (pointer: coarse)') : null;
+	let touch = $state(touchQuery?.matches ?? false);
+	$effect(() => {
+		if (!touchQuery) return;
+		const update = () => (touch = touchQuery.matches);
+		touchQuery.addEventListener('change', update);
+		return () => touchQuery.removeEventListener('change', update);
+	});
+	const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+	async function share(command: string) {
+		try {
+			await navigator.share({ title: t.shareTitle, text: command });
+		} catch {
+			// dismissed
+		}
+	}
 
 	/** A relay's host, as the person would recognise it. */
 	const hostOf = (relay: string) => {
@@ -55,8 +74,9 @@
 	});
 </script>
 
-<div class="pair">
+<div class="pair" class:touch>
 	<div class="head-block">
+		<a class="wordmark" href="/" aria-label="webacp"><LogoMark size={18} /><span>webacp</span></a>
 		<h1>{chat.adding ? t.titleAdd : t.titleNew}</h1>
 		{#if customRelay}
 			<div class="relay-bar">
@@ -107,19 +127,24 @@
 		{@const command = commands[os]}
 		{@const copied = feedback?.command === command && feedback.copied}
 		<div class="panel-card steps">
+			<div class="tabs" role="group" aria-label="Operating system">
+				<button type="button" aria-pressed={os === 'unix'} class:on={os === 'unix'} onclick={() => (os = 'unix')}>macOS / Linux</button>
+				<button type="button" aria-pressed={os === 'windows'} class:on={os === 'windows'} onclick={() => (os = 'windows')}>Windows</button>
+			</div>
 			<p class="step-note">{t.pasteInto(os)}</p>
 			<div class="cmd-box">
-				<div class="cmd-head">
-					<div class="tabs" role="group" aria-label="Operating system">
-						<button type="button" aria-pressed={os === 'unix'} class:on={os === 'unix'} onclick={() => (os = 'unix')}>macOS / Linux</button>
-						<button type="button" aria-pressed={os === 'windows'} class:on={os === 'windows'} onclick={() => (os = 'windows')}>Windows</button>
-					</div>
-					<button type="button" class="copy-btn" onclick={() => copy(command)} aria-live="polite">
-						<Icon name={copied ? 'check' : 'copy'} size={14} /> {copied ? t.copied : t.copy}
-					</button>
-				</div>
 				<div class="cmd">
 					<code>{command}</code>
+				</div>
+				<div class="cmd-actions">
+					{#if touch && canShare}
+						<button type="button" class="copy-btn" onclick={() => share(command)}>
+							<Icon name="external" size={15} /> {t.share}
+						</button>
+					{/if}
+					<button type="button" class="copy-btn" onclick={() => copy(command)} aria-live="polite">
+						<Icon name={copied ? 'check' : 'copy'} size={15} /> {copied ? t.copied : t.copy}
+					</button>
 				</div>
 			</div>
 			{#if feedback?.command === command && !feedback.copied}
@@ -152,13 +177,36 @@
 				</button>
 			</div>
 
-			<div class="alt-actions">
+			<div class="alt-actions" class:scan-first={touch}>
 				<button type="button" class="secondary alt-btn" onclick={() => chat.beginPairing(chat.adding)} disabled={chat.signingIn}>
 					<Icon name="terminal" size={14} />
 					{chat.pairState === 'ended' ? t.connectAgain : t.connectPrimary}
 				</button>
 				<button type="button" class="secondary alt-btn" disabled={chat.signingIn} onclick={() => (scanning = true)}>
 					<Icon name="scan" size={14} /> {t.scanBtn}
+				</button>
+			</div>
+		{:else if touch}
+			<div class="primary-card scan-card">
+				<div class="scan-art" aria-hidden="true"><Icon name="scan" size={26} /></div>
+				<div class="card-title">{t.scanTitle}</div>
+				<p class="hint">{t.scanLeadBefore}<code>webacp link</code>{t.scanLeadAfter}</p>
+				<button type="button" class="start" disabled={chat.signingIn} onclick={() => (scanning = true)}>
+					<Icon name="scan" size={17} />
+					{t.scanBtn}
+				</button>
+			</div>
+			<div class="other-ways">
+				<p class="other-title">{t.otherWays}</p>
+				<button type="button" class="way" onclick={() => chat.signInWithWallet()} disabled={chat.signingIn}>
+					<Icon name="key" size={18} />
+					<span class="way-text"><strong>{chat.signingIn ? t.walletWaiting : t.walletBtn}</strong><small>{t.walletRowHint}</small></span>
+					<Icon name="chevron-right" size={16} />
+				</button>
+				<button type="button" class="way" onclick={() => chat.beginPairing(chat.adding)} disabled={chat.signingIn}>
+					<Icon name="terminal" size={18} />
+					<span class="way-text"><strong>{chat.pairState === 'ended' ? t.connectAgain : t.connectPrimary}</strong><small>{t.cmdRowHint}</small></span>
+					<Icon name="chevron-right" size={16} />
 				</button>
 			</div>
 		{:else}
@@ -230,6 +278,23 @@
 		display: grid;
 		gap: 8px;
 	}
+	/* The header above is empty before a computer is paired: say whose page this is, on phones. */
+	.wordmark {
+		display: none;
+		align-items: center;
+		gap: 8px;
+		margin-bottom: 6px;
+		color: var(--text);
+		text-decoration: none;
+		font-weight: 700;
+		font-size: 17px;
+		letter-spacing: -0.02em;
+	}
+	@media (max-width: 640px) {
+		.wordmark {
+			display: inline-flex;
+		}
+	}
 	h1 {
 		margin: 0;
 		font-size: clamp(24px, 4vw, 30px);
@@ -246,16 +311,30 @@
 		font-size: 12px;
 		color: var(--muted);
 	}
+	.relay-bar {
+		font-size: 13px;
+	}
 	.relay-pill {
-		font-family: var(--mono);
-		font-size: 11.5px;
+		font-size: 13px;
+		overflow-wrap: anywhere;
+	}
+	.relay-pill code,
+	.hint code,
+	.relay-hint code {
+		font-size: inherit;
 	}
 	.link-btn {
 		all: unset;
 		cursor: pointer;
 		color: var(--accent);
-		font-size: 12.5px;
+		font-size: 13px;
 		font-weight: 550;
+	}
+	.touch .link-btn,
+	.touch .link {
+		min-height: 44px;
+		display: inline-flex;
+		align-items: center;
 	}
 	.link-btn:hover {
 		text-decoration: underline;
@@ -334,6 +413,10 @@
 		gap: 10px;
 		flex-wrap: wrap;
 	}
+	.alt-actions.scan-first {
+		flex-direction: column-reverse;
+		align-items: stretch;
+	}
 	.alt-btn {
 		flex: 1;
 		min-width: 160px;
@@ -377,47 +460,80 @@
 		overflow: hidden;
 		background: var(--code-bg);
 	}
-	.cmd-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-		padding: 7px 10px;
-		background: var(--code-head);
-		border-bottom: 1px solid #2b2f3a;
-	}
+	/* Which computer: a segmented control, as wide as the card. */
 	.tabs {
-		display: inline-flex;
-		gap: 4px;
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 3px;
+		padding: 3px;
+		border-radius: 10px;
+		background: var(--panel);
+		border: 1px solid var(--line);
 	}
 	.tabs button {
 		all: unset;
 		cursor: pointer;
-		padding: 4px 10px;
-		border-radius: 4px;
-		font-family: var(--mono);
-		font-size: 11.5px;
-		color: var(--code-muted);
+		display: grid;
+		place-items: center;
+		min-height: 36px;
+		border-radius: 7px;
+		font-size: 14px;
+		white-space: nowrap;
+		color: var(--muted);
 	}
 	.tabs button.on {
-		background: #2b2f3a;
-		color: #fff;
+		background: var(--card);
+		color: var(--text);
 		font-weight: 600;
+		box-shadow: var(--shadow);
+	}
+	.touch .tabs button {
+		min-height: 40px;
+	}
+	.cmd-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
+		padding: 0 10px 10px;
 	}
 	.copy-btn {
 		display: inline-flex;
 		align-items: center;
-		gap: 5px;
-		padding: 4px 10px;
-		font-size: 12px;
-		border-radius: 4px;
-		background: transparent;
+		justify-content: center;
+		gap: 6px;
+		min-height: 36px;
+		padding: 0 14px;
+		font-size: 14px;
+		white-space: nowrap;
+		border-radius: 8px;
+		background: #2b2f3a;
 		border: 1px solid #393e4c;
 		color: var(--code-fg);
 	}
 	.copy-btn:hover {
-		background: #2b2f3a;
+		background: #343948;
 		border-color: #4f5669;
+	}
+	/* With a mouse: the command and its button side by side. */
+	.pair:not(.touch) .cmd-box {
+		display: flex;
+		align-items: center;
+	}
+	.pair:not(.touch) .cmd {
+		flex: 1;
+		min-width: 0;
+	}
+	.pair:not(.touch) .cmd-actions {
+		padding: 10px;
+		align-self: flex-start;
+	}
+	.touch .cmd-actions {
+		display: grid;
+		grid-auto-flow: column;
+		grid-auto-columns: 1fr;
+	}
+	.touch .copy-btn {
+		min-height: 44px;
 	}
 	.cmd {
 		padding: 12px 14px;
@@ -534,6 +650,85 @@
 		color: var(--muted);
 		font-size: 13px;
 	}
+	.touch .alt-btn,
+	.touch .start {
+		height: 48px;
+		font-size: 15px;
+		border-radius: 10px;
+	}
+	/* Phones: scanning first, the other ways as rows. */
+	.scan-card {
+		align-items: center;
+		text-align: center;
+		padding: 24px 20px 20px;
+	}
+	.scan-card .hint {
+		font-size: 14px;
+	}
+	.scan-card .start {
+		align-self: stretch;
+	}
+	.scan-art {
+		display: grid;
+		place-items: center;
+		width: 56px;
+		height: 56px;
+		border-radius: 16px;
+		background: var(--accent-soft);
+		color: var(--accent);
+	}
+	.other-ways {
+		display: grid;
+		gap: 8px;
+	}
+	.other-title {
+		margin: 4px 0 0;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--muted);
+	}
+	.way {
+		all: unset;
+		box-sizing: border-box;
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		min-height: 64px;
+		padding: 10px 14px 10px 16px;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: var(--card);
+		color: var(--muted);
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+	}
+	.way:active:not(:disabled) {
+		background: var(--hover);
+	}
+	.way:disabled {
+		opacity: 0.55;
+		cursor: default;
+	}
+	.way:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.way-text {
+		flex: 1;
+		min-width: 0;
+		display: grid;
+		gap: 2px;
+	}
+	.way-text strong {
+		font-size: 15px;
+		font-weight: 600;
+		color: var(--text);
+	}
+	.way-text small {
+		font-size: 13px;
+		line-height: 1.4;
+		color: var(--muted);
+	}
 	@media (max-width: 520px) {
 		.pair {
 			padding: 10px 0;
@@ -552,6 +747,15 @@
 		}
 		.waiting {
 			flex-wrap: wrap;
+		}
+		.hint {
+			font-size: 13.5px;
+		}
+		.step-note {
+			font-size: 14px;
+		}
+		.cmd code {
+			font-size: 13.5px;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {

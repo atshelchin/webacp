@@ -154,7 +154,7 @@
 </script>
 
 <div class="viewer" class:embed={link?.embed}>
-	<header>
+	{#if link}<header>
 		<strong title={link?.path}>{fileName}</strong>
 		{#if meta}<span class="meta">{formatSize(meta.size)}{meta.modified ? ` · ${new Date(meta.modified).toLocaleString()}` : ''}</span>{/if}
 		<span class="spacer"></span>
@@ -163,7 +163,7 @@
 		{#if phase === 'shown' && download}<a class="button" href={download} download={fileName}>{t.download}</a>{/if}
 		{#if link}<button class="link" onclick={copyLink}>{copied ? t.copied : t.copyLink}</button>{/if}
 		{#if link?.embed}<a class="link" href={fileLink(link)} target="_blank" rel="noopener">{t.openTab}</a>{/if}
-	</header>
+	</header>{/if}
 
 	<main>
 		{#if phase === 'loading'}
@@ -175,7 +175,15 @@
 				<button onclick={signIn}>{signedIn ? t.signInAgainBtn : t.signInBtn}</button>
 			</div>
 		{:else if phase === 'error'}
-			<p class="bad">{error}</p>
+			<div class="panel problem" role="alert">
+				<svg class="problem-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M9.5 13.5l5 5M14.5 13.5l-5 5" /></svg>
+				<p class="title">{link ? t.cantOpenTitle : t.noFileTitle}</p>
+				<p class="hint">{error}</p>
+				<div class="problem-actions">
+					{#if link}<button class="secondary" onclick={() => void load()}>{t.retry}</button>{/if}
+					{#if !link?.embed}<a class="button" href="/app">{t.openApp}</a>{/if}
+				</div>
+			</div>
 		{:else if kind === 'image'}
 			<img src={raw} alt={fileName} />
 		{:else if kind === 'video'}
@@ -300,6 +308,49 @@
 	}
 	.bad {
 		color: var(--bad);
+	}
+	/* No file, or it could not be opened: say so plainly, with a way on. */
+	.problem {
+		display: grid;
+		justify-items: center;
+		gap: 4px;
+		padding: 0 8px;
+	}
+	.problem-icon {
+		color: var(--muted);
+		margin-bottom: 8px;
+	}
+	.problem .hint {
+		margin: 0;
+		font-size: 14px;
+		line-height: 1.5;
+	}
+	.problem-actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 10px;
+		margin-top: 18px;
+	}
+	.problem-actions > * {
+		box-sizing: border-box;
+		display: inline-grid;
+		place-items: center;
+		min-height: 44px;
+		min-width: 132px;
+		padding: 0 18px;
+		border-radius: 10px;
+		font-size: 15px;
+		font-weight: 600;
+	}
+	.problem-actions .secondary {
+		font: inherit;
+		font-size: 15px;
+		font-weight: 600;
+		background: var(--card);
+		color: var(--text);
+		border: 1px solid var(--line);
+		cursor: pointer;
 	}
 	button,
 	.button {

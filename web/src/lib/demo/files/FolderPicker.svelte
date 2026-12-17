@@ -256,7 +256,7 @@
 		gap: 2px;
 		overflow-x: auto;
 		scrollbar-width: none;
-		color: var(--faint);
+		color: var(--muted);
 		flex: none;
 	}
 	.crumb {
