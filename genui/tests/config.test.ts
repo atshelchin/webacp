@@ -241,6 +241,10 @@ describe('contentSecurityPolicy', () => {
 		}
 	});
 
+	test('_headers: the app’s chunks (named by their content) are kept a year', () => {
+		expect(hostHeaders()).toContain('\n/app/assets/*\n  Cache-Control: public, max-age=31536000, immutable');
+	});
+
 	test('withCsp puts the meta right after the charset and refuses a page with its own', () => {
 		const html = withCsp('<html><head><meta charset="utf-8" /><title>x</title></head></html>', "default-src 'none'");
 		expect(html).toBe('<html><head><meta charset="utf-8" />\n\t\t<meta http-equiv="Content-Security-Policy" content="default-src \'none\'" /><title>x</title></head></html>');

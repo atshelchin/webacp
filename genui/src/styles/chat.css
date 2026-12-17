@@ -1719,3 +1719,18 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 .c-memo[hidden] { display: none; }
 @media (max-width: 640px) { .c-memo { display: none; } }
 @media (prefers-reduced-motion: reduce) { .c-mic[data-on] { animation: none; } }
+
+/* Phones: a permission's answers stacked full width, Allow first, "always" last and quiet. */
+@media (max-width: 640px) {
+	.c-perm-options { flex-direction: column; align-items: stretch; }
+	.c-perm-btn { justify-content: center; width: 100%; min-height: 46px; font-size: 15.5px; }
+	.c-perm-btn[data-tone='allow'] { order: -2; }
+	.c-perm-btn[data-tone='reject'] { order: -1; }
+	.c-perm-btn[data-tone='always'] { min-height: 40px; font-size: 14px; }
+}
+
+/* The person's message: copy and edit on hover or focus (a touch screen selects text by holding it). */
+.c-user-actions { margin: -2px -6px 0 0; }
+.c-user:focus-within .c-user-actions { opacity: 1; }
+@media (hover: hover) { .c-user:hover .c-user-actions { opacity: 1; } }
+@media (hover: none) { .c-user-actions { display: none; } }

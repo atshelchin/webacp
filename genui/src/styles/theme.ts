@@ -201,4 +201,17 @@ export function applyTheme(brand: Pick<BrandConfig, 'primaryColor' | 'accentColo
 /** 'light' / 'dark' force a scheme; 'system' follows prefers-color-scheme. */
 export function setAppearance(mode: AppearanceMode, root: HTMLElement = document.documentElement): void {
 	root.dataset.theme = normalize(mode);
+	paintBrowserBar(normalize(mode), root.ownerDocument);
+}
+
+/** The page's background in each scheme (chat.css --c-bg): the browser's bar and an installed app's status bar match it. */
+export const PAGE_BACKGROUND = { light: '#f9f8f6', dark: '#121214' } as const;
+
+/** The two `theme-color` metas (index.html): each for its scheme, or both the forced one's. */
+function paintBrowserBar(mode: string, doc: Document): void {
+	for (const meta of doc.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+		const scheme = /dark/.test(meta.media) ? 'dark' : 'light';
+		const color = PAGE_BACKGROUND[mode === 'light' || mode === 'dark' ? mode : scheme];
+		if (meta.content !== color) meta.content = color;
+	}
 }

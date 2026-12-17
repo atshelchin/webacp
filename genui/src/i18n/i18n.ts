@@ -175,6 +175,8 @@ const en = {
 	stop: 'Stop',
 	record: 'Record a voice message',
 	dictate: 'Dictate',
+	editMessage: 'Edit in the message box',
+	copyMessage: 'Copy',
 	voiceMessageShort: 'Voice message',
 	dictateStop: 'Stop dictating',
 	dictating: 'Listening… speak, then edit and send',

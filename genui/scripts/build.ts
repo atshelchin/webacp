@@ -196,8 +196,9 @@ export function webManifest(app: LoadedApp): string {
 			start_url: '/app/',
 			scope: '/app/',
 			display: 'standalone',
-			background_color: '#ffffff',
-			...(app.brand.primaryColor ? { theme_color: app.brand.primaryColor } : {}),
+			// The page's own background (src/styles/theme.ts PAGE_BACKGROUND): the splash and the status bar match the app.
+			background_color: app.appearance.mode === 'dark' ? '#121214' : '#f9f8f6',
+			theme_color: app.appearance.mode === 'dark' ? '#121214' : '#f9f8f6',
 			icons: icon ? [{ src: local(icon), sizes: 'any', ...(type(icon) ? { type: type(icon) } : {}), purpose: 'any' }] : [],
 		},
 		null,

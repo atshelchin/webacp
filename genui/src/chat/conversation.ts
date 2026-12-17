@@ -1797,12 +1797,29 @@ export class ConversationImpl implements Conversation {
 		const item = this.waitingItem.peek();
 		if (item?.kind !== 'permission' || typeof p?.text !== 'string' || this.voice.conversation.peek()?.phase === 'muted') return false;
 		const said = spokenAnswer(p.text);
-		const option = said && optionFor(said, item.options);
+		// Never a lasting permission by voice ("always" needs a tap), and never the agent's own words
+		// coming back from the speaker (it just asked "可以吗？").
+		if (!said || said === 'always' || this.#agentJustSaid(p.text)) return false;
+		const option = optionFor(said, item.options);
 		if (!option) return false;
 		this.answerPermission(item.id, option.optionId);
 		// The words wait behind the agent's turn on the computer: they are dropped there (only a device that can).
 		if (this.hub.info.peek()?.features.includes('voice-unqueue')) this.#conn?.request('_webacp/voice/unqueue', {}).catch(() => {});
 		return true;
+	}
+
+	/** `text` (a few words) is in what the agent wrote last: its voice heard back, not the person. */
+	#agentJustSaid(text: string): boolean {
+		const flat = (x: string) => x.toLowerCase().replace(/[\s,.!?;:，。！？、；：~…"“”‘’'-]+/g, '');
+		const words = flat(text);
+		if (!words) return false;
+		const items = this.thread.items.peek();
+		for (let i = items.length - 1; i >= 0; i--) {
+			const item = items[i]!;
+			if (item.kind === 'agent') return flat(item.text.slice(-300)).includes(words);
+			if (item.kind === 'user') return false;
+		}
+		return false;
 	}
 
 	/** The call's turn is over (its answer stays on the computer). */

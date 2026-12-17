@@ -279,7 +279,8 @@ if (params.has('narrow')) {
 		await until(() => $('.c-block .c-ui-body [data-id="answer"] input'), 'block mounted', 5000);
 		const block = $('.c-block')!;
 		const prev = block.previousElementSibling as HTMLElement;
-		assert(prev?.classList.contains('c-tool'), 'the block sits after its (quiet) tool row');
+		// The finished render is not a row of its own: the block is what it did.
+		assert(!prev?.classList.contains('c-tool'), 'no tool row for the finished render before the block');
 		equal($('.c-block-title', block)!.textContent, 'Quiz', 'title line');
 		await idle();
 		const field = $<HTMLInputElement>('[data-id="answer"] input', block)!;

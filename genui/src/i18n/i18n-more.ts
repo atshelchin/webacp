@@ -22,6 +22,7 @@ const more = {
 	voiceUnmute: 'Unmute',
 	voiceEnd: 'End the voice conversation',
 	voiceHangUp: 'End',
+	voiceSeconds: '{n} s',
 	voiceNewInChat: 'New in the conversation · Show',
 	voiceWaitsForYou: '{agent} waits for your OK',
 	voiceShowChat: 'Show the conversation',

@@ -87,6 +87,9 @@ export function hostHeaders(): string {
 	return [
 		'# Written by genui/scripts/build.ts (src/app/csp.ts hostHeaders): only this origin may frame the app and the widget host.',
 		...framed.map((path) => `${path}\n  Content-Security-Policy: frame-ancestors 'self'\n  X-Content-Type-Options: nosniff`),
+		// The app's chunks are named by their content (a change is a new name): kept a year, never asked again.
+		// A second visit then starts from the browser's copy instead of the network.
+		'/app/assets/*\n  Cache-Control: public, max-age=31536000, immutable',
 		'',
 	].join('\n');
 }

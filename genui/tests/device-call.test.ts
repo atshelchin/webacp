@@ -214,6 +214,21 @@ describe('a voice call on the computer: the conversation', () => {
 		expect(c.items.peek().filter((i) => i.kind === 'user').map((i) => (i as { text: string }).text)).toEqual(['!permission']);
 	});
 
+	test('never "always" by voice, and never the agent\'s own words heard back', async () => {
+		const { c, world, state } = await ready({ calls: true });
+		await c.startCall({ pause: 1.5, endOn: 'pause' });
+		const conn = world.conns.at(-1)!;
+		const turn = c.send('!say 可以吗？\n!permission');
+		await until(() => c.waitingItem.peek()?.kind === 'permission', 'the card');
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/heard', params: { text: '总是允许', queued: true } });
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/heard', params: { text: '可以吗', queued: true } });
+		await Bun.sleep(30);
+		expect(c.waitingItem.peek()?.kind).toBe('permission');
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/heard', params: { text: '好的', queued: true } });
+		await turn;
+		expect(state.permissionAnswers).toEqual([{ outcome: { outcome: 'selected', optionId: 'once' } }]);
+	});
+
 	test('"不行" rejects; with no card waiting the same word is just words', async () => {
 		const { c, world, state } = await ready({ calls: true });
 		await c.startCall({ pause: 1.5, endOn: 'pause' });

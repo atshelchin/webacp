@@ -273,12 +273,16 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 		if (second !== lastSecond) {
 			lastSecond = second;
 			setText(timer, clock(second));
+			// The seconds a long piece of work has taken so far, in the status.
+			if (workingSince) bar.update();
 		}
 	};
 	raf = requestAnimationFrame(frame);
 
 	let timerSilent = 0;
 	let silent = false;
+	/** When the agent's present piece of work (thinking, a tool) began; 0 when it is not working. */
+	let workingSince = 0;
 	const bar: VoiceBar = {
 		dispose() {
 			cancelAnimationFrame(raf);
@@ -344,6 +348,8 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 				look = 'thinking';
 				const working = cv.voice.working.get();
 				state = work[working] ?? (working ? t(s.voiceWorking, { agent }) : s.voiceWorkThink);
+				const took = workingSince ? Math.floor((performance.now() - workingSince) / 1000) : 0;
+				if (took >= 4) state = `${state} · ${t(s.voiceSeconds, { n: took })}`;
 				text = said;
 				you = !!said;
 				want = ['square', s.voiceStopAgent];
@@ -353,6 +359,8 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 				state = s.noMicSound;
 			}
 
+			if (look !== 'thinking') workingSince = 0;
+			else workingSince ||= performance.now();
 			for (const el of [dockOrb, bigOrb]) if (el.dataset.look !== look) el.dataset.look = look;
 			stage.dataset.look = look;
 			voiceRow.dataset.look = look;
