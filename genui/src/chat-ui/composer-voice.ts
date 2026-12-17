@@ -126,8 +126,8 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 	const dockStatus = h('span', 'c-vb-status');
 	const dockCaption = h('span', 'c-vb-caption');
 	const dockCopy = h('div', 'c-vb-copy', dockStatus, dockCaption);
-	dockCopy.setAttribute('role', 'status');
-	dockCopy.setAttribute('aria-atomic', 'true');
+	dockStatus.setAttribute('role', 'status');
+	dockCaption.setAttribute('aria-hidden', 'true');
 	const dockMain = callButton('audio-lines', s.voiceSendNow, primary, 'c-vb-main', 18);
 	const dockMute = callButton('mic', s.voiceMute, () => cv.voice.toggleMute(), 'c-round c-voice-mute');
 	const dockEnd = iconButton('phone', s.voiceEnd, o.hangUp, 'c-round c-voice-end');
@@ -150,8 +150,9 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 	const status = h('p', 'c-call-status');
 	const caption = h('p', 'c-call-caption');
 	const words = h('div', 'c-call-words', status, caption);
-	words.setAttribute('role', 'status');
-	words.setAttribute('aria-live', 'polite');
+	// Only the state is announced: the captions are what is being said aloud (or what the person says).
+	status.setAttribute('role', 'status');
+	caption.setAttribute('aria-hidden', 'true');
 	const ask = h('div', 'c-call-ask');
 	ask.hidden = true;
 	const mute = callButton('mic', s.voiceMute, () => cv.voice.toggleMute(), 'c-call-btn c-call-mute', 26);
