@@ -16,6 +16,7 @@ What changed in each release of webacp (the `webacp` command, the relay and the 
 - A reply's first synthesis batch is its first piece alone: first sound for Japanese, Korean, Russian and French 850 → 450 ms.
 - A reply read again replays the audio of its first reading (kept as it streamed, nothing waits for it): sentence batching keeps its smooth joins and a re-read sounds the same. The kept audio is bounded (64 MiB, least recently used first, 16 MiB a reply); without it the text is synthesized again.
 - Permissions answered aloud during a call: never a lasting one ("always allow" needs a tap), and not words the agent itself just said (its echo).
+- GenUI (genui/): voice calls are full screen on phones (an orb that follows both voices, live captions of what you say and the sentence being spoken, mute / one main action / hang up; folds to read the conversation and says when the agent put something new in it), a bar with captions on wide screens; permissions answered on the call screen or aloud (never "always", never the agent's own echo); dictation into the message box (voice-dictate); calls survive a locked phone, webacp restarting and a dropped connection; menus and dialogs are bottom sheets on phones; ⌘K / ⌘⇧O / ⌘⇧S / '/' shortcuts; second visits load from cache (_headers caches /app/assets/* a year).
 
 ## [0.11.0] - 2026-12-17
 
