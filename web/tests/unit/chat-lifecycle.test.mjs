@@ -16,7 +16,7 @@ const { conversationToMarkdown } = await import('../../src/lib/demo/chat/export.
 const { pinnedMap, splitPinnedHistory, togglePin, unpin } = await import('../../src/lib/demo/chat/pinned.ts');
 const { chartToCsv } = await import('../../src/lib/demo/render/chart-export.ts');
 const { renderMarkdown } = await import('../../src/lib/demo/render/markdown.ts');
-const { permissionOptionLabel, toolGroupTitle, toolLabel } = await import('../../src/lib/i18n.ts');
+const { optionLabel, optionValueLabel, permissionOptionLabel, toolGroupTitle, toolLabel } = await import('../../src/lib/i18n.ts');
 const { said } = await import('../../src/lib/demo/chat/util.ts');
 
 test('the demo still offers Cursor and custom agents can have Object prototype names', () => {
@@ -118,6 +118,7 @@ function onlineChat(t, reply) {
 	const calls = [];
 	chat.conn = {
 		close() {},
+		notify() {},
 		async request(method, params) {
 			calls.push({ method, params });
 			return reply(method, params);
@@ -721,4 +722,141 @@ test('renderMarkdown wraps short code blocks normally and marks >32 line fences 
 	const longHtml = renderMarkdown(`\`\`\`ts\n${lines}\n\`\`\``);
 	assert.match(longHtml, /class="code is-collapsible collapsed" data-lines="40"/);
 	assert.match(longHtml, /<button type="button" class="expand-code">Show all 40 lines<\/button>/);
+});
+
+test('restoreLast keeps Antigravity options clean even when localStorage points to Grok', async (t) => {
+	const { chat } = onlineChat(t, () => ({}));
+	chat.pairing = { current: 'device', devices: [{ id: 'device' }] };
+	chat.info = {
+		device: 'device',
+		name: 'Mac',
+		version: '0.10.2',
+		roots: ['/project'],
+		parked: [],
+		agents: [
+			{ id: 'grok', name: 'Grok Build', available: true, deniedModes: [] },
+			{ id: 'antigravity', name: 'Antigravity', available: true, deniedModes: [] }
+		]
+	};
+	localStorage.setItem('webacp.agent', 'grok');
+	// Seed Grok v2 options AND legacy poisoned key to verify old keys are ignored.
+	localStorage.setItem(
+		'webacp.options.v2.grok',
+		JSON.stringify({ agent: 'grok', options: [{ id: 'model', name: 'Model', category: 'model', currentValue: 'grok-4.7', options: [{ value: 'grok-4.7', name: 'Grok 4.7' }] }] })
+	);
+	localStorage.setItem(
+		'webacp.options.antigravity',
+		JSON.stringify([{ id: 'model', name: 'Model', category: 'model', currentValue: 'grok-4.7', options: [{ value: 'grok-4.7', name: 'Grok 4.7' }] }])
+	);
+	chat.agentId = 'grok';
+	chat.config.cachedOptions();
+	assert.equal(chat.configOptions[0]?.currentValue, 'grok-4.7');
+
+	const agyRestored = { sessionId: 'agy-1', agent: 'antigravity', cwd: '/project' };
+	sessionStorage.setItem('webacp.current.device', JSON.stringify(agyRestored));
+	await saveTranscript('device', 'agy-1', { items: [{ kind: 'user', text: 'hi' }], figures: 0, saved: 1 });
+	await chat.keeping.restoreLast(chat.info);
+
+	assert.equal(chat.agentId, 'antigravity');
+	assert.equal(chat.agentName, 'Antigravity');
+	assert.deepEqual(chat.configOptions, []);
+	assert.equal(chat.modes?.current, 'default');
+});
+
+test('in-flight session/new from Grok cannot poison Antigravity config after setAgent', async (t) => {
+	const grokSessionDeferred = Promise.withResolvers();
+	const { chat, calls } = onlineChat(t, (method) => {
+		if (method === 'initialize') return {};
+		if (method === 'session/new') {
+			const initCall = calls.filter((c) => c.method === 'initialize').at(-1);
+			if (initCall?.params?._meta?.webacp?.agent === 'grok') {
+				return grokSessionDeferred.promise;
+			}
+			return { sessionId: 'agy-live' };
+		}
+		return {};
+	});
+	chat.info = {
+		device: 'device',
+		name: 'Mac',
+		version: '0.10.2',
+		roots: ['/project'],
+		parked: [],
+		agents: [
+			{ id: 'grok', name: 'Grok Build', available: true, deniedModes: [] },
+			{ id: 'antigravity', name: 'Antigravity', available: true, deniedModes: [] }
+		]
+	};
+	chat.agentId = 'grok';
+	chat.config.cachedOptions();
+
+	const pendingStart = chat.lifecycle.startSession();
+	await new Promise(setImmediate);
+	// Switch to Antigravity while Grok's session/new is still in flight.
+	chat.agentId = 'antigravity';
+	chat.config.cachedOptions();
+
+	grokSessionDeferred.resolve({
+		sessionId: 'grok-late',
+		configOptions: [
+			{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'grok-4.7', options: [{ value: 'grok-4.7', name: 'Grok 4.7' }] }
+		]
+	});
+	await pendingStart;
+
+	assert.equal(chat.agentId, 'antigravity');
+	assert.equal(chat.agentName, 'Antigravity');
+	assert.deepEqual(chat.configOptions, []);
+	assert.equal(localStorage.getItem('webacp.options.v2.antigravity'), null);
+});
+
+test('in-place app-folder agent switch updates history, pending choices, and clears stale options', async (t) => {
+	const { chat } = onlineChat(t, (method) => {
+		if (method === 'initialize') return {};
+		if (method === 'session/new') return { sessionId: 'agy-next' };
+		return {};
+	});
+	chat.pairing = { current: 'device', devices: [{ id: 'device' }] };
+	chat.info = {
+		device: 'device',
+		name: 'Mac',
+		version: '0.10.2',
+		roots: ['/project'],
+		workspace: '/project/app',
+		parked: [],
+		agents: [
+			{ id: 'grok', name: 'Grok Build', available: true, deniedModes: [] },
+			{ id: 'antigravity', name: 'Antigravity', available: true, deniedModes: [] }
+		]
+	};
+	chat.cwd = '/project/app';
+	chat.agentId = 'grok';
+	chat.agentName = 'Grok Build';
+	chat.sessionId = 'sess-app-1';
+	chat.phase = 'ready';
+	chat.busy = true;
+	chat.config.takeSession({
+		configOptions: [
+			{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'grok-4.7', options: [{ value: 'grok-4.7', name: 'Grok 4.7' }] },
+			{ id: 'reasoning_effort', name: 'Reasoning Effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'high', name: 'High' }] }
+		]
+	});
+	await chat.setOption('model', 'grok-4.7');
+	assert.equal(chat.config.hasPending, true);
+	chat.conversations.remember('hi');
+	chat.items = [{ kind: 'user', id: 1, text: 'hi' }];
+
+	await chat.setAgent('antigravity');
+	assert.equal(chat.agentId, 'antigravity');
+	assert.equal(chat.agentName, 'Antigravity');
+	assert.equal(chat.history[0].agent, 'antigravity');
+	assert.equal(chat.history[0].agentName, 'Antigravity');
+	assert.equal(chat.restored?.targetAgent, 'antigravity');
+	assert.equal(JSON.parse(sessionStorage.getItem('webacp.current.device')).targetAgent, 'antigravity');
+	assert.equal(chat.config.hasPending, false);
+	assert.deepEqual(chat.configOptions, []);
+
+	// Chinese translation check for Reasoning Effort
+	assert.equal(optionLabel('zh', { id: 'reasoning_effort', name: 'Reasoning Effort', category: 'thought_level' }), '思考强度');
+	assert.equal(optionValueLabel('zh', { id: 'reasoning_effort', category: 'thought_level' }, { value: 'high', name: 'High' }), '高');
 });

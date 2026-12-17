@@ -1478,9 +1478,15 @@ const ZH_OPTION_NAMES: Record<string, string> = {
 	model: '模型',
 	thought_level: '思考强度',
 	thinking_effort: '思考强度',
+	reasoning_effort: '思考强度',
+	reasoningEffort: '思考强度',
+	thinking_budget: '思考强度',
 	effort: '思考强度',
 	'Thinking Level': '思考强度',
 	'Thinking effort': '思考强度',
+	'Reasoning Effort': '思考强度',
+	'Reasoning effort': '思考强度',
+	'Thinking Budget': '思考强度',
 	Effort: '思考强度',
 	Model: '模型'
 };
@@ -1502,7 +1508,13 @@ const ZH_THOUGHT_VALUES: Record<string, string> = {
 };
 
 export function optionLabel(l: Lang, option: { id: string; name: string; category?: string }): string {
-	if (l === 'zh') return ZH_OPTION_NAMES[option.id] ?? ZH_OPTION_NAMES[option.name] ?? option.name;
+	if (l === 'zh') {
+		return (
+			ZH_OPTION_NAMES[option.id] ??
+			ZH_OPTION_NAMES[option.name] ??
+			(option.category === 'thought_level' ? '思考强度' : option.category === 'model' ? '模型' : option.name)
+		);
+	}
 	return option.name;
 }
 
@@ -1511,7 +1523,15 @@ export function optionValueLabel(
 	option: { id: string; category?: string },
 	item: { value: string; name: string }
 ): string {
-	if (l === 'zh' && (option.category === 'thought_level' || option.id === 'thought_level' || option.id === 'effort' || option.id === 'thinking_effort')) {
+	if (
+		l === 'zh' &&
+		(option.category === 'thought_level' ||
+			option.id === 'thought_level' ||
+			option.id === 'effort' ||
+			option.id === 'thinking_effort' ||
+			option.id === 'reasoning_effort' ||
+			option.id === 'reasoningEffort')
+	) {
 		return ZH_THOUGHT_VALUES[item.value] ?? ZH_THOUGHT_VALUES[item.name] ?? item.name;
 	}
 	return item.name;

@@ -101,6 +101,20 @@ export class Conversations extends ChatPart {
 		chat.history = this.#commitHistory([next, ...chat.history.filter((h) => h.sessionId !== sessionId)]).entries;
 	}
 
+	/** Update which agent is bound to a conversation after an in-place handoff. */
+	updateAgent(sessionId: string, agent: string, agentName: string) {
+		const chat = this.chat;
+		const entry = chat.history.find((h) => h.sessionId === sessionId);
+		if (!entry || entry.agent === agent) return;
+		const next: HistoryEntry = {
+			...($state.snapshot(entry) as HistoryEntry),
+			agent,
+			agentName,
+			updated: Math.max(Date.now(), (entry.updated ?? 0) + 1)
+		};
+		chat.history = this.#commitHistory([next, ...chat.history.filter((h) => h.sessionId !== sessionId)]).entries;
+	}
+
 	/** Merge the conversations the device recorded in this app's folder into
 	 * the list (they are there from any browser, any computer they moved to). */
 	async loadRecorded() {

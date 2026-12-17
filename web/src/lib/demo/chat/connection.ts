@@ -167,8 +167,11 @@ export class Connection extends ChatPart {
 			},
 			onNotification: (method, params) => {
 				if (chat.conn !== mine) return;
-				if (method === 'session/update') chat.turns.onUpdate(params.update);
-				else if (method === '_webacp/answered') chat.permissions.expire(params.id, params.from ? 'Answered on another page' : 'Cancelled');
+				if (method === 'session/update') {
+					if (chat.phase === 'idle') return;
+					if (params?.sessionId && chat.sessionId && params.sessionId !== chat.sessionId) return;
+					chat.turns.onUpdate(params.update);
+				} else if (method === '_webacp/answered') chat.permissions.expire(params.id, params.from ? 'Answered on another page' : 'Cancelled');
 				else if (method === '_webacp/permission_expired') chat.permissions.expire(params.id);
 				else if (method === '_webacp/tools/cancel') chat.pageTools.cancelCall(params.id);
 				else if (method === '_webacp/speech/progress') chat.speechInstalls = { ...chat.speechInstalls, ...chat.speech.installsFrom([{ done: params.done ?? 0, total: params.total ?? 0, lang: params.lang ?? '' }]) };
@@ -229,7 +232,10 @@ export class Connection extends ChatPart {
 				if (parked) chat.resume(parked, true);
 				else if (chat.items.length) chat.notice(ui(get(lang)).notices.agentEndedMeanwhile(loaded.name), 'info');
 			}
-			chat.keeping.restoreLast(loaded);
+			if (!this.openTarget) {
+				await chat.keeping.restoreLast(loaded);
+				if (!current()) return;
+			}
 			// A computer getting speech (by itself after an update, or for another page): show how far it is.
 			chat.speech.watchSpeech();
 			// An older device that can update itself: now, while nothing runs.

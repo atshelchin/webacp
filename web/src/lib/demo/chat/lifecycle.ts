@@ -38,22 +38,35 @@ export class Lifecycle extends ChatPart {
 	/** Reopen a kept conversation whose agent ended, for the next message. */
 	async reopen(restored: Restored, replay: 'hide' | 'show' = 'hide'): Promise<boolean> {
 		const chat = this.chat;
+		const agentId = chat.agentId || restored.agent;
+		const gen = chat.generation;
 		chat.phase = 'starting';
 		chat.replay = replay;
 		try {
 			await chat.connection.waitOnline();
-			const init = await this.#initialize(restored.agent);
+			if (chat.generation !== gen || chat.agentId !== agentId) return false;
+			const init = await this.#initialize(agentId);
+			if (chat.generation !== gen || chat.agentId !== agentId) {
+				await this.stopAgent();
+				return false;
+			}
 			if (!init.agentCapabilities?.loadSession) throw new Error('cannot reopen sessions');
 			const loaded = await chat.conn!.request('session/load', { sessionId: restored.sessionId, cwd: restored.cwd, mcpServers: [] });
+			if (chat.generation !== gen || chat.agentId !== agentId) {
+				await this.stopAgent();
+				return false;
+			}
 			chat.sessionId = restored.sessionId;
-			chat.config.takeSession(loaded);
+			chat.config.takeSession(loaded, agentId, false);
 			chat.phase = 'ready';
-			await chat.config.restoreSessionChoices();
+			await chat.config.restoreSessionChoices(agentId);
 			return true;
 		} catch {
-			chat.phase = 'idle';
+			if (chat.generation === gen && chat.phase === 'starting') chat.phase = 'idle';
 			// A recorded conversation goes on in a new session that reads the record.
-			if (!restored.record) chat.notice(replay === 'show' ? ui(get(lang)).notices.reopenFailedShow : ui(get(lang)).notices.reopenFailedNew, 'info');
+			if (!restored.record && chat.generation === gen) {
+				chat.notice(replay === 'show' ? ui(get(lang)).notices.reopenFailedShow : ui(get(lang)).notices.reopenFailedNew, 'info');
+			}
 			return false;
 		} finally {
 			chat.replay = null;
@@ -82,7 +95,7 @@ export class Lifecycle extends ChatPart {
 		});
 	}
 
-	/** Undo \`prepare\` (the agent or the folder changed before anything was written). */
+	/** Undo `prepare` (the agent or the folder changed before anything was written). */
 	async unprepare() {
 		const chat = this.chat;
 		chat.warming = false;
@@ -92,6 +105,11 @@ export class Lifecycle extends ChatPart {
 			chat.phase = 'idle';
 			chat.sessionId = '';
 			chat.modes = null;
+			chat.modesForAgent = '';
+			chat.configOptions = [];
+			chat.optionsForAgent = '';
+			chat.promptCaps = {};
+			chat.config.clearPending();
 		});
 	}
 
@@ -100,6 +118,11 @@ export class Lifecycle extends ChatPart {
 		chat.phase = 'idle';
 		chat.sessionId = '';
 		chat.modes = null;
+		chat.modesForAgent = '';
+		chat.configOptions = [];
+		chat.optionsForAgent = '';
+		chat.promptCaps = {};
+		chat.config.clearPending();
 		chat.busy = false;
 		chat.items = [];
 		chat.encrypted = false;
@@ -124,18 +147,31 @@ export class Lifecycle extends ChatPart {
 			await conn.request('_webacp/stop').catch(() => {});
 			return conn.request('initialize', params);
 		});
-		chat.agentName = chat.info?.agents.find((a) => a.id === agentId)?.name ?? init.agentInfo?.title ?? agentId;
-		chat.promptCaps = init.agentCapabilities?.promptCapabilities ?? {};
+		if (chat.agentId === agentId) {
+			chat.agentName = chat.info?.agents.find((a) => a.id === agentId)?.name ?? init.agentInfo?.title ?? agentId;
+			chat.promptCaps = init.agentCapabilities?.promptCapabilities ?? {};
+		}
 		return init;
 	}
 
 	async startSession() {
 		const chat = this.chat;
+		const agentId = chat.agentId;
+		const gen = chat.generation;
 		chat.phase = 'starting';
 		try {
 			await chat.connection.waitOnline();
-			await this.#initialize(chat.agentId);
-			const chosen = chat.s.choices[chat.agentId] ?? {};
+			if (chat.agentId !== agentId || chat.generation !== gen) {
+				chat.phase = 'idle';
+				return;
+			}
+			await this.#initialize(agentId);
+			if (chat.agentId !== agentId || chat.generation !== gen) {
+				await this.stopAgent();
+				chat.phase = 'idle';
+				return;
+			}
+			const chosen = chat.s.choices[agentId] ?? {};
 			const configOptions = Object.entries(chosen)
 				.filter(([configId]) => !configId.startsWith('__'))
 				.map(([configId, value]) => ({ configId, value }));
@@ -146,15 +182,22 @@ export class Lifecycle extends ChatPart {
 				...(configOptions.length ? { configOptions } : {}),
 				...(continues ? { _meta: { webacp: { continues } } } : {})
 			});
+			if (chat.agentId !== agentId || chat.generation !== gen) {
+				await this.stopAgent();
+				chat.phase = 'idle';
+				return;
+			}
 			chat.sessionId = session.sessionId;
 			chat.turns.startSegment();
 			chat.conversations.continued = continues;
 			chat.continues = '';
-			chat.config.takeSession(session);
+			chat.config.takeSession(session, agentId, true);
 			chat.phase = 'ready';
-			await chat.config.restoreSessionChoices();
-			localStorage.setItem('webacp.agent', chat.agentId);
-			chat.files.rememberFolder(chat.cwd);
+			await chat.config.restoreSessionChoices(agentId);
+			if (chat.agentId === agentId && chat.generation === gen) {
+				localStorage.setItem('webacp.agent', agentId);
+				chat.files.rememberFolder(chat.cwd);
+			}
 		} catch (error) {
 			chat.phase = 'idle';
 			throw error;
@@ -172,6 +215,7 @@ export class Lifecycle extends ChatPart {
 		chat.continues = '';
 		sessionStorage.removeItem(`webacp.current.${chat.device?.id ?? ''}`);
 		localStorage.removeItem(`webacp.last.${chat.device?.id ?? ''}`);
+		if (chat.callActive) void chat.speech.endDeviceCall();
 		if (chat.busy) chat.cancel();
 		else chat.speech.stopReply();
 		chat.offerResume = false;
@@ -181,6 +225,11 @@ export class Lifecycle extends ChatPart {
 		chat.items = [];
 		chat.sessionId = '';
 		chat.modes = null;
+		chat.modesForAgent = '';
+		chat.configOptions = [];
+		chat.optionsForAgent = '';
+		chat.promptCaps = {};
+		chat.config.clearPending();
 		chat.busy = false;
 		chat.phase = 'idle';
 		chat.config.cachedOptions();
@@ -192,20 +241,27 @@ export class Lifecycle extends ChatPart {
 		const chat = this.chat;
 		if (id === chat.agentId) return;
 		const previous = chat.agentId;
-		chat.agentId = id;
-		localStorage.setItem('webacp.agent', id);
 		// In the app's folder the conversation goes on with the other agent:
 		// same screen, and the device hands it everything so far.
 		const going = chat.sessionId || chat.restored?.sessionId;
 		if (chat.inAppFolder && going && chat.items.length) {
+			if (chat.callActive) void chat.speech.endDeviceCall();
 			if (chat.busy) chat.cancel();
+			chat.generation++;
+			chat.agentId = id;
+			localStorage.setItem('webacp.agent', id);
 			const record = chat.history.find((h) => h.sessionId === going)?.record ?? recordFile(going);
-			chat.restored = { sessionId: going, agent: chat.restored?.agent ?? previous, cwd: chat.cwd, record };
-			const running = chat.phase !== 'idle';
+			const restored: Restored = { sessionId: going, agent: chat.restored?.agent ?? previous, targetAgent: id, cwd: chat.cwd, record };
+			chat.restored = restored;
+			if (chat.device) {
+				saveJson(`webacp.current.${chat.device.id}`, restored, 'sessionStorage');
+				saveJson(`webacp.last.${chat.device.id}`, restored);
+			}
+			chat.conversations.updateAgent(going, id, chat.agentName);
+			const running = chat.phase !== 'idle' || !!chat.sessionId;
 			chat.sessionId = '';
-			chat.modes = null;
 			chat.phase = 'idle';
-			chat.notice(ui(get(lang)).notices.nowWith(chat.agent?.name ?? id), 'info');
+			chat.notice(ui(get(lang)).notices.nowWith(chat.agentName), 'info');
 			chat.config.cachedOptions();
 			if (running) await this.exclusive(() => this.stopAgent());
 			return;
@@ -213,19 +269,25 @@ export class Lifecycle extends ChatPart {
 		// Nothing written yet (maybe made ready for the old agent): change in
 		// place; otherwise the other agent starts a new conversation.
 		if (!chat.items.length && !chat.restored) {
+			if (chat.callActive) void chat.speech.endDeviceCall();
+			chat.agentId = id;
+			localStorage.setItem('webacp.agent', id);
+			chat.config.cachedOptions();
 			await this.unprepare();
+			if (chat.agentId !== id) return;
 			chat.config.cachedOptions();
 			this.prepare();
 			return;
 		}
+		localStorage.setItem('webacp.agent', id);
 		await chat.hub.newChat({ agentId: id });
-		chat.agentId = previous; // this conversation keeps its own agent
 	}
 
-	/** Show \`entry\` in this conversation (empty, or being replaced). */
+	/** Show `entry` in this conversation (empty, or being replaced). */
 	async openEntry(entry: HistoryEntry) {
 		const chat = this.chat;
 		if (entry.sessionId === chat.conversation) return;
+		if (chat.callActive) void chat.speech.endDeviceCall();
 		await this.unprepare();
 		const generation = ++chat.generation;
 		if (chat.busy) chat.cancel();
@@ -242,7 +304,7 @@ export class Lifecycle extends ChatPart {
 		// A conversation from another computer may name an agent this one lacks.
 		const usable = chat.info?.agents.some((a) => a.id === entry.agent && a.available) ?? true;
 		chat.agentId = usable ? entry.agent : (chat.info?.agents.find((a) => a.available)?.id ?? entry.agent);
-		chat.agentName = chat.info?.agents.find((a) => a.id === chat.agentId)?.name ?? entry.agentName;
+		chat.agentName = chat.info?.agents.find((a) => a.id === chat.agentId)?.name ?? (chat.agentId === entry.agent ? entry.agentName : chat.agentId);
 		chat.cwd = entry.cwd;
 		chat.sessionId = '';
 		chat.config.cachedOptions();

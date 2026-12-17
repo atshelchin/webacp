@@ -238,7 +238,7 @@
 						}
 					}} disabled={!chat.info || starting} aria-label="Agent">
 						{#each chat.info?.agents ?? [] as agent (agent.id)}
-							<option value={agent.id}>{agent.name}{agent.available ? '' : t.header.notInstalled}</option>
+							<option value={agent.id} selected={agent.id === chat.agentId}>{agent.name}{agent.available ? '' : t.header.notInstalled}</option>
 						{/each}
 						{#if !chat.info}<option value="">{t.header.loadingAgents}</option>{/if}
 					</select>
@@ -362,13 +362,13 @@
 						</div>
 					{/if}
 
-					<h1>{chat.status === 'offline' ? t.workspace.heroOffline : t.workspace.heroPrompt(chat.agent?.name ?? 'your agent')}</h1>
+					<h1>{chat.status === 'offline' ? t.workspace.heroOffline : t.workspace.heroPrompt(chat.agentName || 'your agent')}</h1>
 					{#if chat.status === 'offline'}
 						<p class="sub">{t.workspace.heroOfflineSub1}<code>webacp up</code>{t.workspace.heroOfflineSub2}<code>webacp service install</code>{t.workspace.heroOfflineSub3}</p>
 					{:else}
 						<p class="sub">{t.workspace.heroSubPrefix}<code title={chat.cwd}>{shortCwd || '…'}</code>{t.workspace.heroSubMid}{chat.info?.name ?? 'your computer'}{t.workspace.heroSubSuffix}</p>
 					{/if}
-					{#if !phone}<div class="hero-composer">{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer bind:this={composer} {chat} autofocus />{/if}</div>{/if}
+					{#if !phone}<div class="hero-composer">{#if chat.voiceMode}{#key chat}<VoiceBar {chat} />{/key}{:else}<Composer bind:this={composer} {chat} autofocus />{/if}</div>{/if}
 					<div class="suggestions">
 						{#each suggestions as s (s)}
 							<button type="button" onclick={() => composer?.fill(s)} disabled={chat.status !== 'online'}>{s}</button>
@@ -376,7 +376,7 @@
 					</div>
 				</div>
 			</div>
-			{#if phone}<div class="dock">{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer bind:this={composer} {chat} />{/if}</div>{/if}
+			{#if phone}<div class="dock">{#if chat.voiceMode}{#key chat}<VoiceBar {chat} />{/key}{:else}<Composer bind:this={composer} {chat} />{/if}</div>{/if}
 		{:else}
 			{#key threadAttempt}
 				{#await import('#lib/demo/render/Thread.svelte')}
@@ -391,7 +391,7 @@
 				{/await}
 			{/key}
 			<div class="dock">
-				{#if chat.voiceMode}<VoiceBar {chat} />{:else}<Composer bind:this={composer} {chat} />{/if}
+				{#if chat.voiceMode}{#key chat}<VoiceBar {chat} />{/key}{:else}<Composer bind:this={composer} {chat} />{/if}
 				<p class="fine">{t.workspace.fineLine(chat.modes ? modeLabel($lang, chat.modes.available.find((m) => m.id === chat.modes?.current) ?? { id: chat.modes.current, name: chat.modes.current }) : undefined)}</p>
 			</div>
 		{/if}

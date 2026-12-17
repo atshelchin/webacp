@@ -39,28 +39,44 @@ function pickTurboBacking(modes: Mode[], denied: string[] = []): string | undefi
 export class Config extends ChatPart {
 	#pendingOptions = new Map<string, string>();
 	#pendingMode: string | null = null;
+	#pendingForAgent = '';
+
+	clearPending() {
+		this.#pendingOptions.clear();
+		this.#pendingMode = null;
+		this.#pendingForAgent = '';
+	}
 
 	/** Record the modes and config options advertised by a newly started/loaded session. */
-	takeSession(session: any) {
+	takeSession(session: any, forAgentId = this.chat.agentId, isNewSession = false) {
+		if (!forAgentId || forAgentId !== this.chat.agentId) return;
 		const modes = readModes(session, true, this.chat.agent?.deniedModes);
-		if (modes) this.syncModes(modes);
-		else this.chat.modes = null;
-		this.takeOptions(session?.configOptions, session?.models);
+		if (modes) {
+			this.syncModes(modes, forAgentId);
+		} else {
+			this.chat.modes = null;
+			this.chat.modesForAgent = '';
+		}
+		this.takeOptions(session?.configOptions, session?.models, forAgentId, isNewSession);
 	}
 
 	/** Apply any user-saved model/effort/mode preferences onto the active session. */
-	async restoreSessionChoices() {
+	async restoreSessionChoices(forAgentId = this.chat.agentId) {
 		const chat = this.chat;
-		const chosen = chat.s.choices[chat.agentId] ?? {};
+		if (!forAgentId || forAgentId !== chat.agentId) return;
+		const chosen = chat.s.choices[forAgentId] ?? {};
 		for (const option of chat.configOptions) {
+			if (chat.agentId !== forAgentId) return;
 			const want = chosen[option.id];
 			if (want && want !== option.currentValue && option.options.some((o) => o.value === want)) {
 				await this.setOption(option.id, want);
+				if (chat.agentId !== forAgentId) return;
 			}
 		}
 		const wantMode = chosen[MODE_CHOICE_KEY];
 		if (
 			wantMode &&
+			chat.agentId === forAgentId &&
 			chat.modes &&
 			wantMode !== chat.modes.current &&
 			!chat.agent?.deniedModes?.includes(wantMode) &&
@@ -70,9 +86,9 @@ export class Config extends ChatPart {
 		}
 	}
 
-	syncModes(incoming: ModeState | null) {
-		if (!incoming) return;
-		const prev = this.chat.modes;
+	syncModes(incoming: ModeState | null, forAgentId = this.chat.agentId) {
+		if (!incoming || !forAgentId || forAgentId !== this.chat.agentId) return;
+		const prev = this.chat.modesForAgent === forAgentId ? this.chat.modes : null;
 		const keepTurbo =
 			prev?.current === TURBO_MODE_ID &&
 			incoming.available.some((m) => m.id === TURBO_MODE_ID) &&
@@ -80,7 +96,8 @@ export class Config extends ChatPart {
 			(incoming.current === incoming.turboBacking || incoming.current === prev.turboBacking);
 		const merged: ModeState = keepTurbo ? { ...incoming, current: TURBO_MODE_ID } : incoming;
 		this.chat.modes = merged;
-		if (this.chat.agentId) saveJson(`webacp.modes.${this.chat.agentId}`, $state.snapshot(merged));
+		this.chat.modesForAgent = forAgentId;
+		saveJson(`webacp.modes.v2.${forAgentId}`, { agent: forAgentId, modes: $state.snapshot(merged) });
 	}
 
 	onModeUpdate(modeId: string) {
@@ -91,10 +108,11 @@ export class Config extends ChatPart {
 	}
 
 	/** The agent's config option selects, kept for the next session too. */
-	takeOptions(options: any[] | undefined, models?: any) {
+	takeOptions(options: any[] | undefined, models?: any, forAgentId = this.chat.agentId, clearIfAbsent = false) {
+		if (!forAgentId || forAgentId !== this.chat.agentId) return;
 		if (Array.isArray(options)) {
 			const modeUpdate = readModes({ configOptions: options }, false, this.chat.agent?.deniedModes);
-			if (modeUpdate) this.syncModes(modeUpdate);
+			if (modeUpdate) this.syncModes(modeUpdate, forAgentId);
 		}
 		const selects: ConfigChoice[] = Array.isArray(options)
 			? options
@@ -123,143 +141,179 @@ export class Config extends ChatPart {
 				}))
 			});
 		}
-		if (!Array.isArray(options) && !selects.length) return;
+		if (!Array.isArray(options) && !selects.length) {
+			if (!clearIfAbsent) return;
+			this.chat.configOptions = [];
+			this.chat.optionsForAgent = forAgentId;
+			saveJson(`webacp.options.v2.${forAgentId}`, { agent: forAgentId, options: [] });
+			return;
+		}
 		this.chat.configOptions = selects;
-		if (this.chat.agentId) saveJson(`webacp.options.${this.chat.agentId}`, $state.snapshot(this.chat.configOptions));
+		this.chat.optionsForAgent = forAgentId;
+		saveJson(`webacp.options.v2.${forAgentId}`, { agent: forAgentId, options: $state.snapshot(this.chat.configOptions) });
 	}
 
 	/** Before a session: the selects and modes seen last time for this agent. */
 	cachedOptions() {
-		const cached: ConfigChoice[] = loadJson(`webacp.options.${this.chat.agentId}`, []);
-		const chosen = this.chat.s.choices[this.chat.agentId] ?? {};
+		const agentId = this.chat.agentId;
+		if (!agentId) {
+			this.chat.configOptions = [];
+			this.chat.optionsForAgent = '';
+			this.chat.modes = null;
+			this.chat.modesForAgent = '';
+			return;
+		}
+		const storedOpts = loadJson<{ agent?: string; options?: ConfigChoice[] } | null>(`webacp.options.v2.${agentId}`, null);
+		const cached: ConfigChoice[] = storedOpts?.agent === agentId && Array.isArray(storedOpts.options) ? storedOpts.options : [];
+		const chosen = this.chat.s.choices[agentId] ?? {};
 		this.chat.configOptions = cached.map((o) => ({ ...o, currentValue: chosen[o.id] ?? o.currentValue }));
-		const cachedModes = loadJson<ModeState | null>(`webacp.modes.${this.chat.agentId}`, null);
+		this.chat.optionsForAgent = agentId;
+
+		const storedModes = loadJson<{ agent?: string; modes?: ModeState } | null>(`webacp.modes.v2.${agentId}`, null);
+		const cachedModes = storedModes?.agent === agentId ? storedModes.modes : null;
+		const denied = this.chat.agent?.deniedModes ?? [];
+		const wantMode = chosen[MODE_CHOICE_KEY];
 		if (cachedModes?.available?.length) {
-			const wantMode = chosen[MODE_CHOICE_KEY];
-			const denied = this.chat.agent?.deniedModes ?? [];
 			const validWant =
 				wantMode && !denied.includes(wantMode) && cachedModes.available.some((m) => m.id === wantMode) ? wantMode : undefined;
 			this.chat.modes = { ...cachedModes, current: validWant ?? cachedModes.current };
-		} else if (this.chat.agentId) {
-			const denied = this.chat.agent?.deniedModes ?? [];
-			const fallback = defaultModesFor(this.chat.agentId, denied);
-			const wantMode = chosen[MODE_CHOICE_KEY];
+			this.chat.modesForAgent = agentId;
+		} else {
+			const fallback = defaultModesFor(agentId, denied);
 			if (fallback) {
 				const validWant = wantMode && !denied.includes(wantMode) && fallback.available.some((m) => m.id === wantMode) ? wantMode : undefined;
 				this.chat.modes = { ...fallback, current: validWant ?? fallback.current };
+				this.chat.modesForAgent = agentId;
 			} else {
 				this.chat.modes = null;
+				this.chat.modesForAgent = '';
 			}
-		} else {
-			this.chat.modes = null;
 		}
 	}
 
 	/** Choose a model, an effort… : now if a session runs, and for the next ones. */
 	async setOption(configId: string, value: string) {
 		const chat = this.chat;
+		const targetAgent = chat.agentId;
+		const targetSession = chat.sessionId;
 		const choices = chat.s.choices;
-		choices[chat.agentId] = { ...(choices[chat.agentId] ?? {}), [configId]: value };
+		choices[targetAgent] = { ...(choices[targetAgent] ?? {}), [configId]: value };
 		saveJson('webacp.choices', choices);
 		const option = chat.configOptions.find((o) => o.id === configId);
 		const previous = option?.currentValue;
 		if (option) option.currentValue = value;
-		if (!chat.sessionId || chat.phase !== 'ready') return;
+		if (!targetSession || chat.phase !== 'ready') return;
 		// During a reply: for the next message (applied when the turn ends).
 		if (chat.busy) {
+			this.#pendingForAgent = targetAgent;
 			this.#pendingOptions.set(configId, value);
 			return;
 		}
 		try {
 			if (option?.via === 'set_model') {
-				await chat.conn!.request('session/set_model', { sessionId: chat.sessionId, modelId: value });
+				await chat.conn!.request('session/set_model', { sessionId: targetSession, modelId: value });
 			} else {
-				const result = await chat.conn!.request('session/set_config_option', { sessionId: chat.sessionId, configId, value });
-				this.takeOptions(result?.configOptions);
+				const result = await chat.conn!.request('session/set_config_option', { sessionId: targetSession, configId, value });
+				if (chat.agentId !== targetAgent || chat.sessionId !== targetSession) return;
+				this.takeOptions(result?.configOptions, undefined, targetAgent);
 			}
 		} catch (error) {
-			if (option && previous !== undefined) option.currentValue = previous;
+			if (chat.agentId === targetAgent && chat.sessionId === targetSession && option && previous !== undefined) {
+				option.currentValue = previous;
+			}
 			chat.notice(message(error), 'error');
 		}
 	}
 
 	/** Whether a choice made during the reply waits for the turn to end. */
 	get hasPending(): boolean {
-		return this.#pendingOptions.size > 0 || this.#pendingMode !== null;
+		return this.#pendingForAgent === this.chat.agentId && (this.#pendingOptions.size > 0 || this.#pendingMode !== null);
 	}
 
 	async applyPendingOptions() {
+		const targetAgent = this.chat.agentId;
+		if (this.#pendingForAgent !== targetAgent) {
+			this.clearPending();
+			return;
+		}
 		const pending = [...this.#pendingOptions];
 		const pendingMode = this.#pendingMode;
-		this.#pendingOptions.clear();
-		this.#pendingMode = null;
-		for (const [configId, value] of pending) await this.setOption(configId, value);
-		if (pendingMode !== null) await this.setMode(pendingMode);
+		this.clearPending();
+		for (const [configId, value] of pending) {
+			if (this.chat.agentId !== targetAgent) return;
+			await this.setOption(configId, value);
+		}
+		if (pendingMode !== null && this.chat.agentId === targetAgent) await this.setMode(pendingMode);
 	}
 
 	async setMode(id: string) {
 		const chat = this.chat;
 		if (!chat.modes) return;
+		const targetAgent = chat.agentId;
+		const targetSession = chat.sessionId;
 		if (chat.agent?.deniedModes?.includes(id)) {
-			chat.notice(ui(get(lang)).notices.deniedMode(chat.agentName || chat.agentId, id), 'error');
+			chat.notice(ui(get(lang)).notices.deniedMode(chat.agentName || targetAgent, id), 'error');
 			return;
 		}
 		const choices = chat.s.choices;
-		if (chat.agentId) {
-			choices[chat.agentId] = { ...(choices[chat.agentId] ?? {}), [MODE_CHOICE_KEY]: id };
+		if (targetAgent) {
+			choices[targetAgent] = { ...(choices[targetAgent] ?? {}), [MODE_CHOICE_KEY]: id };
 			saveJson('webacp.choices', choices);
 		}
 		const previous = chat.modes.current;
 		chat.modes.current = id;
-		if (chat.agentId) saveJson(`webacp.modes.${chat.agentId}`, $state.snapshot(chat.modes));
+		if (targetAgent) saveJson(`webacp.modes.v2.${targetAgent}`, { agent: targetAgent, modes: $state.snapshot(chat.modes) });
 		if (id === TURBO_MODE_ID) chat.permissions.approveAllWaiting();
 
 		if (chat.modes.via === 'client') return;
 		const nativeTarget = id === TURBO_MODE_ID ? chat.modes.turboBacking : id;
 		if (!nativeTarget) return;
 		if (chat.agent?.deniedModes?.includes(nativeTarget)) return;
-		if (!chat.sessionId || chat.phase !== 'ready') return;
+		if (!targetSession || chat.phase !== 'ready') return;
 		if (chat.busy) {
+			this.#pendingForAgent = targetAgent;
 			this.#pendingMode = id;
 			return;
 		}
 		try {
-			await this.#sendNativeMode(nativeTarget);
+			await this.#sendNativeMode(nativeTarget, targetAgent, targetSession);
 		} catch (error) {
 			// For Turbo, client-side auto-approval remains active even if the backing native switch failed.
-			if (id !== TURBO_MODE_ID) {
+			if (id !== TURBO_MODE_ID && chat.agentId === targetAgent && chat.modes) {
 				chat.modes.current = previous;
-				if (chat.agentId) {
-					choices[chat.agentId] = { ...(choices[chat.agentId] ?? {}), [MODE_CHOICE_KEY]: previous };
+				if (targetAgent) {
+					choices[targetAgent] = { ...(choices[targetAgent] ?? {}), [MODE_CHOICE_KEY]: previous };
 					saveJson('webacp.choices', choices);
-					saveJson(`webacp.modes.${chat.agentId}`, $state.snapshot(chat.modes));
+					saveJson(`webacp.modes.v2.${targetAgent}`, { agent: targetAgent, modes: $state.snapshot(chat.modes) });
 				}
 				chat.notice(message(error), 'error');
 			}
 		}
 	}
 
-	async #sendNativeMode(nativeTarget: string) {
+	async #sendNativeMode(nativeTarget: string, targetAgent: string, targetSession: string) {
 		const chat = this.chat;
 		const modes = chat.modes;
 		if (!modes || !chat.conn) return;
 		if (modes.via === 'config') {
 			const configId = modes.configId ?? 'mode';
-			const result = await chat.conn.request('session/set_config_option', { sessionId: chat.sessionId, configId, value: nativeTarget });
-			this.takeOptions(result?.configOptions);
+			const result = await chat.conn.request('session/set_config_option', { sessionId: targetSession, configId, value: nativeTarget });
+			if (chat.agentId !== targetAgent || chat.sessionId !== targetSession) return;
+			this.takeOptions(result?.configOptions, undefined, targetAgent);
 			return;
 		}
 		try {
-			await chat.conn.request('session/set_mode', { sessionId: chat.sessionId, modeId: nativeTarget });
+			await chat.conn.request('session/set_mode', { sessionId: targetSession, modeId: nativeTarget });
 		} catch (error: any) {
 			if (error?.code === -32601) {
 				const result = await chat.conn.request('session/set_config_option', {
-					sessionId: chat.sessionId,
+					sessionId: targetSession,
 					configId: modes.configId ?? 'mode',
 					value: nativeTarget
 				});
+				if (chat.agentId !== targetAgent || chat.sessionId !== targetSession) return;
 				modes.via = 'config';
-				this.takeOptions(result?.configOptions);
+				this.takeOptions(result?.configOptions, undefined, targetAgent);
 				return;
 			}
 			throw error;

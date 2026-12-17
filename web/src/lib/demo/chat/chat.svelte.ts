@@ -63,15 +63,43 @@ export class Chat implements Host {
 	reconnecting = $state(false);
 
 	// ---- Agent and session ------------------------------------------------
-	agentId = $state(localStorage.getItem('webacp.agent') ?? '');
+	#agentId = $state(localStorage.getItem('webacp.agent') ?? '');
 	cwd = $state('');
 	phase = $state<'idle' | 'starting' | 'ready'>('idle');
 	sessionId = $state('');
-	agentName = $state('');
+	#agentTitle = $state('');
+	#agentTitleFor = $state('');
 	modes = $state<ModeState | null>(null);
+	modesForAgent = $state('');
 	/** The session's model / effort selects; before a session, the ones seen
 	 * last time for this agent, with the person's choices. */
 	configOptions = $state<ConfigChoice[]>([]);
+	optionsForAgent = $state('');
+
+	get agentId(): string {
+		return this.#agentId;
+	}
+	set agentId(id: string) {
+		if (id === this.#agentId) return;
+		this.#agentId = id;
+		if (this.optionsForAgent && this.optionsForAgent !== id) {
+			this.configOptions = [];
+			this.optionsForAgent = '';
+		}
+		if (this.modesForAgent && this.modesForAgent !== id) {
+			this.modes = null;
+			this.modesForAgent = '';
+		}
+		this.promptCaps = {};
+		this.config?.clearPending();
+	}
+	get agentName(): string {
+		return this.agent?.name || (this.#agentTitleFor === this.#agentId ? this.#agentTitle : '') || this.#agentId;
+	}
+	set agentName(name: string) {
+		this.#agentTitle = name;
+		this.#agentTitleFor = this.#agentId;
+	}
 	/** What the agent takes in a prompt (`promptCapabilities`). */
 	promptCaps = $state<{ image?: boolean; audio?: boolean; embeddedContext?: boolean }>({});
 	items = $state<Item[]>([]);

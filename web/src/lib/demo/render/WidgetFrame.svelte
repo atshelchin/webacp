@@ -54,6 +54,21 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 	}
 
 	const HOST = `${PREVIEW_ORIGIN}/w/`;
+	const IS_DEV = Boolean(import.meta.env.DEV);
+	let devSrcdoc = $state(false);
+	let hostReady = false;
+
+	$effect(() => {
+		void nonce;
+		void html;
+		hostReady = false;
+		devSrcdoc = false;
+		if (!IS_DEV) return;
+		const timer = setTimeout(() => {
+			if (!hostReady) devSrcdoc = true;
+		}, 750);
+		return () => clearTimeout(timer);
+	});
 
 	// The browser's real full screen, around the frame (iPhone Safari has
 	// none for pages: the expanded sheet stands in, full screen there).
@@ -108,7 +123,10 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 		const onMessage = (event: MessageEvent) => {
 			if (!frame || event.source !== frame.contentWindow || event.origin !== 'null' || !event.data || typeof event.data !== 'object') return;
 			// The host is ready (a new frame: the first time, or run again): the widget, for it to write.
-			if (event.data.webacp === 'host-ready') frame.contentWindow?.postMessage({ webacp: 'load', html: document_() }, '*');
+			if (event.data.webacp === 'host-ready') {
+				hostReady = true;
+				frame.contentWindow?.postMessage({ webacp: 'load', html: document_() }, '*');
+			}
 			if (event.data.webacp === 'loaded') tell();
 			if (event.data.webacp === 'resize') height = Math.min(Math.max(Number(event.data.height) || 0, 60), 1400);
 			if (event.data.webacp === 'reply' && typeof event.data.text === 'string') {
@@ -175,7 +193,8 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 					bind:this={frame}
 					{title}
 					sandbox="allow-scripts allow-forms"
-					src={HOST}
+					src={devSrcdoc ? undefined : HOST}
+					srcdoc={devSrcdoc ? document_() : undefined}
 					class:hidden={showCode}
 					style:height={expanded || fullscreen ? '100%' : `${height}px`}
 				></iframe>

@@ -86,7 +86,7 @@ export type WaitingItem = Extract<Item, { kind: 'permission' }> | Extract<Item, 
 
 export type { Goal, Proposal } from '../coach/loop.ts';
 export type { HistoryEntry } from '../../../../../clients/ts/history.ts';
-export type Restored = { sessionId: string; agent: string; cwd: string; record?: string };
+export type Restored = { sessionId: string; agent: string; cwd: string; record?: string; targetAgent?: string };
 
 /** A browser a computer let in through the wallet sign-in (`_webacp/account`). */
 export interface Grant {

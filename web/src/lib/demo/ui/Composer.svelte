@@ -1,5 +1,7 @@
 <script lang="ts" module>
+	import type { Attachment as SavedAttachment } from '../files/files.ts';
 	const savedDrafts = new Map<string, string>();
+	const savedAttachments = new Map<string, SavedAttachment[]>();
 </script>
 
 <script lang="ts">
@@ -106,21 +108,49 @@
 	// ---- Workspace @ file mentions ----------------------------------------
 	let cursorPos = $state(0);
 	let prevDraftLen = 0;
-	const draftKey = $derived(`${chat.device?.id ?? ''}:${chat.conversation || '__new__'}`);
+	const convId = $derived(chat.conversation);
+	const draftKey = $derived(`${chat.device?.id ?? ''}:${convId || '__new__'}`);
 	let activeDraftKey = '';
+	let activeChat: Chat | null = null;
+	let activeConv = '';
 	$effect(() => {
+		const nextChat = chat;
+		const nextConv = convId;
 		const nextKey = draftKey;
-		if (nextKey === activeDraftKey) return;
+		if (nextKey === activeDraftKey && activeChat === nextChat) return;
 		untrack(() => {
+			if (activeChat === nextChat && activeConv === '' && nextConv !== '' && !nextChat.items.length && !nextChat.restored) {
+				if (activeDraftKey) {
+					savedDrafts.delete(activeDraftKey);
+					savedAttachments.delete(activeDraftKey);
+				}
+				activeDraftKey = nextKey;
+				activeConv = nextConv;
+				if (draft) savedDrafts.set(nextKey, draft);
+				if (attachments.length) savedAttachments.set(nextKey, $state.snapshot(attachments) as Attachment[]);
+				return;
+			}
 			if (activeDraftKey) {
 				if (draft) savedDrafts.set(activeDraftKey, draft);
 				else savedDrafts.delete(activeDraftKey);
+				if (attachments.length) savedAttachments.set(activeDraftKey, $state.snapshot(attachments) as Attachment[]);
+				else savedAttachments.delete(activeDraftKey);
 			}
+			activeChat = nextChat;
+			activeConv = nextConv;
 			activeDraftKey = nextKey;
 			const restored = savedDrafts.get(nextKey) ?? '';
 			draft = restored;
+			attachments = [...(savedAttachments.get(nextKey) ?? [])];
 			cursorPos = restored.length;
 			prevDraftLen = restored.length;
+			recall = -1;
+			saved = '';
+			modelsOpen = false;
+			folderOpen = false;
+			atFiles = [];
+			slashDismissed = false;
+			atDismissed = false;
 			queueMicrotask(grow);
 		});
 	});
@@ -449,7 +479,10 @@
 		const text = draft;
 		const files = $state.snapshot(attachments) as Attachment[];
 		draft = '';
-		if (activeDraftKey) savedDrafts.delete(activeDraftKey);
+		if (activeDraftKey) {
+			savedDrafts.delete(activeDraftKey);
+			savedAttachments.delete(activeDraftKey);
+		}
 		cursorPos = 0;
 		prevDraftLen = 0;
 		attachments = [];
@@ -780,7 +813,7 @@
 					<select value={option.currentValue} onchange={(e) => chat.setOption(option.id, e.currentTarget.value)} aria-label={optTitle}>
 						{#each option.options as o (o.value)}
 							{@const valLabel = optionValueLabel($lang, option, o)}
-							<option value={o.value} title={o.description}>{option.category === 'thought_level' ? `${optTitle}: ${valLabel}` : valLabel}</option>
+							<option value={o.value} selected={o.value === option.currentValue} title={o.description}>{option.category === 'thought_level' ? `${optTitle}: ${valLabel}` : valLabel}</option>
 						{/each}
 					</select>
 				</label>
@@ -791,7 +824,7 @@
 					<span class="shown demo-truncate">{modeName ?? chat.modes.current}</span>
 					<select value={chat.modes.current} onchange={(e) => chat.setMode(e.currentTarget.value)} aria-label={t.permissionMode}>
 						{#each chat.modes.available as mode (mode.id)}
-							<option value={mode.id} disabled={chat.agent?.deniedModes.includes(mode.id)} title={modeDescription($lang, mode)}>{modeLabel($lang, mode)}</option>
+							<option value={mode.id} selected={mode.id === chat.modes.current} disabled={chat.agent?.deniedModes.includes(mode.id)} title={modeDescription($lang, mode)}>{modeLabel($lang, mode)}</option>
 						{/each}
 					</select>
 				</label>

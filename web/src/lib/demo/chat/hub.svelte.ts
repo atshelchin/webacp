@@ -92,6 +92,7 @@ export class Hub {
 
 	#show(chat: Chat) {
 		if (this.current !== chat) {
+			if (this.current.callActive) void this.current.speech.endDeviceCall();
 			this.current.speech.stopReply();
 			// The player is shared, but speech notifications belong to a single channel.
 			const { speaker } = this.s;
@@ -134,6 +135,7 @@ export class Hub {
 		const next = new Chat(this);
 		next.agentId = opts.agentId ?? cur.agentId;
 		next.cwd = opts.cwd ?? cur.cwd;
+		next.config.cachedOptions();
 		this.chats = [...this.chats, next];
 		this.#show(next);
 		await next.connect(); // online → its device info → made ready
@@ -156,6 +158,7 @@ export class Hub {
 		const next = new Chat(this);
 		next.agentId = entry.agent;
 		next.cwd = entry.cwd;
+		next.config.cachedOptions();
 		next.opening = true;
 		this.chats = [...this.chats, next];
 		this.#show(next);

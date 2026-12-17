@@ -222,7 +222,7 @@
 				<Icon name="computer" size={14} />
 				<select value={chat.device.id} onchange={(e) => chat.selectDevice(e.currentTarget.value)} aria-label={t.computerLabel}>
 					{#each chat.pairing.devices as d (d.id)}
-						<option value={d.id}>{chat.deviceLabel(d)}{chat.online[d.id] === false ? t.offlineSuffix : ''}</option>
+						<option value={d.id} selected={d.id === chat.device.id}>{chat.deviceLabel(d)}{chat.online[d.id] === false ? t.offlineSuffix : ''}</option>
 					{/each}
 				</select>
 				<button type="button" class="demo-icon add-dev" onclick={() => (chat.beginPairing(true), onpick())} aria-label={t.addComputer} title={t.addComputer}>

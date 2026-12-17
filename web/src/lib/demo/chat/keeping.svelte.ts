@@ -94,10 +94,15 @@ export class Keeping extends ChatPart {
 		if (!kept || chat.items.length || chat.conn !== conn || chat.device?.id !== device) return;
 		chat.items = kept.items;
 		chat.figures = kept.figures;
-		if (loaded.agents.some((a) => a.id === last.agent && a.available)) chat.agentId = last.agent;
+		const wantAgent = last.targetAgent || last.agent;
+		if (loaded.agents.some((a) => a.id === wantAgent && a.available)) chat.agentId = wantAgent;
+		else if (loaded.agents.length && !loaded.agents.some((a) => a.id === chat.agentId && a.available)) {
+			chat.agentId = loaded.agents.find((a) => a.available)?.id ?? wantAgent;
+		}
 		if (last.cwd) chat.cwd = last.cwd;
-		chat.agentName = loaded.agents.find((a) => a.id === last.agent)?.name ?? last.agent;
+		chat.agentName = loaded.agents.find((a) => a.id === chat.agentId)?.name ?? chat.agentId;
 		chat.offerResume = false;
 		chat.restored = last;
+		chat.config.cachedOptions();
 	}
 }
