@@ -385,6 +385,25 @@ pub enum Heard {
     Partial { audio: Vec<i16>, utterance: u64 },
 }
 
+impl Heard {
+    /// For logs (no audio).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Heard::Hearing(true) => "hearing",
+            Heard::Hearing(false) => "nothing",
+            Heard::Duck => "duck",
+            Heard::Release => "release",
+            Heard::WakeProbe { .. } => "wake-probe",
+            Heard::Candidate { .. } => "candidate",
+            Heard::Interrupt { .. } => "interrupt",
+            Heard::CommitBarge => "commit-barge",
+            Heard::Turn { .. } => "turn",
+            Heard::Early { .. } => "early",
+            Heard::Partial { .. } => "partial",
+        }
+    }
+}
+
 pub struct Ear {
     silero: Silero,
     gate: Gate,

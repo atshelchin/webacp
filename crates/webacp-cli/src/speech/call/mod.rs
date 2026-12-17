@@ -94,6 +94,9 @@ struct Reading {
     sentences: Vec<(u64, String)>,
     /// The piece the page last said it played.
     played: Option<u64>,
+    /// When its first words came, and whether its first sound did (for the log).
+    began: Option<std::time::Instant>,
+    sounded: bool,
 }
 
 pub struct Call {
@@ -154,6 +157,8 @@ pub struct Call {
     earlies: HashMap<u64, (u64, usize, u8)>,
     /// Turn numbers heard in part (`Heard::Partial`), with their utterance; one at a time.
     partials: HashMap<u64, u64>,
+    /// When the last prompt went to the agent (for the log).
+    sent_at: Option<std::time::Instant>,
 }
 
 impl Call {
@@ -189,6 +194,7 @@ impl Call {
             tool: None,
             earlies: HashMap::new(),
             partials: HashMap::new(),
+            sent_at: None,
         };
         call.settings(params);
         call
@@ -294,9 +300,10 @@ impl Call {
         }
         let heard = self.ear.hear(&pcm, self.floor(playing.is_some()));
         if !heard.is_empty() {
+            let names: Vec<&str> = heard.iter().map(Heard::name).collect();
             tracing::debug!(
                 frames = self.ear.frames(),
-                events = heard.len(),
+                events = ?names,
                 "voice activity"
             );
         }
@@ -715,6 +722,7 @@ impl Call {
             json!({ "sessionId": self.session, "prompt": prompt }),
         );
         self.prompt = Some((id.clone(), lang.clone()));
+        self.sent_at = Some(std::time::Instant::now());
         self.waiting = false;
         self.hush = false;
         self.tool = None;
@@ -844,9 +852,19 @@ impl Call {
             .and_then(|p| p.1.clone())
             .or_else(|| self.lang.clone());
         let stream = format!("{STREAM_PREFIX}{}", self.sent);
-        let r = self.reading.get_or_insert_with(|| Reading {
-            stream,
-            ..Reading::default()
+        let sent_at = self.sent_at;
+        let r = self.reading.get_or_insert_with(|| {
+            if let Some(at) = sent_at {
+                tracing::debug!(
+                    ms = at.elapsed().as_millis() as u64,
+                    "a call's reply: its first words"
+                );
+            }
+            Reading {
+                stream,
+                began: Some(std::time::Instant::now()),
+                ..Reading::default()
+            }
         });
         if r.closed {
             return Vec::new();
@@ -888,6 +906,16 @@ impl Call {
         let current = self.reading.as_mut().filter(|r| r.stream == stream);
         match (method, current) {
             ("_webacp/speech/audio", Some(r)) => {
+                if !r.sounded {
+                    r.sounded = true;
+                    if let Some(began) = r.began {
+                        tracing::debug!(
+                            ms = began.elapsed().as_millis() as u64,
+                            since_prompt = self.sent_at.map(|t| t.elapsed().as_millis() as u64),
+                            "a call's reply: its first sound"
+                        );
+                    }
+                }
                 if let (Some(seq), Some(text)) = (params["seq"].as_u64(), params["text"].as_str()) {
                     r.sentences.push((seq, text.to_string()));
                 }

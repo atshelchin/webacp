@@ -386,7 +386,9 @@ fn synthesis(shared: Arc<Shared>) {
                     let name = speech.order[i].clone();
                     let s = speech.streams.get_mut(&name).unwrap();
                     let mut batch = s.queue.pop_front().unwrap();
-                    while let Some(next) = s.queue.front() {
+                    // The first batch is the first piece alone: the first sound must not wait for the
+                    // rest (an engine that is not streamed makes the whole batch before any of it plays).
+                    while let Some(next) = s.queue.front().filter(|_| s.batches > 0) {
                         if next.voice != batch.voice
                             || next.lang != batch.lang
                             || batch.text.chars().count() + next.text.chars().count()
