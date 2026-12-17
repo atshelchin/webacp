@@ -50,6 +50,13 @@ const DICT = {
 			offlineSuffix: ' (offline)',
 			rename: 'Rename',
 			renameLabel: 'Rename this conversation',
+			pinnedGroup: 'Pinned',
+			pin: 'Pin',
+			unpin: 'Unpin',
+			pinLabel: 'Pin to top',
+			unpinLabel: 'Unpin conversation',
+			removedUndo: (title: string) => `Removed “${title}”`,
+			undo: 'Undo',
 			removeLabel: 'Remove from the list',
 			computerLabel: 'Computer',
 			searchPlaceholder: 'Filter or ⌘K…',
@@ -132,7 +139,8 @@ const DICT = {
 			loadingTools: 'Loading tools…',
 			toolsError: 'Could not load tools.',
 			close: 'Close',
-			fromAgent: 'From the agent'
+			fromAgent: 'From the agent',
+			dropAnywhere: 'Drop files or images anywhere to attach'
 		},
 		pairing: {
 			step1: '01 Connect',
@@ -346,7 +354,13 @@ const DICT = {
 			ended: (code: number | null) => `Shell ended${code !== null ? ` (${code})` : ''}.`,
 			expand: 'Maximize',
 			restore: 'Restore',
-			close: 'Close'
+			close: 'Close',
+			clear: 'Clear',
+			copySelection: 'Copy',
+			copied: 'Copied',
+			reconnect: 'Reconnect',
+			fontSmaller: 'Smaller font',
+			fontLarger: 'Larger font'
 		},
 		composer: {
 			messageGroup: 'Message',
@@ -421,6 +435,9 @@ const DICT = {
 			actSettings: 'Open workspace settings',
 			actExportMd: 'Export conversation as Markdown (.md)',
 			actCopyMd: 'Copy full conversation Markdown',
+			actPin: 'Pin current conversation',
+			actUnpin: 'Unpin current conversation',
+			pinnedTag: 'Pinned',
 			actShortcuts: 'Keyboard shortcuts',
 			copiedMdToast: 'Conversation copied as Markdown.',
 			navHint: '↑↓ Navigate · Enter Select · Esc Close'
@@ -456,7 +473,13 @@ const DICT = {
 			expandTools: 'Show all',
 			collapseTools: 'Collapse',
 			permKeyHint: '1–9 or Alt+1',
-			streamingBelow: 'Generating…'
+			streamingBelow: 'Generating…',
+			turnsCount: (n: number) => `${n} turns`,
+			turnsFilter: 'Filter prompts…',
+			turnsEmpty: 'No matching prompts',
+			turnsTitle: 'Jump to user turn',
+			turnsVoice: 'Voice message',
+			turnsAttachment: (n: number) => `${n} attachment${n > 1 ? 's' : ''}`
 		},
 		notices: {
 			reopenFailedShow: 'This conversation could not be reopened on your computer.',
@@ -526,11 +549,14 @@ const DICT = {
 			pause: 'Pause',
 			notKept: 'not kept',
 			notKeptTitle: 'The recording is not kept after a reload',
-			seek: 'Seek playback'
+			seek: 'Seek playback',
+			speedTitle: 'Playback speed'
 		},
 		cards: {
 			collapse: 'Collapse',
 			showAllLines: (n: number) => `Show all ${n} lines`,
+			wrap: 'Wrap',
+			unwrap: 'No wrap',
 			copy: 'Copy',
 			copied: 'Copied',
 			open: 'Open',
@@ -543,6 +569,16 @@ const DICT = {
 			yes: 'Yes',
 			no: 'No',
 			photoSent: 'Photo sent',
+			filesSent: (n: number) => `${n} file${n > 1 ? 's' : ''} sent`,
+			opened: 'Opened',
+			cancelledPhoto: 'cancelled the photo',
+			cameraNotTurnedOn: 'did not turn the camera on',
+			noFilesChosen: 'did not choose files',
+			didNotOpenLink: 'did not open the link',
+			cameraUnavailable: (msg: string) => `Camera unavailable: ${msg}`,
+			chooseFilesBtn: 'Choose files or drop here',
+			flipCamera: 'Switch camera',
+			submitShortcutHint: '⌘↵ to send',
 			cancel: 'Cancel',
 			takePhoto: 'Take photo',
 			cameraNote: 'Nothing is captured until you press the shutter. The photo goes to the agent on your computer.',
@@ -652,6 +688,7 @@ const DICT = {
 				cmdK: 'Open global command palette & search',
 				shortcuts: 'Show keyboard shortcuts',
 				stopTurn: 'Stop current generation (or Esc when empty)',
+				toggleTerminal: 'Toggle remote web terminal',
 				send: 'Send message',
 				newline: 'Insert new line',
 				cycleMode: 'Cycle permission mode',
@@ -660,10 +697,43 @@ const DICT = {
 				atAttach: 'Attach remote file contents cleanly',
 				history: 'Browse earlier sent prompts',
 				permKeys: 'Choose permission option (Alt+1…9 works while typing)',
+				prevNextTurn: 'Jump to previous / next prompt in thread',
 				voiceSpace: 'Interrupt reply / send current phrase',
 				voiceMute: 'Mute / unmute microphone',
 				voiceEsc: 'Close settings or end voice conversation'
 			}
+		},
+		imageViewer: {
+			dialogLabel: 'Image',
+			zoomOut: 'Zoom out',
+			zoomIn: 'Zoom in',
+			fit: 'Fit',
+			rotate: 'Rotate 90°',
+			copyImage: 'Copy image',
+			copiedImage: 'Copied image',
+			download: 'Download',
+			close: 'Close'
+		},
+		widget: {
+			fullScreen: 'Full screen',
+			runAgain: 'Run it again',
+			showCode: 'Show the code',
+			showWidget: 'Show the widget',
+			larger: 'Larger',
+			backToChat: 'Back into the conversation',
+			closeEsc: 'Close (Esc)',
+			exitFullScreen: 'Exit full screen',
+			copyHtml: 'Copy HTML',
+			copied: 'Copied'
+		},
+		chart: {
+			ariaLabel: 'Chart',
+			seriesN: (n: number) => `Series ${n}`,
+			copyCsv: 'Copy CSV',
+			copiedCsv: 'Copied',
+			downloadSvg: 'SVG',
+			graphError: (msg: string) => `Could not draw the graph: ${msg}`,
+			resetView: 'Reset the view'
 		}
 	},
 	zh: {
@@ -684,6 +754,13 @@ const DICT = {
 			offlineSuffix: '（离线）',
 			rename: '重命名',
 			renameLabel: '重命名此对话',
+			pinnedGroup: '置顶对话',
+			pin: '置顶',
+			unpin: '取消置顶',
+			pinLabel: '置顶到顶部',
+			unpinLabel: '取消置顶',
+			removedUndo: (title: string) => `已移除“${title}”`,
+			undo: '撤销',
 			removeLabel: '从列表移除',
 			computerLabel: '电脑',
 			searchPlaceholder: '搜索对话或按 ⌘K…',
@@ -766,7 +843,8 @@ const DICT = {
 			loadingTools: '正在加载工具面板…',
 			toolsError: '无法加载工具面板。',
 			close: '关闭',
-			fromAgent: '来自 Agent'
+			fromAgent: '来自 Agent',
+			dropAnywhere: '松开即可将文件或图片添加到当前对话'
 		},
 		pairing: {
 			step1: '01 建立连接',
@@ -978,7 +1056,13 @@ const DICT = {
 			ended: (code: number | null) => `Shell 已退出${code !== null ? ` (${code})` : ''}。`,
 			expand: '最大化',
 			restore: '还原高度',
-			close: '关闭'
+			close: '关闭',
+			clear: '清屏',
+			copySelection: '复制选中',
+			copied: '已复制',
+			reconnect: '重新连接',
+			fontSmaller: '减小字号',
+			fontLarger: '增大字号'
 		},
 		composer: {
 			messageGroup: '消息输入',
@@ -1053,6 +1137,9 @@ const DICT = {
 			actSettings: '打开工作台设置',
 			actExportMd: '导出对话为 Markdown (.md)',
 			actCopyMd: '复制完整对话 Markdown',
+			actPin: '置顶当前对话',
+			actUnpin: '取消置顶当前对话',
+			pinnedTag: '置顶',
 			actShortcuts: '键盘快捷键速查',
 			copiedMdToast: '已复制完整对话 Markdown。',
 			navHint: '↑↓ 选择 · Enter 确认 · Esc 关闭'
@@ -1088,7 +1175,13 @@ const DICT = {
 			expandTools: '展开全部',
 			collapseTools: '收起',
 			permKeyHint: '按 1–9 或 Alt+1',
-			streamingBelow: '正在生成新回复'
+			streamingBelow: '正在生成新回复',
+			turnsCount: (n: number) => `${n} 轮对话`,
+			turnsFilter: '筛选提问…',
+			turnsEmpty: '无匹配提问',
+			turnsTitle: '跳转到对话中的某次提问',
+			turnsVoice: '语音消息',
+			turnsAttachment: (n: number) => `${n} 个附件`
 		},
 		notices: {
 			reopenFailedShow: '无法在电脑上重新打开该对话。',
@@ -1159,11 +1252,14 @@ const DICT = {
 			pause: '暂停',
 			notKept: '未保留音频',
 			notKeptTitle: '刷新页面后不保留原始语音音频',
-			seek: '拖动播放进度'
+			seek: '拖动播放进度',
+			speedTitle: '播放倍速'
 		},
 		cards: {
 			collapse: '收起',
 			showAllLines: (n: number) => `展开全部 ${n} 行`,
+			wrap: '自动换行',
+			unwrap: '取消换行',
 			copy: '复制',
 			copied: '已复制',
 			open: '打开',
@@ -1176,6 +1272,16 @@ const DICT = {
 			yes: '是',
 			no: '否',
 			photoSent: '已发送照片',
+			filesSent: (n: number) => `已发送 ${n} 个文件`,
+			opened: '已打开链接',
+			cancelledPhoto: '已取消拍照',
+			cameraNotTurnedOn: '未打开摄像头',
+			noFilesChosen: '未选择文件',
+			didNotOpenLink: '未打开链接',
+			cameraUnavailable: (msg: string) => `无法调用摄像头：${msg}`,
+			chooseFilesBtn: '选择文件或拖放到此处',
+			flipCamera: '切换镜头',
+			submitShortcutHint: '⌘↵ 快速提交',
 			cancel: '取消',
 			takePhoto: '拍照',
 			cameraNote: '点击快门前不会采集画面，照片将直接发送给你电脑上的 Agent。',
@@ -1285,6 +1391,7 @@ const DICT = {
 				cmdK: '打开全局搜索与指令面板',
 				shortcuts: '打开键盘快捷键速查',
 				stopTurn: '停止当前生成（或空白输入框按 Esc）',
+				toggleTerminal: '打开 / 收起远程终端',
 				send: '发送消息',
 				newline: '换行输入',
 				cycleMode: '循环切换权限模式',
@@ -1293,10 +1400,43 @@ const DICT = {
 				atAttach: '直接附带远程文件源码',
 				history: '翻阅历史发送记录',
 				permKeys: '快速批准 / 拒绝权限（输入框内可用 Alt+1…9）',
+				prevNextTurn: '跳转到上一轮 / 下一轮提问',
 				voiceSpace: '打断当前播报或立即发送语音',
 				voiceMute: '静音 / 取消静音',
 				voiceEsc: '关闭设置浮层或结束语音对话'
 			}
+		},
+		imageViewer: {
+			dialogLabel: '图片预览',
+			zoomOut: '缩小',
+			zoomIn: '放大',
+			fit: '适应窗口',
+			rotate: '顺时针旋转 90°',
+			copyImage: '复制图片',
+			copiedImage: '已复制图片',
+			download: '下载图片',
+			close: '关闭'
+		},
+		widget: {
+			fullScreen: '全屏查看',
+			runAgain: '重新运行',
+			showCode: '查看源码',
+			showWidget: '返回交互视图',
+			larger: '放大窗口',
+			backToChat: '返回对话',
+			closeEsc: '关闭 (Esc)',
+			exitFullScreen: '退出全屏',
+			copyHtml: '复制源码',
+			copied: '已复制'
+		},
+		chart: {
+			ariaLabel: '数据图表',
+			seriesN: (n: number) => `系列 ${n}`,
+			copyCsv: '复制 CSV',
+			copiedCsv: '已复制',
+			downloadSvg: '下载 SVG',
+			graphError: (msg: string) => `无法绘制函数图像：${msg}`,
+			resetView: '重置视图'
 		}
 	}
 } as const;

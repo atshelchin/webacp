@@ -7,29 +7,47 @@
 	// The frame is preview.webacp.dev/w/ (DESIGN.md §17.4), which writes the widget over itself: its policy, not
 	// this page's (a srcdoc frame would get this page's, which runs no script but its own).
 	import '../ui/controls.css';
+	import { lang, ui } from '#lib/i18n.ts';
 	import { PREVIEW_ORIGIN } from '../../files/preview.ts';
 	import Icon from '../ui/Icon.svelte';
 	import { KIT_CSS, KIT_IMPORTMAP, KIT_JS, KIT_SCENES } from './widgetKit.ts';
 	let { title, html, onreply }: { title: string; html: string; onreply: (text: string) => void } = $props();
+	const t = $derived(ui($lang).widget);
 
 	let frame: HTMLIFrameElement | undefined = $state();
 	let height = $state(160);
 	let showCode = $state(false);
+	let copiedHtml = $state(false);
 	let expanded = $state(false);
 	let nonce = $state(0);
 
+	async function copyHtml() {
+		try {
+			await navigator.clipboard.writeText(html);
+			copiedHtml = true;
+			setTimeout(() => (copiedHtml = false), 1500);
+		} catch {
+			// clipboard unavailable
+		}
+	}
+
 	const VARS = ['--bg', '--panel', '--hover', '--text', '--muted', '--faint', '--line', '--accent', '--accent-soft', '--accent-line', '--ok', '--warn', '--bad', '--c1', '--c2', '--c3', '--c4', '--c5', '--c6', '--mono'];
 
-	function document_(): string {
+	function themeVars(): { css: string; scheme: 'dark' | 'light' } {
 		const style = getComputedStyle(document.documentElement);
 		const vars = VARS.map((v) => `${v}:${style.getPropertyValue(v).trim()}`).join(';');
 		const scheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+		return { css: `${vars};color-scheme:${scheme}`, scheme };
+	}
+
+	function document_(): string {
+		const { css } = themeVars();
 		const boot = `${KIT_IMPORTMAP}<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>:root{${vars};color-scheme:${scheme}}${KIT_CSS}</style>
+<style>:root{${css}}${KIT_CSS}</style>
 <script>(function(){var last=0;addEventListener('load',function(){parent.postMessage({webacp:'loaded'},'*')});window.webacp={reply:function(t){parent.postMessage({webacp:'reply',text:String(t)},'*')},resize:function(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;parent.postMessage({webacp:'resize',height:h},'*')}}};
 addEventListener('load',webacp.resize);
 webacp.tex=function(root){var els=(root||document).querySelectorAll('.tex:not([data-done])');if(!els.length)return;function go(){els.forEach(function(el){el.setAttribute('data-done','');try{katex.render(el.textContent,el,{throwOnError:false,displayMode:el.tagName==='DIV'})}catch(e){}});webacp.resize()}if(window.katex)return go();var css=document.createElement('link');css.rel='stylesheet';css.href='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css';document.head.appendChild(css);var js=document.createElement('script');js.src='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js';js.onload=go;document.head.appendChild(js)};
-addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver(function(){webacp.resize()}).observe(document.documentElement);addEventListener('message',function(e){if(e.source===parent&&e.data&&e.data.webacp==='expand'){var c=document.documentElement.classList;c.toggle('expanded',!!e.data.on);c.toggle('fullscreen',e.data.mode==='fullscreen');webacp.resize();requestAnimationFrame(function(){dispatchEvent(new Event('webacp:layout'))})}});})();${KIT_JS}${KIT_SCENES}<\/script>`;
+addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver(function(){webacp.resize()}).observe(document.documentElement);addEventListener('message',function(e){if(e.source===parent&&e.data){if(e.data.webacp==='expand'){var c=document.documentElement.classList;c.toggle('expanded',!!e.data.on);c.toggle('fullscreen',e.data.mode==='fullscreen');webacp.resize();requestAnimationFrame(function(){dispatchEvent(new Event('webacp:layout'))})}else if(e.data.webacp==='theme'&&typeof e.data.css==='string'){document.documentElement.style.cssText=e.data.css;}}});})();${KIT_JS}${KIT_SCENES}<\/script>`;
 		if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + boot);
 		if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}<head>${boot}</head>`);
 		return `<!doctype html><html><head>${boot}</head><body>${html}</body></html>`;
@@ -108,15 +126,21 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 				navigator.clipboard?.writeText(event.data.text.slice(0, 100_000)).catch(() => {});
 			}
 		};
+		const media = matchMedia('(prefers-color-scheme: dark)');
+		const onScheme = () => frame?.contentWindow?.postMessage({ webacp: 'theme', css: themeVars().css }, '*');
+		media.addEventListener('change', onScheme);
 		window.addEventListener('message', onMessage);
-		return () => window.removeEventListener('message', onMessage);
+		return () => {
+			media.removeEventListener('change', onScheme);
+			window.removeEventListener('message', onMessage);
+		};
 	});
 </script>
 
 {#snippet controls(size: number)}
-	<button class="act demo-action" onclick={enterFullscreen} aria-label="Full screen" title="Full screen"><Icon name="fullscreen" {size} /></button>
-	<button class="act demo-action" onclick={() => nonce++} aria-label="Run it again" title="Run it again"><Icon name="reload" {size} /></button>
-	<button class="act demo-action" class:on={showCode} onclick={() => (showCode = !showCode)} aria-label="Show the code" title={showCode ? 'Show the widget' : 'Show the code'}><Icon name="code" {size} /></button>
+	<button class="act demo-action" onclick={enterFullscreen} aria-label={t.fullScreen} title={t.fullScreen}><Icon name="fullscreen" {size} /></button>
+	<button class="act demo-action" onclick={() => nonce++} aria-label={t.runAgain} title={t.runAgain}><Icon name="reload" {size} /></button>
+	<button class="act demo-action" class:on={showCode} aria-pressed={showCode} onclick={() => (showCode = !showCode)} aria-label={t.showCode} title={showCode ? t.showWidget : t.showCode}><Icon name="code" {size} /></button>
 {/snippet}
 
 <!-- The frame never moves or re-renders when expanding or showing the
@@ -133,13 +157,18 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 				<span class="title demo-truncate">{title}</span>
 				<div class="bar-actions">
 					{@render controls(16)}
-					<button class="act demo-action" onclick={() => (expanded = false)} aria-label="Back into the conversation" title="Close (Esc)"><Icon name="x" size={18} /></button>
+					<button class="act demo-action" onclick={() => (expanded = false)} aria-label={t.backToChat} title={t.closeEsc}><Icon name="x" size={18} /></button>
 				</div>
 			</div>
 		{/if}
 		<div class="surface" class:fullscreen bind:this={surface}>
-			{#if fullscreen}<button class="fs-exit" onclick={exitFullscreen} aria-label="Exit full screen" title="Exit full screen (Esc)"><Icon name="x" size={20} /></button>{/if}
-			{#if showCode}<pre class="code">{html}</pre>{/if}
+			{#if fullscreen}<button class="fs-exit" onclick={exitFullscreen} aria-label={t.exitFullScreen} title={t.exitFullScreen}><Icon name="x" size={20} /></button>{/if}
+			{#if showCode}
+				<div class="code-wrap">
+					<button type="button" class="copy-html" onclick={() => void copyHtml()}>{copiedHtml ? t.copied : t.copyHtml}</button>
+					<pre class="code">{html}</pre>
+				</div>
+			{/if}
 			{#key `${nonce}\n${html}`}
 				<!-- Run again (or new code): a new frame. -->
 				<iframe
@@ -155,7 +184,7 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 	</div>
 	{#if !expanded}
 		<div class="actions">
-			<button class="act demo-action" onclick={() => (expanded = true)} aria-label="Larger" title="Larger"><Icon name="expand" size={15} /></button>
+			<button class="act demo-action" onclick={() => (expanded = true)} aria-label={t.larger} title={t.larger}><Icon name="expand" size={15} /></button>
 			{@render controls(15)}
 		</div>
 	{/if}
@@ -226,6 +255,30 @@ addEventListener('DOMContentLoaded',function(){webacp.tex()});new ResizeObserver
 	.act.on {
 		background: var(--hover);
 		color: var(--text);
+	}
+	.code-wrap {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		flex: 1;
+	}
+	.copy-html {
+		position: absolute;
+		top: 8px;
+		right: 10px;
+		z-index: 1;
+		cursor: pointer;
+		border: 1px solid rgb(255 255 255 / 0.16);
+		background: rgb(22 25 32 / 0.85);
+		color: var(--code-fg);
+		font: inherit;
+		font-size: 11.5px;
+		padding: 3px 9px;
+		border-radius: 6px;
+	}
+	.copy-html:hover {
+		background: rgb(42 46 58 / 0.95);
 	}
 	.code {
 		margin: 0;

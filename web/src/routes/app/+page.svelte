@@ -91,6 +91,7 @@
 	let toolsOpen = $state(false);
 	let paletteOpen = $state(false);
 	let shortcutsOpen = $state(false);
+	let mainDropDepth = $state(0);
 	let composer: ReturnType<typeof Composer> | undefined = $state();
 
 	function onGlobalKey(event: KeyboardEvent) {
@@ -103,6 +104,13 @@
 		if ((event.metaKey || event.ctrlKey) && event.key === '/' && !event.altKey) {
 			event.preventDefault();
 			shortcutsOpen = !shortcutsOpen;
+			return;
+		}
+		if (event.ctrlKey && !event.metaKey && !event.altKey && (event.code === 'Backquote' || event.key === '`')) {
+			if (paired && chat.info?.manage && chat.status === 'online') {
+				event.preventDefault();
+				chat.terminalOpen = !chat.terminalOpen;
+			}
 			return;
 		}
 		if ((event.metaKey || event.ctrlKey) && event.key === '.' && !event.altKey) {
@@ -133,6 +141,7 @@
 	}
 
 	const paired = $derived(!!chat.device && !chat.adding);
+	const pageDragging = $derived(mainDropDepth > 0 && paired && !chat.voiceMode);
 	$effect(() => {
 		if (wantConsole && paired) {
 			wantConsole = false;
@@ -180,7 +189,7 @@
 </script>
 
 <svelte:head><title>webacp</title></svelte:head>
-<svelte:window onkeydown={onGlobalKey} />
+<svelte:window onkeydown={onGlobalKey} ondrop={() => (mainDropDepth = 0)} ondragend={() => (mainDropDepth = 0)} />
 {#snippet checkNotice()}
 	{#if chat.checkNotice}<div class="banner"><Icon name="check" size={15} /> {chat.checkNotice} <button type="button" class="link" onclick={() => (chat.checkNotice = '')}>{t.workspace.dismiss}</button></div>{/if}
 {/snippet}
@@ -189,7 +198,31 @@
 <div class="app" class:with-sidebar={sidebarOpen} class:with-tools={toolsOpen && paired} lang={$lang}>
 	{#if sidebarOpen}<Sidebar {chat} onpick={() => narrow && (sidebarOpen = false)} onopenpalette={() => (paletteOpen = true)} />{/if}
 
-	<main>
+	<main
+		ondragenter={(e) => {
+			if (!paired || chat.voiceMode || !e.dataTransfer?.types.includes('Files')) return;
+			e.preventDefault();
+			mainDropDepth++;
+		}}
+		ondragover={(e) => {
+			if (!paired || chat.voiceMode || !e.dataTransfer?.types.includes('Files')) return;
+			e.preventDefault();
+		}}
+		ondragleave={() => {
+			if (mainDropDepth > 0) mainDropDepth--;
+		}}
+		ondrop={(e) => {
+			mainDropDepth = 0;
+			if (!paired || chat.voiceMode || !e.dataTransfer?.files.length) return;
+			e.preventDefault();
+			composer?.attachFiles(e.dataTransfer.files);
+		}}
+	>
+		{#if pageDragging}
+			<div class="drop-overlay" role="presentation">
+				<div class="drop-pill"><Icon name="paperclip" size={18} /> <span>{t.workspace.dropAnywhere}</span></div>
+			</div>
+		{/if}
 		<header>
 			<button type="button" class="icon-button" onclick={() => (sidebarOpen = !sidebarOpen)} aria-label={t.header.toggleSidebar}><Icon name="menu" size={18} /></button>
 			{#if paired}
@@ -433,6 +466,32 @@
 		flex-direction: column;
 		min-width: 0;
 		min-height: 0;
+	}
+	.drop-overlay {
+		position: absolute;
+		inset: 54px 12px 12px;
+		z-index: 30;
+		border: 2px dashed var(--accent);
+		border-radius: 16px;
+		background: color-mix(in srgb, var(--accent-soft) 72%, var(--bg) 28%);
+		backdrop-filter: blur(4px);
+		-webkit-backdrop-filter: blur(4px);
+		display: grid;
+		place-items: center;
+		pointer-events: none;
+	}
+	.drop-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		padding: 10px 18px;
+		border-radius: 999px;
+		background: var(--card);
+		border: 1px solid var(--accent-line);
+		color: var(--text);
+		font-size: 14px;
+		font-weight: 550;
+		box-shadow: var(--shadow-lg);
 	}
 	header {
 		display: flex;

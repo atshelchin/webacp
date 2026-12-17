@@ -74,7 +74,11 @@ function createMarkdown(math?: MathKit): Md {
 		const label = token.info.trim().split(/\s+/)[0] ?? '';
 		const lang = aliases[label] ?? label;
 		const body = lang && hljs.getLanguage(lang) ? hljs.highlight(token.content, { language: lang, ignoreIllegals: true }).value : escape(token.content);
-		return `<div class="code"><div class="code-head"><span>${escape(label || 'text')}</span><button type="button" class="copy-code">Copy</button></div><pre><code class="hljs">${body}</code></pre></div>`;
+		const lineTotal = token.content ? token.content.replace(/\n$/, '').split('\n').length : 0;
+		const collapse = lineTotal > 32;
+		const meta = lineTotal > 1 ? ` · ${lineTotal}` : '';
+		const footer = collapse ? `<button type="button" class="expand-code">Show all ${lineTotal} lines</button>` : '';
+		return `<div class="code${collapse ? ' is-collapsible collapsed' : ''}" data-lines="${lineTotal}"><div class="code-head"><span class="code-lang">${escape(label || 'text')}${meta}</span><div class="code-btns"><button type="button" class="wrap-code" aria-pressed="false">Wrap</button><button type="button" class="copy-code">Copy</button></div></div><pre><code class="hljs">${body}</code></pre>${footer}</div>`;
 	};
 
 	// Let `file:` and Windows paths through as links (they become buttons).
@@ -166,17 +170,56 @@ export function renderBlocks(text: string, prev?: Rendered): Rendered {
 	return { text, blocks, md, whole };
 }
 
-/** Copy buttons inside rendered Markdown (one listener per container). */
-export function copyCodeButtons(node: HTMLElement, labels?: () => { copy: string; copied: string }) {
-	const currentLabels = () => labels?.() ?? { copy: 'Copy', copied: 'Copied' };
+export type CodeBlockLabels = {
+	copy: string;
+	copied: string;
+	wrap?: string;
+	unwrap?: string;
+	collapse?: string;
+	showAllLines?: (n: number) => string;
+};
+
+/** Code block toolbar buttons inside rendered Markdown (one listener per container). */
+export function copyCodeButtons(node: HTMLElement, labels?: () => CodeBlockLabels) {
+	const currentLabels = () => ({
+		copy: 'Copy',
+		copied: 'Copied',
+		wrap: 'Wrap',
+		unwrap: 'No wrap',
+		collapse: 'Collapse',
+		showAllLines: (n: number) => `Show all ${n} lines`,
+		...labels?.()
+	});
 	const onClick = async (event: MouseEvent) => {
-		const button = (event.target as HTMLElement).closest('.copy-code');
-		if (!button) return;
-		const code = button.closest('.code')?.querySelector('pre')?.textContent ?? '';
-		await navigator.clipboard.writeText(code);
-		const l = currentLabels();
-		button.textContent = l.copied;
-		setTimeout(() => (button.textContent = currentLabels().copy), 1500);
+		const target = event.target as HTMLElement;
+		const copyBtn = target.closest('.copy-code');
+		if (copyBtn) {
+			const code = copyBtn.closest('.code')?.querySelector('pre')?.textContent ?? '';
+			await navigator.clipboard.writeText(code);
+			const l = currentLabels();
+			copyBtn.textContent = l.copied;
+			setTimeout(() => (copyBtn.textContent = currentLabels().copy), 1500);
+			return;
+		}
+		const wrapBtn = target.closest('.wrap-code');
+		if (wrapBtn) {
+			const box = wrapBtn.closest('.code');
+			if (!box) return;
+			const wrapped = box.classList.toggle('wrapped');
+			wrapBtn.setAttribute('aria-pressed', String(wrapped));
+			const l = currentLabels();
+			wrapBtn.textContent = wrapped ? l.unwrap : l.wrap;
+			return;
+		}
+		const expandBtn = target.closest('.expand-code');
+		if (expandBtn) {
+			const box = expandBtn.closest<HTMLElement>('.code');
+			if (!box) return;
+			const collapsed = box.classList.toggle('collapsed');
+			const n = Number(box.dataset.lines || 0);
+			const l = currentLabels();
+			expandBtn.textContent = collapsed ? l.showAllLines(n) : l.collapse;
+		}
 	};
 	node.addEventListener('click', onClick);
 	return { destroy: () => node.removeEventListener('click', onClick) };

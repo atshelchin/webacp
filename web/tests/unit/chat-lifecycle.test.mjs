@@ -13,6 +13,9 @@ const { Hub } = await import('../../src/lib/demo/chat/hub.svelte.ts');
 const { Config, readModes, defaultModesFor } = await import('../../src/lib/demo/chat/config.svelte.ts');
 const { Files } = await import('../../src/lib/demo/chat/files.ts');
 const { conversationToMarkdown } = await import('../../src/lib/demo/chat/export.ts');
+const { pinnedMap, splitPinnedHistory, togglePin, unpin } = await import('../../src/lib/demo/chat/pinned.ts');
+const { chartToCsv } = await import('../../src/lib/demo/render/chart-export.ts');
+const { renderMarkdown } = await import('../../src/lib/demo/render/markdown.ts');
 const { permissionOptionLabel, toolGroupTitle, toolLabel } = await import('../../src/lib/i18n.ts');
 const { said } = await import('../../src/lib/demo/chat/util.ts');
 
@@ -670,4 +673,52 @@ test('conversationToMarkdown formats turns/tools and tool i18n helpers translate
 	assert.equal(toolGroupTitle('zh', { id: 'app', title: "This site's notes app" }), '本页笔记应用');
 	assert.equal(toolLabel('zh', { name: 'show_chart', label: 'Charts in the conversation' }), '数据图表绘制');
 	assert.equal(toolLabel('en', { name: 'show_chart', label: 'Charts in the conversation' }), 'Charts in the conversation');
+});
+
+test('chartToCsv exports categorical and xy pair series with RFC-4180 quoting', () => {
+	const catCsv = chartToCsv({
+		type: 'bar',
+		categories: ['Q1', 'Q2, Peak'],
+		series: [{ name: 'Web', data: [10, 20] }, { data: [5, null] }]
+	});
+	assert.equal(catCsv, 'category,Web,Series 2\nQ1,10,5\n"Q2, Peak",20,');
+
+	const pairCsv = chartToCsv({
+		type: 'scatter',
+		x: { label: 'Time' },
+		y: { label: 'ms' },
+		series: [{ name: 'p99', data: [[1, 12], [2, 18]] }]
+	});
+	assert.equal(pairCsv, 'series,Time,ms\np99,1,12\np99,2,18');
+});
+
+test('pinned helpers preserve pin order and toggle cleanly per device', () => {
+	const entries = [{ sessionId: 's1' }, { sessionId: 's2' }, { sessionId: 's3' }];
+	const { pinned, rest } = splitPinnedHistory(entries, ['s3', 's1']);
+	assert.deepEqual(pinned.map((e) => e.sessionId), ['s3', 's1']);
+	assert.deepEqual(rest.map((e) => e.sessionId), ['s2']);
+
+	let current = {};
+	const unsub = pinnedMap.subscribe((m) => (current = m));
+	assert.equal(togglePin('dev-1', 's2'), true);
+	assert.deepEqual(current['dev-1'], ['s2']);
+	assert.equal(togglePin('dev-1', 's2'), false);
+	assert.deepEqual(current['dev-1'], []);
+	assert.equal(togglePin('dev-1', 's1'), true);
+	unpin('dev-1', 's1');
+	assert.deepEqual(current['dev-1'], []);
+	unsub();
+});
+
+test('renderMarkdown wraps short code blocks normally and marks >32 line fences collapsible', () => {
+	const shortHtml = renderMarkdown('```ts\nconst a = 1;\nconst b = 2;\n```');
+	assert.match(shortHtml, /class="wrap-code"/);
+	assert.match(shortHtml, /class="copy-code">Copy</);
+	assert.doesNotMatch(shortHtml, /is-collapsible/);
+	assert.doesNotMatch(shortHtml, /expand-code/);
+
+	const lines = Array.from({ length: 40 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n');
+	const longHtml = renderMarkdown(`\`\`\`ts\n${lines}\n\`\`\``);
+	assert.match(longHtml, /class="code is-collapsible collapsed" data-lines="40"/);
+	assert.match(longHtml, /<button type="button" class="expand-code">Show all 40 lines<\/button>/);
 });

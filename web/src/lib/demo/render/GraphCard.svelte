@@ -20,10 +20,12 @@
 	// every time. Drag to pan, scroll or pinch to zoom; sliders for params.
 	import '../ui/controls.css';
 	import { untrack } from 'svelte';
+	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import { formula } from './formula.ts';
 	import { onSchemeChange, palette as readPalette, slotColor, token } from './palette.ts';
 	let { spec }: { spec: GraphSpec } = $props();
+	const t = $derived(ui($lang).chart);
 
 	let box: HTMLDivElement | undefined = $state();
 	let problem = $state('');
@@ -124,7 +126,7 @@
 				});
 				observer.observe(target);
 			} catch (error) {
-				problem = `Could not draw the graph: ${error instanceof Error ? error.message : error}`;
+				problem = ui($lang).chart.graphError(error instanceof Error ? error.message : String(error));
 			}
 		})();
 		return () => {
@@ -162,7 +164,7 @@
 	<figcaption>
 		{#each legend as l (l.label)}<span class="key"><i style:background={l.color}></i>{l.label}</span>{/each}
 		{#if spec.caption}<span class="caption">{spec.caption}</span>{/if}
-		<button class="reset demo-action" onclick={reset} aria-label="Reset the view" title="Reset the view"><Icon name="reload" size={14} /></button>
+		<button class="reset demo-action" onclick={reset} aria-label={t.resetView} title={t.resetView}><Icon name="reload" size={14} /></button>
 	</figcaption>
 </figure>
 

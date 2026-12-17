@@ -28,7 +28,42 @@
 	let atBottom = $state(true);
 	let copiedId = $state(0);
 	let openGroups = $state<Record<number, boolean>>({});
+	let outlineOpen = $state(false);
+	let turnFilter = $state('');
+	let highlightedUserId = $state(0);
+	let activeTurnCursor = $state(-1);
+	let flashTimer: ReturnType<typeof setTimeout> | undefined;
 	const t = $derived(ui($lang).thread);
+
+	const userTurns = $derived.by(() => {
+		const out: { id: number; index: number; label: string }[] = [];
+		for (const item of chat.items) {
+			if (item.kind !== 'user') continue;
+			const text = item.text?.trim() || (item.audio ? t.turnsVoice : item.attachments?.length ? t.turnsAttachment(item.attachments.length) : '');
+			if (!text) continue;
+			out.push({ id: item.id, index: out.length + 1, label: text.replace(/\s+/g, ' ') });
+		}
+		return out;
+	});
+
+	const filteredTurns = $derived.by(() => {
+		const q = turnFilter.trim().toLowerCase();
+		if (!q) return userTurns;
+		return userTurns.filter((u) => u.label.toLowerCase().includes(q));
+	});
+
+	function jumpToTurn(id: number, idx?: number) {
+		outlineOpen = false;
+		const el = scroller?.querySelector<HTMLElement>(`[data-user-id="${id}"]`);
+		if (!el) return;
+		el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+		highlightedUserId = id;
+		if (idx !== undefined) activeTurnCursor = idx;
+		if (flashTimer) clearTimeout(flashTimer);
+		flashTimer = setTimeout(() => {
+			if (highlightedUserId === id) highlightedUserId = 0;
+		}, 1400);
+	}
 
 	type ToolItem = Extract<(typeof chat.items)[number], { kind: 'tool' }>;
 	type DisplayRow =
@@ -106,7 +141,22 @@
 	}
 
 	// 1–9 answer the waiting permission request (when not typing); Alt+1–9 also works while typing.
+	// Alt+ArrowUp / Alt+ArrowDown jump between earlier user prompts in the thread.
 	function onKey(event: KeyboardEvent) {
+		if (outlineOpen && event.key === 'Escape') {
+			event.preventDefault();
+			outlineOpen = false;
+			return;
+		}
+		if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+			if (userTurns.length < 2 || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+			event.preventDefault();
+			const dir = event.key === 'ArrowUp' ? -1 : 1;
+			const cur = activeTurnCursor >= 0 && activeTurnCursor < userTurns.length ? activeTurnCursor : userTurns.length - 1;
+			const next = Math.max(0, Math.min(userTurns.length - 1, cur + dir));
+			jumpToTurn(userTurns[next].id, next);
+			return;
+		}
 		if (event.defaultPrevented || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.shiftKey) return;
 		if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
 		const waiting = chat.waitingPermissions[0];
@@ -135,6 +185,49 @@
 
 <svelte:window onkeydown={onKey} />
 <div class="scroller" bind:this={scroller} onscroll={onScroll}>
+	{#if userTurns.length >= 2}
+		<div class="turn-nav-host">
+			<div class="turn-nav-wrap">
+				<button
+					type="button"
+					class="turn-pill"
+					aria-expanded={outlineOpen}
+					aria-label={t.turnsTitle}
+					title={t.turnsTitle}
+					onclick={() => {
+						outlineOpen = !outlineOpen;
+						if (outlineOpen) turnFilter = '';
+					}}
+				>
+					<Icon name="list" size={13} />
+					<span>{t.turnsCount(userTurns.length)}</span>
+					<Icon name={outlineOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+				</button>
+				{#if outlineOpen}
+					<div class="turn-pop" role="region" aria-label={t.turnsTitle}>
+						{#if userTurns.length >= 5}
+							<input type="search" class="turn-search" bind:value={turnFilter} placeholder={t.turnsFilter} aria-label={t.turnsFilter} />
+						{/if}
+						<div class="turn-list">
+							{#each filteredTurns as u (u.id)}
+								<button
+									type="button"
+									class="turn-item"
+									class:active={highlightedUserId === u.id}
+									onclick={() => jumpToTurn(u.id, u.index - 1)}
+								>
+									<span class="turn-idx">#{u.index}</span>
+									<span class="turn-txt demo-truncate">{u.label}</span>
+								</button>
+							{:else}
+								<div class="turn-empty">{t.turnsEmpty}</div>
+							{/each}
+						</div>
+					</div>
+				{/if}
+			</div>
+		</div>
+	{/if}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="thread" bind:this={content} onclick={openImage}>
 		{@render checkNotice()}
@@ -165,7 +258,7 @@
 			{@const item = row.item}
 			{@const i = row.idx}
 			{#if item.kind === 'user'}
-				<div class="user">
+				<div class="user" data-user-id={item.id} class:flash={highlightedUserId === item.id}>
 					{#if item.attachments?.length}
 						<div class="attached">
 							{#each item.attachments as a, i (i)}
@@ -273,6 +366,106 @@
 	}
 	.user:first-child {
 		margin-top: 0;
+	}
+	.user.flash .bubble {
+		box-shadow: 0 0 0 2px var(--accent);
+		transition: box-shadow 0.25s ease;
+	}
+	.turn-nav-host {
+		position: sticky;
+		top: 10px;
+		z-index: 4;
+		display: flex;
+		justify-content: flex-end;
+		height: 0;
+		overflow: visible;
+		pointer-events: none;
+	}
+	.turn-nav-wrap {
+		position: relative;
+		pointer-events: auto;
+	}
+	.turn-pill {
+		all: unset;
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		padding: 4px 9px;
+		border-radius: 999px;
+		border: 1px solid var(--line);
+		background: color-mix(in srgb, var(--bg) 90%, transparent);
+		backdrop-filter: blur(8px);
+		-webkit-backdrop-filter: blur(8px);
+		color: var(--muted);
+		font-size: 12px;
+		font-weight: 500;
+		box-shadow: var(--shadow);
+	}
+	.turn-pill:hover {
+		color: var(--text);
+		border-color: var(--line-strong);
+	}
+	.turn-pop {
+		position: absolute;
+		top: calc(100% + 6px);
+		right: 0;
+		width: min(300px, calc(100vw - 44px));
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--card);
+		box-shadow: var(--shadow-lg);
+		padding: 6px;
+		display: grid;
+		gap: 6px;
+	}
+	.turn-search {
+		width: 100%;
+		box-sizing: border-box;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		padding: 5px 8px;
+		font-size: 12.5px;
+		background: var(--bg);
+		color: var(--text);
+	}
+	.turn-list {
+		max-height: 260px;
+		overflow-y: auto;
+		display: grid;
+		gap: 2px;
+	}
+	.turn-item {
+		all: unset;
+		box-sizing: border-box;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 8px;
+		border-radius: 6px;
+		cursor: pointer;
+		font-size: 12.5px;
+		color: var(--text);
+	}
+	.turn-item:hover,
+	.turn-item.active {
+		background: var(--hover);
+	}
+	.turn-idx {
+		font-family: var(--mono);
+		font-size: 11px;
+		color: var(--accent);
+		flex: none;
+	}
+	.turn-txt {
+		flex: 1;
+		min-width: 0;
+	}
+	.turn-empty {
+		padding: 10px 8px;
+		font-size: 12.5px;
+		color: var(--muted);
+		text-align: center;
 	}
 	.attached {
 		display: flex;

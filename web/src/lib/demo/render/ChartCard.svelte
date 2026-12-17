@@ -17,16 +17,50 @@
 	// the numbers, the page decides how it looks, in the page's palette.
 	// Hover (or tap) shows the values.
 	import '../ui/controls.css';
+	import { lang, ui } from '#lib/i18n.ts';
+	import Icon from '../ui/Icon.svelte';
+	import { chartToCsv } from './chart-export.ts';
 	import { onSchemeChange, palette, slotColor } from './palette.ts';
 	let { spec }: { spec: ChartSpec } = $props();
+	const t = $derived(ui($lang).chart);
 
 	let width = $state(600);
+	let svgEl: SVGSVGElement | undefined = $state();
+	let copiedCsv = $state(false);
 	let colors = $state(palette());
 	$effect(() => onSchemeChange(() => (colors = palette())));
 
 	const type = $derived(spec.type ?? 'bar');
 	const round = $derived(type === 'pie' || type === 'donut');
-	const series = $derived((spec.series ?? []).map((s, i) => ({ ...s, color: slotColor(s.color, i, colors), name: s.name ?? `Series ${i + 1}` })));
+	const series = $derived((spec.series ?? []).map((s, i) => ({ ...s, color: slotColor(s.color, i, colors), name: s.name ?? t.seriesN(i + 1) })));
+
+	async function copyCsv() {
+		try {
+			await navigator.clipboard.writeText(chartToCsv(spec, (i) => t.seriesN(i + 1)));
+			copiedCsv = true;
+			setTimeout(() => (copiedCsv = false), 1500);
+		} catch {
+			// clipboard unavailable
+		}
+	}
+
+	function downloadSvg() {
+		if (!svgEl) return;
+		const style = getComputedStyle(document.documentElement);
+		const vars = new Map(
+			['--bg', '--line', '--faint', '--hover', '--muted', '--text'].map((k) => [k, style.getPropertyValue(k).trim() || '#888'])
+		);
+		let xml = new XMLSerializer().serializeToString(svgEl);
+		xml = xml.replace(/var\((--[a-z-]+)\)/g, (_, name) => vars.get(name) ?? 'currentColor');
+		const bg = vars.get('--bg') ?? '#ffffff';
+		const standalone = `<?xml version="1.0" encoding="utf-8"?>\n${xml.replace('<svg ', `<svg style="background:${bg};font-family:system-ui,-apple-system,sans-serif" `)}`;
+		const url = URL.createObjectURL(new Blob([standalone], { type: 'image/svg+xml;charset=utf-8' }));
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = 'chart.svg';
+		a.click();
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
+	}
 	const height = $derived(Math.round(Math.min(340, Math.max(220, width * 0.55))));
 	const unit = $derived(spec.y?.unit ?? '');
 
@@ -208,7 +242,7 @@
 
 <figure class="chart">
 	<div class="plot" bind:clientWidth={width}>
-		<svg {width} {height} role="img" aria-label={spec.caption ?? 'Chart'} onpointermove={onMove} onpointerdown={onMove} onpointerleave={() => (hover = null)}>
+		<svg bind:this={svgEl} {width} {height} role="img" aria-label={spec.caption ?? t.ariaLabel} onpointermove={onMove} onpointerdown={onMove} onpointerleave={() => (hover = null)}>
 			{#if round}
 				{#each slices as s (s.i)}
 					<path d={s.d} fill={s.color} data-i={s.i} opacity={hover == null || hover === s.i ? 1 : 0.45} stroke="var(--bg)" stroke-width="2" />
@@ -250,16 +284,22 @@
 			</div>
 		{/if}
 	</div>
-	{#if (round ? slices.length : series.length > 1) || spec.caption}
-		<figcaption>
-			{#if round}
-				{#each slices as s (s.i)}<span class="key"><i style:background={s.color}></i>{s.label}</span>{/each}
-			{:else if series.length > 1}
-				{#each series as s, i (i)}<span class="key"><i style:background={s.color}></i>{s.name}</span>{/each}
-			{/if}
-			{#if spec.caption}<span class="caption">{spec.caption}</span>{/if}
-		</figcaption>
-	{/if}
+	<figcaption class:only-tools={!(round ? slices.length : series.length > 1) && !spec.caption}>
+		{#if round}
+			{#each slices as s (s.i)}<span class="key"><i style:background={s.color}></i>{s.label}</span>{/each}
+		{:else if series.length > 1}
+			{#each series as s, i (i)}<span class="key"><i style:background={s.color}></i>{s.name}</span>{/each}
+		{/if}
+		<div class="chart-tools">
+			<button type="button" class="demo-action chart-btn" onclick={() => void copyCsv()} title={t.copyCsv}>
+				<Icon name={copiedCsv ? 'check' : 'copy'} size={13} /> <span>{copiedCsv ? t.copiedCsv : t.copyCsv}</span>
+			</button>
+			<button type="button" class="demo-action chart-btn" onclick={downloadSvg} title={t.downloadSvg}>
+				<Icon name="download" size={13} /> <span>{t.downloadSvg}</span>
+			</button>
+		</div>
+		{#if spec.caption}<span class="caption">{spec.caption}</span>{/if}
+	</figcaption>
 </figure>
 
 <style>
@@ -365,5 +405,28 @@
 	}
 	.caption {
 		flex-basis: 100%;
+	}
+	figcaption.only-tools {
+		padding-top: 2px;
+	}
+	.chart-tools {
+		margin-left: auto;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		opacity: 0.72;
+		transition: opacity 140ms ease;
+	}
+	.chart:hover .chart-tools,
+	.chart:focus-within .chart-tools {
+		opacity: 1;
+	}
+	.chart-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		font-size: 11.5px;
+		padding: 3px 7px;
+		border-radius: 6px;
 	}
 </style>

@@ -5,6 +5,7 @@
 	import Icon, { type IconName } from './Icon.svelte';
 	import { said, type Chat } from '../chat/chat.svelte.ts';
 	import { conversationToMarkdown, downloadMarkdown } from '../chat/export.ts';
+	import { pinnedMap, splitPinnedHistory, togglePin } from '../chat/pinned.ts';
 
 	let { chat, open, onclose, onopenshortcuts }: { chat: Chat; open: boolean; onclose: () => void; onopenshortcuts?: () => void } = $props();
 	let query = $state('');
@@ -29,6 +30,9 @@
 		const q = query.trim().toLowerCase();
 		const ready = chat.status === 'online' && !!chat.agentId && !!chat.cwd;
 		const denied = chat.agent?.deniedModes ?? [];
+		const deviceKey = chat.device?.id ?? 'default';
+		const pinnedIds = $pinnedMap[deviceKey] ?? [];
+		const currentPinned = !!chat.conversation && pinnedIds.includes(chat.conversation);
 
 		// 1. Quick actions
 		out.push({
@@ -99,6 +103,16 @@
 				}
 			});
 		}
+		if (chat.conversation) {
+			const sid = chat.conversation;
+			out.push({
+				key: 'act-pin',
+				group: t.groupActions,
+				icon: 'pin',
+				label: currentPinned ? t.actUnpin : t.actPin,
+				run: () => togglePin(deviceKey, sid)
+			});
+		}
 		if (onopenshortcuts) {
 			out.push({
 				key: 'act-shortcuts',
@@ -140,16 +154,19 @@
 			});
 		}
 
-		// 4. Conversations
+		// 4. Conversations (pinned first)
+		const { pinned, rest } = splitPinnedHistory(chat.history, pinnedIds);
+		const orderedHistory = [...pinned, ...rest];
 		const convLimit = q ? 30 : 12;
-		for (const entry of chat.history.slice(0, convLimit)) {
+		for (const entry of orderedHistory.slice(0, convLimit)) {
 			const shortDir = entry.record ? '' : (entry.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join('/') || entry.cwd);
+			const isPinned = pinnedIds.includes(entry.sessionId);
 			out.push({
 				key: `conv-${entry.sessionId}`,
 				group: t.groupConversations,
-				icon: entry.record ? 'data' : 'clock',
+				icon: isPinned ? 'pin' : entry.record ? 'data' : 'clock',
 				label: said(entry.title),
-				sub: [entry.agentName, shortDir].filter(Boolean).join(' · '),
+				sub: [isPinned ? t.pinnedTag : '', entry.agentName, shortDir].filter(Boolean).join(' · '),
 				badge: entry.sessionId === chat.conversation ? '✓' : undefined,
 				run: () => chat.openHistory(entry)
 			});

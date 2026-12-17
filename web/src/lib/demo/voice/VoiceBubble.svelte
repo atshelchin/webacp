@@ -7,8 +7,14 @@
 	let audio: HTMLAudioElement | undefined = $state();
 	let playing = $state(false);
 	let at = $state(0);
+	let rate = $state<1 | 1.5 | 2>(1);
 	// A recording from before a reload (its blob URL is gone): nothing to play.
 	let lost = $state(false);
+	const RATES: (1 | 1.5 | 2)[] = [1, 1.5, 2];
+	function cycleRate() {
+		rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length];
+		if (audio) audio.playbackRate = rate;
+	}
 	const t = $derived(ui($lang).voiceBubble);
 	const FALLBACK_BARS = Array.from({ length: 28 }, (_, i) => 30 + Math.round(60 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.45))));
 	let bars = $state<number[]>(FALLBACK_BARS);
@@ -79,18 +85,45 @@
 		audio.currentTime = frac * dur;
 		at = audio.currentTime;
 	}
+	function onSliderKey(event: KeyboardEvent) {
+		if (lost || !audio) return;
+		const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : seconds;
+		if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+			event.preventDefault();
+			const step = event.key === 'ArrowRight' ? 2 : -2;
+			audio.currentTime = Math.min(dur, Math.max(0, audio.currentTime + step));
+			at = audio.currentTime;
+		} else if (event.key === ' ' || event.key === 'Enter') {
+			event.preventDefault();
+			if (playing) audio.pause();
+			else void audio.play();
+		}
+	}
 </script>
 
 <div class="voice-bubble">
-	<button onclick={() => (playing ? audio?.pause() : audio?.play())} aria-label={playing ? t.pause : t.play} disabled={lost} title={lost ? t.notKeptTitle : undefined}>
+	<button class="play-btn" onclick={() => (playing ? audio?.pause() : audio?.play())} aria-label={playing ? t.pause : t.play} disabled={lost} title={lost ? t.notKeptTitle : undefined}>
 		<Icon name={playing ? 'pause' : 'play'} size={15} />
 	</button>
-	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
-	<div class="bars" class:seekable={!lost} role="slider" aria-label={t.seek} aria-valuemin={0} aria-valuemax={Math.round(seconds)} aria-valuenow={Math.round(at)} onclick={seek}>
+	<div
+		class="bars"
+		class:seekable={!lost}
+		role="slider"
+		tabindex={lost ? -1 : 0}
+		aria-label={t.seek}
+		aria-valuemin={0}
+		aria-valuemax={Math.round(seconds)}
+		aria-valuenow={Math.round(at)}
+		onclick={seek}
+		onkeydown={onSliderKey}
+	>
 		{#each bars as h, i (i)}<i style:height="{h}%" class:done={i / bars.length < at / Math.max(seconds, 0.1)}></i>{/each}
 	</div>
 	<span class="len">{lost ? t.notKept : formatSeconds(playing ? at : seconds)}</span>
-	<audio bind:this={audio} src={url} onplay={() => (playing = true)} onpause={() => (playing = false)} onended={() => ((playing = false), (at = 0))} ontimeupdate={(e) => (at = e.currentTarget.currentTime)} onerror={() => (lost = true)}></audio>
+	{#if !lost}
+		<button type="button" class="rate-btn" onclick={cycleRate} title={t.speedTitle}>{rate}×</button>
+	{/if}
+	<audio bind:this={audio} src={url} onplay={() => { if (audio) audio.playbackRate = rate; playing = true; }} onpause={() => (playing = false)} onended={() => ((playing = false), (at = 0))} ontimeupdate={(e) => (at = e.currentTarget.currentTime)} onerror={() => (lost = true)}></audio>
 </div>
 
 <style>
@@ -104,11 +137,11 @@
 		padding: 7px 14px 7px 7px;
 		min-width: 210px;
 	}
-	button:disabled {
+	.play-btn:disabled {
 		opacity: 0.35;
 		cursor: default;
 	}
-	button {
+	.play-btn {
 		all: unset;
 		cursor: pointer;
 		width: 32px;
@@ -121,9 +154,26 @@
 		flex: none;
 		transition: transform 120ms ease, opacity 120ms ease;
 	}
-	button:not(:disabled):hover {
+	.play-btn:not(:disabled):hover {
 		opacity: 0.88;
 		transform: scale(1.04);
+	}
+	.rate-btn {
+		all: unset;
+		cursor: pointer;
+		font-size: 11px;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		color: var(--muted);
+		padding: 2px 6px;
+		border-radius: 999px;
+		border: 1px solid var(--line);
+		background: var(--bg);
+		flex: none;
+	}
+	.rate-btn:hover {
+		color: var(--text);
+		border-color: var(--line-strong);
 	}
 	.bars {
 		flex: 1;

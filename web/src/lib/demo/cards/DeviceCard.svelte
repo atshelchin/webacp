@@ -1,7 +1,9 @@
 <script lang="ts">
 	import './requests.css';
+	import { untrack } from 'svelte';
 	import { lang, ui } from '#lib/i18n.ts';
 	import { cutText, jpeg } from '../../../../../clients/ts/attachments.ts';
+	import { formatSize } from '../files/files.ts';
 	import Icon from '../ui/Icon.svelte';
 	import type { DeviceAction, ToolResult } from '../tools/tools.ts';
 	let {
@@ -16,7 +18,10 @@
 	let video: HTMLVideoElement | undefined = $state();
 	let stream: MediaStream | null = $state(null);
 	let pending = $state<symbol>();
+	let facing = $state<'user' | 'environment'>(untrack(() => (request.action === 'camera' && request.facing === 'environment' ? 'environment' : 'user')));
 	let picked: FileList | null = $state(null);
+	let fileInput: HTMLInputElement | undefined = $state();
+	let draggingFiles = $state(false);
 	let error = $state('');
 
 	const refuse = (why: string) => onfinish(why, { content: [{ type: 'text', text: `The person declined: ${why}.` }], isError: true });
@@ -33,17 +38,23 @@
 		if (!outcome && request.action === 'camera') return releaseCamera;
 	});
 
-	async function startCamera() {
-		if (request.action !== 'camera' || outcome || pending || stream) return;
+	async function startCamera(nextFacing?: 'user' | 'environment') {
+		if (request.action !== 'camera' || outcome || pending) return;
+		if (nextFacing) {
+			facing = nextFacing;
+			releaseCamera();
+		} else if (stream) {
+			return;
+		}
 		const attempt = Symbol();
 		pending = attempt;
 		error = '';
 		try {
-			const camera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: request.facing ?? 'user' }, audio: false });
+			const camera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing }, audio: false });
 			if (pending !== attempt) return stop(camera);
 			stream = camera;
 		} catch (e: any) {
-			if (pending === attempt) error = `Camera unavailable: ${e?.message ?? e}`;
+			if (pending === attempt) error = t.cameraUnavailable(e?.message ?? String(e));
 		} finally {
 			if (pending === attempt) pending = undefined;
 		}
@@ -59,7 +70,7 @@
 		if (!video) return;
 		const dataUrl = shrink(video, video.videoWidth, video.videoHeight);
 		releaseCamera();
-		onfinish('Photo sent', { content: [imageContent(dataUrl), { type: 'text', text: 'A photo the person just took.' }] });
+		onfinish(t.photoSent, { content: [imageContent(dataUrl), { type: 'text', text: 'A photo the person just took.' }] });
 	}
 
 	async function sendFiles() {
@@ -76,13 +87,13 @@
 				content.push({ type: 'text', text: `File ${file.name}: ${file.type || 'unknown type'}, ${file.size} bytes (not readable as text or image).` });
 			}
 		}
-		onfinish(`${picked.length} file${picked.length > 1 ? 's' : ''} sent`, { content });
+		onfinish(t.filesSent(picked.length), { content });
 	}
 
 	function openLink() {
 		if (request.action !== 'open_url') return;
 		window.open(request.url, '_blank', 'noopener,noreferrer');
-		onfinish('Opened', { content: [{ type: 'text', text: 'The person opened the link.' }] });
+		onfinish(t.opened, { content: [{ type: 'text', text: 'The person opened the link.' }] });
 	}
 
 	const t = $derived(ui($lang).cards);
@@ -99,28 +110,55 @@
 			<!-- svelte-ignore a11y_media_has_caption -->
 			<video bind:this={video} srcobject={stream} autoplay playsinline muted></video>
 			<div class="actions">
-				<button class="secondary" onclick={() => refuse('cancelled the photo')}>{t.cancel}</button>
-				<button onclick={capture}>{t.takePhoto}</button>
+				<button type="button" class="secondary" onclick={() => refuse(t.cancelledPhoto)}>{t.cancel}</button>
+				<button type="button" class="secondary flip-btn" onclick={() => void startCamera(facing === 'user' ? 'environment' : 'user')} disabled={!!pending} aria-label={t.flipCamera} title={t.flipCamera}>
+					<Icon name="switch-camera" size={15} />
+				</button>
+				<button type="button" onclick={capture}>{t.takePhoto}</button>
 			</div>
 		{:else}
 			<p>{t.cameraNote}</p>
 			{#if error}<p class="error">{error}</p>{/if}
 			<div class="actions">
-				<button class="secondary" onclick={() => refuse('did not turn the camera on')}>{t.notNow}</button>
-				<button onclick={startCamera} disabled={!!pending}>{t.turnOnCamera}</button>
+				<button type="button" class="secondary" onclick={() => refuse(t.cameraNotTurnedOn)}>{t.notNow}</button>
+				<button type="button" onclick={() => void startCamera()} disabled={!!pending}>{t.turnOnCamera}</button>
 			</div>
 		{/if}
 	{:else if request.action === 'files'}
-		<input type="file" accept={request.accept} multiple={request.multiple} onchange={(e) => (picked = e.currentTarget.files)} />
+		<input bind:this={fileInput} class="sr-file" type="file" accept={request.accept} multiple={request.multiple} onchange={(e) => (picked = e.currentTarget.files)} />
+		<button
+			type="button"
+			class="file-drop"
+			class:dragging={draggingFiles}
+			onclick={() => fileInput?.click()}
+			ondragenter={(e) => { e.preventDefault(); draggingFiles = true; }}
+			ondragover={(e) => { e.preventDefault(); draggingFiles = true; }}
+			ondragleave={() => (draggingFiles = false)}
+			ondrop={(e) => {
+				e.preventDefault();
+				draggingFiles = false;
+				if (e.dataTransfer?.files.length) picked = e.dataTransfer.files;
+			}}
+		>
+			<Icon name="paperclip" size={15} />
+			<span>{t.chooseFilesBtn}</span>
+		</button>
+		{#if picked?.length}
+			<ul class="picked-list">
+				{#each [...picked] as f, i (i)}
+					<li><span class="demo-truncate">{f.name}</span><small>{formatSize(f.size)}</small></li>
+				{/each}
+			</ul>
+		{/if}
 		<div class="actions">
-			<button class="secondary" onclick={() => refuse('did not choose files')}>{t.notNow}</button>
-			<button onclick={sendFiles} disabled={!picked?.length}>{t.sendToAgent}</button>
+			<button type="button" class="secondary" onclick={() => refuse(t.noFilesChosen)}>{t.notNow}</button>
+			<button type="button" onclick={sendFiles} disabled={!picked?.length}>{t.sendToAgent}</button>
 		</div>
 	{:else if request.action === 'open_url'}
 		<p class="url">{request.url}</p>
 		<div class="actions">
-			<button class="secondary" onclick={() => refuse('did not open the link')}>{t.dontOpen}</button>
-			<button onclick={openLink}>{t.openInNewTab}</button>
+			<button type="button" class="secondary" onclick={() => refuse(t.didNotOpenLink)}>{t.dontOpen}</button>
+			<button type="button" onclick={openLink}>{t.openInNewTab}</button>
 		</div>
 	{/if}
 </div>
@@ -152,5 +190,62 @@
 		max-height: 360px;
 		border-radius: 10px;
 		background: #000;
+	}
+	.flip-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		padding: 6px 10px;
+	}
+	.sr-file {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		opacity: 0;
+		pointer-events: none;
+	}
+	.file-drop {
+		all: unset;
+		cursor: pointer;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		padding: 12px 14px;
+		border: 1px dashed var(--line-strong);
+		border-radius: 10px;
+		background: var(--bg);
+		font-size: 13.5px;
+		color: var(--muted);
+		transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+	}
+	.file-drop:hover,
+	.file-drop.dragging {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+		color: var(--text);
+	}
+	.picked-list {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: 4px;
+		font-size: 12.5px;
+	}
+	.picked-list li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		padding: 4px 8px;
+		border-radius: 6px;
+		background: var(--bg);
+		border: 1px solid var(--line);
+	}
+	.picked-list small {
+		color: var(--muted);
+		font-variant-numeric: tabular-nums;
+		flex: none;
 	}
 </style>

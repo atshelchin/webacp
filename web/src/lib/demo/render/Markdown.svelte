@@ -48,8 +48,18 @@
 
 	function syncCopyLabels() {
 		if (!root) return;
-		const label = ui($lang).cards.copy;
-		for (const btn of root.querySelectorAll('.copy-code')) btn.textContent = label;
+		const l = ui($lang).cards;
+		for (const btn of root.querySelectorAll('.copy-code')) btn.textContent = l.copy;
+		for (const btn of root.querySelectorAll('.wrap-code')) {
+			const wrapped = btn.closest('.code')?.classList.contains('wrapped');
+			btn.textContent = wrapped ? l.unwrap : l.wrap;
+		}
+		for (const btn of root.querySelectorAll('.expand-code')) {
+			const box = btn.closest<HTMLElement>('.code');
+			const collapsed = box?.classList.contains('collapsed');
+			const n = Number(box?.dataset.lines || 0);
+			btn.textContent = collapsed ? l.showAllLines(n) : l.collapse;
+		}
 	}
 
 	$effect(() => {
@@ -205,18 +215,27 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
+		gap: 8px;
 		padding: 6px 12px;
 		font-size: 12px;
 		color: var(--code-muted);
 		background: var(--code-head);
 	}
-	.md :global(.copy-code) {
+	.md :global(.code-btns) {
+		display: inline-flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.md :global(.copy-code),
+	.md :global(.wrap-code) {
 		all: unset;
 		cursor: pointer;
 		font-size: 12px;
 		color: var(--code-muted);
 	}
-	.md :global(.copy-code:hover) {
+	.md :global(.copy-code:hover),
+	.md :global(.wrap-code:hover),
+	.md :global(.wrap-code[aria-pressed='true']) {
 		color: var(--code-fg);
 	}
 	.md :global(pre) {
@@ -226,6 +245,33 @@
 		font-family: var(--mono);
 		font-size: 13px;
 		line-height: 1.6;
+	}
+	.md :global(.code.wrapped pre) {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.md :global(.code.collapsed pre) {
+		max-height: 360px;
+		overflow-y: hidden;
+		mask-image: linear-gradient(to bottom, #000 76%, transparent 100%);
+		-webkit-mask-image: linear-gradient(to bottom, #000 76%, transparent 100%);
+	}
+	.md :global(.expand-code) {
+		all: unset;
+		box-sizing: border-box;
+		display: block;
+		width: 100%;
+		text-align: center;
+		cursor: pointer;
+		padding: 7px 12px;
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--code-muted);
+		background: var(--code-head);
+		border-top: 1px solid rgb(255 255 255 / 0.06);
+	}
+	.md :global(.expand-code:hover) {
+		color: var(--code-fg);
 	}
 	/* highlight.js tokens */
 	.md :global(.hljs-keyword),

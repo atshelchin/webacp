@@ -2,15 +2,57 @@
 	// An image of the conversation, full screen: fit to the screen, then zoom
 	// (wheel, pinch, double click or tap, buttons) and pan (drag). Esc, the
 	// backdrop or × close it.
+	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	let { src, alt = '', onclose }: { src: string; alt?: string; onclose: () => void } = $props();
+	const t = $derived(ui($lang).imageViewer);
 
 	let scale = $state(1);
 	let x = $state(0);
 	let y = $state(0);
+	let rotation = $state(0);
+	let copied = $state(false);
 	let stage: HTMLDivElement | undefined = $state();
+	let imgEl: HTMLImageElement | undefined = $state();
 	const MIN = 1;
 	const MAX = 8;
+
+	function fit() {
+		scale = 1;
+		x = 0;
+		y = 0;
+		rotation = 0;
+	}
+	function rotate() {
+		rotation = (rotation + 90) % 360;
+	}
+	async function copyImage() {
+		if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) return;
+		try {
+			let blob: Blob | null = null;
+			if (imgEl && imgEl.naturalWidth > 0) {
+				const canvas = document.createElement('canvas');
+				canvas.width = imgEl.naturalWidth;
+				canvas.height = imgEl.naturalHeight;
+				const ctx = canvas.getContext('2d');
+				if (ctx) {
+					ctx.drawImage(imgEl, 0, 0);
+					blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+				}
+			}
+			if (!blob) {
+				const res = await fetch(src);
+				const fetched = await res.blob();
+				if (fetched.type === 'image/png') blob = fetched;
+			}
+			if (!blob) return;
+			await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
+		} catch {
+			// clipboard or cross-origin image blocked: download remains available
+		}
+	}
 
 	const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 	/** Zoom to `next`, keeping the point (cx, cy) of the stage where it is. */
@@ -76,28 +118,47 @@
 
 	$effect(() => {
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') onclose();
-			else if (e.key === '+' || e.key === '=') zoomCenter(1.4);
-			else if (e.key === '-') zoomCenter(1 / 1.4);
-			else if (e.key === '0') (scale = 1), (x = y = 0);
+			if (e.key === 'Escape') {
+				e.preventDefault();
+				e.stopPropagation();
+				onclose();
+			} else if (e.key === '+' || e.key === '=') {
+				e.preventDefault();
+				e.stopPropagation();
+				zoomCenter(1.4);
+			} else if (e.key === '-') {
+				e.preventDefault();
+				e.stopPropagation();
+				zoomCenter(1 / 1.4);
+			} else if (e.key === '0') {
+				e.preventDefault();
+				e.stopPropagation();
+				fit();
+			} else if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+				e.preventDefault();
+				e.stopPropagation();
+				rotate();
+			}
 		};
-		window.addEventListener('keydown', onKey);
+		window.addEventListener('keydown', onKey, true);
 		document.documentElement.style.overflow = 'hidden';
 		return () => {
-			window.removeEventListener('keydown', onKey);
+			window.removeEventListener('keydown', onKey, true);
 			document.documentElement.style.overflow = '';
 		};
 	});
 </script>
 
-<div class="viewer" role="dialog" aria-modal="true" aria-label={alt || 'Image'}>
+<div class="viewer" role="dialog" aria-modal="true" aria-label={alt || t.dialogLabel}>
 	<div class="tools">
-		<button onclick={() => zoomCenter(1 / 1.4)} disabled={scale <= MIN} aria-label="Zoom out" title="Zoom out (−)">−</button>
+		<button type="button" onclick={() => zoomCenter(1 / 1.4)} disabled={scale <= MIN} aria-label={t.zoomOut} title="{t.zoomOut} (−)">−</button>
 		<span class="pct">{Math.round(scale * 100)}%</span>
-		<button onclick={() => zoomCenter(1.4)} disabled={scale >= MAX} aria-label="Zoom in" title="Zoom in (+)">+</button>
-		<button onclick={() => ((scale = 1), (x = y = 0))} aria-label="Fit" title="Fit (0)"><Icon name="expand" size={15} /></button>
-		<a href={src} download={alt || 'image'} target="_blank" rel="noreferrer" aria-label="Download" title="Download"><Icon name="arrow-down" size={16} /></a>
-		<button onclick={onclose} aria-label="Close" title="Close (Esc)"><Icon name="x" size={18} /></button>
+		<button type="button" onclick={() => zoomCenter(1.4)} disabled={scale >= MAX} aria-label={t.zoomIn} title="{t.zoomIn} (+)">+</button>
+		<button type="button" onclick={fit} aria-label={t.fit} title="{t.fit} (0)"><Icon name="expand" size={15} /></button>
+		<button type="button" onclick={rotate} aria-label={t.rotate} title="{t.rotate} (R)"><Icon name="reload" size={15} /></button>
+		<button type="button" onclick={() => void copyImage()} aria-label={copied ? t.copiedImage : t.copyImage} title={copied ? t.copiedImage : t.copyImage}><Icon name={copied ? 'check' : 'copy'} size={15} /></button>
+		<a href={src} download={alt || 'image'} target="_blank" rel="noreferrer" aria-label={t.download} title={t.download}><Icon name="arrow-down" size={16} /></a>
+		<button type="button" onclick={onclose} aria-label={t.close} title="{t.close} (Esc)"><Icon name="x" size={18} /></button>
 	</div>
 	<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 	<div
@@ -111,7 +172,7 @@
 		onclick={(e) => e.target === e.currentTarget && scale === 1 && onclose()}
 		class:zoomed={scale > 1}
 	>
-		<img {src} {alt} draggable="false" style:transform="translate({x}px, {y}px) scale({scale})" />
+		<img bind:this={imgEl} {src} {alt} draggable="false" style:transform="translate({x}px, {y}px) scale({scale}) rotate({rotation}deg)" />
 	</div>
 	{#if alt}<div class="caption">{alt}</div>{/if}
 </div>

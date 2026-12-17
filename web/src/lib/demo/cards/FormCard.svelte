@@ -31,14 +31,24 @@
 		values[name] = [...list];
 	}
 
-	function submit(event: SubmitEvent) {
-		event.preventDefault();
+	function submit(event?: Event) {
+		event?.preventDefault();
 		const out: Record<string, unknown> = {};
 		for (const f of fields) {
 			const v = values[f.name];
 			out[f.name] = kind(f) === 'number' || kind(f) === 'range' ? (v === '' ? null : Number(v)) : v;
 		}
 		onanswer(out);
+	}
+
+	function onChoiceKey(event: KeyboardEvent) {
+		if (answered !== undefined || !spec.options || fields.length) return;
+		if (event.metaKey || event.ctrlKey || event.altKey || !/^[1-9]$/.test(event.key)) return;
+		const idx = Number(event.key) - 1;
+		if (idx < spec.options.length) {
+			event.preventDefault();
+			onanswer({ choice: spec.options[idx] });
+		}
 	}
 
 	const t = $derived(ui($lang).cards);
@@ -60,9 +70,13 @@
 			</dl>
 		{/if}
 	{:else if spec.options && !fields.length}
-		<div class="choices">
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div class="choices" onkeydown={onChoiceKey}>
 			{#each spec.options as option, oi (`${oi}:${option}`)}
-				<button type="button" onclick={() => onanswer({ choice: option })}>{option}</button>
+				<button type="button" onclick={() => onanswer({ choice: option })}>
+					{#if oi < 9}<span class="choice-key">{oi + 1}</span>{/if}
+					<span>{option}</span>
+				</button>
 			{/each}
 			<button type="button" class="skip" onclick={() => onanswer(null)}>{t.skip}</button>
 		</div>
@@ -72,7 +86,19 @@
 				<label class="field">
 					<span>{f.label ?? f.name}{f.required ? ' *' : ''}</span>
 					{#if kind(f) === 'textarea'}
-						<textarea bind:value={values[f.name]} placeholder={f.placeholder} required={f.required} rows="3"></textarea>
+						<textarea
+							bind:value={values[f.name]}
+							placeholder={f.placeholder}
+							required={f.required}
+							rows="3"
+							onkeydown={(e) => {
+								if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+									e.preventDefault();
+									const form = e.currentTarget.form;
+									if (form?.reportValidity()) submit();
+								}
+							}}
+						></textarea>
 					{:else if kind(f) === 'select'}
 						<select bind:value={values[f.name]} required={f.required}>
 							<option value="" disabled>{t.choose}</option>
@@ -100,6 +126,9 @@
 				</label>
 			{/each}
 			<div class="actions">
+				{#if fields.some((f) => kind(f) === 'textarea')}
+					<span class="shortcut-hint">{t.submitShortcutHint}</span>
+				{/if}
 				<button type="button" class="secondary" onclick={() => onanswer(null)}>{t.skip}</button>
 				<button type="submit">{spec.submitLabel ?? t.send}</button>
 			</div>
@@ -167,9 +196,22 @@
 		margin-top: 12px;
 	}
 	.choices button:not(.skip) {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
 		background: var(--text);
 		border-color: var(--text);
 		color: var(--bg);
+	}
+	.choice-key {
+		font-family: var(--mono);
+		font-size: 11px;
+		opacity: 0.68;
+	}
+	.shortcut-hint {
+		margin-right: auto;
+		font-size: 12px;
+		color: var(--muted);
 	}
 	.skip {
 		background: transparent !important;

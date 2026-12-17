@@ -1,11 +1,13 @@
 <script lang="ts">
 	import './controls.css';
+	import { onDestroy } from 'svelte';
 	import { groupHistory } from '../../../../../clients/ts/history.ts';
 	import { lang, setLang, ui } from '#lib/i18n.ts';
 	import Icon from './Icon.svelte';
 	import LogoMark from '#lib/LogoMark.svelte';
 	import ProposalReview from './ProposalReview.svelte';
 	import { permission as notifyPermission, supported as notifySupported } from '../chat/notifications.ts';
+	import { pinnedMap, splitPinnedHistory, togglePin, unpin } from '../chat/pinned.ts';
 	import { said, type Chat, type HistoryEntry } from '../chat/chat.svelte.ts';
 	let { chat, onpick = () => {}, onopenpalette }: { chat: Chat; onpick?: () => void; onopenpalette?: () => void } = $props();
 	let filterQuery = $state('');
@@ -47,19 +49,62 @@
 	};
 
 	const t = $derived(ui($lang).sidebar);
+	const deviceKey = $derived(chat.device?.id ?? 'default');
+	const pinnedIds = $derived($pinnedMap[deviceKey] ?? []);
+
+	let pendingForget = $state<{ entry: HistoryEntry; deviceKey: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+	function commitForget(pending: { entry: HistoryEntry; deviceKey: string; timer: ReturnType<typeof setTimeout> }) {
+		clearTimeout(pending.timer);
+		unpin(pending.deviceKey, pending.entry.sessionId);
+		chat.forgetHistory(pending.entry);
+	}
+	function requestForget(entry: HistoryEntry) {
+		if (pendingForget) {
+			commitForget(pendingForget);
+			pendingForget = null;
+		}
+		const dk = deviceKey;
+		const timer = setTimeout(() => {
+			if (pendingForget?.entry.sessionId === entry.sessionId) {
+				const done = pendingForget;
+				pendingForget = null;
+				commitForget(done);
+			}
+		}, 5000);
+		pendingForget = { entry, deviceKey: dk, timer };
+	}
+	function undoForget() {
+		if (!pendingForget) return;
+		clearTimeout(pendingForget.timer);
+		pendingForget = null;
+	}
+	onDestroy(() => {
+		if (pendingForget) {
+			const done = pendingForget;
+			pendingForget = null;
+			commitForget(done);
+		}
+	});
+
 	const filteredHistory = $derived.by(() => {
 		const q = filterQuery.trim().toLowerCase();
-		if (!q) return chat.history;
+		const hiding = pendingForget?.entry.sessionId;
 		return chat.history.filter((h) => {
+			if (h.sessionId === hiding) return false;
+			if (!q) return true;
 			const hay = `${said(h.title)} ${h.agentName ?? ''} ${h.cwd ?? ''}`.toLowerCase();
 			return hay.includes(q);
 		});
 	});
-	const groups = $derived(groupHistory(filteredHistory, Date.now(), {
-		today: t.today,
-		week: t.week,
-		older: t.older
-	}));
+	const groups = $derived.by(() => {
+		const { pinned, rest } = splitPinnedHistory(filteredHistory, pinnedIds);
+		const dated = groupHistory(rest, Date.now(), {
+			today: t.today,
+			week: t.week,
+			older: t.older
+		});
+		return pinned.length ? [{ label: t.pinnedGroup, entries: pinned }, ...dated] : dated;
+	});
 </script>
 
 <aside class="sidebar">
@@ -142,7 +187,8 @@
 			{#each group.entries as entry (entry.sessionId)}
 				{@const live = chat.hub.liveOf(entry.sessionId)}
 				{@const ed = editing?.id === entry.sessionId ? editing : null}
-				<div class="entry" class:current={entry.sessionId === chat.conversation} class:waiting={live === 'waiting'}>
+				{@const pinned = pinnedIds.includes(entry.sessionId)}
+				<div class="entry" class:current={entry.sessionId === chat.conversation} class:waiting={live === 'waiting'} class:pinned>
 					{#if ed}
 						<input class="rename" bind:value={ed.draft} use:focusSelect aria-label={t.convTitleLabel} spellcheck="false"
 							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitEdit(); } else if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); } }}
@@ -151,15 +197,23 @@
 						<button type="button" class="open" onclick={() => (chat.openHistory(entry), onpick())} ondblclick={() => startEdit(entry)} title="{entry.agentName} · {entry.record ? t.keptInAppFolder : entry.cwd}"
 							>{#if live}<span class="live {live}" title={live === 'waiting' ? t.liveWaiting : live === 'busy' ? t.liveBusy : t.liveRunning}></span>{/if}{#if entry.record}<span class="kept"><Icon name="data" size={12} /></span>{/if}<span class="entry-title demo-truncate">{said(entry.title)}</span>{#if entry.agentName}<span class="agent-tag">{entry.agentName}</span>{/if}</button
 						>
+						<button type="button" class="pin-btn" class:on={pinned} onclick={() => togglePin(deviceKey, entry.sessionId)} aria-label={pinned ? t.unpinLabel : t.pinLabel} title={pinned ? t.unpin : t.pin}><Icon name="pin" size={12} /></button>
 						<button type="button" class="rename-btn" onclick={() => startEdit(entry)} aria-label={t.renameLabel} title={t.rename}><Icon name="pencil" size={13} /></button>
 					{/if}
-					<button type="button" class="forget" onclick={() => chat.forgetHistory(entry)} aria-label={t.removeLabel}><Icon name="x" size={13} /></button>
+					<button type="button" class="forget" onclick={() => requestForget(entry)} aria-label={t.removeLabel}><Icon name="x" size={13} /></button>
 				</div>
 			{/each}
 		{:else}
 			{#if chat.device}<p class="empty">{filterQuery.trim() ? t.noMatches : t.empty}</p>{/if}
 		{/each}
 	</nav>
+
+	{#if pendingForget}
+		<div class="undo-bar" role="status">
+			<span class="undo-text demo-truncate">{t.removedUndo(said(pendingForget.entry.title))}</span>
+			<button type="button" class="undo-btn" onclick={undoForget}><Icon name="undo" size={12} /> {t.undo}</button>
+		</div>
+	{/if}
 
 	<div class="bottom">
 		{#if chat.pairing && chat.device}
@@ -440,20 +494,56 @@
 		color: var(--muted);
 	}
 	.forget,
-	.rename-btn {
+	.rename-btn,
+	.pin-btn {
 		all: unset;
 		cursor: pointer;
-		padding: 4px 8px;
+		padding: 4px 6px;
 		color: var(--muted);
 		visibility: hidden;
 		display: flex;
+		align-items: center;
 	}
-	.rename-btn {
-		padding: 4px 6px;
-	}
-	.entry:hover :is(.forget, .rename-btn),
-	.entry:focus-within :is(.forget, .rename-btn) {
+	.pin-btn.on {
 		visibility: visible;
+		color: var(--accent);
+	}
+	.entry:hover :is(.forget, .rename-btn, .pin-btn),
+	.entry:focus-within :is(.forget, .rename-btn, .pin-btn) {
+		visibility: visible;
+	}
+	.pin-btn:hover,
+	.rename-btn:hover,
+	.forget:hover {
+		color: var(--text);
+	}
+	.undo-bar {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 7px 10px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		background: var(--card);
+		font-size: 12.5px;
+	}
+	.undo-text {
+		flex: 1;
+		min-width: 0;
+		color: var(--muted);
+	}
+	.undo-btn {
+		all: unset;
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		font-weight: 600;
+		color: var(--accent);
+		flex: none;
+	}
+	.undo-btn:hover {
+		text-decoration: underline;
 	}
 	.rename {
 		all: unset;
@@ -469,7 +559,8 @@
 	}
 	@media (hover: none) {
 		.forget,
-		.rename-btn {
+		.rename-btn,
+		.pin-btn {
 			visibility: visible;
 		}
 	}
@@ -559,7 +650,7 @@
 		background: var(--hover);
 		color: var(--text);
 	}
-	.foot-btn:focus-visible, .link:focus-visible, .open:focus-visible, .forget:focus-visible, .rename-btn:focus-visible {
+	.foot-btn:focus-visible, .link:focus-visible, .open:focus-visible, .forget:focus-visible, .rename-btn:focus-visible, .pin-btn:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
 	}

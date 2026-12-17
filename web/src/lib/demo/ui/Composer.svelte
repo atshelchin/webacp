@@ -409,8 +409,12 @@
 
 	function onDrop(event: DragEvent) {
 		event.preventDefault();
+		event.stopPropagation();
 		dragging = false;
 		if (event.dataTransfer?.files.length) void attach(event.dataTransfer.files);
+	}
+	export function attachFiles(files: Iterable<File>) {
+		void attach(files);
 	}
 	const shortCwd = $derived(chat.inAppFolder ? t.appData : (chat.cwd.split('/').filter(Boolean).at(-1) ?? chat.cwd));
 

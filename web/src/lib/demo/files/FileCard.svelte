@@ -4,13 +4,15 @@
 	// file viewer (/f/), to open in a tab or share.
 	import '../ui/controls.css';
 	import { lang, ui } from '#lib/i18n.ts';
+	import { formatSize } from './files.ts';
 	let { name, mime, size, text, link }: { name: string; mime: string; size: number; text: string; link?: string } = $props();
 	let open = $state(false);
+	let wrap = $state(true);
 	let copied = $state(false);
 	const t = $derived(ui($lang).cards);
 	const lines = $derived(text.split('\n'));
 	const shown = $derived(open ? text : lines.slice(0, 14).join('\n'));
-	const kb = $derived(Math.max(1, Math.round(size / 1024)));
+	const sizeText = $derived(formatSize(size));
 	async function copy() {
 		try {
 			await navigator.clipboard.writeText(text);
@@ -25,12 +27,13 @@
 <div class="file-card">
 	<div class="file-head">
 		<span class="file-name demo-truncate" title={name}>{name}</span>
-		<span class="file-meta">{mime} · {kb} KB</span>
+		<span class="file-meta">{mime} · {sizeText}</span>
 		{#if lines.length > 14}<button class="link demo-link" onclick={() => (open = !open)}>{open ? t.collapse : t.showAllLines(lines.length)}</button>{/if}
+		<button class="link demo-link" onclick={() => (wrap = !wrap)}>{wrap ? t.unwrap : t.wrap}</button>
 		<button class="link demo-link" onclick={copy}>{copied ? t.copied : t.copy}</button>
 		{#if link}<a class="link demo-link" href={link} target="_blank" rel="noopener">{t.open}</a>{/if}
 	</div>
-	<pre>{shown}</pre>
+	<pre class:nowrap={!wrap}>{shown}</pre>
 </div>
 
 <style>
@@ -73,5 +76,9 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 		color: var(--text);
+	}
+	pre.nowrap {
+		white-space: pre;
+		overflow-wrap: normal;
 	}
 </style>

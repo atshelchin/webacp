@@ -14,7 +14,8 @@
 			rows: [
 				{ keys: [mod, 'K'], desc: t.items.cmdK },
 				{ keys: [mod, '/'], desc: t.items.shortcuts },
-				{ keys: [mod, '.'], desc: t.items.stopTurn }
+				{ keys: [mod, '.'], desc: t.items.stopTurn },
+				{ keys: ['Ctrl', '`'], desc: t.items.toggleTerminal }
 			]
 		},
 		{
@@ -30,7 +31,10 @@
 		},
 		{
 			title: t.groupThread,
-			rows: [{ keys: ['1…9 / Alt+1…9'], desc: t.items.permKeys }]
+			rows: [
+				{ keys: ['1…9 / Alt+1…9'], desc: t.items.permKeys },
+				{ keys: ['Alt', '↑ / ↓'], desc: t.items.prevNextTurn }
+			]
 		},
 		{
 			title: t.groupVoice,
