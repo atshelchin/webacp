@@ -55,8 +55,8 @@ await runChatPage({
 			await press(page, '.c-talk');
 			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening');
 			await T('void T.c().send("!slow")');
-			await page.waitFor('T.visible(".c-vb-stop")', 'interrupt available');
-			assert(await T('!!document.activeElement.closest(".c-voicebar")'), 'lost call focus to ' + await T('T.active()'));
+			await page.waitFor('T.visible(".c-vb-main[data-kind=square]") || T.visible(".c-call-main[data-kind=square]")', 'interrupt available');
+			assert(await T('!!document.activeElement.closest(".c-voicebar, .c-call")'), 'lost call focus to ' + await T('T.active()'));
 			await key('keyDown', 'm');
 			await key('keyUp', 'm');
 			await page.waitFor('T.c().voice.conversation.peek()?.phase === "muted"', 'M mutes');
@@ -341,10 +341,10 @@ await runChatPage({
 			};
 		})()`);
 		await press(page, '.c-talk');
-		await page.waitFor('T.visible(".c-voicebar[data-error] .c-vb-mic[aria-label=Retry]:enabled") === 1', 'retry after error');
+		await page.waitFor('T.visible(".c-voicebar[data-error] .c-vb-main[aria-label=Retry]:enabled") === 1', 'retry after error');
 		assert(await T('T.liveTracks()') === 0, 'a refused call holds no tracks');
 		if (shots) await page.screenshot(join(shots, 'desktop-voice-retry.png'));
-		await press(page, '.c-vb-mic');
+		await press(page, '.c-vb-main');
 		await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening" && T.liveTracks() === 1', 'retry starts one microphone');
 		const focused = await T('document.activeElement.closest(".c-voicebar") !== null');
 		await press(page, '.c-voice-end');
@@ -352,34 +352,34 @@ await runChatPage({
 		assert(focused, 'retry lost the call shortcuts');
 	});
 
-	await check('muted → End & type closes the microphone and focuses the composer without a send', async () => {
+	await check('muted: only Unmute is offered (no second button for it); Escape ends without a send', async () => {
 		const before = await T<number>('T.prompts()');
 		await press(page, '.c-talk');
 		await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening');
-		await T('document.querySelector(".c-vb-mic").focus()');
+		await T('document.querySelector(".c-voicebar .c-voice-mute").focus()');
 		await key('keyDown', ' ');
 		await key('keyDown', 'm');
 		await key('keyUp', 'm');
-		await page.waitFor('T.visible(".c-vb-mic[data-phase=muted]:enabled") === 1', 'typing available');
+		await page.waitFor('T.c().voice.conversation.peek()?.phase === "muted" && !T.visible(".c-vb-main")', 'muted, no main action');
 		await key('keyUp', ' ');
 		assert(await T('T.c().voice.conversation.peek()?.phase === "muted"'), 'releasing Space activated a different action');
-		await press(page, '.c-vb-mic');
-		await page.waitFor('T.liveTracks() === 0 && document.activeElement === document.querySelector(".c-input")', 'keyboard ready');
-		assert((await T('T.prompts()')) === before, 'switching should not send');
+		assert(await T('document.querySelector(".c-voicebar .c-voice-mute").getAttribute("aria-pressed") === "true"'), 'mute not pressed');
+		await page.key('Escape');
+		await page.waitFor('T.liveTracks() === 0 && !T.c().voice.conversing.peek()', 'ended');
+		assert((await T('T.prompts()')) === before, 'ending should not send');
 	});
 
-	await check('a late turn survives a held Space, Stop interrupts once and Escape still hangs up', async () => {
+	await check('Space on Interrupt stops the agent once and Escape still hangs up', async () => {
 		const before = await T<number>('T.agent.cancels');
 		await press(page, '.c-talk');
 		try {
 			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening');
-			await T('document.querySelector(".c-vb-mic").focus()');
-			await key('keyDown', ' ');
 			await T('void T.c().send("!slow")');
-			await page.waitFor('T.visible(".c-vb-stop") && T.agent.prompts.at(-1)?.prompt[0]?.text === "!slow"', 'interrupt available');
+			await page.waitFor('T.visible(".c-vb-main[data-kind=square]") && T.agent.prompts.at(-1)?.prompt[0]?.text === "!slow"', 'interrupt available');
+			await T('document.querySelector(".c-vb-main").focus()');
+			await key('keyDown', ' ');
 			await key('keyUp', ' ');
-			await press(page, '.c-vb-stop');
-			await page.waitFor('T.idle() && !T.visible(".c-vb-stop")', 'interrupted');
+			await page.waitFor('T.idle() && !T.visible(".c-vb-main[data-kind=square]")', 'interrupted');
 			assert(await T('T.agent.cancels') === before + 1, 'unexpected number of interrupts');
 			await page.key('Escape');
 			assert(await T('!T.c().voice.conversing.peek() && T.liveTracks() === 0'), 'Stop lost the hang-up shortcut');
@@ -393,7 +393,7 @@ await runChatPage({
 		try {
 			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening');
 			await T('void T.c().send("!slow")');
-			await page.waitFor('T.visible(".c-vb-stop") && !document.querySelector(".c-talk")', 'reply in progress');
+			await page.waitFor('T.visible(".c-vb-main[data-kind=square]") && !document.querySelector(".c-talk")', 'reply in progress');
 			await T('document.querySelector(".c-voice-end").focus()');
 			await page.key('Escape');
 			assert(await T('T.liveTracks() === 0 && document.activeElement.matches(".c-input")'), 'focus lost on hang-up');
@@ -443,31 +443,37 @@ await runChatPage({
 	for (const [lang, dark] of [['en', false], ['zh', false], ['zh', true]] as const) {
 		const tag = `phone-${lang}-${dark ? 'dark' : 'light'}`;
 		await open(`?lang=${lang}`, 390, 844, dark);
-		await check(`${tag}: a live meter, mute and hang-up fit without horizontal scrolling`, async () => {
+		await check(`${tag}: the call takes the whole screen; mute and hang-up fit; it folds into the message box and back`, async () => {
 			await press(page, '.c-talk');
-			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening" && T.visible(".c-vb-meter")', 'input trace visible');
-			const policy = await T<string>('document.querySelector(".c-empty .c-fine").textContent');
-			assert(policy.includes(lang === 'zh' ? '允许一次' : 'Allow once'), 'voice permission disclosure missing');
+			await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening" && T.visible(".c-call[data-open]")', 'the call screen');
+			const policy = await T<string>('document.querySelector(".c-talk").getAttribute("aria-description")');
+			assert(policy.includes(lang === 'zh' ? '允许一次' : 'allowed once'), 'voice permission disclosure missing: ' + policy);
 			await Bun.sleep(1150);
+			const orb = await T<string>('document.querySelector(".c-call .c-orb").style.getPropertyValue("--l")');
+			assert(Number(orb) > 0, `the picture does not follow the microphone: --l ${orb}`);
 			if (shots) await page.screenshot(join(shots, `${tag}-listening.png`));
-			await press(page, '.c-voice-mute');
-			await page.waitFor('T.visible(".c-vb-mic[data-phase=muted]") && !T.visible(".c-vb-meter")', 'muted');
-			assert(await T('Array.from(document.querySelectorAll(".c-voicebar button")).every(b => b.getBoundingClientRect().right <= innerWidth)'), 'button overflows');
+			await press(page, '.c-call-mute');
+			await page.waitFor('T.c().voice.conversation.peek()?.phase === "muted" && document.querySelector(".c-call-mute").getAttribute("aria-pressed") === "true"', 'muted');
+			assert(await T('Array.from(document.querySelectorAll(".c-call button")).every(b => !b.checkVisibility() || b.getBoundingClientRect().right <= innerWidth)'), 'button overflows');
 			if (shots) await page.screenshot(join(shots, `${tag}-muted.png`));
 			const compact = lang === 'zh' && !dark;
 			if (compact) {
 				await page.viewport(320, 640, dark);
-				await page.waitFor('innerWidth === 320 && document.body.scrollWidth <= 320 && T.visible(".c-vb-mic")', 'compact call controls');
-				assert(await T('document.querySelector(".c-app").clientHeight === 640'), 'stale layout on resize');
-				assert(await T('document.querySelector(".c-voice-end").getBoundingClientRect().right <= 320'), 'hang-up clipped');
+				await page.waitFor('innerWidth === 320 && document.body.scrollWidth <= 320 && T.visible(".c-call-end")', 'compact call controls');
+				assert(await T('document.querySelector(".c-call-end").getBoundingClientRect().bottom <= 640'), 'hang-up below the screen');
 				if (shots) await page.screenshot(join(shots, 'phone320-muted.png'));
 			}
+			await press(page, '.c-call-fold');
+			await page.waitFor('!T.visible(".c-call[data-open]") && T.visible(".c-voicebar .c-vb-expand")', 'folded into the message box');
+			if (shots) await page.screenshot(join(shots, `${tag}-folded.png`));
+			await press(page, '.c-vb-expand');
+			await page.waitFor('T.visible(".c-call[data-open]")', 'back to the call');
 			await page.waitFor(`(() => {
-				const {x, y} = T.box(".c-voice-end");
-				return !!document.elementFromPoint(x, y)?.closest(".c-voice-end");
+				const {x, y} = T.box(".c-call-end");
+				return !!document.elementFromPoint(x, y)?.closest(".c-call-end");
 			})()`, 'hang-up is clickable');
-			await press(page, '.c-voice-end');
-			await page.waitFor('T.liveTracks() === 0 && T.visible(".c-talk")', 'call ended');
+			await press(page, '.c-call-end');
+			await page.waitFor('T.liveTracks() === 0 && T.visible(".c-talk") && !document.querySelector(".c-call")', 'call ended');
 			if (compact) await page.viewport(390, 844, dark);
 		});
 		await check(`${tag}: "+" opens a short attach-only sheet`, async () => {

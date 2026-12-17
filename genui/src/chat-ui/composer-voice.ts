@@ -5,7 +5,7 @@ import { MIN_SECONDS } from '../chat/voice-base.ts';
 import type { Conversation, Hub, VoiceMessageState } from '../chat/types.ts';
 import { type Strings, t } from '../i18n/i18n.ts';
 import { setHidden } from './composer.ts';
-import { type IconName, clock, dots, h, icon, iconButton, text } from './dom.ts';
+import { type IconName, clock, gButton, h, icon, iconButton, text } from './dom.ts';
 import '../i18n/i18n-more.ts';
 
 /** The waveform's bars (the engine keeps the last 48 levels). */
@@ -79,28 +79,6 @@ export interface VoiceBar {
 	dispose(): void;
 }
 
-/** A short history of real input levels. Only the transforms change, even
- * while a pointer is held down. Don't carry samples across a pause. */
-function inputMeter() {
-	const bars = Array.from({ length: 23 }, () => h('i'));
-	const el = h('span', 'c-vb-meter', ...bars);
-	el.setAttribute('aria-hidden', 'true');
-	const levels = Array<number>(bars.length).fill(0);
-	return {
-		el,
-		update(level: number | null) {
-			setHidden(el, level === null);
-			if (level === null) return levels.fill(0);
-			levels.pop();
-			levels.unshift(Math.round(Math.sqrt(level) * 20));
-			bars.forEach((bar, i) => {
-				const transform = `scaleY(${Math.max(0.12, levels[i]! / 20)})`;
-				if (bar.style.transform !== transform) bar.style.transform = transform;
-			});
-		},
-	};
-}
-
 /** A late reply can turn Send into Interrupt during one touch or Space press.
  * M can also change Mute to Unmute before a press is released. */
 function callButton(name: IconName, label: string, run: () => void, cls: string, size?: number) {
@@ -119,57 +97,185 @@ function callButton(name: IconName, label: string, run: () => void, cls: string,
 	return button;
 }
 
-/** The primary action follows the conversation. Keep its node stable
- * throughout a call, including microphone failures and retries. */
+/** Phones (and any narrow window) get the call on the whole screen; wider ones keep it where the message box is. */
+const PHONE = '(max-width: 700px)';
+
+/** The call's picture: a sphere that breathes while it listens, swells with the person's voice and with its own. */
+function orb(cls: string) {
+	const el = h('div', `c-orb ${cls}`, h('i', 'c-orb-glow'), h('i', 'c-orb-body'), h('i', 'c-orb-shine'));
+	el.setAttribute('aria-hidden', 'true');
+	return el;
+}
+
+type Look = 'starting' | 'listening' | 'hearing' | 'thinking' | 'speaking' | 'muted' | 'error';
+
+/**
+ * The voice call. Its controls are built once per call and only patched while it runs (a node rebuilt between
+ * a press and its release would lose the click). Two views of the same call: in the message box (a dock: a
+ * small picture, what is going on and what is said, the buttons) and, on phones, the whole screen (a large
+ * picture, captions, three round buttons), which folds back into the dock to read the conversation.
+ */
 export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 	const { s, hub, voiceRow } = o;
-	const mic = callButton('audio-lines', s.voiceSendNow, () => {
-		if (cv.voice.conversation.peek()?.phase !== 'muted') return cv.voice.tap();
-		// Returning to text also leaves the call's permission policy.
-		void cv.voice.converse(false);
-		o.input.focus();
-	}, 'c-vb-mic', 21);
-	const meter = inputMeter();
-	const wait = dots();
-	const paused = h('span', 'c-vb-paused', icon('mic-off', { size: 26 }));
-	paused.setAttribute('aria-hidden', 'true');
-	const words = h('span', 'c-vb-status');
-	const hint = h('span', 'c-vb-hint');
-	const copy = h('div', 'c-vb-copy', words, hint);
-	copy.setAttribute('role', 'status');
-	copy.setAttribute('aria-atomic', 'true');
-	const mute = callButton('mic', s.voiceMute, () => cv.voice.toggleMute(), 'c-round c-voice-mute');
-	const stop = iconButton('square', s.voiceStopAgent, () => {
-		hub.stopSpeaking();
-		cv.cancel();
-	}, 'c-round c-vb-stop', 14);
-	const end = iconButton('phone', s.voiceEnd, o.hangUp, 'c-round c-voice-end');
-	mute.setAttribute('aria-keyshortcuts', 'M');
-	end.setAttribute('aria-keyshortcuts', 'Escape');
-	end.title += ' (Esc)';
-	voiceRow.replaceChildren(mic, h('div', 'c-vb-state', copy, meter.el, wait, paused), h('div', 'c-vb-acts', mute, stop, end));
 	const work: Record<string, string> = { execute: s.voiceWorkExecute, read: s.voiceWorkRead, edit: s.voiceWorkEdit, search: s.voiceWorkSearch, fetch: s.voiceWorkFetch, think: s.voiceWorkThink };
-	function action(button: HTMLButtonElement, name: IconName, label: string) {
-		if (button.dataset.icon === name && button.title === label) return;
-		button.dataset.icon = name;
-		button.replaceChildren(icon(name, { size: button === mic ? 20 : 18 }));
-		if (button === mic && ['refresh-cw', 'message-square', 'pause', 'arrow-up'].includes(name)) {
-			button.append(h('span', '', label));
-		}
+	/** The one action the moment calls for: send what was said, interrupt, stop the agent, or try again. */
+	const primary = () => cv.voice.tap();
+
+	// ---- The dock (in the message box) ----
+	const dockOrb = orb('c-orb-sm');
+	const dockStatus = h('span', 'c-vb-status');
+	const dockCaption = h('span', 'c-vb-caption');
+	const dockCopy = h('div', 'c-vb-copy', dockStatus, dockCaption);
+	dockCopy.setAttribute('role', 'status');
+	dockCopy.setAttribute('aria-atomic', 'true');
+	const dockMain = callButton('audio-lines', s.voiceSendNow, primary, 'c-vb-main', 18);
+	const dockMute = callButton('mic', s.voiceMute, () => cv.voice.toggleMute(), 'c-round c-voice-mute');
+	const dockEnd = iconButton('phone', s.voiceEnd, o.hangUp, 'c-round c-voice-end');
+	const expand = iconButton('maximize', s.voiceBackToCall, () => setFolded(false), 'c-round c-vb-expand', 17);
+	dockMute.setAttribute('aria-keyshortcuts', 'M');
+	dockEnd.setAttribute('aria-keyshortcuts', 'Escape');
+	dockEnd.title += ' (Esc)';
+	voiceRow.replaceChildren(dockOrb, dockCopy, h('div', 'c-vb-acts', dockMain, dockMute, expand, dockEnd));
+
+	// ---- The whole screen (phones) ----
+	const stage = h('div', 'c-call');
+	stage.setAttribute('role', 'dialog');
+	stage.setAttribute('aria-label', s.voiceConversation);
+	stage.tabIndex = -1;
+	const fold = iconButton('chevron-down', s.voiceShowChat, () => setFolded(true), 'c-call-fold', 22);
+	const name = h('span', 'c-call-name');
+	const timer = h('span', 'c-call-time');
+	const top = h('div', 'c-call-top', fold, h('div', 'c-call-title', name, timer), h('span', 'c-call-pad'));
+	const bigOrb = orb('c-orb-lg');
+	const status = h('p', 'c-call-status');
+	const caption = h('p', 'c-call-caption');
+	const words = h('div', 'c-call-words', status, caption);
+	words.setAttribute('role', 'status');
+	words.setAttribute('aria-live', 'polite');
+	const ask = h('div', 'c-call-ask');
+	ask.hidden = true;
+	const mute = callButton('mic', s.voiceMute, () => cv.voice.toggleMute(), 'c-call-btn c-call-mute', 26);
+	const stageMain = callButton('square', s.voiceInterrupt, primary, 'c-call-btn c-call-main', 26);
+	const end = iconButton('phone', s.voiceEnd, o.hangUp, 'c-call-btn c-call-end', 26);
+	const labelled = (b: HTMLButtonElement) => h('div', 'c-call-ctl', b, h('span', 'c-call-ctl-label'));
+	const controls = h('div', 'c-call-controls', labelled(mute), labelled(stageMain), labelled(end));
+	stage.append(top, h('div', 'c-call-center', bigOrb, words), ask, controls);
+	stage.addEventListener('keydown', (e) => {
+		if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+		if (e.key === 'Escape') o.hangUp();
+		else if (e.key.toLowerCase() === 'm') cv.voice.toggleMute();
+		else return;
+		e.preventDefault();
+		e.stopPropagation();
+	});
+	document.body.append(stage);
+
+	const phone = window.matchMedia(PHONE);
+	let folded = false;
+	const placeStage = () => {
+		const show = phone.matches && !folded;
+		const shown = stage.hasAttribute('data-open');
+		voiceRow.toggleAttribute('data-foldable', phone.matches);
+		if (show === shown) return;
+		stage.toggleAttribute('data-open', show);
+		document.documentElement.toggleAttribute('data-call-screen', show);
+		if (show) stage.focus({ preventScroll: true });
+		else if (stage.contains(document.activeElement)) voiceRow.focus({ preventScroll: true });
+	};
+	function setFolded(on: boolean) {
+		folded = on;
+		placeStage();
+	}
+	phone.addEventListener('change', placeStage);
+
+	function action(button: HTMLButtonElement, iconName: IconName, label: string, withText: boolean, size: number) {
+		if (button.dataset.icon === iconName && button.title === label) return;
+		button.dataset.icon = iconName;
+		button.replaceChildren(icon(iconName, { size }));
+		if (withText) button.append(h('span', '', label));
 		button.setAttribute('aria-label', label);
 		button.title = label;
+		const tag = button.parentElement?.querySelector('.c-call-ctl-label');
+		if (tag && tag.textContent !== label) tag.textContent = label;
 	}
+	const setText = (el: HTMLElement, value: string) => {
+		if (el.textContent !== value) el.textContent = value;
+	};
 	function setControl(button: HTMLButtonElement, state: 'disabled' | 'hidden', value: boolean) {
 		if (button[state] === value) return;
-		// Disabling Retry or hiding Stop would drop focus on the body, losing Escape and M.
-		if (value && document.activeElement === button) voiceRow.focus({ preventScroll: true });
+		// Disabling Retry or hiding a button would drop focus on the body, losing Escape and M.
+		if (value && document.activeElement === button) (stage.hasAttribute('data-open') ? stage : voiceRow).focus({ preventScroll: true });
 		button[state] = value;
+		if (state === 'hidden' && button.parentElement?.classList.contains('c-call-ctl')) button.parentElement.hidden = value;
 	}
 
-	let timer = 0;
+	// ---- What the agent asks while on the call (a permission): answered here, or aloud ----
+	let asked: number | null = null;
+	function paintAsk() {
+		const item = cv.waitingItem.get();
+		const agent = cv.agentName.get() || s.theAgent;
+		const key = item ? item.id : null;
+		if (key === asked) return;
+		asked = key;
+		if (!item) {
+			ask.hidden = true;
+			return ask.replaceChildren();
+		}
+		ask.hidden = false;
+		if (item.kind !== 'permission') {
+			ask.replaceChildren(h('p', 'c-call-ask-head', s.voiceNeedsChat), gButton(s.voiceShowChat, 'secondary', () => setFolded(true)));
+			return;
+		}
+		const options = h('div', 'c-call-ask-options');
+		for (const opt of item.options) {
+			const b = gButton(opt.name, opt.kind === 'allow_once' ? 'primary' : opt.kind.startsWith('reject') ? 'secondary' : 'ghost', () => cv.answerPermission(item.id, opt.optionId));
+			b.dataset.kind = opt.kind;
+			options.append(b);
+		}
+		ask.replaceChildren(
+			h('p', 'c-call-ask-head', icon('shield', { size: 15 }), h('span', '', t(s.permWants, { agent }))),
+			h('p', 'c-call-ask-what', item.title),
+			options,
+			h('p', 'c-call-ask-hint', s.voiceSayYesNo),
+		);
+	}
+
+	// ---- Every frame while the call runs: the pictures follow the voices; the caption follows what is said ----
+	let raf = 0;
+	let mic = 0;
+	let out = 0;
+	let saying = '';
+	const startedAt = performance.now();
+	let lastSecond = -1;
+	const frame = () => {
+		raf = requestAnimationFrame(frame);
+		const live = cv.voice.live();
+		mic = mic * 0.7 + Math.min(1, live.mic * 2.2) * 0.3;
+		out = out * 0.7 + live.out * 0.3;
+		const level = Math.max(mic, out).toFixed(3);
+		for (const el of [dockOrb, bigOrb]) el.style.setProperty('--l', level);
+		if (live.saying !== saying) {
+			saying = live.saying;
+			bar.update();
+		}
+		const second = Math.floor((performance.now() - startedAt) / 1000);
+		if (second !== lastSecond) {
+			lastSecond = second;
+			setText(timer, clock(second));
+		}
+	};
+	raf = requestAnimationFrame(frame);
+
+	let timerSilent = 0;
 	let silent = false;
 	const bar: VoiceBar = {
-		dispose: () => clearTimeout(timer),
+		dispose() {
+			cancelAnimationFrame(raf);
+			clearTimeout(timerSilent);
+			phone.removeEventListener('change', placeStage);
+			document.documentElement.removeAttribute('data-call-screen');
+			stage.remove();
+		},
 		update() {
 			const st = cv.voice.conversation.get();
 			const phase = st?.phase ?? 'starting';
@@ -177,67 +283,96 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 			const busy = cv.busy.get();
 			const agent = cv.agentName.get() || s.theAgent;
 			const listening = phase === 'listening';
-			const muted = phase === 'muted';
 			const heard = listening && !!st?.heard;
-			const level = Math.min(1, Math.max(0, st?.level ?? 0));
-			if (listening && !speaking && !heard && level < 0.001) {
-				timer ||= window.setTimeout(() => {
+			const partial = st?.partial ?? '';
+			const said = st?.said ?? '';
+			if (listening && !speaking && !heard && !busy && (st?.level ?? 0) < 0.001) {
+				timerSilent ||= window.setTimeout(() => {
 					silent = true;
 					bar.update();
 				}, SILENT_SECONDS * 1000);
-			} else if (timer) {
-				clearTimeout(timer);
-				timer = 0;
+			} else if (timerSilent) {
+				clearTimeout(timerSilent);
+				timerSilent = 0;
 				silent = false;
 			}
 
-			let status = s.voiceListening;
-			let tip = '';
+			let look: Look = 'listening';
+			let state = s.voiceListening;
+			let text = '';
+			let you = false;
+			let want: [IconName, string] | null = null;
 			if (phase === 'error') {
+				look = 'error';
 				const offline = cv.status.get() !== 'online';
-				status = offline ? s.statOffline : s.voiceMicUnavailable;
-				if (!offline) tip = s.voiceTryAgain;
-				action(mic, 'refresh-cw', s.retry);
+				state = offline ? s.statOffline : st?.problem || s.voiceMicUnavailable;
+				text = offline ? '' : s.voiceTryAgain;
+				want = ['refresh-cw', s.retry];
 			} else if (phase === 'starting') {
-				status = s.openingMic;
-				action(mic, 'mic', status);
-			} else if (muted) {
-				status = s.voiceMuted;
-				action(mic, 'message-square', s.typeInstead);
+				look = 'starting';
+				state = s.openingMic;
+			} else if (phase === 'muted') {
+				look = 'muted';
+				state = s.voiceMuted;
 			} else if (heard) {
-				tip = hub.voiceSend.get() === 'tap' ? s.voiceHeardTap : s.voiceHeard;
-				action(mic, 'arrow-up', s.voiceSendNow);
+				look = 'hearing';
+				state = hub.voiceSend.get() === 'tap' ? s.voiceHeardTap : s.voiceListening;
+				text = partial;
+				you = true;
+				want = ['arrow-up', s.voiceSendNow];
 			} else if (speaking) {
-				status = t(s.voiceSpeaking, { agent });
-				tip = s.voiceBargeIn;
-				action(mic, 'pause', s.voiceInterrupt);
+				look = 'speaking';
+				state = t(s.voiceSpeaking, { agent });
+				text = saying;
+				want = ['square', s.voiceInterrupt];
 			} else if (busy) {
+				look = 'thinking';
 				const working = cv.voice.working.get();
-				status = work[working] ?? (working ? t(s.voiceWorking, { agent }) : s.voiceWorkThink);
-				action(mic, 'audio-lines', s.voiceStopAgent);
-			} else {
-				if (cv.voice.needsChat.get()) status = s.voiceNeedsChat;
-				else if (silent) status = s.noMicSound;
-				action(mic, 'audio-lines', s.voiceSendNow);
+				state = work[working] ?? (working ? t(s.voiceWorking, { agent }) : s.voiceWorkThink);
+				text = said;
+				you = !!said;
+				want = ['square', s.voiceStopAgent];
+			} else if (cv.voice.needsChat.get()) {
+				state = s.voiceNeedsChat;
+			} else if (silent) {
+				state = s.noMicSound;
 			}
-			if (words.textContent !== status) words.textContent = status;
-			if (hint.textContent !== tip) hint.textContent = tip;
-			if (mic.dataset.phase !== phase) {
-				mic.dataset.phase = phase;
-				setControl(mute, 'disabled', phase === 'starting' || phase === 'error');
-				mute.setAttribute('aria-pressed', String(muted));
-				action(mute, muted ? 'mic-off' : 'mic', muted ? s.voiceUnmute : s.voiceMute);
-				mute.title += ' (M)';
-				voiceRow.toggleAttribute('data-error', phase === 'error');
-				setHidden(paused, !muted && phase !== 'error');
+
+			for (const el of [dockOrb, bigOrb]) if (el.dataset.look !== look) el.dataset.look = look;
+			stage.dataset.look = look;
+			voiceRow.dataset.look = look;
+			setText(status, state);
+			setText(caption, text);
+			caption.toggleAttribute('data-you', you);
+			setText(dockStatus, state);
+			setText(dockCaption, text);
+			dockCaption.hidden = !text;
+			dockCaption.toggleAttribute('data-you', you);
+			setText(name, agent);
+
+			// The main buttons: the one action this moment calls for (hidden when there is none).
+			if (want) {
+				action(dockMain, want[0], want[1], true, 18);
+				action(stageMain, want[0], want[1], false, 26);
 			}
-			setControl(mic, 'disabled', phase === 'starting' || (phase === 'error' && cv.status.get() !== 'online'));
-			if (words.title !== (st?.problem || status)) words.title = st?.problem || status;
-			mic.toggleAttribute('data-heard', heard);
+			setControl(dockMain, 'hidden', !want);
+			setControl(stageMain, 'hidden', !want);
+			dockMain.dataset.kind = stageMain.dataset.kind = want?.[0] ?? '';
+			const muted = phase === 'muted';
+			for (const b of [dockMute, mute]) {
+				setControl(b, 'disabled', phase === 'starting' || phase === 'error');
+				b.setAttribute('aria-pressed', String(muted));
+				action(b, muted ? 'mic-off' : 'mic', muted ? s.voiceUnmute : s.voiceMute, false, b === mute ? 26 : 18);
+			}
+			action(end, 'phone', s.voiceEnd, false, 26);
+			const endTag = end.parentElement?.querySelector('.c-call-ctl-label');
+			if (endTag) setText(endTag as HTMLElement, s.voiceHangUp);
+			setControl(dockMain, 'disabled', phase === 'starting' || (phase === 'error' && cv.status.get() !== 'online'));
+			setControl(stageMain, 'disabled', dockMain.disabled);
+			voiceRow.toggleAttribute('data-error', phase === 'error');
 			voiceRow.toggleAttribute('data-silent', silent && !busy);
-			meter.update(listening && !speaking ? level : null);
-			setHidden(wait, phase !== 'starting' && !(speaking && listening));
-			setControl(stop, 'hidden', !busy);
+			paintAsk();
+			placeStage();
 		},
 	};
 	return bar;

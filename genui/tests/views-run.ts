@@ -521,17 +521,17 @@ await runChatPage({
 	});
 
 	// ---- the voice bar and the voice bubble -------------------------------------------------------
-	await check('voice bar: the round mic, mute and end keep their nodes while the level moves; the meter moves; mute flips; the agent working shows Stop; end releases the mic', async () => {
+	await check('voice bar: mute and end keep their nodes while the level moves; the picture follows the microphone; mute flips; the agent working shows Interrupt; end releases the mic', async () => {
 		await press('.c-talk');
-		await page.waitFor('T.visible(".c-voicebar .c-vb-mic") === 1 && T.c().voice.conversation.peek()?.phase === "listening"', 'listening', 8000);
+		await page.waitFor('T.visible(".c-voicebar .c-orb") === 1 && T.c().voice.conversation.peek()?.phase === "listening"', 'listening', 8000);
 		await Bun.sleep(500);
 		const scales = new Set<string>();
 		for (let i = 0; i < 12; i++) {
-			scales.add(await T<string>('document.querySelector(".c-vb-meter i:nth-child(2)").style.transform'));
+			scales.add(await T<string>('document.querySelector(".c-voicebar .c-orb").style.getPropertyValue("--l")'));
 			await Bun.sleep(40);
 		}
-		assert(scales.size > 2, `meter still: ${[...scales].join(' ')}`);
-		for (const sel of ['.c-vb-mic', '.c-voice-mute', '.c-voice-end']) {
+		assert(scales.size > 2, `picture still: ${[...scales].join(' ')}`);
+		for (const sel of ['.c-voice-mute', '.c-voice-end']) {
 			const same = await T<string>(`T.sameFor(".c-voicebar ${sel}", 30)`);
 			assert(same === 'same', `${sel} ${same}`);
 		}
@@ -543,18 +543,18 @@ await runChatPage({
 		await shot('desktop-light-voice-muted');
 		await press('.c-voice-mute', 150);
 		await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'unmuted');
-		// the agent works: Stop appears, the words say so
+		// the agent works: Interrupt appears, the words say so
 		await T('T.send("!slow")');
-		await page.waitFor('T.c().busy.peek() && T.visible(".c-vb-stop") === 1', 'busy with Stop', 8000);
+		await page.waitFor('T.c().busy.peek() && T.visible(".c-vb-main[data-kind=square]") === 1', 'busy with Interrupt', 8000);
 		const busyWords = await T<string>('T.text(".c-vb-status")');
 		assert(busyWords === 'Thinking…', `busy status ${busyWords}`);
 		await shot('desktop-light-voice-busy');
-		await press('.c-vb-stop', 150);
-		await page.waitFor('!T.c().busy.peek() && T.visible(".c-vb-stop") === 0', 'stopped', 8000);
+		await press('.c-vb-main', 150);
+		await page.waitFor('!T.c().busy.peek() && T.visible(".c-vb-main[data-kind=square]") === 0', 'stopped', 8000);
 		await press('.c-voice-end', 150);
 		await page.waitFor('T.visible(".c-voicebar") === 0 && !T.c().voice.conversing.peek()', 'bar gone');
 		await page.waitFor('T.liveTracks() === 0', 'mic released', 3000);
-		return `${scales.size} meter states; busy: ${busyWords}`;
+		return `${scales.size} picture states; busy: ${busyWords}`;
 	});
 
 	await check('voice bar: a microphone with only digital silence says so after ~3 s', async () => {
@@ -877,12 +877,12 @@ await runChatPage({
 			await page.waitFor('T.visible(".c-fold-sheet") === 0', 'closed');
 			// the voice bar
 			await press('.c-talk');
-			await page.waitFor('T.visible(".c-voicebar .c-vb-mic") === 1', 'voice bar', 8000);
+			await page.waitFor('T.visible(".c-call[data-open] .c-call-end") === 1', 'the call screen', 8000);
 			await Bun.sleep(400);
-			const bar = await T<string[]>('T.overflowing(".c-composer")');
-			assert(!bar.length, `voice bar sticks out: ${bar.join('; ')}`);
+			const bar = await T<string[]>('T.overflowing(".c-call")');
+			assert(!bar.length, `the call screen sticks out: ${bar.join('; ')}`);
 			await shot(`phone${width}-light-voice-bar`);
-			await press('.c-voice-end');
+			await press('.c-call-end');
 			await page.waitFor('T.visible(".c-voicebar") === 0', 'ended');
 			// a camera card and the viewer
 			await T('T.tool(`!tool take_photo {}`)');
@@ -931,10 +931,10 @@ await runChatPage({
 			await press('.c-device[data-state=waiting] .g-button:nth-child(3)');
 			await page.waitFor('T.idle()', 'idle', 10_000);
 			await press('.c-talk');
-			await page.waitFor('T.visible(".c-vb-mic") === 1', 'voice', 8000);
+			await page.waitFor('T.visible(".c-voice-end, .c-call-end") === 1', 'voice', 8000);
 			await Bun.sleep(500);
 			await shot(`${tag}-dark-voice-bar`);
-			await press('.c-voice-end');
+			await press(await T<boolean>('T.visible(".c-call-end") === 1') ? '.c-call-end' : '.c-voice-end');
 			await press('.c-image-btn');
 			await page.waitFor('T.viewer()', 'viewer');
 			await shot(`${tag}-dark-viewer`);
@@ -969,10 +969,10 @@ await runChatPage({
 			await shot(`${tag}-zh-folder-picker`);
 			await key('Escape');
 			await press('.c-talk');
-			await page.waitFor('T.visible(".c-vb-mic") === 1', 'voice', 8000);
+			await page.waitFor('T.visible(".c-voice-end, .c-call-end") === 1', 'voice', 8000);
 			await Bun.sleep(400);
 			await shot(`${tag}-zh-voice-bar`);
-			await press('.c-voice-end');
+			await press(await T<boolean>('T.visible(".c-call-end") === 1') ? '.c-call-end' : '.c-voice-end');
 		}
 	}
 });

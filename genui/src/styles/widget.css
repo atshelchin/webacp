@@ -106,7 +106,8 @@
 	color: var(--color-muted);
 	cursor: pointer;
 }
-.g-widget-act:hover:not(:disabled), .g-widget-act-on { background: var(--color-hover); color: var(--color-foreground); }
+.g-widget-act-on { background: var(--color-hover); color: var(--color-foreground); }
+@media (hover: hover) { .g-widget-act:hover:not(:disabled) { background: var(--color-hover); color: var(--color-foreground); } }
 .g-widget-act:disabled { opacity: 0.4; cursor: default; }
 .g-widget-close { display: none; }
 @media (pointer: coarse) { .g-widget-act { width: 40px; height: 40px; } }

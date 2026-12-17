@@ -51,7 +51,7 @@
 	cursor: pointer;
 	transition: background-color var(--duration), color var(--duration);
 }
-.g-fig-toggle:hover { background: var(--color-hover); }
+@media (hover: hover) { .g-fig-toggle:hover { background: var(--color-hover); } }
 .g-fig-toggle[aria-pressed='false'] { color: var(--color-muted); text-decoration: line-through; }
 .g-fig-toggle[aria-pressed='false'] .g-fig-swatch,
 .g-fig-toggle[aria-pressed='false'] .g-chart-swatch { opacity: 0.3; }
@@ -73,7 +73,8 @@
 	opacity: 0;
 	transition: opacity var(--duration);
 }
-.g-graph-plot:hover .g-fig-tools, .g-graph-plot:focus-within .g-fig-tools { opacity: 1; }
+.g-graph-plot:focus-within .g-fig-tools { opacity: 1; }
+@media (hover: hover) { .g-graph-plot:hover .g-fig-tools { opacity: 1; } }
 @media (hover: none) {
 	.g-fig-tools { opacity: 1; }
 }
@@ -89,7 +90,7 @@
 	color: var(--color-muted);
 	cursor: pointer;
 }
-.g-fig-tool:hover { background: var(--color-hover); color: var(--color-foreground); }
+@media (hover: hover) { .g-fig-tool:hover { background: var(--color-hover); color: var(--color-foreground); } }
 @media (pointer: coarse) {
 	.g-fig-tool { width: 36px; height: 36px; }
 }
@@ -203,7 +204,7 @@
 .g-chart .g-chart-axis-title { font-weight: 600; }
 .g-chart-band { fill: color-mix(in srgb, var(--color-foreground) 6%, transparent); }
 .g-chart .g-chart-mark { fill: var(--c, var(--color-chart-1)); transition: opacity var(--duration); }
-.g-chart .g-chart-mark:hover { opacity: 1; }
+@media (hover: hover) { .g-chart .g-chart-mark:hover { opacity: 1; } }
 .g-chart-stacked { stroke: var(--color-surface); stroke-width: 1; }
 .g-chart-path { fill: none; stroke: var(--c); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
 .g-chart-fill { fill: var(--c); fill-opacity: 0.14; stroke: none; }

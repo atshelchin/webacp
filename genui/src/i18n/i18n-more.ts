@@ -21,6 +21,10 @@ const more = {
 	voiceMute: 'Mute',
 	voiceUnmute: 'Unmute',
 	voiceEnd: 'End the voice conversation',
+	voiceHangUp: 'End',
+	voiceShowChat: 'Show the conversation',
+	voiceBackToCall: 'Back to the call',
+	voiceSayYesNo: 'Or just say “yes” or “no”.',
 	// ---- part 2: voice bar and bubble
 	voiceMicUnavailable: 'The microphone is not available',
 	voiceNeedsChat: 'Waiting for you in the chat',

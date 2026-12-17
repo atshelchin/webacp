@@ -95,7 +95,7 @@ button.g-rich-file {
 	text-underline-offset: 3px;
 	cursor: pointer;
 }
-button.g-rich-file:hover { text-decoration-style: solid; }
+@media (hover: hover) { button.g-rich-file:hover { text-decoration-style: solid; } }
 .g-rich-file > .g-icon { width: 0.95em; height: 0.95em; margin-right: 0.25em; vertical-align: -0.12em; }
 
 /* ---- Images ---------------------------------------------------------------------- */
@@ -246,7 +246,7 @@ button.g-rich-file:hover { text-decoration-style: solid; }
 	cursor: pointer;
 	transition: background-color var(--duration), color var(--duration);
 }
-.g-rich-copy:hover { background: color-mix(in srgb, var(--color-foreground) 7%, transparent); color: var(--color-foreground); }
+@media (hover: hover) { .g-rich-copy:hover { background: color-mix(in srgb, var(--color-foreground) 7%, transparent); color: var(--color-foreground); } }
 .g-rich-copy[data-state='copied'] { color: var(--color-success); }
 .g-rich-copy[data-state='failed'] { color: var(--color-error); }
 .g-rich-copy > .g-icon { width: 14px; height: 14px; }
@@ -377,7 +377,7 @@ button.g-rich-file:hover { text-decoration-style: solid; }
 	cursor: pointer;
 	transition: background-color var(--duration), color var(--duration);
 }
-.g-rich-icon-button:hover { background: var(--color-hover); color: var(--color-foreground); }
+@media (hover: hover) { .g-rich-icon-button:hover { background: var(--color-hover); color: var(--color-foreground); } }
 .g-rich-icon-button > .g-icon { width: 16px; height: 16px; }
 
 .g-rich-lightbox[data-size='lg'] { width: min(76rem, calc(100vw - 2 * var(--space-lg))); max-height: calc(100vh - 2 * var(--space-lg)); }

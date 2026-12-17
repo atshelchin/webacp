@@ -200,6 +200,35 @@ describe('a voice call on the computer: the conversation', () => {
 		expect(c.items.peek().some((i) => i.kind === 'notice')).toBe(false);
 	});
 
+	test('a permission answered aloud: a short "可以" picks the card’s option and is not sent on as words', async () => {
+		const { c, world, state } = await ready({ calls: true });
+		await c.startCall({ pause: 1.5, endOn: 'pause' });
+		const conn = world.conns.at(-1)!;
+		const turn = c.send('!permission');
+		await until(() => c.waitingItem.peek()?.kind === 'permission', 'the card');
+		// Longer words are for the agent: the card still waits.
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/heard', params: { text: '可以，不过先告诉我你要写什么内容', queued: true } });
+		expect(c.waitingItem.peek()?.kind).toBe('permission');
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/heard', params: { text: '可以。', queued: true } });
+		await turn;
+		expect(state.permissionAnswers).toEqual([{ outcome: { outcome: 'selected', optionId: 'once' } }]);
+		expect(c.items.peek().filter((i) => i.kind === 'user').map((i) => (i as { text: string }).text)).toEqual(['!permission']);
+	});
+
+	test('"不行" rejects; with no card waiting the same word is just words', async () => {
+		const { c, world, state } = await ready({ calls: true });
+		await c.startCall({ pause: 1.5, endOn: 'pause' });
+		const conn = world.conns.at(-1)!;
+		const turn = c.send('!permission');
+		await until(() => c.waitingItem.peek()?.kind === 'permission', 'the card');
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/heard', params: { text: '不行', queued: true } });
+		await turn;
+		expect(state.permissionAnswers).toEqual([{ outcome: { outcome: 'selected', optionId: 'no' } }]);
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/heard', params: { turn: 't9', text: '不行' } });
+		await until(() => c.items.peek().at(-1)?.kind === 'user', 'their words');
+		expect(c.items.peek().at(-1)).toMatchObject({ kind: 'user', text: '不行' });
+	});
+
 	test('hostile call notifications never throw', async () => {
 		const { c, world } = await ready({ calls: true });
 		const conn = world.conns.at(-1)!;

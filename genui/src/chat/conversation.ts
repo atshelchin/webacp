@@ -73,6 +73,7 @@ const loadConnection = () => import('../../../clients/ts/connection.ts').then((m
 const readRecords = () => import('./record-read.ts');
 import { SPOKEN_CHARS, VOICE_PREAMBLE, base64, interruptionNote, unbase64 } from './voice-base.ts';
 import { computerVoice, readsAloudWith, streamsSpeech, voiceHearing } from './device-voice.ts';
+import { optionFor, spokenAnswer } from './spoken.ts';
 
 /** The WebACP release this page is written for: an older device that can update itself (0.1.2+) is
  * asked to, once per page load while idle (`_webacp/update` installs the newest release, §3.10). */
@@ -1391,11 +1392,14 @@ export class ConversationImpl implements Conversation {
 					return this.#voiceTranscript(params);
 				// A voice call (webacp docs/notes/voice-call.md).
 				case '_webacp/voice/heard':
+					// "可以" / "no" while the agent waits for a permission: that answers it, the words do not go on.
+					if (this.#answeredAloud(params)) return this.voice.callNote(method, {});
 					if (params?.queued !== true) this.#callHeard(params);
 					return this.voice.callNote(method, params);
 				case '_webacp/voice/turn_ended':
 					return this.#callTurnEnded(params);
 				case '_webacp/voice/hearing':
+				case '_webacp/voice/partial':
 				case '_webacp/voice/barge':
 				case '_webacp/voice/error':
 				case '_webacp/voice/ended':
@@ -1764,6 +1768,19 @@ export class ConversationImpl implements Conversation {
 			this.hub.offerResume.set(false);
 		});
 		this.#remember(text);
+	}
+
+	/** Words heard in a call while a permission waits: a short yes / always / no answers it with the card's own option. */
+	#answeredAloud(p: any): boolean {
+		const item = this.waitingItem.peek();
+		if (item?.kind !== 'permission' || typeof p?.text !== 'string' || this.voice.conversation.peek()?.phase === 'muted') return false;
+		const said = spokenAnswer(p.text);
+		const option = said && optionFor(said, item.options);
+		if (!option) return false;
+		this.answerPermission(item.id, option.optionId);
+		// The words wait behind the agent's turn on the computer: they are dropped there (only a device that can).
+		if (this.hub.info.peek()?.features.includes('voice-unqueue')) this.#conn?.request('_webacp/voice/unqueue', {}).catch(() => {});
+		return true;
 	}
 
 	/** The call's turn is over (its answer stays on the computer). */

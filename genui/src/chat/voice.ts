@@ -1051,18 +1051,28 @@ export class PcmPlayer {
 	#context: AudioContext;
 	#gain: GainNode;
 	#next = 0;
-	#queued: { node: AudioBufferSourceNode; stream: string; seq: number; start: number; end: number }[] = [];
+	#queued: { node: AudioBufferSourceNode; stream: string; seq: number; start: number; end: number; text: string }[] = [];
+	#analyser: AnalyserNode;
+	#samples: Float32Array<ArrayBuffer>;
+	/** The sentence each stream is saying, as its pieces come (a sentence's first piece carries its text). */
+	#sentence = new Map<string, string>();
 
 	constructor() {
 		this.#context = new AudioContext();
 		this.#gain = this.#context.createGain();
+		this.#analyser = this.#context.createAnalyser();
+		this.#analyser.fftSize = 512;
+		this.#samples = new Float32Array(this.#analyser.fftSize);
+		this.#gain.connect(this.#analyser);
 		this.#gain.connect(this.#context.destination);
 		// Made on a tap: it may start; a context that is still suspended starts on the next one.
 		this.#context.resume().catch(() => {});
 	}
 
 	/** One piece (base64 16-bit little-endian mono at `rate`), after the ones before. */
-	play(stream: string, seq: number, data: string, rate: number) {
+	play(stream: string, seq: number, data: string, rate: number, text?: string) {
+		if (typeof text === 'string' && text.trim()) this.#sentence.set(stream, text.trim());
+		const sentence = this.#sentence.get(stream) ?? '';
 		const bytes = unbase64(data);
 		const samples = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
 		if (!samples.length) return;
@@ -1077,7 +1087,7 @@ export class PcmPlayer {
 		const start = Math.max(now + 0.03, this.#next);
 		node.start(start);
 		this.#next = start + buffer.duration;
-		const piece = { node, stream, seq, start, end: this.#next };
+		const piece = { node, stream, seq, start, end: this.#next, text: sentence };
 		this.#queued.push(piece);
 		node.onended = () => {
 			const at = this.#queued.indexOf(piece);
@@ -1090,6 +1100,21 @@ export class PcmPlayer {
 		const now = this.#context.currentTime;
 		const p = this.#queued.find((q) => q.start <= now && now < q.end);
 		return p ? { stream: p.stream, seq: p.seq } : null;
+	}
+
+	/** How loud the voice is now (0–1, an RMS lifted so speech reads near the top). */
+	level(): number {
+		if (!this.#queued.length) return 0;
+		this.#analyser.getFloatTimeDomainData(this.#samples);
+		let sum = 0;
+		for (const v of this.#samples) sum += v * v;
+		return Math.min(1, Math.sqrt(sum / this.#samples.length) * 4);
+	}
+
+	/** The sentence being said now ('' between sentences). */
+	saying(): string {
+		const now = this.#context.currentTime;
+		return this.#queued.find((q) => q.start <= now && now < q.end)?.text ?? '';
 	}
 
 	/** Something is playing or waiting to. */
@@ -1113,6 +1138,7 @@ export class PcmPlayer {
 			}
 		}
 		this.#next = 0;
+		this.#sentence.clear();
 		this.duck(1);
 	}
 

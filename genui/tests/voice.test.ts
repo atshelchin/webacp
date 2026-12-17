@@ -1109,6 +1109,29 @@ describe('a voice call on the computer: the page only sends the microphone and p
 		expect(u.voice.conversation.peek()?.heard).toBe(false);
 	});
 
+	test('captions: what the person says so far, then their words until the reply sounds; a cough leaves nothing', async () => {
+		const u = await activeCall();
+		u.voice.callNote('_webacp/voice/hearing', { on: true });
+		u.voice.callNote('_webacp/voice/partial', { text: ' 今天我们练 ' });
+		expect(u.voice.conversation.peek()).toMatchObject({ heard: true, partial: '今天我们练' });
+		u.voice.callNote('_webacp/voice/heard', { turn: 't', text: '今天我们练习一下德语问候吧。' });
+		expect(u.voice.conversation.peek()).toMatchObject({ heard: false, partial: '', said: '今天我们练习一下德语问候吧。' });
+		u.voice.callNote('_webacp/speech/audio', { stream: 'call-1', seq: 0, rate: 24000, data: 'AAA=', text: '好的。' });
+		expect(u.voice.conversation.peek()?.said).toBe('');
+		expect(u.player.played.at(-1)).toEqual(['call-1', 0]);
+		u.voice.callNote('_webacp/voice/hearing', { on: true });
+		u.voice.callNote('_webacp/voice/partial', { text: '嗯' });
+		u.voice.callNote('_webacp/voice/hearing', { on: false });
+		expect(u.voice.conversation.peek()).toMatchObject({ heard: false, partial: '' });
+	});
+
+	test('muted: words the computer still had in flight are not shown', async () => {
+		const u = await activeCall();
+		u.voice.toggleMute();
+		u.voice.callNote('_webacp/voice/partial', { text: 'secret' });
+		expect(u.voice.conversation.peek()?.partial ?? '').toBe('');
+	});
+
 	test('a tap goes to the computer (it decides: their words go out, or the agent stops)', async () => {
 		const u = await activeCall();
 		u.voice.tap();

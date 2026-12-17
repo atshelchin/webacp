@@ -509,6 +509,10 @@ export interface VoiceConversationState {
 	heard: boolean;
 	/** Why the mic is unavailable (phase error). */
 	problem: string;
+	/** A device call: what the person has said so far in this turn (`_webacp/voice/partial`), '' when none. */
+	partial?: string;
+	/** A device call: their last words that went to the agent (shown until the reply starts). */
+	said?: string;
 }
 
 export interface Voice {
@@ -534,6 +538,8 @@ export interface Voice {
 	readonly working: ReadonlySignal<string>;
 	/** A form or a device card waits in the chat. */
 	readonly needsChat: ReadonlySignal<boolean>;
+	/** Read on every animation frame by the call's picture: the mic's and the computer's voice levels (0–1), and the sentence being said. */
+	live(): { mic: number; out: number; saying: string };
 }
 
 // ---- Conversation ------------------------------------------------------------------------
@@ -1197,8 +1203,13 @@ export interface BroadcastLike {
 /** The microphone: an open stream with a level meter. */
 /** Plays the computer's voice in a voice call (./voice.ts PcmPlayer). */
 export interface CallPlayer {
-	play(stream: string, seq: number, data: string, rate: number): void;
+	/** One piece of the computer's voice; `text` is the sentence a piece starts (its first piece carries it). */
+	play(stream: string, seq: number, data: string, rate: number, text?: string): void;
 	playing(): { stream: string; seq: number } | null;
+	/** How loud its voice is right now, 0–1 (for the call's picture). Optional: test players may leave it out. */
+	level?(): number;
+	/** The sentence being said right now ('' between sentences). */
+	saying?(): string;
 	readonly busy: boolean;
 	duck(level: number): void;
 	flush(): void;

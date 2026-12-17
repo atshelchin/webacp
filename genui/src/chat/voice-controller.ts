@@ -6,6 +6,7 @@
 import { computed, effect, signal, type ReadonlySignal } from '../signal.ts';
 import type { ConversationImpl } from './conversation.ts';
 import { unfinished } from './record.ts';
+import { cueSounding, playCue, unlockCues } from './cues.ts';
 import { fill } from './strings.ts';
 import type { CallPlayer, MicLike, Recording, RecorderLike, Voice, VoiceConversationState, VoiceMessageState } from './types.ts';
 import { message } from './util.ts';
@@ -34,6 +35,9 @@ import {
 } from './voice-base.ts';
 
 const LEVELS = 48;
+/** The agent says nothing for this long after their words: a soft cue, then again every THINK_EVERY_MS. */
+const THINK_AFTER_MS = 1600;
+const THINK_EVERY_MS = 2800;
 /**
  * The meters publish about 14 times a second: the mic is still read every
  * frame (the turn detector and barge-in see every sample), but a view redrawn
@@ -221,7 +225,10 @@ export class VoiceController implements Voice {
 		this.conversation.set({ phase: 'starting', level: 0, heard: false, problem: '' });
 		c.hub.voiceActive.set(c);
 		c.onVoiceMode(true);
-		if (onDevice) return this.#callOnDevice(run);
+		if (onDevice) {
+			unlockCues();
+			return this.#callOnDevice(run);
+		}
 		try {
 			// openMic uses the same voice chunk. Do not ask for permission after cancellation.
 			if (!c.hub.speechLoaded()) await c.hub.speech();
@@ -254,6 +261,16 @@ export class VoiceController implements Voice {
 
 	#call: DeviceCall | null = null;
 
+	live(): { mic: number; out: number; saying: string } {
+		const call = this.#call;
+		const muted = this.conversation.peek()?.phase === 'muted';
+		const mic = muted ? 0 : (this.#talkMic?.level() ?? 0);
+		if (call) return { mic, out: call.player?.level?.() ?? 0, saying: call.player?.saying?.() ?? '' };
+		const speaker = this.#c.hub.speaker;
+		const playing = speaker.state.status === 'playing';
+		return { mic, out: playing ? 0.35 : 0, saying: '' };
+	}
+
 	/** A voice call on the computer is on: it reads the reply aloud, not the page. */
 	get onDevice(): boolean {
 		return this.#call !== null;
@@ -285,6 +302,7 @@ export class VoiceController implements Voice {
 				c.startCall(settings, call).catch(fail);
 			});
 			this.#callMeter(run);
+			playCue('open');
 			c.voiceReady();
 		} catch (error) {
 			fail(error);
@@ -302,6 +320,8 @@ export class VoiceController implements Voice {
 	/** 32 ms of the microphone (16 kHz): sent two at a time, with the piece of the computer's voice playing meanwhile. */
 	#callSamples(call: DeviceCall, samples: Int16Array) {
 		if (!call.live || call.muted || this.#call !== call) return;
+		// One of our cues is sounding: the computer hears silence, not the tone.
+		if (cueSounding()) samples = new Int16Array(samples.length);
 		call.pending.push(samples);
 		call.size += samples.length;
 		if (call.size < 1024) return;
@@ -329,7 +349,32 @@ export class VoiceController implements Voice {
 			this.#shownAt = at;
 			this.#patch({ level: this.#level, speaking });
 		}
+		this.#cues(at, speaking, state);
 		this.#talkFrame = this.#env.frame(() => this.#callMeter(run));
+	}
+
+	#quietSince = 0;
+	#thoughtAt = 0;
+	#askedFor: number | null = null;
+
+	/** The call's cues: the agent asks for something; a soft swell while it is slow to say anything. */
+	#cues(at: number, speaking: boolean, state: VoiceConversationState | null) {
+		const c = this.#c;
+		// (A stand-in conversation in the tests may have no waiting items.)
+		const item = c.waitingItem?.peek();
+		const asked = item ? item.id : null;
+		if (asked !== this.#askedFor) {
+			this.#askedFor = asked;
+			if (asked !== null && state?.phase !== 'muted') playCue('attention');
+		}
+		if (!c.busy?.peek() || speaking || state?.heard || state?.phase !== 'listening' || asked !== null) {
+			this.#quietSince = at;
+			return;
+		}
+		if (at - this.#quietSince > THINK_AFTER_MS && at - this.#thoughtAt > THINK_EVERY_MS) {
+			this.#thoughtAt = at;
+			playCue('thinking');
+		}
 	}
 
 	/** What the computer says about the call: the person talking, their words, its voice, talking over it. */
@@ -340,7 +385,8 @@ export class VoiceController implements Voice {
 		switch (method) {
 			case '_webacp/speech/audio':
 				if (typeof params?.stream === 'string' && params.stream.startsWith('call-') && typeof params.data === 'string')
-					player?.play(params.stream, Number(params.seq) || 0, params.data, Number(params.rate) || 24_000);
+					player?.play(params.stream, Number(params.seq) || 0, params.data, Number(params.rate) || 24_000, typeof params.text === 'string' ? params.text : undefined);
+				if (this.conversation.peek()?.said) this.#patch({ said: '' });
 				return;
 			case '_webacp/voice/barge':
 				if (params?.action === 'duck') player?.duck(DUCK);
@@ -352,9 +398,16 @@ export class VoiceController implements Voice {
 				}
 				return;
 			case '_webacp/voice/hearing':
-				return this.#patch({ heard: !call.muted && params?.on === true });
-			case '_webacp/voice/heard':
-				return this.#patch({ heard: false });
+				// A cough or a knock (`on: false`): nothing was said after all.
+				return this.#patch({ heard: !call.muted && params?.on === true, ...(params?.on === true ? {} : { partial: '' }) });
+			case '_webacp/voice/partial':
+				if (call.muted || typeof params?.text !== 'string') return;
+				return this.#patch({ partial: params.text.trim().slice(0, 600), heard: true });
+			case '_webacp/voice/heard': {
+				if (params?.queued !== true) playCue('send');
+				const text = typeof params?.text === 'string' ? params.text.trim().slice(0, 600) : '';
+				return this.#patch({ heard: false, partial: '', ...(text ? { said: text } : {}) });
+			}
 			case '_webacp/voice/error':
 				return this.#patch({ problem: typeof params?.message === 'string' ? params.message.slice(0, 300) : '' });
 			case '_webacp/voice/ended':
@@ -604,6 +657,7 @@ export class VoiceController implements Voice {
 		const call = this.#call;
 		this.#call = null;
 		if (call) {
+			if (problem === undefined && call.live) playCue('end');
 			call.ended = true;
 			if (call.live || call.requested) this.#c.callNotify('_webacp/voice/hangup');
 			call.unwatch?.();
