@@ -41,6 +41,12 @@ export class Speech extends ChatPart {
 		return !!chat.conn && chat.status === 'online' && !!chat.info?.speech?.call && !!chat.info?.speech?.languages?.length;
 	}
 
+	/** Whether the computer can dictate (a call that only gives words back): `voice-dictate` in its features.
+	 * Older computers would take a dictation for a call and send the words to the agent. */
+	get hasDictation(): boolean {
+		return this.hasDeviceCall && !!this.chat.info?.features?.includes('voice-dictate');
+	}
+
 	/** The computer's speech, when it has some: it then reads replies aloud and hears voice messages. */
 	deviceVoice(): DeviceVoice | null {
 		const chat = this.chat;

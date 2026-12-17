@@ -19,6 +19,9 @@ fn features(tasks: bool, api: bool) -> Vec<&'static str> {
     features.push("workspace-write-if-unchanged");
     // Built-in pure-Rust document extraction (PDF, Word, Excel, PowerPoint).
     features.push("doc-extract");
+    // Calls that only give the words back (`_webacp/voice/call {dictate}`, §3.8.1) and the words
+    // heard so far while someone talks (`_webacp/voice/partial`).
+    features.push("voice-dictate");
     // Zero-NPM Bun TypeScript app APIs (`workspace::api`).
     if api {
         features.push("app-api");
@@ -456,6 +459,7 @@ mod tests {
                 "push",
                 "workspace-write-if-unchanged",
                 "doc-extract",
+                "voice-dictate",
                 "app-api",
             ]
         );
@@ -466,6 +470,7 @@ mod tests {
                 "push",
                 "workspace-write-if-unchanged",
                 "doc-extract",
+                "voice-dictate",
             ]
         );
     }

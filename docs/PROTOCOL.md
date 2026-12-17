@@ -436,7 +436,7 @@ wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
 - `parked`：这个页面之前留下、还在等它回来的 agent（3.7）。
 - `limits`：设备同时运行 agent 的上限，以及当前的数量（不含等待续接的）。`parkSeconds`、`maxParked`（0.11 起）：页面离开后 agent 保留多少秒、每台设备最多保留几个（3.7）；没有这两个字段的设备保留 300 秒、最多 8 个。
 - `name`：设备的名字。
-- `features`（0.11 起）：字符串数组，版本号之外设备能做什么，每样一个名字，不讲先后。`"terminals"`：几个页面可以用同一个 agent（3.13）；`"tasks"`：定时任务（3.14），设备主人关掉时没有这一项；`"push"`：设备直接发 Web Push（3.15）。带 `"workspace-write-if-unchanged"` 的设备支持按文件内容有条件地写入（3.11）。以前的设备没有这个字段，当作空数组。`limits.terminals`、`limits.queued`：每个 agent 最多接几个页面、最多排几条提示。
+- `features`（0.11 起）：字符串数组，版本号之外设备能做什么，每样一个名字，不讲先后。`"terminals"`：几个页面可以用同一个 agent（3.13）；`"tasks"`：定时任务（3.14），设备主人关掉时没有这一项；`"push"`：设备直接发 Web Push（3.15）。带 `"workspace-write-if-unchanged"` 的设备支持按文件内容有条件地写入（3.11）。`"voice-dictate"`（未发布）：通话可以只听写（`dictate`），说话时发 `_webacp/voice/partial`（3.8.1）；没有这一项的设备会把听写当成通话，把话交给 agent，页面不能对它用听写。以前的设备没有这个字段，当作空数组。`limits.terminals`、`limits.queued`：每个 agent 最多接几个页面、最多排几条提示。
 - `lockRoots`、`autoUpdate`（0.1.2 起）：页面能否增删共享目录（3.9）、设备是否自动更新（3.10）。
 - `speech`（0.1.1 起）：0.7–0.9 为 `{"engine": null}`；0.10 起若本机安装了 `webacp-speech`，返回 `{"engine": "webacp-speech", "languages": …, "call": {"rate": 16000}}`（见 3.8）。
 - `programKeys`（0.11 起）：为 `true` 时可以给程序做钥匙（2.10）；程序钥匙的连接上还有 `program: {origin, name, expires}`。

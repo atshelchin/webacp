@@ -344,7 +344,7 @@
 
 	async function dictate() {
 		if (!ready || mic) return;
-		if (!chat.speech?.hasDeviceCall) return record();
+		if (!chat.speech?.hasDictation) return record();
 		const source = new Mic();
 		mic = source;
 		dictBase = draft;
@@ -942,14 +942,14 @@
 				</span>
 				<button class="send demo-round" onclick={() => stopDictation(true)} aria-label={t.dictateDone} title={t.dictateDone}><Icon name="check" size={18} /></button>
 			{:else if hasDraft}
-				{#if chat.speech?.hasDeviceCall}
+				{#if chat.speech?.hasDictation}
 					<button class="round ghost demo-round" onclick={dictate} disabled={!ready} aria-label={t.dictateTitle} title={t.dictateTitle}><Icon name="mic" size={18} /></button>
 				{/if}
 				<button class="send demo-round" onclick={submit} disabled={!canSend} aria-label={chat.busy ? t.sendWhenDone : t.send}><Icon name="arrow-up" size={18} /></button>
 			{:else if chat.busy}
 				<button class="send stop demo-round" onclick={() => chat.cancel()} aria-label={t.stop}><Icon name="stop" size={14} /></button>
 			{:else}
-				<button class="round ghost demo-round" onclick={dictate} disabled={!ready} aria-label={chat.speech?.hasDeviceCall ? t.dictateTitle : t.recordTitle} title={chat.speech?.hasDeviceCall ? t.dictateTitle : t.recordTitle}><Icon name="mic" size={18} /></button>
+				<button class="round ghost demo-round" onclick={dictate} disabled={!ready} aria-label={chat.speech?.hasDictation ? t.dictateTitle : t.recordTitle} title={chat.speech?.hasDictation ? t.dictateTitle : t.recordTitle}><Icon name="mic" size={18} /></button>
 				<button class="send demo-round" onclick={() => chat.setVoiceMode(true)} disabled={!ready} aria-label={t.voiceCallLabel} title={t.voiceCallTitle}><Icon name="voice" size={18} /></button>
 			{/if}
 		</div>
