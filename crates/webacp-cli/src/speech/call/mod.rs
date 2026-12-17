@@ -343,6 +343,13 @@ impl Call {
     }
 
     /// `_webacp/voice/next {prompt}`: blocks for the next turn only.
+    /// Drop the words waiting for the agent's turn to end; how many there were.
+    pub fn unqueue(&mut self) -> usize {
+        let n = self.queue.len();
+        self.queue.clear();
+        n
+    }
+
     pub fn next(&mut self, blocks: Vec<Value>) {
         self.next = blocks;
     }
@@ -1900,5 +1907,13 @@ mod tests {
         assert!(!c.floor(false).agent);
         assert!(c.agent_said(&chunk("s1", "Hello there.")).is_empty());
         assert!(c.tap().is_empty(), "a tap with nothing said stops nothing");
+    }
+
+    #[test]
+    fn words_used_as_an_answer_are_not_sent_later() {
+        let mut c = call();
+        c.queue.push_back(("可以".into(), Some("zh".into())));
+        assert_eq!(c.unqueue(), 1);
+        assert!(c.flush().is_empty());
     }
 }

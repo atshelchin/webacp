@@ -436,7 +436,7 @@ wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
 - `parked`：这个页面之前留下、还在等它回来的 agent（3.7）。
 - `limits`：设备同时运行 agent 的上限，以及当前的数量（不含等待续接的）。`parkSeconds`、`maxParked`（0.11 起）：页面离开后 agent 保留多少秒、每台设备最多保留几个（3.7）；没有这两个字段的设备保留 300 秒、最多 8 个。
 - `name`：设备的名字。
-- `features`（0.11 起）：字符串数组，版本号之外设备能做什么，每样一个名字，不讲先后。`"terminals"`：几个页面可以用同一个 agent（3.13）；`"tasks"`：定时任务（3.14），设备主人关掉时没有这一项；`"push"`：设备直接发 Web Push（3.15）。带 `"workspace-write-if-unchanged"` 的设备支持按文件内容有条件地写入（3.11）。`"voice-dictate"`（未发布）：通话可以只听写（`dictate`），说话时发 `_webacp/voice/partial`（3.8.1）；没有这一项的设备会把听写当成通话，把话交给 agent，页面不能对它用听写。以前的设备没有这个字段，当作空数组。`limits.terminals`、`limits.queued`：每个 agent 最多接几个页面、最多排几条提示。
+- `features`（0.11 起）：字符串数组，版本号之外设备能做什么，每样一个名字，不讲先后。`"terminals"`：几个页面可以用同一个 agent（3.13）；`"tasks"`：定时任务（3.14），设备主人关掉时没有这一项；`"push"`：设备直接发 Web Push（3.15）。带 `"workspace-write-if-unchanged"` 的设备支持按文件内容有条件地写入（3.11）。`"voice-unqueue"`（未发布）：有 `_webacp/voice/unqueue`（3.8.1）。`"voice-dictate"`（未发布）：通话可以只听写（`dictate`），说话时发 `_webacp/voice/partial`（3.8.1）；没有这一项的设备会把听写当成通话，把话交给 agent，页面不能对它用听写。以前的设备没有这个字段，当作空数组。`limits.terminals`、`limits.queued`：每个 agent 最多接几个页面、最多排几条提示。
 - `lockRoots`、`autoUpdate`（0.1.2 起）：页面能否增删共享目录（3.9）、设备是否自动更新（3.10）。
 - `speech`（0.1.1 起）：0.7–0.9 为 `{"engine": null}`；0.10 起若本机安装了 `webacp-speech`，返回 `{"engine": "webacp-speech", "languages": …, "call": {"rate": 16000}}`（见 3.8）。
 - `programKeys`（0.11 起）：为 `true` 时可以给程序做钥匙（2.10）；程序钥匙的连接上还有 `program: {origin, name, expires}`。
@@ -698,6 +698,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 - `_webacp/voice/tap`：这个人点了一下：说了话就算说完；没说话就当插话（停下朗读和 agent 这一轮）。
 - `_webacp/voice/mute {on}`：静音：听到的都扔掉，什么也不判断。
 - `_webacp/voice/next {prompt}`：只放进下一轮的内容块（比如页面上刚选中的东西）。
+- `_webacp/voice/unqueue`（未发布；设备的 `features` 有 `"voice-unqueue"`）：扔掉在等 agent 这一轮结束的话（`heard` 带 `queued: true` 的那些），不再发出；回答 `{dropped}`。页面把这些话当成了回答（比如对权限请求说了“可以”）时用。
 - `_webacp/voice/hangup`：结束通话，停下正在念的。页面离开、agent 退出时设备自己结束（后者发 `_webacp/voice/ended {reason}`）。连接上没有通话却收到 `hear`（比如 webacp 重启后 relay 把页面接回了这个频道）时，设备也发 `_webacp/voice/ended {reason}`（未发布；最多两秒一次），页面据此重新发起通话。
 
 **设备发的。**

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Speech } from '../../src/lib/demo/chat/speech.ts';
+import { Speech, spokenAnswer } from '../../src/lib/demo/chat/speech.ts';
 import { Files } from '../../src/lib/demo/chat/files.ts';
 import { DeviceVoice, Mic, Speaker, Sentences, languageOf, matchWakeWord, speakable } from '../../src/lib/demo/voice/voice.ts';
 
@@ -413,4 +413,11 @@ test('Files.openFile and attachWorkspaceFile route PDF/Office documents to unifi
 	assert.equal(att.workspacePath, '/proj/docs/report.pdf');
 	assert.equal(att.mime, 'application/pdf');
 	assert.equal(att.base64, 'JVBERi0=');
+});
+
+test('a permission answered aloud: a short yes, always or no; anything longer is not an answer', () => {
+	for (const t of ['可以。', '允许', '好的', '行吧', '没问题，继续', 'Yes.', 'okay', 'go ahead', 'Sure!']) assert.equal(spokenAnswer(t), 'yes', t);
+	for (const t of ['总是允许', 'always allow', '以后都可以']) assert.equal(spokenAnswer(t), 'always', t);
+	for (const t of ['不行', '不要。', '拒绝', '不对', '不好', '算了', 'No.', "don't", 'cancel']) assert.equal(spokenAnswer(t), 'no', t);
+	for (const t of ['还有别的吗', '帮我看看这个文件夹里有哪些文件', 'what does this command do', '', '嗯']) assert.equal(spokenAnswer(t), null, t);
 });

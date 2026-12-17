@@ -95,6 +95,12 @@ impl Channel {
                 call.hear(params).map_err(|e| (INVALID_PARAMS, e))?
             }
             "_webacp/voice/tap" => self.call.as_mut().ok_or_else(no_call)?.tap(),
+            // The words waiting for the agent's turn to end were an answer the page used (a
+            // permission said yes or no to aloud): they are not sent.
+            "_webacp/voice/unqueue" => {
+                let dropped = self.call.as_mut().ok_or_else(no_call)?.unqueue();
+                return Ok(json!({ "dropped": dropped }));
+            }
             "_webacp/voice/mute" => {
                 let on = params.get("on").and_then(Value::as_bool).unwrap_or(true);
                 self.call.as_mut().ok_or_else(no_call)?.mute(on)

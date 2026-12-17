@@ -238,6 +238,7 @@ export class Speech extends ChatPart {
 			if (text && chat.dictating) this.ondictated?.(text);
 		} else if (method === '_webacp/voice/heard') {
 			const text = String(params?.text ?? '');
+			if (this.#answeredAloud(text)) return;
 			if (params?.queued) {
 				chat.callQueuedText = text;
 				return;
@@ -273,6 +274,31 @@ export class Speech extends ChatPart {
 			const last = chat.items.findLast((i) => i.kind === 'user' && !!i.audio && !i.text);
 			if (last?.kind === 'user') last.text = text;
 		}
+	}
+
+	/** Words heard while the agent waits for a permission: a short yes or no answers it (the card's own
+	 * options), and the words are not sent on to the agent (`_webacp/voice/unqueue`). */
+	#answeredAloud(text: string): boolean {
+		const chat = this.chat;
+		const item = chat.waitingPermissions?.[0];
+		if (!item || chat.voiceMuted || item.kind !== 'permission') return false;
+		const said = spokenAnswer(text);
+		if (!said) return false;
+		const options = item.options;
+		const option =
+			said === 'always'
+				? options.find((o) => o.kind === 'allow_always')
+				: said === 'yes'
+					? (options.find((o) => o.kind === 'allow_once') ?? options.find((o) => o.kind?.startsWith('allow')))
+					: (options.find((o) => o.kind === 'reject_once') ?? options.find((o) => o.kind?.startsWith('reject')));
+		if (!option) return false;
+		chat.answer(item, option.optionId);
+		chat.callQueuedText = '';
+		chat.callHearing = false;
+		chat.callPartial = '';
+		playEarcon('send');
+		if (chat.info?.features?.includes('voice-unqueue')) chat.conn?.request('_webacp/voice/unqueue', {}).catch(() => {});
+		return true;
 	}
 
 	/** A `_webacp/speech/…` notification, for the computer's voice. */
@@ -526,4 +552,16 @@ function inferScriptLang(text: string, hint: string): string {
 		return !/^(zh|yue|ja|ko)/i.test(hint) ? hint : 'en';
 	}
 	return hint;
+}
+
+/** A short spoken yes / always / no (Chinese or English), or nothing: longer speech is not an answer. */
+export function spokenAnswer(text: string): 'yes' | 'always' | 'no' | null {
+	const t = text.toLowerCase().replace(/['’]/g, '').replace(/[\s,.!?;:，。！？、；：~…"“”‘]+/g, ' ').trim();
+	if (!t || [...t.replace(/ /g, '')].length > 12 || t.split(' ').length > 4) return null;
+	const flat = t.replace(/ /g, '');
+	const any = (words: string[]) => words.some((w) => (/^[a-z]/.test(w) ? new RegExp(`(^| )${w}( |$)`).test(t) : flat.includes(w)));
+	if (any(['总是允许', '一直允许', '都允许', '以后都可以', 'always allow', 'always'])) return 'always';
+	if (any(['不行', '不要', '不可以', '不允许', '拒绝', '不对', '不好', '先别', '别做', '别运行', '不用', '算了', 'no', 'nope', 'deny', 'dont', 'reject', 'cancel'])) return 'no';
+	if (any(['可以', '允许', '同意', '好的', '好', '行', '确定', '没问题', '继续', '去吧', '是的', '对', 'yes', 'yeah', 'yep', 'allow', 'ok', 'okay', 'sure', 'go ahead', 'do it', 'approve'])) return 'yes';
+	return null;
 }

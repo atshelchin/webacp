@@ -22,6 +22,8 @@ fn features(tasks: bool, api: bool) -> Vec<&'static str> {
     // Calls that only give the words back (`_webacp/voice/call {dictate}`, §3.8.1) and the words
     // heard so far while someone talks (`_webacp/voice/partial`).
     features.push("voice-dictate");
+    // Words waiting for the agent can be dropped (`_webacp/voice/unqueue`): a permission answered aloud.
+    features.push("voice-unqueue");
     // Zero-NPM Bun TypeScript app APIs (`workspace::api`).
     if api {
         features.push("app-api");
@@ -460,6 +462,7 @@ mod tests {
                 "workspace-write-if-unchanged",
                 "doc-extract",
                 "voice-dictate",
+                "voice-unqueue",
                 "app-api",
             ]
         );
@@ -471,6 +474,7 @@ mod tests {
                 "workspace-write-if-unchanged",
                 "doc-extract",
                 "voice-dictate",
+                "voice-unqueue",
             ]
         );
     }
