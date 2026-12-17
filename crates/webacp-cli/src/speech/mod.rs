@@ -413,6 +413,10 @@ impl Speech {
                 .or_else(|| chosen(&lang)),
         );
         let more = params.get("more").and_then(Value::as_bool).unwrap_or(false);
+        let flush = params
+            .get("flush")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         self.routes
             .lock()
             .unwrap()
@@ -461,6 +465,7 @@ impl Speech {
             lang: lang.clone(),
             voice: voice.clone(),
             more,
+            flush,
             others,
         })
         .await?;

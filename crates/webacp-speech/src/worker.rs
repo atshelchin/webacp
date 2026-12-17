@@ -201,8 +201,9 @@ pub fn run(models: PathBuf) -> Result<(), String> {
                 lang,
                 voice,
                 more,
+                flush,
                 others,
-            } => say(&shared, stream, &text, lang, voice, more, &others),
+            } => say(&shared, stream, &text, lang, voice, more, flush, &others),
             Request::Stop { stream } => stop(&shared, &stream),
             Request::Warm { models } => {
                 let (stt, tts): (Vec<String>, Vec<String>) = models.into_iter().partition(|m| {
@@ -241,6 +242,8 @@ pub fn run(models: PathBuf) -> Result<(), String> {
 /// A stream name nobody else uses: loading models ahead of use.
 const WARM: &str = "\u{0}warm";
 
+// The fields of `Request::Say`, as they come.
+#[allow(clippy::too_many_arguments)]
 fn say(
     shared: &Shared,
     stream: String,
@@ -248,6 +251,7 @@ fn say(
     lang: String,
     voice: String,
     more: bool,
+    flush: bool,
     others: &std::collections::BTreeMap<String, String>,
 ) {
     let model = voice
@@ -285,6 +289,9 @@ fn say(
     if !more {
         pieces.extend(s.splitter.finish());
         s.finished = true;
+    } else if flush {
+        // What waits to be joined with a sentence still to come: said now, the stream stays open.
+        pieces.extend(s.splitter.finish());
     }
     let model_for_voice = |v: &str| {
         v.split_once(':')
@@ -721,12 +728,46 @@ mod tests {
             "en".into(),
             shared.catalog.languages["en"].voice.clone(),
             false,
+            false,
             &Default::default(),
         );
         finish_sentence(&shared, "s", true, Some("cancelled".into()));
         let speech = shared.speech.lock().unwrap();
         assert_eq!(speech.streams["s"].queue[0].text, "Read this next.");
         assert_eq!(speech.order.len(), 1);
+    }
+
+    #[test]
+    fn a_short_last_sentence_is_said_when_the_agent_pauses() {
+        let shared = Shared::new(PathBuf::new());
+        let voice = shared.catalog.languages["zh"].voice.clone();
+        say(
+            &shared,
+            "q".into(),
+            "可以吗？",
+            "zh".into(),
+            voice.clone(),
+            true,
+            false,
+            &Default::default(),
+        );
+        assert!(
+            shared.speech.lock().unwrap().streams["q"].queue.is_empty(),
+            "held to be joined"
+        );
+        say(
+            &shared,
+            "q".into(),
+            "",
+            "zh".into(),
+            voice,
+            true,
+            true,
+            &Default::default(),
+        );
+        let speech = shared.speech.lock().unwrap();
+        assert_eq!(speech.streams["q"].queue.len(), 1, "said now");
+        assert!(!speech.streams["q"].finished, "more may follow");
     }
 
     #[test]
@@ -742,6 +783,7 @@ mod tests {
             "Here is the plan. 请先查看日志。Now run tests.",
             "en".into(),
             en_voice,
+            false,
             false,
             &others,
         );

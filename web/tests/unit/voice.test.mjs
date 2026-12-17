@@ -443,11 +443,12 @@ test('a permission answered aloud: never "always" by voice, never the agent\'s o
 	assert.equal(notices.length, 1);
 	// The words the agent just said, heard right after its voice: its echo.
 	chat.info = { features: [], speech: { languages: ['zh'] } };
-	speech.deviceVoice()?.onchange(false);
+	let sounded = Date.now();
+	Object.defineProperty(speech.deviceVoice(), 'soundedAt', { get: () => sounded });
 	speech.onVoiceEvent('_webacp/voice/heard', { text: '可以。', queued: true });
 	assert.deepEqual(answers, [], 'its own words are not an answer');
-	// Later, the person: allowed once.
-	chat.items.push({ kind: 'agent', id: 2, text: '要运行 ls -la。' });
+	// Later (its voice long quiet), the person: allowed once.
+	sounded = Date.now() - 10_000;
 	speech.onVoiceEvent('_webacp/voice/heard', { text: '可以。', queued: true });
 	assert.deepEqual(answers, ['yes']);
 });

@@ -398,6 +398,12 @@ export class DeviceVoice {
 		return this.#open.size > 0 || this.#sources.size > 0;
 	}
 
+	#lastSound = 0;
+	/** When its voice was last heard in the room (now, while it plays; 0: never). */
+	get soundedAt(): number {
+		return this.#sources.size ? Date.now() : this.#lastSound;
+	}
+
 	/** How loud what plays is now, 0–1 (for the voice screen's picture of it). */
 	level(): number {
 		const meter = this.#meter;
@@ -465,6 +471,8 @@ export class DeviceVoice {
 			if (s.startsWith('call-')) this.#stoppedStreams.add(s);
 		}
 		this.#open.clear();
+		// Its voice was in the room until now (its ended handlers are dropped below).
+		if (this.#sources.size) this.#lastSound = Date.now();
 		for (const s of this.#sources) {
 			s.onended = null;
 			try {
@@ -539,6 +547,7 @@ export class DeviceVoice {
 		const segment = { stream, seq: typeof seq === 'number' ? seq : undefined, start, end, source };
 		this.#segments.push(segment);
 		source.onended = () => {
+			this.#lastSound = Date.now();
 			this.#sources.delete(source);
 			this.#segments = this.#segments.filter((s) => s !== segment);
 			if (!this.busy) this.onchange(false);

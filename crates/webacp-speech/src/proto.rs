@@ -18,6 +18,10 @@ pub enum Request {
         voice: String,
         #[serde(default)]
         more: bool,
+        /// Say what is held back now (a short last sentence waits for the next one to join it), more
+        /// may still follow: the agent stopped writing for a while (a tool, a question for the person).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flush: bool,
         /// The voices of the other languages installed (language → `model:voice`):
         /// a sentence in a language `voice` does not speak is said with its one.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

@@ -60,7 +60,6 @@ export class Speech extends ChatPart {
 				return chat.conn.request(method, params);
 			});
 			voice.onchange = (busy) => {
-				if (!busy) this.#quietAt = Date.now();
 				if (chat.hub.current === chat && chat.speaker) {
 					chat.speaking = busy;
 				}
@@ -283,9 +282,6 @@ export class Speech extends ChatPart {
 
 	/** Words heard while the agent waits for a permission: a short yes or no answers it (the card's own
 	 * options), and the words are not sent on to the agent (`_webacp/voice/unqueue`). */
-	/** When the computer's voice last stopped (its words may still come back through the microphone). */
-	#quietAt = 0;
-
 	#answeredAloud(text: string): boolean {
 		const chat = this.chat;
 		const item = chat.waitingPermissions?.[0];
@@ -306,7 +302,8 @@ export class Speech extends ChatPart {
 			return true;
 		}
 		// The agent's own voice, just now, saying these words ("…可以吗？"): its echo, not the person.
-		if (this.#voice?.busy || Date.now() - this.#quietAt < 3000) {
+		// (When its voice was last heard: kept by the player, whoever listens to its changes.)
+		if (this.#voice && Date.now() - this.#voice.soundedAt < 3000) {
 			const last = chat.items.findLast((i) => i.kind === 'agent');
 			const flat = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 			if (last?.kind === 'agent' && flat(last.text).includes(flat(text))) {

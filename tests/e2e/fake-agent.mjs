@@ -52,6 +52,14 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
       const call = process.env.FAKE_AGENT_ASK
         ? { title: "ls -la", kind: "execute", rawInput: { command: "ls -la" } }
         : { title: "Review demo.txt", kind: "read" };
+      // FAKE_AGENT_ASK=after: it first says it wants to (read aloud in a call, its echo has "可以" in it).
+      if (process.env.FAKE_AGENT_ASK === "after") {
+        for (const piece of ["我需要先运行", "一个命令，", "可以吗？"]) {
+          send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: piece } } } });
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+      }
       const answer = await ask(sessionId, "demo.txt", call);
       log({ demoPermission: answer?.optionId ?? "cancelled" });
     }

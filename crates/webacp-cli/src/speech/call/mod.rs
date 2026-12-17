@@ -162,6 +162,8 @@ pub struct Call {
     /// Barge-ins being checked against their words (`Heard::CommitBarge` with a reply paused): the turn
     /// number of each check.
     barge_checks: HashSet<u64>,
+    /// The ear's clock (frames) when the page last said its voice was playing.
+    played_frame: Option<u64>,
     /// Dictation: what is heard goes to the page as text (`heard` with `dictated: true`), never to the
     /// agent; the agent's replies are not read and do not hold the floor.
     dictate: bool,
@@ -202,6 +204,7 @@ impl Call {
             partials: HashMap::new(),
             sent_at: None,
             barge_checks: HashSet::new(),
+            played_frame: None,
             dictate: false,
         };
         call.settings(params);
@@ -314,6 +317,9 @@ impl Call {
             && p.get("stream").and_then(Value::as_str) == Some(r.stream.as_str())
         {
             r.played = p.get("seq").and_then(Value::as_u64).or(r.played);
+        }
+        if playing.is_some() {
+            self.played_frame = Some(self.ear.frames());
         }
         let heard = self.ear.hear(&pcm, self.floor(playing.is_some()));
         if !heard.is_empty() {
@@ -508,6 +514,14 @@ impl Call {
         let Some(r) = self.reading.as_ref() else {
             return false;
         };
+        // Its voice long quiet (it waits for the person, it runs a tool): no echo now, whatever the words.
+        // 3 s of 32 ms frames.
+        let lately = self
+            .played_frame
+            .is_some_and(|at| self.ear.frames().saturating_sub(at) <= 94);
+        if !lately {
+            return false;
+        }
         let upto = r.played.unwrap_or(0) + 3;
         let said: String = r
             .sentences
@@ -602,6 +616,11 @@ impl Call {
             .get("lang")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        tracing::debug!(
+            turn = turn_id,
+            text,
+            "heard (debug only: what the person said)"
+        );
         if let Some(turn) = turn_id
             && let Some(out) = self.ahead(turn, &text, lang.clone(), params.get("error").is_some())
         {
@@ -883,6 +902,21 @@ impl Call {
             }
             out.extend(self.flush());
             return out;
+        }
+        // The agent asks the person, or goes off to a tool: what it said just before is said now,
+        // not held back for a sentence to join it (a short "…可以吗？" was never heard).
+        let mine = message.pointer("/params/sessionId").and_then(Value::as_str)
+            == Some(self.session.as_str());
+        let pausing = mine
+            && (message["method"] == "session/request_permission"
+                || message["params"]["update"]["sessionUpdate"] == "tool_call");
+        if pausing
+            && let Some(r) = self.reading.as_ref().filter(|r| !r.closed)
+            && !self.barge_paused
+        {
+            out.push(Effect::Say(
+                json!({ "stream": r.stream, "text": "", "more": true, "flush": true }),
+            ));
         }
         if message.get("method").and_then(Value::as_str) != Some("session/update")
             || message.pointer("/params/sessionId").and_then(Value::as_str)
@@ -2015,6 +2049,29 @@ mod tests {
                 "you see the dentist",
                 "Sure. At three this afternoon you see the dentist."
             ) >= 0.6
+        );
+    }
+
+    #[test]
+    fn what_it_said_before_asking_or_a_tool_is_said_now() {
+        let mut c = call();
+        c.queue
+            .push_back(("帮我看看文件夹".into(), Some("zh".into())));
+        let _ = c.flush();
+        let said = c.agent_said(&chunk("s1", "我需要先运行一个命令，可以吗？"));
+        assert!(
+            said.iter()
+                .any(|e| matches!(e, Effect::Say(p) if p["more"] == true))
+        );
+        let asked = c.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": 4, "method": "session/request_permission",
+            "params": { "sessionId": "s1", "toolCall": { "toolCallId": "t1" }, "options": [] } }),
+        );
+        assert!(
+            asked
+                .iter()
+                .any(|e| matches!(e, Effect::Say(p) if p["flush"] == true && p["more"] == true)),
+            "{asked:?}"
         );
     }
 }
