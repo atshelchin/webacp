@@ -3,7 +3,6 @@
 	import LogoMark from '#lib/LogoMark.svelte';
 
 	type Lang = 'en' | 'zh';
-	type Stage = 'pair' | 'prompt' | 'approve';
 	type Os = 'unix' | 'windows';
 	type DemoState = 'waiting' | 'running' | 'approved' | 'rejected';
 
@@ -145,28 +144,26 @@
 
 	const COPY = {
 		en: {
-			title: 'webacp — Your local coding agents, from any browser or phone',
+			title: 'webacp · Your local coding agents, from any browser or phone',
 			description:
 				'Control the coding agents running on your computer from any browser or phone. End-to-end encrypted, zero open ports, using your local files and subscriptions.',
 			nav: { demo: 'Workspace', pricing: 'Pricing', protocol: 'Protocol', github: 'GitHub' },
 			hero: {
-				eyebrow: 'End-to-End Encrypted · Outbound Only · Zero Open Ports',
 				h1Line1: 'Your local coding agents,',
 				h1Line2: 'from any browser or phone',
-				lead: 'Your code, SSH keys, and MCP setup stay on disk, running on the subscriptions you already pay for. Step away from your desk and approve commands, inspect diffs, or read files from your phone.',
+				lead: 'End-to-end encrypted with zero open ports. Your code and keys stay on disk, running on the subscriptions you already pay for.',
 				ctaPrimary: 'Open Workspace',
 				ctaSecondary: 'Install CLI',
-				ctaNote: 'Workspace generates a one-line install & connect command — or try the live card on the right.',
 				agentsLabel: 'Auto-detected locally',
 				scene: {
-					interactiveHint: 'Live interactive preview · click "Allow once" below',
+					interactiveHint: 'Live preview: tap "Allow once"',
 					termTitle: 'macbook-pro · ~/code/webacp',
 					termFound: 'Edit src/auth.rs (+12 -4)',
 					termWaiting: 'Waiting for approval from iPhone…',
-					termApproved: 'Approved by iPhone via E2E channel',
+					termApproved: 'Approved from iPhone (E2E)',
 					termRunning: '$ cargo test auth_retry',
 					termPassed: 'test result: ok. 4 passed (0.42s)',
-					termRejected: 'Cancelled by iPhone — command not run',
+					termRejected: 'Cancelled from iPhone (not run)',
 					phoneDevice: 'iPhone · webacp.dev',
 					phoneEncrypted: 'E2E',
 					phonePrompt: 'Fix the flaky retry test in auth.rs',
@@ -176,95 +173,26 @@
 					rejectBtn: 'Reject',
 					allowedBadge: 'Allowed once',
 					rejectedBadge: 'Rejected',
-					replyOk: 'Fixed — 4/4 auth tests passing locally.',
+					replyOk: 'Done. All 4 auth tests pass locally.',
 					replyNo: 'Stopped. Nothing was executed.',
 					replayBtn: 'Replay'
 				}
 			},
-			relay: {
-				heading: 'No open ports. Blind relay.',
-				lead: 'Your computer dials out over TLS. The relay forwards ciphertext it can never read.',
-				tabs: [
-					{ id: 'pair' as Stage, label: 'Pair' },
-					{ id: 'prompt' as Stage, label: 'Prompt' },
-					{ id: 'approve' as Stage, label: 'Approve' }
-				],
-				nodes: {
-					browser: 'Browser / Phone',
-					relay: 'Blind Relay',
-					relayTag: 'Ciphertext only',
-					computer: 'Your Computer'
-				},
-				stages: {
-					pair: {
-						browserMeta: 'webacp.dev',
-						browserBody: 'Check code 482 917 · Non-extractable Ed25519 key',
-						relayBody: 'POST /v1/pair · commit: 8f3a9c41e2b0…',
-						computerMeta: 'webacp pair',
-						computerBody: 'Approve webacp.dev? [482 917] → y'
-					},
-					prompt: {
-						browserMeta: 'session/prompt',
-						browserBody: '"Fix flaky retry test in auth.rs"',
-						relayBody: '{"method":"_webacp/e2e","params":{"n":4,"c":"a9F2kL8xQ0mV9_pR…"}}',
-						computerMeta: 'Claude Code',
-						computerBody: 'Runs locally in ~/code/webacp on your existing plan'
-					},
-					approve: {
-						browserMeta: 'Permission card',
-						browserBody: 'cargo test auth_retry → Allow once',
-						relayBody: '{"method":"_webacp/e2e","params":{"n":9,"c":"x4Q8mP3rT7nB1-wK…"}}',
-						computerMeta: 'Local shell',
-						computerBody: 'exit 0 in 0.42s · streamed encrypted'
-					}
-				},
-				steps: [
-					{
-						n: '1',
-						title: 'Install & start',
-						desc: 'Open Workspace for a one-line setup command, or install the CLI below and run webacp up.'
-					},
-					{
-						n: '2',
-						title: 'Bind ownership',
-						desc: 'Sign once with your key to auto-connect your devices, or verify a 6-digit pairing code in terminal.'
-					},
-					{
-						n: '3',
-						title: 'Pick up anywhere',
-						desc: 'Open any desktop browser, or run webacp link and scan the QR code from your phone.'
-					}
-				],
-				whyHeading: 'Compared with the usual workarounds',
-				whyItems: [
-					{
-						alt: 'Phone SSH + tmux',
-						diff: 'Typing in a tiny terminal gets old fast. You get tap-friendly approval cards, clean diffs, voice input, and side-by-side file views.'
-					},
-					{
-						alt: 'Port tunnels + local Web UI',
-						diff: 'Nothing listens on your LAN or a public URL. Your machine only dials out, and even a compromised relay sees only ciphertext.'
-					},
-					{
-						alt: 'Cloud agent sandboxes',
-						diff: 'Private repos, SSH keys, and local MCP servers stay on your disk, and you never pay a second cloud token bill.'
-					}
-				]
-			},
 			features: {
-				heading: 'Leave your desk. Keep your local environment.',
+				heading: 'Leave your desk. Keep your local setup.',
+				securityLink: 'Security & blind relay',
 				voice: {
 					chip: 'CPU · ONNX · 10 LANGS',
-					title: 'Local CPU voice, no speech APIs',
-					desc: 'Speech recognition and streaming TTS run locally on your CPU in 10 languages, with natural barge-in and wake-word support.'
+					title: 'Talk to your agent, hands-free',
+					desc: '10-language speech recognition and streaming TTS on your CPU, with natural barge-in and no speech API keys.'
 				},
 				preview: {
 					leftLabel: 'webacp.dev',
 					leftNote: 'Paired origin',
 					rightLabel: 'preview.webacp.dev',
 					rightNote: 'Docs · Apps · 3D',
-					title: 'Side-by-side docs & isolated previews',
-					desc: 'Read PDFs and Office docs right beside chat; interactive HTML, charts, local data tools, and 3D models run on an isolated origin with .env and ~/.ssh blocked.'
+					title: 'Docs & sandboxed previews',
+					desc: 'Read PDFs and Office files beside chat. Generated pages, charts, and 3D models run on a separate preview domain, away from .env and ~/.ssh.'
 				},
 				sessions: {
 					rows: [
@@ -272,63 +200,65 @@
 						{ name: 'design-audit', state: 'parked', detail: 'Codex · parked 2h' },
 						{ name: 'api-bench', state: 'synced', detail: 'OpenCode · Mac mini' }
 					],
-					title: 'Sessions stay warm for 2 hours',
-					desc: 'Switch networks or close tabs without interrupting a run. Transcripts, files, and memory live in plain local folders.'
-				},
-				securityNote:
-					'Mandatory E2E encryption · Sensitive dotfiles (.env, ~/.ssh) blocked · Origin-locked device management',
-				securityLink: 'Security model',
-				selfHostLink: 'Self-host relay'
+					title: 'Close the tab. Work keeps running.',
+					desc: 'Sessions stay warm for 2 hours across network drops. Transcripts and memory live as plain files on your disk.'
+				}
 			},
 			pricing: {
-				heading: 'MIT open source. Pay only if you want our hosted relay.',
-				lead: 'No token markup, no gated CLI features, and no password database.',
+				heading: 'MIT open source. Pay only for zero-setup multi-device sync.',
+				lead: 'No VC lock-in, no token cut, and no gated CLI features. Subscriptions fund the global blind relay and protocol maintenance.',
 				free: {
-					tag: 'SELF-HOST · MIT · FREE FOREVER',
-					title: 'Run your own Cloudflare Worker relay',
-					desc: 'The CLI, web workspace, protocol, and Rust/WASM relay Worker are 100% MIT open source. Deploy to your own free Cloudflare account in minutes and connect via 6-digit pairing codes or QR.',
+					tag: 'SELF-HOST · MIT',
+					price: '$0',
+					period: 'forever · on your Cloudflare',
+					desc: 'Deploy the open-source Rust/WASM relay Worker to your own free Cloudflare account in minutes.',
 					points: [
-						'Every CLI feature included — multi-agent, local voice, docs, and sandboxed apps',
-						'No membership check, no seat limits, and routing metadata stays in your own Cloudflare account'
+						'Every local feature: multi-agent, CPU voice, docs & sandbox',
+						'Connect via 6-digit pairing codes or phone QR',
+						'No membership check; routing metadata stays yours'
 					],
-					cta: 'Read self-hosting guide →'
+					cta: 'Self-hosting guide →'
 				},
 				hosted: {
-					tag: '7 DAYS FREE · THEN $10 / MO (10 USDC)',
-					title: 'Official global relay & multi-device auto-connect',
-					desc: 'Why sign with a key instead of email & password? With a password database, a compromised relay could mint a token and impersonate you. Signing device ownership once via sub3 (Passkey smart account or wallet) lets your computer verify every browser locally — even our relay cannot forge access.',
+					tag: 'OFFICIAL RELAY · NO AUTO-RENEW',
+					price: '7 days free',
+					period: 'then $10 / mo · manual renewal via sub3',
+					desc: 'Your laptop, desktop, and phone connect automatically like Bluetooth headphones, with zero server or domain setup.',
 					points: [
-						'No Cloudflare setup: phone and computers under the same key find each other automatically, with web push alerts and 1-click lost-device revocation',
-						'7 days free, no credit card, never auto-charges — renew manually for 10 USDC/mo to fund the public relay, or switch --relay to self-hosted anytime'
+						'Instant multi-device discovery without pairing codes',
+						'Lock-screen push alerts when a run finishes or needs approval',
+						'1-click lost-device revocation; switch --relay to self-host anytime'
 					],
-					cta: 'Start 7-day trial in Workspace →'
+					whyQ: 'Why sign with a key (Passkey / wallet) instead of password?',
+					whyA: 'A password database lets a compromised relay mint tokens and impersonate you. Signing ownership once via sub3 lets your computer verify every browser locally, so even our relay cannot forge access.',
+					cta: 'Start 7-day trial →'
 				}
 			},
 			closing: {
 				installTitle: 'Connect in 30 seconds.',
+				installLead: 'Tip: opening Workspace directly generates a one-line install and auto-pair command.',
 				unix: 'macOS / Linux',
 				windows: 'Windows',
 				copy: 'Copy',
 				copied: 'Copied',
 				copyFail: 'Copy manually',
-				installNote: 'Self-contained Rust binary · Installs to ~/.local/bin · SHA-256 verified · No sudo.',
+				installNote: '~/.local/bin · SHA-256 verified · No sudo.',
 				scriptLink: 'Inspect script',
-				releasesLink: 'Releases & checksums',
+				releasesLink: 'Checksums',
 				allCli: 'CLI docs',
 				quickCmds: [
-					['webacp pair <code>', 'Link page'],
+					['webacp up', 'Start sharing'],
 					['webacp link', 'Phone QR'],
 					['webacp service install', 'Auto-start']
 				],
-				devTitle: 'No SDK on purpose.',
-				devLead:
-					'Speak standard ACP JSON-RPC over WebSocket. Visitors bring their own agents and subscriptions — nothing to deploy on your backend and no token bill for your app.',
-				resources: [
-					{ name: 'webacp.dev/llms.txt', desc: 'Machine-readable agent integration guide (/llms-full.txt)' },
-					{ name: 'examples/minimal/index.html', desc: 'Single-file HTML client (~595 lines, no build step)' },
-					{ name: 'docs/PROTOCOL.en.md', desc: 'Wire specification and cryptographic test vectors' },
-					{ name: 'clients/ts/', desc: 'Copy-ready browser client modules (keys, pairing, E2E)' },
-					{ name: 'genui/', desc: 'Static-site generative UI powered by visitors’ own agents' }
+				devTag: 'OPEN PROTOCOL · NO SDK',
+				devLead: 'Build static web apps powered by visitors’ own local agents: standard JSON-RPC, zero backend or token bill.',
+				devLinks: [
+					{ label: 'llms.txt', kind: 'llms' as const },
+					{ label: '595-line HTML demo', kind: 'minimal' as const },
+					{ label: 'Protocol spec', kind: 'protocol' as const },
+					{ label: 'clients/ts', kind: 'clients' as const },
+					{ label: 'genui', kind: 'genui' as const }
 				]
 			},
 			footer: {
@@ -343,28 +273,26 @@
 			}
 		},
 		zh: {
-			title: 'webacp — 你电脑上的编程 Agent，手机与任意浏览器直连',
+			title: 'webacp · 你电脑上的编程 Agent，手机与任意浏览器直连',
 			description:
 				'在手机或任意浏览器里直连你电脑上的编程 Agent。端到端加密、公网零监听端口、代码不离机，直接用你本机已有的目录、密钥与包月订阅。',
 			nav: { demo: '工作台', pricing: '开源与定价', protocol: '协议', github: 'GitHub' },
 			hero: {
-				eyebrow: '端到端加密 · 纯出站连接 · 公网零监听端口',
 				h1Line1: '你电脑上的编程 Agent，',
 				h1Line2: '手机与浏览器直连',
-				lead: '代码、私钥与 MCP 工具始终留在本机硬盘，直接花你原本就订了的包月额度。离开工位，也能在手机上放行命令、查看 Diff、分屏读文档或预览网页。',
+				lead: '端到端加密、不暴露任何端口；代码与密钥留在本机，直接用你现成的包月订阅。',
 				ctaPrimary: '打开工作台',
 				ctaSecondary: '安装 CLI',
-				ctaNote: '工作台可直接生成一行安装连接命令；也可先点右侧「仅此次允许」体验手机放行。',
 				agentsLabel: '自动识别本机已装',
 				scene: {
-					interactiveHint: '实时交互预览 · 点击下方「仅此次允许」体验手机放行命令',
+					interactiveHint: '实时互动：点「仅此次允许」试试',
 					termTitle: 'macbook-pro · ~/code/webacp',
 					termFound: '已修改 src/auth.rs (+12 -4)',
 					termWaiting: '等待 iPhone 端批准执行…',
-					termApproved: '已收到 iPhone 端到端加密批准',
+					termApproved: 'iPhone 已放行 (E2E)',
 					termRunning: '$ cargo test auth_retry',
 					termPassed: 'test result: ok. 4 passed (0.42s)',
-					termRejected: '已在 iPhone 取消 — 未执行命令',
+					termRejected: '已在 iPhone 取消（未执行）',
 					phoneDevice: 'iPhone · webacp.dev',
 					phoneEncrypted: '端到端加密',
 					phonePrompt: '修复 auth.rs 里偶发失败的重试测试',
@@ -374,83 +302,26 @@
 					rejectBtn: '拒绝',
 					allowedBadge: '已允许',
 					rejectedBadge: '已拒绝',
-					replyOk: '已修复——本地 4/4 测试全部通过。',
+					replyOk: '搞定，4 个 auth 测试在本机全部跑通。',
 					replyNo: '已中止，未执行任何命令。',
 					replayBtn: '重播'
 				}
 			},
-			relay: {
-				heading: '不暴露端口，加密盲中继转发。',
-				lead: '你的电脑主动向外发起 TLS 连接，中继只转发端到端密文，解不开任何内容。',
-				tabs: [
-					{ id: 'pair' as Stage, label: '配对' },
-					{ id: 'prompt' as Stage, label: '对话' },
-					{ id: 'approve' as Stage, label: '授权' }
-				],
-				nodes: {
-					browser: '浏览器 / 手机',
-					relay: '加密盲中继',
-					relayTag: '仅见密文',
-					computer: '你的电脑'
-				},
-				stages: {
-					pair: {
-						browserMeta: 'webacp.dev',
-						browserBody: '校验码 482 917 · 不可导出 Ed25519 密钥',
-						relayBody: 'POST /v1/pair · commit: 8f3a9c41e2b0…',
-						computerMeta: 'webacp pair',
-						computerBody: '批准 webacp.dev？[482 917] → y'
-					},
-					prompt: {
-						browserMeta: 'session/prompt',
-						browserBody: '「修复 auth.rs 重试测试」',
-						relayBody: '{"method":"_webacp/e2e","params":{"n":4,"c":"a9F2kL8xQ0mV9_pR…"}}',
-						computerMeta: 'Claude Code',
-						computerBody: '直读本地 ~/code/webacp，沿用你现成的包月订阅'
-					},
-					approve: {
-						browserMeta: '授权卡片',
-						browserBody: 'cargo test auth_retry → 仅此次允许',
-						relayBody: '{"method":"_webacp/e2e","params":{"n":9,"c":"x4Q8mP3rT7nB1-wK…"}}',
-						computerMeta: '本地终端',
-						computerBody: 'exit 0 (0.42s) · 密文实时回传'
-					}
-				},
-				steps: [
-					{ n: '1', title: '一行命令装好', desc: '打开工作台复制一键安装连接命令，或装好 CLI 后运行 webacp up。' },
-					{ n: '2', title: '绑定设备主人', desc: '首次用私钥签名绑定后同身份设备自动直连；也可逐页核对终端 6 位校验码配对。' },
-					{ n: '3', title: '换设备接着干', desc: '桌面浏览器随时接手，或终端运行 webacp link 用手机扫码随身操作。' }
-				],
-				whyHeading: '和常见做法相比',
-				whyItems: [
-					{
-						alt: '手机 SSH + tmux',
-						diff: '小屏敲终端太折腾。这里直接把命令审批、Diff 变更、语音输入和文档分屏做成顺手的触控界面。'
-					},
-					{
-						alt: '内网穿透暴露 Web UI',
-						diff: '不在公网或局域网开任何监听端口。电脑纯出站连盲中继，就算中继被黑也解不开一行源码。'
-					},
-					{
-						alt: '云端编程沙箱 / 远程 VM',
-						diff: '私有仓库、SSH 私钥和本机 MCP 环境全留在本机硬盘，直接用你现成的订阅额度，不交第二份算力钱。'
-					}
-				]
-			},
 			features: {
 				heading: '离开工位，不离开本机环境。',
+				securityLink: '安全模型与盲中继',
 				voice: {
 					chip: 'CPU · ONNX · 10 语种',
-					title: '十语种本机语音，无需配云端 Key',
-					desc: '语音识别与流式朗读全在本机 CPU 运行，支持开口打断与唤醒词，不用额外购买语音 API。'
+					title: '像打电话一样聊代码',
+					desc: '十语种识别与朗读全在本机 CPU 跑，随时开口插话打断，不用配云端语音 Key。'
 				},
 				preview: {
 					leftLabel: 'webacp.dev',
 					leftNote: '已配对主源',
 					rightLabel: 'preview.webacp.dev',
 					rightNote: '文档 · 应用 · 3D',
-					title: '文档分屏阅读与独立沙箱预览',
-					desc: '内置纯 Rust 解析 PDF 与 Office 文档边聊边看；Agent 生成的交互网页、数据小工具与 3D 模型运行在隔离源下，自动拦截 .env 与私钥。'
+					title: '边聊边看文档与作品',
+					desc: 'PDF 与 Office 文档并排阅读；Agent 生成的网页、图表与 3D 在独立沙箱域名预览，碰不到 .env 与私钥。'
 				},
 				sessions: {
 					rows: [
@@ -458,61 +329,65 @@
 						{ name: 'design-audit', state: 'parked', detail: 'Codex · 后台保活 2h' },
 						{ name: 'api-bench', state: 'synced', detail: 'OpenCode · Mac mini' }
 					],
-					title: '多机并发，断线后台保活两小时',
-					desc: '切网、锁屏或关掉标签页都不会中断任务；对话记录、文件与长期记忆全存在本地普通目录里。'
-				},
-				securityNote: '强制端到端加密 · 自动拦截 .env 与 SSH 私钥 · 设备管理权限严格锁源',
-				securityLink: '安全模型',
-				selfHostLink: '自建中继'
+					title: '关掉网页，任务照跑',
+					desc: '锁屏、切网或进电梯都不会中断执行，后台会话默认等你两小时；记录与记忆全存本机普通目录。'
+				}
 			},
 			pricing: {
-				heading: '核心全部开源，只为免折腾的官方中继付费。',
-				lead: '不抽 Token 差价，不阉割任何本机功能，也不建中心化密码库。',
+				heading: '核心全部开源，只为多设备无感直连付费。',
+				lead: '不拿风投、不抽 Token 分成、不阉割本机功能；你的订阅直接用于维持全球公共盲中继节点与开源协议维护。',
 				free: {
-					tag: '自建中继 · MIT 开源 · 永久免费',
-					title: '部署到你自己的 Cloudflare 免费账号',
-					desc: 'CLI、Web 工作台、通信协议与中继 Worker（Rust → WASM）100% MIT 开源。几分钟即可部署到你自己的 Cloudflare 账号，通过 6 位校验码或扫码直连，完全不依赖官方节点。',
+					tag: '自建中继 · MIT 开源',
+					price: '免费',
+					period: '永久 · 部署到你自己的 Cloudflare',
+					desc: '几分钟把开源中继 Worker 部署到你自己的免费 Cloudflare 账号，完全不依赖官方节点。',
 					points: [
-						'本机功能零阉割：多 Agent 并发、离线语音、文档分屏与本地应用沙箱全部开放',
-						'无会员校验、无设备数限制，连路由元数据也只留在你自己的账号下'
+						'多 Agent、本机语音与沙箱预览全开放',
+						'6 位校验码或手机扫码直连',
+						'无会员校验，路由元数据归你自己'
 					],
-					cta: '查看自建中继指南 →'
+					cta: '查看自建指南 →'
 				},
 				hosted: {
-					tag: '免费试用 7 天 · 之后 10 USDC / 月（按需手动续期）',
-					title: '官方全球盲中继 & 多设备免配对直连',
-					desc: '为什么不用邮箱密码？因为一旦有中心化账号库，中继服务器就能签发令牌冒充你操控电脑。官方中继通过 sub3 采用私钥签名（支持 Passkey 智能账户或自有钱包）绑定设备归属——你的电脑在本地独立验签，哪怕官方中继失陷也无法伪造一条指令。',
+					tag: '官方托管服务 · 到期不自动扣费',
+					price: '免费 7 天',
+					period: '之后 $10 / 月 · 通过 sub3 按需手动续期',
+					desc: '免配服务器与域名，办公室电脑、家里主机与手机像连蓝牙耳机一样打开即连。',
 					points: [
-						'免配域名与 Worker：手机与多台电脑同身份自动发现直连，支持后台任务推送与丢机一键远程吊销',
-						'免费试用 7 天，不绑信用卡，到期自动停用不扣费；觉得省心再按月手动续期（10 USDC/月，用于维护公共节点），随时也可一行 --relay 切回自建，本地数据零锁定'
+						'同身份多设备自动在线互连，免输配对码',
+						'锁屏系统级推送：任务完成或卡在权限时立刻提醒',
+						'丢机一键远程吊销；不绑信用卡，随时可切回自建'
 					],
+					whyQ: '为什么用私钥签名（Passkey / 钱包）而非邮箱密码？',
+					whyA: '一旦有中心化密码库，中继就能签发令牌冒充你操控电脑。通过 sub3 用非对称私钥签名绑定设备后，你的电脑在本地独立验签，哪怕官方中继失陷也无法伪造指令。',
 					cta: '打开工作台免费试用 →'
 				}
 			},
 			closing: {
 				installTitle: '30 秒连上你的电脑。',
+				installLead: '提示：也可以直接点顶部「打开工作台」，自动生成带配对的一键安装命令。',
 				unix: 'macOS / Linux',
 				windows: 'Windows',
 				copy: '复制',
 				copied: '已复制',
 				copyFail: '请手动复制',
-				installNote: '独立 Rust 二进制 · 默认装入 ~/.local/bin · 自动校验 SHA-256 · 无需 sudo。',
-				scriptLink: '查看安装脚本',
-				releasesLink: '二进制与校验和',
+				installNote: '默认装入 ~/.local/bin · 自动校验 SHA-256 · 无需 sudo。',
+				scriptLink: '查看脚本',
+				releasesLink: '校验和',
 				allCli: 'CLI 文档',
 				quickCmds: [
-					['webacp pair <配对码>', '配对网页'],
-					['webacp link', '手机扫码'],
-					['webacp service install', '后台自启']
+					['webacp up', '启动服务'],
+					['webacp link', '手机扫码即连'],
+					['webacp service install', '开机后台自启']
 				],
-				devTitle: '刻意不封装 SDK。',
-				devLead: '直接走标准 ACP JSON-RPC over WebSocket。访客自带本机 Agent 与订阅，你的网页应用无需跑后端，也不用替用户承担 Token 账单。',
-				resources: [
-					{ name: 'webacp.dev/llms.txt', desc: '供 AI Agent 读取的接入指南（含 /llms-full.txt 全量蓝图）' },
-					{ name: 'examples/minimal/index.html', desc: '约 595 行单文件 HTML 完整客户端，无需打包构建' },
-					{ name: 'docs/PROTOCOL.md', desc: '通信协议规范与加密测试向量' },
-					{ name: 'clients/ts/', desc: '可直接拷走复用的浏览器客户端模块（密钥/配对/E2E）' },
-					{ name: 'genui/', desc: '纯静态部署、由访客本地 Agent 驱动的生成式 UI 框架' }
+				devTag: '开放协议 · 无需 SDK',
+				devLead: '让你的静态网页直接接入访客本机 Agent：标准 JSON-RPC，零后端与算力账单。',
+				devLinks: [
+					{ label: 'llms.txt', kind: 'llms' as const },
+					{ label: '单文件 HTML 示例', kind: 'minimal' as const },
+					{ label: '协议规范', kind: 'protocol' as const },
+					{ label: 'clients/ts', kind: 'clients' as const },
+					{ label: 'genui', kind: 'genui' as const }
 				]
 			},
 			footer: {
@@ -529,7 +404,6 @@
 	} as const;
 
 	let lang = $state<Lang>('en');
-	let stage = $state<Stage>('pair');
 	let os = $state<Os>('unix');
 	let demoState = $state<DemoState>('waiting');
 	let linkFlash = $state(false);
@@ -541,7 +415,6 @@
 
 	const t = $derived(COPY[lang]);
 	const links = $derived(LINKS[lang]);
-	const currentWire = $derived(t.relay.stages[stage]);
 
 	onMount(() => {
 		try {
@@ -651,7 +524,6 @@
 		<div class="shell hero-shell">
 			<div class="hero-grid">
 				<div class="hero-copy">
-					<p class="eyebrow">{t.hero.eyebrow}</p>
 					<h1>
 						<span>{t.hero.h1Line1}</span>
 						<span>{t.hero.h1Line2}<span class="period" aria-hidden="true">{lang === 'zh' ? '。' : '.'}</span></span>
@@ -661,7 +533,6 @@
 						<a class="btn-primary" href="/app">{t.hero.ctaPrimary}</a>
 						<a class="btn-secondary" href="#start">{t.hero.ctaSecondary}</a>
 					</div>
-					<p class="cta-note">{t.hero.ctaNote}</p>
 				</div>
 
 				<!-- Interactive Show-Don't-Tell Product Diorama -->
@@ -788,90 +659,13 @@
 	</header>
 
 	<main>
-		<!-- Band 2: Horizontal Blind-Relay Pipeline + 3-Step Strip -->
-		<section class="band band-surface" id="architecture">
+		<!-- Band 2: Three Visual Capability Cards (Graphic Swiss Bento) -->
+		<section class="band band-surface" id="features">
 			<div class="shell">
-				<div class="band-head">
-					<div>
-						<h2>{t.relay.heading}</h2>
-						<p class="band-lead">{t.relay.lead}</p>
-					</div>
-					<div class="wire-tabs" role="tablist" aria-label={t.relay.heading}>
-						{#each t.relay.tabs as tab (tab.id)}
-							<button
-								type="button"
-								role="tab"
-								class="wire-tab"
-								aria-selected={stage === tab.id}
-								onclick={() => (stage = tab.id)}
-							>{tab.label}</button>
-						{/each}
-					</div>
+				<div class="feat-head">
+					<h2>{t.features.heading}</h2>
+					<a class="feat-sec-link" href={links.security}>{t.features.securityLink} →</a>
 				</div>
-
-				<div class="pipeline" role="tabpanel">
-					<div class="pipe-node">
-						<div class="pipe-top">
-							<span class="pipe-name">{t.relay.nodes.browser}</span>
-							<span class="pipe-meta">{currentWire.browserMeta}</span>
-						</div>
-						<div class="pipe-body">{currentWire.browserBody}</div>
-					</div>
-
-					<div class="pipe-link" aria-hidden="true"><span>⇄</span></div>
-
-					<div class="pipe-node pipe-relay">
-						<div class="pipe-top">
-							<span class="pipe-name">
-								<span class="live-dot" aria-hidden="true"></span>
-								{t.relay.nodes.relay}
-							</span>
-							<span class="pipe-badge">{t.relay.nodes.relayTag}</span>
-						</div>
-						<div class="pipe-body mono">{currentWire.relayBody}</div>
-					</div>
-
-					<div class="pipe-link" aria-hidden="true"><span>⇄</span></div>
-
-					<div class="pipe-node pipe-local">
-						<div class="pipe-top">
-							<span class="pipe-name">{t.relay.nodes.computer}</span>
-							<span class="pipe-meta">{currentWire.computerMeta}</span>
-						</div>
-						<div class="pipe-body">{currentWire.computerBody}</div>
-					</div>
-				</div>
-
-				<ol class="steps-strip">
-					{#each t.relay.steps as step (step.n)}
-						<li>
-							<span class="step-n">{step.n}</span>
-							<div>
-								<strong>{step.title}</strong>
-								<span>{step.desc}</span>
-							</div>
-						</li>
-					{/each}
-				</ol>
-
-				<div class="why-strip" aria-label={t.relay.whyHeading}>
-					<div class="why-label">{t.relay.whyHeading}</div>
-					<div class="why-grid">
-						{#each t.relay.whyItems as item (item.alt)}
-							<div class="why-item">
-								<strong>{item.alt}</strong>
-								<p>{item.diff}</p>
-							</div>
-						{/each}
-					</div>
-				</div>
-			</div>
-		</section>
-
-		<!-- Band 3: Three Visual Capability Cards (Graphic Swiss Bento) -->
-		<section class="band" id="features">
-			<div class="shell">
-				<h2 class="section-h2">{t.features.heading}</h2>
 
 				<div class="bento">
 					<!-- Card 1: Offline Voice Waveform -->
@@ -927,18 +721,11 @@
 					</article>
 				</div>
 
-				<div class="sec-strip">
-					<span>{t.features.securityNote}</span>
-					<div class="sec-links">
-						<a href={links.security}>{t.features.securityLink} →</a>
-						<a href={links.selfHost}>{t.features.selfHostLink} →</a>
-					</div>
-				</div>
 			</div>
 		</section>
 
-		<!-- Band 4: Honest Open Source vs Hosted Convenience -->
-		<section class="band band-surface" id="pricing">
+		<!-- Band 3: Honest Open Source vs Hosted Convenience -->
+		<section class="band" id="pricing">
 			<div class="shell">
 				<h2>{t.pricing.heading}</h2>
 				<p class="band-lead">{t.pricing.lead}</p>
@@ -946,9 +733,12 @@
 				<div class="tiers-grid">
 					<article class="tier-card">
 						<span class="tier-tag">{t.pricing.free.tag}</span>
-						<h3>{t.pricing.free.title}</h3>
+						<div class="tier-price-row">
+							<span class="tier-price">{t.pricing.free.price}</span>
+							<span class="tier-period">{t.pricing.free.period}</span>
+						</div>
 						<p class="tier-desc">{t.pricing.free.desc}</p>
-						<ul class="tier-points">
+						<ul class="tier-checks">
 							{#each t.pricing.free.points as pt (pt)}
 								<li>{pt}</li>
 							{/each}
@@ -958,25 +748,32 @@
 
 					<article class="tier-card tier-hosted">
 						<span class="tier-tag accent">{t.pricing.hosted.tag}</span>
-						<h3>{t.pricing.hosted.title}</h3>
+						<div class="tier-price-row">
+							<span class="tier-price">{t.pricing.hosted.price}</span>
+							<span class="tier-period">{t.pricing.hosted.period}</span>
+						</div>
 						<p class="tier-desc">{t.pricing.hosted.desc}</p>
-						<ul class="tier-points">
+						<ul class="tier-checks">
 							{#each t.pricing.hosted.points as pt (pt)}
 								<li>{pt}</li>
 							{/each}
 						</ul>
+						<details class="why-key">
+							<summary>{t.pricing.hosted.whyQ}</summary>
+							<p>{t.pricing.hosted.whyA}</p>
+						</details>
 						<a class="tier-link" href="/app">{t.pricing.hosted.cta}</a>
 					</article>
 				</div>
 			</div>
 		</section>
 
-		<!-- Band 5: Dual Closing Split (Install + No SDK) -->
-		<section class="band" id="start">
-			<div class="shell closing-grid">
-				<!-- Left: Install -->
-				<div class="closing-col">
+		<!-- Band 4: Focused Install Stage + Compact Open Protocol Strip -->
+		<section class="band band-surface" id="start">
+			<div class="shell">
+				<div class="install-stage">
 					<h2>{t.closing.installTitle}</h2>
+					<p class="band-lead">{t.closing.installLead}</p>
 					<div class="cmd-box">
 						<div class="cmd-head">
 							<div class="os-tabs" role="tablist" aria-label="Operating system">
@@ -1027,43 +824,19 @@
 					</div>
 				</div>
 
-				<!-- Right: Developers / No SDK -->
-				<div class="closing-col" id="developers">
-					<h2>{t.closing.devTitle}</h2>
-					<p class="band-lead">{t.closing.devLead}</p>
-
-					<ul class="res-list">
-						<li>
-							<a href="/llms.txt">
-								<code>{t.closing.resources[0].name}</code>
-								<span>{t.closing.resources[0].desc}</span>
-							</a>
-						</li>
-						<li>
-							<a href={links.minimal}>
-								<code>{t.closing.resources[1].name}</code>
-								<span>{t.closing.resources[1].desc}</span>
-							</a>
-						</li>
-						<li>
-							<a href={links.protocol}>
-								<code>{t.closing.resources[2].name}</code>
-								<span>{t.closing.resources[2].desc}</span>
-							</a>
-						</li>
-						<li>
-							<a href={links.clients}>
-								<code>{t.closing.resources[3].name}</code>
-								<span>{t.closing.resources[3].desc}</span>
-							</a>
-						</li>
-						<li>
-							<a href={links.genui}>
-								<code>{t.closing.resources[4].name}</code>
-								<span>{t.closing.resources[4].desc}</span>
-							</a>
-						</li>
-					</ul>
+				<div class="proto-strip" id="developers">
+					<div class="proto-copy">
+						<span class="proto-tag">{t.closing.devTag}</span>
+						<p>{t.closing.devLead}</p>
+					</div>
+					<div class="proto-links">
+						{#each t.closing.devLinks as item (item.kind)}
+							<a
+								class="proto-pill"
+								href={item.kind === 'llms' ? '/llms.txt' : links[item.kind]}
+							>{item.label} →</a>
+						{/each}
+					</div>
 				</div>
 			</div>
 		</section>
@@ -1266,15 +1039,6 @@
 		min-width: 0;
 	}
 
-	.eyebrow {
-		margin: 0 0 18px;
-		font-family: var(--mono-face);
-		font-size: 11.5px;
-		letter-spacing: 0.11em;
-		text-transform: uppercase;
-		color: var(--slate);
-	}
-
 	.hero-copy h1 {
 		margin: 0 0 20px;
 		font-size: clamp(30px, 3.1vw, 42px);
@@ -1312,13 +1076,6 @@
 		flex-wrap: wrap;
 		gap: 12px;
 		margin-top: 30px;
-	}
-
-	.cta-note {
-		margin: 12px 0 0;
-		font-size: 13px;
-		line-height: 1.5;
-		color: var(--slate);
 	}
 
 	.btn-primary,
@@ -1740,8 +1497,7 @@
 		background: var(--surface);
 	}
 
-	.band h2,
-	.section-h2 {
+	.band h2 {
 		margin: 0 0 10px;
 		font-size: clamp(26px, 3.2vw, 38px);
 		line-height: 1.12;
@@ -1751,8 +1507,7 @@
 		text-wrap: balance;
 	}
 
-	.landing[lang='zh'] .band h2,
-	.landing[lang='zh'] .section-h2 {
+	.landing[lang='zh'] .band h2 {
 		letter-spacing: -0.02em;
 		line-height: 1.22;
 	}
@@ -1764,222 +1519,7 @@
 		text-wrap: pretty;
 	}
 
-	/* Band 2: Horizontal Blind-Relay Pipeline */
-	.band-head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-end;
-		justify-content: space-between;
-		gap: 20px 32px;
-		margin-bottom: 32px;
-	}
-
-	.wire-tabs {
-		display: inline-flex;
-		gap: 6px;
-	}
-
-	.wire-tab {
-		height: 36px;
-		padding: 0 16px;
-		border: 1px solid var(--rule-strong);
-		background: var(--paper);
-		color: var(--slate);
-		font: inherit;
-		font-size: 13.5px;
-		font-weight: 500;
-		border-radius: 3px;
-		cursor: pointer;
-	}
-
-	.wire-tab:hover {
-		color: var(--ink);
-		border-color: var(--ink);
-	}
-
-	.wire-tab[aria-selected='true'] {
-		background: var(--ink);
-		color: var(--paper);
-		border-color: var(--ink);
-	}
-
-	.pipeline {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr) 36px minmax(0, 1fr);
-		align-items: stretch;
-	}
-
-	.pipe-node {
-		border: 1px solid var(--rule-strong);
-		background: var(--paper);
-		border-radius: 4px;
-		padding: 18px 20px;
-		display: flex;
-		flex-direction: column;
-		justify-content: space-between;
-		gap: 12px;
-		min-width: 0;
-	}
-
-	.pipe-relay {
-		border-style: dashed;
-		background: transparent;
-	}
-
-	.pipe-local {
-		background: var(--term-bg);
-		border-color: var(--term-border);
-		color: var(--term-fg);
-	}
-
-	.pipe-local .pipe-name {
-		color: var(--term-fg);
-	}
-
-	.pipe-local .pipe-meta {
-		color: var(--term-dim);
-	}
-
-	.pipe-local .pipe-body {
-		color: var(--term-fg);
-	}
-
-	.pipe-top {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-	}
-
-	.pipe-name {
-		display: inline-flex;
-		align-items: center;
-		gap: 7px;
-		font-family: var(--mono-face);
-		font-size: 11px;
-		font-weight: 600;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
-		color: var(--ink);
-	}
-
-	.pipe-meta {
-		font-family: var(--mono-face);
-		font-size: 11.5px;
-		color: var(--slate);
-		white-space: nowrap;
-	}
-
-	.pipe-badge {
-		font-family: var(--mono-face);
-		font-size: 11px;
-		padding: 1px 7px;
-		background: var(--klein-tint);
-		color: var(--klein);
-		border-radius: 2px;
-		white-space: nowrap;
-	}
-
-	.pipe-body {
-		font-size: 14.5px;
-		line-height: 1.5;
-		color: var(--ink);
-		word-break: break-word;
-	}
-
-	.pipe-body.mono {
-		font-family: var(--mono-face);
-		font-size: 12px;
-		color: var(--slate);
-		overflow-wrap: anywhere;
-	}
-
-	.pipe-link {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font-family: var(--mono-face);
-		font-size: 14px;
-		color: var(--klein);
-	}
-
-	.steps-strip {
-		list-style: none;
-		margin: 34px 0 0;
-		padding: 26px 0 0;
-		border-top: 1px solid var(--rule);
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 24px 32px;
-	}
-
-	.steps-strip li {
-		display: flex;
-		align-items: baseline;
-		gap: 12px;
-	}
-
-	.step-n {
-		font-family: var(--mono-face);
-		font-size: 13px;
-		font-weight: 700;
-		color: var(--klein);
-		flex-shrink: 0;
-	}
-
-	.steps-strip strong {
-		display: block;
-		font-size: 15px;
-		font-weight: 600;
-		color: var(--ink);
-		margin-bottom: 3px;
-	}
-
-	.steps-strip span {
-		font-size: 14px;
-		color: var(--slate);
-		line-height: 1.5;
-		text-wrap: pretty;
-	}
-
-	.why-strip {
-		margin-top: 28px;
-		padding-top: 24px;
-		border-top: 1px solid var(--rule);
-	}
-
-	.why-label {
-		margin-bottom: 14px;
-		font-family: var(--mono-face);
-		font-size: 11.5px;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-		color: var(--slate);
-	}
-
-	.why-grid {
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 20px 32px;
-	}
-
-	.why-item strong {
-		display: block;
-		margin-bottom: 5px;
-		font-size: 14.5px;
-		font-weight: 600;
-		color: var(--ink);
-	}
-
-	.why-item p {
-		margin: 0;
-		font-size: 14px;
-		line-height: 1.55;
-		color: var(--slate);
-		text-wrap: pretty;
-	}
-
-	/* Band 4: Open Source vs Hosted Convenience */
+	/* Band 3: Open Source vs Hosted Convenience */
 	.tiers-grid {
 		margin-top: 28px;
 		display: grid;
@@ -1991,10 +1531,10 @@
 		border: 1px solid var(--rule-strong);
 		border-radius: 4px;
 		background: var(--paper);
-		padding: 24px 26px;
+		padding: 28px 30px;
 		display: flex;
 		flex-direction: column;
-		gap: 12px;
+		gap: 14px;
 	}
 
 	.tier-hosted {
@@ -2018,32 +1558,86 @@
 		color: var(--klein);
 	}
 
-	.tier-card h3 {
-		margin: 2px 0 0;
-		font-size: 18px;
-		font-weight: 600;
-		letter-spacing: -0.02em;
+	.tier-price-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 8px 12px;
+		margin-top: 2px;
+	}
+
+	.tier-price {
+		font-size: clamp(28px, 3vw, 36px);
+		font-weight: 650;
+		letter-spacing: -0.035em;
+		line-height: 1.05;
 		color: var(--ink);
+	}
+
+	.tier-period {
+		font-family: var(--mono-face);
+		font-size: 12.5px;
+		color: var(--slate);
 	}
 
 	.tier-desc {
 		margin: 0;
 		font-size: 14.5px;
-		line-height: 1.6;
+		line-height: 1.55;
 		color: var(--slate);
 		text-wrap: pretty;
 	}
 
-	.tier-points {
+	.tier-checks {
+		list-style: none;
 		margin: 4px 0 0;
-		padding: 12px 0 0 18px;
+		padding: 14px 0 0;
 		border-top: 1px solid var(--rule);
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
-		font-size: 13.5px;
-		line-height: 1.5;
+		gap: 8px;
+		font-size: 14px;
+		line-height: 1.45;
 		color: var(--ink);
+	}
+
+	.tier-checks li {
+		display: flex;
+		align-items: baseline;
+		gap: 9px;
+	}
+
+	.tier-checks li::before {
+		content: '✓';
+		color: var(--klein);
+		font-family: var(--mono-face);
+		font-weight: 700;
+		font-size: 12.5px;
+		flex-shrink: 0;
+	}
+
+	.why-key {
+		border-top: 1px dashed var(--rule);
+		padding-top: 12px;
+		font-size: 13px;
+		color: var(--slate);
+	}
+
+	.why-key summary {
+		cursor: pointer;
+		font-weight: 500;
+		color: var(--ink);
+		user-select: none;
+	}
+
+	.why-key summary:hover {
+		color: var(--klein);
+	}
+
+	.why-key p {
+		margin: 8px 0 0;
+		line-height: 1.55;
+		color: var(--slate);
 	}
 
 	.tier-link {
@@ -2059,8 +1653,28 @@
 	}
 
 	/* Band 3: Visual Bento Cards */
-	.section-h2 {
+	.feat-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 10px 24px;
 		margin-bottom: 28px;
+	}
+
+	.feat-head h2 {
+		margin: 0;
+	}
+
+	.feat-sec-link {
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--klein);
+		white-space: nowrap;
+	}
+
+	.feat-sec-link:hover {
+		text-decoration: underline;
 	}
 
 	.bento {
@@ -2079,7 +1693,7 @@
 	}
 
 	.bento-art {
-		height: 148px;
+		height: 156px;
 		padding: 18px 20px;
 		background: var(--surface);
 		border-bottom: 1px solid var(--rule);
@@ -2237,41 +1851,9 @@
 		text-wrap: pretty;
 	}
 
-	.sec-strip {
-		margin-top: 26px;
-		padding-top: 20px;
-		border-top: 1px solid var(--rule);
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 10px 24px;
-		font-size: 14px;
-		color: var(--slate);
-	}
-
-	.sec-links {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 22px;
-		font-weight: 600;
-		color: var(--klein);
-	}
-
-	.sec-links a:hover {
-		text-decoration: underline;
-	}
-
-	/* Band 4: Closing Split (Install + Developers) */
-	.closing-grid {
-		display: grid;
-		grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-		gap: clamp(36px, 6vw, 72px);
-		align-items: start;
-	}
-
-	.closing-col {
-		min-width: 0;
+	/* Band 5: Focused Install Stage + Open Protocol Strip */
+	.install-stage {
+		max-width: 720px;
 	}
 
 	.cmd-box {
@@ -2393,44 +1975,60 @@
 		color: var(--slate);
 	}
 
-	.res-list {
-		list-style: none;
-		margin: 22px 0 0;
-		padding: 0;
-		border-top: 1px solid var(--rule-strong);
-	}
-
-	.res-list li {
-		border-bottom: 1px solid var(--rule);
-	}
-
-	.res-list a {
+	.proto-strip {
+		margin-top: 48px;
+		padding-top: 28px;
+		border-top: 1px solid var(--rule);
 		display: flex;
 		flex-wrap: wrap;
-		align-items: baseline;
+		align-items: center;
 		justify-content: space-between;
-		gap: 4px 16px;
-		padding: 12px 0;
+		gap: 16px 32px;
 	}
 
-	.res-list code {
+	.proto-copy {
+		display: flex;
+		flex-direction: column;
+		gap: 5px;
+		max-width: 580px;
+	}
+
+	.proto-tag {
 		font-family: var(--mono-face);
-		font-size: 13.5px;
+		font-size: 11px;
 		font-weight: 600;
-		color: var(--klein);
-	}
-
-	.res-list span {
-		font-size: 14px;
+		letter-spacing: 0.08em;
 		color: var(--slate);
 	}
 
-	.res-list a:hover code {
-		text-decoration: underline;
+	.proto-copy p {
+		margin: 0;
+		font-size: 14px;
+		color: var(--slate);
+		line-height: 1.5;
 	}
 
-	.res-list a:hover span {
+	.proto-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+
+	.proto-pill {
+		padding: 6px 12px;
+		border: 1px solid var(--rule-strong);
+		border-radius: 3px;
+		background: var(--paper);
+		font-family: var(--mono-face);
+		font-size: 12.5px;
+		font-weight: 600;
 		color: var(--ink);
+		transition: border-color 140ms ease, color 140ms ease;
+	}
+
+	.proto-pill:hover {
+		border-color: var(--klein);
+		color: var(--klein);
 	}
 
 	/* Footer */
@@ -2492,19 +2090,8 @@
 	/* Responsive */
 	@media (max-width: 980px) {
 		.hero-grid,
-		.closing-grid,
 		.bento,
-		.why-grid,
 		.tiers-grid {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.pipeline {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.pipe-link {
-			height: 28px;
-		}
-		.steps-strip {
 			grid-template-columns: minmax(0, 1fr);
 		}
 	}
