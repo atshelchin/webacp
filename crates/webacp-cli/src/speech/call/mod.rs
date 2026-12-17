@@ -27,7 +27,7 @@ const SPOKEN_CHARS: usize = 320;
 /// How much of what was heard an interruption note quotes.
 const NOTE_CHARS: usize = 100;
 /// Ahead of each turn's words (agent-facing; not in the conversation's record).
-pub const PREAMBLE: &str = "(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask.)";
+pub const PREAMBLE: &str = "(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask. Before you use any tool, first say in one short sentence what you are about to do, so they are not left in silence.)";
 
 /// The note for the agent after the person stopped its reply: what they heard of it.
 pub fn interruption_note(heard: &str, continued: bool) -> String {
