@@ -505,6 +505,18 @@ impl Ear {
         }
     }
 
+    /// What the person has said so far in the turn under way (a barge-in checked against its words).
+    pub fn turn_so_far(&self) -> Vec<i16> {
+        self.so_far(self.take.len())
+    }
+
+    /// The turn under way was not the person (the agent's own voice coming back): forget it.
+    pub fn drop_turn(&mut self) -> Vec<Heard> {
+        self.listen();
+        self.show();
+        std::mem::take(&mut self.out)
+    }
+
     /// The turn being listened for (see `Heard::Early`, `Heard::Partial`).
     pub fn utterance(&self) -> u64 {
         self.utterance

@@ -159,6 +159,9 @@ pub struct Call {
     partials: HashMap<u64, u64>,
     /// When the last prompt went to the agent (for the log).
     sent_at: Option<std::time::Instant>,
+    /// Barge-ins being checked against their words (`Heard::CommitBarge` with a reply paused): the turn
+    /// number of each check.
+    barge_checks: HashSet<u64>,
     /// Dictation: what is heard goes to the page as text (`heard` with `dictated: true`), never to the
     /// agent; the agent's replies are not read and do not hold the floor.
     dictate: bool,
@@ -198,6 +201,7 @@ impl Call {
             earlies: HashMap::new(),
             partials: HashMap::new(),
             sent_at: None,
+            barge_checks: HashSet::new(),
             dictate: false,
         };
         call.settings(params);
@@ -384,9 +388,15 @@ impl Call {
                         out.extend(self.interrupt(continued));
                     }
                 }
+                // Sustained sound over its paused voice: on a laptop's own speakers the agent's echo,
+                // turned down by the browser as much as a person's voice is, sounds the same. What was
+                // said decides: heard first, compared with what it was saying (`words`).
                 Heard::CommitBarge => {
-                    if self.barge_paused {
-                        out.extend(self.commit_paused_barge());
+                    if self.barge_paused && self.barge_checks.is_empty() {
+                        self.turns += 1;
+                        self.barge_checks.insert(self.turns);
+                        let audio = self.ear.turn_so_far();
+                        out.push(self.transcribe(&audio));
                     }
                 }
                 Heard::WakeProbe { audio } => {
@@ -492,6 +502,22 @@ impl Call {
         Some(out)
     }
 
+    /// Words heard over its voice that are its own: most of their characters' pairs are in the
+    /// sentences it was saying (the ones played and the next few).
+    fn echoes(&self, heard: &str) -> bool {
+        let Some(r) = self.reading.as_ref() else {
+            return false;
+        };
+        let upto = r.played.unwrap_or(0) + 3;
+        let said: String = r
+            .sentences
+            .iter()
+            .filter(|(seq, _)| *seq <= upto)
+            .map(|(_, s)| s.as_str())
+            .collect();
+        echo_overlap(heard, &said) >= 0.6
+    }
+
     fn commit_paused_barge(&mut self) -> Vec<Effect> {
         self.barge_paused = false;
         self.paused_text.clear();
@@ -579,6 +605,25 @@ impl Call {
         if let Some(turn) = turn_id
             && let Some(out) = self.ahead(turn, &text, lang.clone(), params.get("error").is_some())
         {
+            return out;
+        }
+        if let Some(turn) = turn_id
+            && self.barge_checks.remove(&turn)
+        {
+            if !self.barge_paused {
+                return Vec::new();
+            }
+            let failed = params.get("error").is_some();
+            if !failed && !text.is_empty() && !is_stt_noise_artifact(&text) && !self.echoes(&text) {
+                return self.commit_paused_barge();
+            }
+            tracing::debug!(
+                heard = text,
+                "a barge-in was the agent's own voice (or nothing): it goes on"
+            );
+            let mut out = self.resume_paused_barge();
+            let dropped = self.ear.drop_turn();
+            out.extend(self.apply(dropped));
             return out;
         }
         if let Some(error) = params.get("error").and_then(Value::as_str) {
@@ -674,7 +719,7 @@ impl Call {
             ));
             return out;
         }
-        if self.barge_paused && is_backchannel(&text) {
+        if self.barge_paused && (is_backchannel(&text) || self.echoes(&text)) {
             let mut out = self.resume_paused_barge();
             out.push(Effect::Notify(
                 "_webacp/voice/hearing",
@@ -1166,6 +1211,27 @@ fn sounds_finished(text: &str, tier: u8) -> bool {
         };
     }
     tier >= 1 && long(6, 4)
+}
+
+/// How much of `heard` is in `said`: the share of its pairs of letters (lowercase, letters and digits
+/// only) that `said` has too. A recognizer's slips change a few pairs, not most.
+fn echo_overlap(heard: &str, said: &str) -> f64 {
+    let norm = |s: &str| -> Vec<char> {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let (h, s) = (norm(heard), norm(said));
+    if h.len() < 2 {
+        return 0.0;
+    }
+    let pairs: HashSet<(char, char)> = s.windows(2).map(|w| (w[0], w[1])).collect();
+    let hits = h
+        .windows(2)
+        .filter(|w| pairs.contains(&(w[0], w[1])))
+        .count();
+    hits as f64 / (h.len() - 1) as f64
 }
 
 fn is_backchannel(text: &str) -> bool {
@@ -1927,5 +1993,28 @@ mod tests {
         for t in ["好", "OK.", "3"] {
             assert!(!is_stt_noise_artifact(t), "{t:?}");
         }
+    }
+
+    #[test]
+    fn the_agents_own_words_heard_over_its_voice_are_its_echo() {
+        let said = "好的，我看了一下。今天下午三点你要去看牙医，回来以后把读书清单整理一下。";
+        assert!(echo_overlap("今天下午三点你要去看牙", said) >= 0.6);
+        assert!(
+            echo_overlap("今天下午三点你要去看压一", said) >= 0.6,
+            "a slip or two"
+        );
+        assert!(echo_overlap("等一下，先别说了", said) < 0.3);
+        assert!(
+            echo_overlap(
+                "Wait, stop for a second",
+                "Sure. At three this afternoon you see the dentist."
+            ) < 0.3
+        );
+        assert!(
+            echo_overlap(
+                "you see the dentist",
+                "Sure. At three this afternoon you see the dentist."
+            ) >= 0.6
+        );
     }
 }
