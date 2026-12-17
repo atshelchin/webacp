@@ -123,20 +123,22 @@ try {
 		await settings.waitFor({ state: 'hidden' });
 		await assertFocused(settingsButton);
 	};
+	// A phone: the settings are the whole screen; the dialog itself takes focus (no ring on a button), Tab
+	// reaches its controls, and the relay is under Advanced.
+	const showRelay = async () => {
+		if (!(await relay.isVisible())) await settings.getByText('Advanced', { exact: true }).click();
+		await relay.waitFor();
+	};
 	await settingsButton.press('Enter');
 	await settings.waitFor();
-	await assertFocused(closeSettings);
+	await assertFocused(settings);
 	assert.ok(await settings.evaluate((el) => {
 		const rect = el.getBoundingClientRect();
-		return rect.left > 0 && rect.right < innerWidth && rect.top > 0 && rect.bottom < innerHeight;
+		return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
 	}), 'Settings should fit the mobile viewport');
-	const notify = settings.getByRole('button', { name: 'Turn on' });
-	await page.keyboard.press('Shift+Tab');
-	await assertFocused((await notify.isVisible()) ? notify : relay);
 	await page.keyboard.press('Tab');
 	await assertFocused(closeSettings);
-	await page.keyboard.press('Tab');
-	await assertFocused(relay);
+	await showRelay();
 	await relay.fill('invalid');
 	await button('Use').click();
 	await settings.getByRole('alert').waitFor();
@@ -147,15 +149,13 @@ try {
 	await assertDismissed();
 	await settingsButton.click();
 	await settings.waitFor();
-	await page.mouse.click(4, 4); // Outside the panel, over the sidebar.
-	await assertDismissed();
-	await settingsButton.click();
+	await showRelay();
 	await relay.fill('ws://127.0.0.1:5281');
 	await button('Use').click();
 	await settings.waitFor({ state: 'hidden' });
 	assert.equal(await page.evaluate(() => localStorage.getItem('webacp.relay')), 'ws://127.0.0.1:5281');
 	assert.equal(await page.evaluate(() => window.historyChannels.size), 1);
-	await page.getByRole('link', { name: 'webacp', exact: true }).click();
+	await page.getByRole('complementary').getByRole('link', { name: 'webacp', exact: true }).click();
 	const demo = page.getByRole('link', { name: 'Open Workspace' });
 	await demo.waitFor();
 	assert.equal(await page.evaluate(() => window.historyChannels.size), 0);

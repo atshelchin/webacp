@@ -72,6 +72,16 @@
 			}
 		}
 	}
+	/** Room for the whole welcome above the composer (no keyboard up, not a short screen). */
+	let roomy = $state(true);
+	let agentSheet = $state(false);
+	/** Choose an agent: one this computer does not have opens how to install it. */
+	function pickAgent(id: string) {
+		agentSheet = false;
+		const agent = chat.info?.agents.find((a) => a.id === id);
+		if (agent && !agent.available) installFor = id;
+		else if (id !== chat.agentId) chat.setAgent(id);
+	}
 	// On a phone the composer sits at the bottom even before the first message.
 	let phone = $state(typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches);
 	$effect(() => {
@@ -90,10 +100,14 @@
 		query.addEventListener('change', update);
 		// The on-screen keyboard: size the app to what is visible (iOS does not).
 		const viewport = window.visualViewport;
+		let tallest = 0;
 		const fit = () => {
 			if (!viewport) return;
 			document.documentElement.style.setProperty('--app-height', `${viewport.height}px`);
 			if (viewport.offsetTop) window.scrollTo(0, 0);
+			// A keyboard took a good part of the screen (or the screen is short): the welcome gets out of its way.
+			tallest = Math.max(tallest, viewport.height);
+			roomy = viewport.height >= 470 && viewport.height > tallest - 150;
 		};
 		viewport?.addEventListener('resize', fit);
 		viewport?.addEventListener('scroll', fit);
@@ -118,6 +132,10 @@
 	let composer: ReturnType<typeof Composer> | undefined = $state();
 
 	function onGlobalKey(event: KeyboardEvent) {
+		if (event.key === 'Escape' && agentSheet) {
+			agentSheet = false;
+			return;
+		}
 		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !event.altKey) {
 			if (!paired) return;
 			event.preventDefault();
@@ -248,17 +266,17 @@
 		{/if}
 		<header>
 			<button type="button" class="icon-button" onclick={() => (sidebarOpen = !sidebarOpen)} aria-label={t.header.toggleSidebar}><Icon name="menu" size={18} /></button>
-			{#if paired}
+			{#if paired && phone}
+				<button type="button" class="agent-pick agent-button" onclick={() => (agentSheet = true)} disabled={!chat.info || starting} aria-haspopup="dialog" aria-label="{t.header.chooseAgent}: {chat.agentName || ''}">
+					<span class="agent-name">{chat.agentName || (chat.info ? '' : t.header.loadingAgents)}</span>
+					<Icon name="chevron-down" size={15} />
+				</button>
+			{:else if paired}
 				<label class="agent-pick">
 					<select value={chat.agentId} onchange={(e) => {
 						const id = e.currentTarget.value;
-						const agent = chat.info?.agents.find((a) => a.id === id);
-						if (agent && !agent.available) {
-							e.currentTarget.value = chat.agentId; // it cannot be chosen: snap back
-							installFor = id;
-						} else {
-							chat.setAgent(id);
-						}
+						if (chat.info?.agents.some((a) => a.id === id && !a.available)) e.currentTarget.value = chat.agentId; // it cannot be chosen: snap back
+						pickAgent(id);
 					}} disabled={!chat.info || starting} aria-label="Agent">
 						{#each chat.info?.agents ?? [] as agent (agent.id)}
 							<option value={agent.id} selected={agent.id === chat.agentId}>{agent.name}{agent.available ? '' : t.header.notInstalled}</option>
@@ -267,6 +285,8 @@
 					</select>
 					<Icon name="chevron-down" size={15} />
 				</label>
+			{/if}
+			{#if paired}
 				<div class="spacer"></div>
 				<span class="status {chat.status}" class:reconnecting={chat.reconnecting && chat.status !== 'online'} title="Your computer: {chat.device?.name ?? ''}">
 					<i></i>{chat.reconnecting && chat.status !== 'online' ? t.header.reconnecting : statusText[chat.status]}
@@ -337,7 +357,7 @@
 			<div class="center"><PairingView {chat} /></div>
 		{:else if empty}
 			<div class="center">
-				<div class="hero">
+				<div class="hero" class:compact={phone && !roomy}>
 					{@render checkNotice()}
 					{#if parked}
 						<div class="resume">
@@ -389,7 +409,7 @@
 					{#if chat.status === 'offline'}
 						<p class="sub">{t.workspace.heroOfflineSub1}<code>webacp up</code>{t.workspace.heroOfflineSub2}<code>webacp service install</code>{t.workspace.heroOfflineSub3}</p>
 					{:else}
-						<p class="sub"><code title={chat.cwd}>{shortCwd || '…'}</code> · {chat.info?.name ?? 'your computer'}</p>
+						<p class="sub"><span class="where" title={chat.cwd}><Icon name="folder" size={13} />{shortCwd || '…'}</span><span class="dot" aria-hidden="true">·</span><span class="where"><Icon name="computer" size={13} />{chat.info?.name ?? 'your computer'}</span></p>
 					{/if}
 					{#if !phone && !chat.voiceMode}<div class="hero-composer"><Composer bind:this={composer} {chat} autofocus /></div>{/if}
 					<div class="suggestions">
@@ -458,6 +478,25 @@
 	{:catch}
 		<div class="banner" role="alert">Could not load settings. <button type="button" class="link" onclick={() => (chat.settingsTab = null)}>{t.workspace.close}</button></div>
 	{/await}
+{/if}
+
+{#if agentSheet && paired}
+	<button type="button" class="sheet-scrim" aria-label={t.workspace.close} onclick={() => (agentSheet = false)}></button>
+	<div class="agent-sheet" role="dialog" aria-modal="true" aria-label={t.header.chooseAgent}>
+		<span class="grip" aria-hidden="true"></span>
+		<h2>{t.header.chooseAgent}</h2>
+		<ul>
+			{#each chat.info?.agents ?? [] as agent (agent.id)}
+				<li>
+					<button type="button" class:current={agent.id === chat.agentId} onclick={() => pickAgent(agent.id)} aria-current={agent.id === chat.agentId ? 'true' : undefined}>
+						<span class="agent-dot" class:on={agent.available} aria-hidden="true"></span>
+						<span class="agent-text"><strong>{agent.name}</strong><small>{agent.available ? t.header.agentReady : t.header.agentMissing}</small></span>
+						{#if agent.id === chat.agentId}<Icon name="check" size={18} />{/if}
+					</button>
+				</li>
+			{/each}
+		</ul>
+	</div>
 {/if}
 
 <div class="toasts" aria-live="polite">
@@ -708,6 +747,147 @@
 		font-size: 14px;
 		text-align: center;
 		overflow-wrap: anywhere;
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		align-items: center;
+		gap: 4px 8px;
+	}
+	.sub .where {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		min-width: 0;
+	}
+	.sub .where :global(svg) {
+		flex: none;
+		opacity: 0.7;
+	}
+	.sub .dot {
+		color: var(--faint);
+	}
+	.agent-button {
+		all: unset;
+		box-sizing: border-box;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-width: 0;
+		min-height: 44px;
+		padding: 0 10px;
+		border-radius: 10px;
+		font-size: 16px;
+		font-weight: 600;
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+	}
+	.agent-button:active {
+		background: var(--hover);
+	}
+	.agent-button:disabled {
+		opacity: 0.6;
+	}
+	.agent-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		max-width: 52vw;
+	}
+	.sheet-scrim {
+		all: unset;
+		position: fixed;
+		inset: 0;
+		z-index: 80;
+		background: rgb(0 0 0 / 0.3);
+		animation: fade 0.15s ease-out;
+	}
+	.agent-sheet {
+		position: fixed;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 81;
+		max-height: 80vh;
+		overflow-y: auto;
+		box-sizing: border-box;
+		background: var(--card);
+		border-radius: 20px 20px 0 0;
+		box-shadow: var(--shadow-lg);
+		padding: 8px 12px max(16px, env(safe-area-inset-bottom));
+		display: flex;
+		flex-direction: column;
+		animation: sheet-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	@keyframes sheet-up {
+		from {
+			transform: translateY(100%);
+		}
+	}
+	.agent-sheet .grip {
+		align-self: center;
+		width: 36px;
+		height: 5px;
+		border-radius: 3px;
+		background: var(--line-strong);
+		margin-bottom: 8px;
+	}
+	.agent-sheet h2 {
+		margin: 0 8px 8px;
+		font-size: 17px;
+		font-weight: 600;
+	}
+	.agent-sheet ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.agent-sheet li button {
+		all: unset;
+		box-sizing: border-box;
+		width: 100%;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 56px;
+		padding: 8px;
+		border-radius: 12px;
+		cursor: pointer;
+		color: var(--text);
+		-webkit-tap-highlight-color: transparent;
+	}
+	.agent-sheet li button:active,
+	.agent-sheet li button.current {
+		background: var(--panel);
+	}
+	.agent-sheet li button :global(svg) {
+		color: var(--accent);
+		flex: none;
+	}
+	.agent-dot {
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: var(--line-strong);
+		flex: none;
+		margin-left: 4px;
+	}
+	.agent-dot.on {
+		background: var(--ok);
+	}
+	.agent-text {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.agent-text strong {
+		font-size: 16px;
+		font-weight: 550;
+	}
+	.agent-text small {
+		font-size: 13px;
+		color: var(--muted);
 	}
 	.hero-composer {
 		width: 100%;
@@ -928,6 +1108,12 @@
 			display: inline-flex;
 		}
 	}
+	/* Keyboard shortcuts mean nothing on a touch screen. */
+	@media (hover: none) and (pointer: coarse) {
+		.sc-help {
+			display: none;
+		}
+	}
 	.status.reconnecting i {
 		background: var(--warn);
 		animation: blink 1.2s infinite ease-in-out;
@@ -948,8 +1134,9 @@
 			gap: 4px;
 		}
 		.icon-button {
-			width: 38px;
-			height: 38px;
+			width: 44px;
+			height: 44px;
+			border-radius: 10px;
 		}
 		.agent-pick {
 			font-size: 15px;
@@ -980,31 +1167,42 @@
 		.sub {
 			font-size: 13.5px;
 		}
-		/* Suggestions in a row that scrolls sideways, as cards. */
+		/* Suggestions stacked, whole, one per row: nothing cut off at the edge. */
 		.suggestions {
+			flex-direction: column;
 			flex-wrap: nowrap;
-			justify-content: flex-start;
-			overflow-x: auto;
 			align-self: stretch;
-			margin: 10px -16px 0;
-			padding: 0 16px 4px;
-			scrollbar-width: none;
-			scroll-snap-type: x mandatory;
-			scroll-padding-inline: 16px;
-		}
-		.suggestions::-webkit-scrollbar {
-			display: none;
+			gap: 8px;
+			margin-top: 14px;
 		}
 		.suggestions button {
-			flex: none;
-			width: 200px;
+			width: 100%;
+			min-height: 48px;
 			white-space: normal;
 			text-align: left;
-			border-radius: 8px;
-			padding: 10px 12px;
-			font-size: 13.5px;
+			border-radius: 12px;
+			padding: 11px 14px;
+			font-size: 14.5px;
 			line-height: 1.4;
-			scroll-snap-align: start;
+			color: var(--text);
+		}
+		/* The keyboard is up (or the screen is short): just the question over the composer. */
+		.hero.compact {
+			padding: 12px 0;
+			margin-bottom: 0;
+		}
+		.hero.compact .sub,
+		.hero.compact .suggestions {
+			display: none;
+		}
+		.hero.compact h1 {
+			font-size: 20px;
+		}
+		/* The tools panel is the whole screen on a phone. */
+		.app.with-tools :global(.panel) {
+			left: 0;
+			width: auto;
+			box-sizing: border-box;
 		}
 		.dock {
 			padding: 0 10px max(8px, env(safe-area-inset-bottom));

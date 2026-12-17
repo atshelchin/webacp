@@ -47,6 +47,16 @@
 	);
 
 	const t = $derived(ui($lang).settings);
+	/** A phone: the settings are the whole screen, a list of sections first, then one section with a way back. */
+	const phone = typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches;
+	let view = $state<'list' | 'section'>(untrack(() => (phone && (initialTab === 'computer' || !chat.device) ? 'list' : 'section')));
+	const listing = $derived(phone && view === 'list');
+	const open = (next: Tab) => ((tab = next), (view = 'section'));
+	const tabTitle = $derived(
+		tab === 'computer' ? t.tabs.computer : tab === 'agents' ? t.tabs.agents : tab === 'voice' ? t.tabs.voice : tab === 'account' ? t.tabs.account : t.tabs.connection
+	);
+	/** The relay and other things only people running their own servers change. */
+	const customRelay = $derived(chat.relay !== PUBLIC_RELAY);
 	const hasDeviceOrAccount = $derived(!!chat.device || !!chat.account);
 	const computer = $derived(chat.info?.name ?? chat.device?.name ?? 'This computer');
 	const origin = typeof location !== 'undefined' ? location.origin : 'https://webacp.dev';
@@ -55,6 +65,8 @@
 
 	onMount(() => {
 		dialog.showModal();
+		// Nothing focused for show: Tab goes to the first control (keydown below).
+		dialog.focus();
 		if (chat.device && chat.status === 'online' && chat.info?.manage) {
 			void chat.loadManage();
 		}
@@ -124,6 +136,8 @@
 <dialog
 	bind:this={dialog}
 	class:split={hasDeviceOrAccount}
+	class:phone
+	tabindex="-1"
 	aria-labelledby="settings-title"
 	{onclose}
 	onkeydown={keydown}
@@ -131,7 +145,10 @@
 	onclick={(event) => { if (pressedBackdrop && event.target === dialog) dialog.close(); }}
 >
 	<header>
-		<h2 id="settings-title">{t.title}</h2>
+		{#if phone && hasDeviceOrAccount && !listing}
+			<button type="button" class="back demo-icon" onclick={() => (view = 'list')} aria-label={t.back}><Icon name="chevron-down" size={20} /></button>
+		{/if}
+		<h2 id="settings-title">{phone && hasDeviceOrAccount && !listing ? tabTitle : t.title}</h2>
 		<button type="button" class="close demo-icon" onclick={() => dialog.close()} aria-label={t.closeLabel}><Icon name="x" size={18} /></button>
 	</header>
 
@@ -139,14 +156,17 @@
 		<div class="body compact-body">
 			<section class="panel-sec">
 				<h3>{t.connection.heading}</h3>
-				<form class="relay" onsubmit={useRelay}>
-					<label for="relay">{t.connection.relay}</label>
-					<div class="field">
-						<input id="relay" bind:value={relay} spellcheck="false" />
-						<button type="submit" class="ghost demo-secondary" disabled={relay.trim() === chat.relay}>{t.connection.use}</button>
-					</div>
-					{#if relayError}<p role="alert">{relayError}</p>{/if}
-				</form>
+				<details class="advanced" open={customRelay || !!relayError}>
+					<summary>{t.advanced}<span class="adv-sub">{t.advancedRelay}</span></summary>
+					<form class="relay" onsubmit={useRelay}>
+						<label for="relay">{t.connection.relay}</label>
+						<div class="field">
+							<input id="relay" bind:value={relay} spellcheck="false" />
+							<button type="submit" class="ghost demo-secondary" disabled={relay.trim() === chat.relay}>{t.connection.use}</button>
+						</div>
+						{#if relayError}<p role="alert">{relayError}</p>{/if}
+					</form>
+				</details>
 				<div class="line">
 					<div>
 						<div class="label">{t.connection.notifications}</div>
@@ -165,30 +185,35 @@
 			</section>
 		</div>
 	{:else}
-		<div class="workspace-shell">
+		<div class="workspace-shell" class:listing>
 			<div class="nav-rail" role="tablist" aria-label={t.consoleTitle}>
 				{#if chat.device}
-					<button type="button" role="tab" aria-selected={tab === 'computer'} class:on={tab === 'computer'} onclick={() => (tab = 'computer')}>
+					<button type="button" role="tab" aria-selected={tab === 'computer'} class:on={tab === 'computer'} onclick={() => open('computer')}>
 						<Icon name="computer" size={15} />
 						<span>{t.tabs.computer}</span>
+						<span class="chev" aria-hidden="true"><Icon name="chevron-right" size={16} /></span>
 					</button>
-					<button type="button" role="tab" aria-selected={tab === 'agents'} class:on={tab === 'agents'} onclick={() => (tab = 'agents')}>
+					<button type="button" role="tab" aria-selected={tab === 'agents'} class:on={tab === 'agents'} onclick={() => open('agents')}>
 						<Icon name="tool" size={15} />
 						<span>{t.tabs.agents}</span>
 						{#if availableAgentCount > 0}<span class="rail-badge">{availableAgentCount}</span>{/if}
+						<span class="chev" aria-hidden="true"><Icon name="chevron-right" size={16} /></span>
 					</button>
-					<button type="button" role="tab" aria-selected={tab === 'voice'} class:on={tab === 'voice'} onclick={() => (tab = 'voice')}>
+					<button type="button" role="tab" aria-selected={tab === 'voice'} class:on={tab === 'voice'} onclick={() => open('voice')}>
 						<Icon name="speaker" size={15} />
 						<span>{t.tabs.voice}</span>
+						<span class="chev" aria-hidden="true"><Icon name="chevron-right" size={16} /></span>
 					</button>
 				{/if}
-				<button type="button" role="tab" aria-selected={tab === 'account'} class:on={tab === 'account'} onclick={() => (tab = 'account')}>
+				<button type="button" role="tab" aria-selected={tab === 'account'} class:on={tab === 'account'} onclick={() => open('account')}>
 					<Icon name="key" size={15} />
 					<span>{t.tabs.account}</span>
+					<span class="chev" aria-hidden="true"><Icon name="chevron-right" size={16} /></span>
 				</button>
-				<button type="button" role="tab" aria-selected={tab === 'connection'} class:on={tab === 'connection'} onclick={() => (tab = 'connection')}>
+				<button type="button" role="tab" aria-selected={tab === 'connection'} class:on={tab === 'connection'} onclick={() => open('connection')}>
 					<Icon name="globe" size={15} />
 					<span>{t.tabs.connection}</span>
+					<span class="chev" aria-hidden="true"><Icon name="chevron-right" size={16} /></span>
 				</button>
 			</div>
 
@@ -223,6 +248,8 @@
 						</div>
 
 						{#if chat.info && !chat.info.manage}
+							<details class="advanced">
+							<summary>{t.advanced}<span class="adv-sub">{t.advancedManage}</span></summary>
 							<div class="origin-box">
 								<p class="sub">{!atLeast(chat.info.version, '0.6.0') ? t.agents.unsupported(chat.info.version) : t.agents.originDenied(origin)}</p>
 								{#if atLeast(chat.info.version, '0.6.0')}
@@ -235,6 +262,7 @@
 									</div>
 								{/if}
 							</div>
+							</details>
 						{/if}
 
 						{#if chat.pairing && chat.pairing.devices.length > 1}
@@ -302,6 +330,8 @@
 							</div>
 						</div>
 
+						<details class="advanced" open={customRelay || !!relayError}>
+						<summary>{t.advanced}<span class="adv-sub">{t.advancedRelay}</span></summary>
 						<form class="relay" onsubmit={useRelay}>
 							<label for="relay">{t.connection.relay}</label>
 							<div class="field">
@@ -319,6 +349,7 @@
 								</button>
 							</div>
 						</form>
+						</details>
 
 						<div class="line">
 							<div>
@@ -382,9 +413,63 @@
 		font-weight: 650;
 		letter-spacing: -0.01em;
 	}
-	.close {
+	.close,
+	.back {
 		width: 32px;
 		height: 32px;
+	}
+	.back :global(svg) {
+		transform: rotate(90deg);
+	}
+	dialog:focus {
+		outline: none;
+	}
+	.chev {
+		display: none;
+	}
+	.advanced {
+		border-top: 1px solid var(--line);
+		padding-top: 10px;
+	}
+	.advanced summary {
+		cursor: pointer;
+		font-size: 14px;
+		font-weight: 500;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 4px 8px;
+		list-style: none;
+	}
+	.advanced summary::-webkit-details-marker {
+		display: none;
+	}
+	.advanced summary::before {
+		content: '';
+		align-self: center;
+		width: 6px;
+		height: 6px;
+		margin: 0 4px 0 2px;
+		border-right: 1.5px solid var(--muted);
+		border-bottom: 1.5px solid var(--muted);
+		transform: rotate(-45deg);
+		transition: transform 120ms ease;
+	}
+	.advanced[open] > summary::before {
+		transform: rotate(45deg);
+	}
+	.advanced summary:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+		border-radius: 4px;
+	}
+	.adv-sub {
+		font-size: 12.5px;
+		font-weight: 400;
+		color: var(--muted);
+	}
+	.advanced[open] > summary {
+		margin-bottom: 12px;
 	}
 	.compact-body {
 		overflow-y: auto;
@@ -452,7 +537,7 @@
 	h3 {
 		margin: 0;
 		font-family: var(--mono);
-		font-size: 11px;
+		font-size: 12px;
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -670,28 +755,134 @@
 	.state.warn {
 		color: var(--warn);
 	}
+	/* A phone: the whole screen; a list of sections, then one section with a way back. */
 	@media (max-width: 640px) {
-		dialog.split[open] {
-			height: min(86dvh, 720px);
+		dialog.phone[open],
+		dialog.phone.split[open] {
+			width: 100vw;
+			height: var(--app-height, 100dvh);
+			max-height: none;
+			margin: 0;
+			border: none;
+			border-radius: 0;
+			box-shadow: none;
+			padding-top: env(safe-area-inset-top);
+			padding-bottom: env(safe-area-inset-bottom);
+			box-sizing: border-box;
+		}
+		header {
+			padding: 6px 6px 6px 16px;
+			min-height: 56px;
+			box-sizing: border-box;
+			gap: 4px;
+		}
+		header:has(.back) {
+			padding-left: 4px;
+		}
+		h2 {
+			flex: 1;
+			font-size: 17px;
+		}
+		.close,
+		.back {
+			width: 44px;
+			height: 44px;
+			border-radius: 10px;
 		}
 		.workspace-shell {
 			grid-template-columns: 1fr;
-			grid-template-rows: auto 1fr;
+		}
+		.workspace-shell:not(.listing) .nav-rail,
+		.workspace-shell.listing .pane {
+			display: none;
 		}
 		.nav-rail {
-			flex-direction: row;
 			border-right: none;
-			border-bottom: 1px solid var(--line);
-			padding: 8px 12px;
-			overflow-x: auto;
+			background: var(--bg);
+			padding: 16px;
+			gap: 0;
 		}
 		.nav-rail button {
-			white-space: nowrap;
-			padding: 6px 10px;
-			font-size: 13px;
+			min-height: 54px;
+			padding: 0 12px 0 14px;
+			gap: 14px;
+			font-size: 16px;
+			font-weight: 500;
+			color: var(--text);
+			background: var(--card);
+			border: 1px solid var(--line);
+			border-radius: 0;
+			border-top-width: 0;
+		}
+		.nav-rail button:first-child {
+			border-top-width: 1px;
+			border-radius: 12px 12px 0 0;
+		}
+		.nav-rail button:last-child {
+			border-radius: 0 0 12px 12px;
+		}
+		.nav-rail button.on {
+			font-weight: 500;
+			box-shadow: none;
+			border: 1px solid var(--line);
+			border-top-width: 0;
+		}
+		.nav-rail button.on:first-child {
+			border-top-width: 1px;
+		}
+		.nav-rail button :global(svg) {
+			color: var(--muted);
+		}
+		.rail-badge {
+			font-size: 12px;
+		}
+		.chev {
+			display: grid;
+			margin-left: auto;
+			color: var(--faint);
+		}
+		.rail-badge + .chev {
+			margin-left: 6px;
 		}
 		.pane {
-			padding: 14px 16px 20px;
+			padding: 16px 16px 28px;
+		}
+		.sub {
+			font-size: 13.5px;
+		}
+		.seg button {
+			padding: 10px 14px;
+			font-size: 14px;
+			white-space: nowrap;
+		}
+		.field input {
+			font-size: 16px;
+			padding: 10px 12px;
+		}
+		.preset-chip {
+			font-size: 13px;
+			padding: 8px 10px;
+		}
+		.advanced summary {
+			min-height: 44px;
+			align-items: center;
+		}
+		.line :global(button),
+		.actions :global(button),
+		.danger-btns :global(button) {
+			min-height: 44px;
+			white-space: nowrap;
+		}
+		.line > div {
+			min-width: 0;
+		}
+		/* The section's name is the title at the top already. */
+		.pane > .panel-sec > h3:first-child {
+			display: none;
+		}
+		button.text.danger {
+			min-height: 44px;
+			font-size: 15px;
 		}
 	}
 </style>

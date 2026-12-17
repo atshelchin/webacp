@@ -111,7 +111,19 @@
 		all: unset;
 		cursor: pointer;
 		color: var(--muted);
-		display: flex;
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		margin: -6px -8px -6px 0;
+		border-radius: 8px;
+	}
+	.close:hover {
+		background: var(--hover);
+		color: var(--text);
+	}
+	.close:focus-visible {
+		outline: 2px solid var(--accent);
 	}
 	.intro {
 		margin: 0;
@@ -277,5 +289,27 @@
 	.detail {
 		color: var(--muted);
 		overflow-wrap: anywhere;
+	}
+	/* A phone: the whole screen, sized for fingers. */
+	@media (max-width: 640px) {
+		.panel {
+			border-left: none;
+			padding: max(10px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+		}
+		.close {
+			width: 44px;
+			height: 44px;
+			margin: -4px -10px -4px 0;
+		}
+		h2 {
+			font-size: 17px;
+		}
+		.tabs button {
+			font-size: 15px;
+			padding: 12px 10px;
+		}
+		.intro {
+			font-size: 14px;
+		}
 	}
 </style>

@@ -70,6 +70,31 @@
 		notifyHint = true;
 	}
 	const startEdit = (entry: HistoryEntry) => (editing = { id: entry.sessionId, draft: entry.title });
+	/** A touch screen: no hover, no keyboard shortcuts; a conversation's actions are in a sheet. */
+	const touch = typeof window !== 'undefined' && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+	/** The conversation whose actions sheet is open (touch). */
+	let actionsFor = $state<HistoryEntry | null>(null);
+	let pressTimer: ReturnType<typeof setTimeout> | undefined;
+	let pressed = false;
+	function pressStart(entry: HistoryEntry, e: PointerEvent) {
+		if (e.pointerType !== 'touch') return;
+		pressed = false;
+		clearTimeout(pressTimer);
+		pressTimer = setTimeout(() => {
+			pressed = true;
+			navigator.vibrate?.(10);
+			actionsFor = entry;
+		}, 500);
+	}
+	const pressEnd = () => clearTimeout(pressTimer);
+	/** A title as words: no Markdown marks around them. */
+	const plainTitle = (text: string) =>
+		text
+			.replace(/^\s*(#{1,6}\s+|>\s+|[-*+]\s+|\d+\.\s+)/, '')
+			.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+			.replace(/(^|[^\p{L}\p{N}])(\*\*|__|\*|_|`+|~~)(\S(?:.*?\S)?)\2(?=[^\p{L}\p{N}]|$)/gu, '$1$3')
+			.replace(/\s+/g, ' ')
+			.trim();
 	const cancelEdit = () => (editing = null);
 	function commitEdit() {
 		if (!editing) return;
@@ -141,7 +166,9 @@
 	});
 </script>
 
-<aside class="sidebar" class:resizing>
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && actionsFor) { e.preventDefault(); actionsFor = null; } }} />
+
+<aside class="sidebar" class:resizing class:touch>
 	<div class="top">
 		<div class="brand-row">
 			<a class="brand" href="/"><LogoMark size={20} /><span>webacp</span></a>
@@ -160,8 +187,8 @@
 				<input
 					type="search"
 					bind:value={filterQuery}
-					placeholder={t.searchPlaceholder}
-					aria-label={t.searchPlaceholder}
+					placeholder={touch ? t.searchTouch : t.searchPlaceholder}
+					aria-label={touch ? t.searchTouch : t.searchPlaceholder}
 					onkeydown={(e) => {
 						if (e.key === 'Escape' && filterQuery) {
 							e.stopPropagation();
@@ -169,22 +196,12 @@
 						}
 					}}
 				/>
-				{#if onopenpalette}
+				{#if onopenpalette && !touch}
 					<button type="button" class="kbd-btn" onclick={onopenpalette} title={t.openPalette}>⌘K</button>
 				{/if}
 			</div>
 		{/if}
 	</div>
-
-	{#if chat.device && canAskNotify}
-		<div class="notify-hint">
-			<div class="nh-title"><Icon name="bell" size={15} /> {t.notifyTitle}</div>
-			<div class="row">
-				<button type="button" class="link demo-link" onclick={turnOn}>{t.turnOn}</button>
-				<button type="button" class="link muted demo-link" onclick={notNow}>{t.notNow}</button>
-			</div>
-		</div>
-	{/if}
 
 	{#if chat.inAppFolder && (chat.s.loopWarning || chat.goals.length || chat.proposals.some((p) => p.status === 'open'))}
 		<section class="loop" aria-label={t.goalsLabel}>
@@ -227,15 +244,19 @@
 							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitEdit(); } else if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); } }}
 							onblur={commitEdit} />
 					{:else}
-						{@const fullTitle = said(entry.title)}
+						{@const fullTitle = plainTitle(said(entry.title))}
 						{@const dirName = !entry.record && entry.cwd ? entry.cwd.split(/[\\/]/).filter(Boolean).at(-1) : ''}
-						<button type="button" class="open" onclick={() => (chat.openHistory(entry), onpick())} ondblclick={() => startEdit(entry)} title="{fullTitle}{'\n'}{[entry.agentName, entry.record ? t.keptInAppFolder : entry.cwd].filter(Boolean).join(' · ')}"
+						<button type="button" class="open" onclick={(e) => { if (pressed) { pressed = false; e.preventDefault(); return; } chat.openHistory(entry); onpick(); }} ondblclick={() => startEdit(entry)}
+							onpointerdown={(e) => pressStart(entry, e)} onpointerup={pressEnd} onpointercancel={pressEnd} onpointerleave={pressEnd} oncontextmenu={(e) => touch && e.preventDefault()} title="{fullTitle}{'\n'}{[entry.agentName, entry.record ? t.keptInAppFolder : entry.cwd].filter(Boolean).join(' · ')}"
 							><span class="entry-top"
 								>{#if live}<span class="live {live}" title={live === 'waiting' ? t.liveWaiting : live === 'busy' ? t.liveBusy : t.liveRunning}></span>{/if}<span class="entry-title demo-truncate">{fullTitle}</span></span
 							><span class="entry-sub"
 								>{#if entry.record}<span class="kept"><Icon name="data" size={11} /></span>{/if}{#if entry.agentName}<span class="agent-tag demo-truncate">{entry.agentName}</span>{/if}{#if dirName}<span class="dir-tag demo-truncate">· {dirName}</span>{/if}{#if pinned}<span class="pin-mark" aria-hidden="true"><Icon name="pin" size={10} /></span>{/if}</span
 							></button
 						>
+						{#if touch}
+							<button type="button" class="row-more" onclick={() => (actionsFor = entry)} aria-label={t.moreLabel(fullTitle)} aria-haspopup="dialog"><span aria-hidden="true">⋯</span></button>
+						{/if}
 						<div class="entry-actions">
 							<button type="button" class="pin-btn" class:on={pinned} onclick={() => togglePin(deviceKey, entry.sessionId)} aria-label={pinned ? t.unpinLabel : t.pinLabel} title={pinned ? t.unpin : t.pin}><Icon name="pin" size={12} /></button>
 							<button type="button" class="rename-btn" onclick={() => startEdit(entry)} aria-label={t.renameLabel} title={t.rename}><Icon name="pencil" size={13} /></button>
@@ -248,6 +269,15 @@
 			{#if chat.device}<p class="empty">{filterQuery.trim() ? t.noMatches : t.empty}</p>{/if}
 		{/each}
 	</nav>
+
+	{#if chat.device && canAskNotify}
+		<div class="notify-hint">
+			<Icon name="bell" size={15} />
+			<span class="nh-text">{t.notifyShort}</span>
+			<button type="button" class="nh-on" onclick={turnOn}>{t.turnOn}</button>
+			<button type="button" class="nh-x" onclick={notNow} aria-label={t.notNow} title={t.notNow}><Icon name="x" size={14} /></button>
+		</div>
+	{/if}
 
 	{#if pendingForget}
 		<div class="undo-bar" role="status">
@@ -288,6 +318,18 @@
 			</div>
 		{/if}
 	</div>
+	{#if actionsFor}
+		{@const entry = actionsFor}
+		{@const pinned = pinnedIds.includes(entry.sessionId)}
+		<button type="button" class="sheet-scrim" aria-label={t.notNow} onclick={() => (actionsFor = null)}></button>
+		<div class="row-sheet" role="dialog" aria-modal="true" aria-label={t.moreLabel(plainTitle(said(entry.title)))}>
+			<span class="grip" aria-hidden="true"></span>
+			<p class="sheet-title demo-truncate">{plainTitle(said(entry.title))}</p>
+			<button type="button" onclick={() => { actionsFor = null; startEdit(entry); }}><Icon name="pencil" size={18} /> {t.rename}</button>
+			<button type="button" onclick={() => { actionsFor = null; togglePin(deviceKey, entry.sessionId); }}><Icon name="pin" size={18} /> {pinned ? t.unpin : t.pin}</button>
+			<button type="button" class="danger" onclick={() => { actionsFor = null; requestForget(entry); }}><Icon name="trash" size={18} /> {t.removeLabel}</button>
+		</div>
+	{/if}
 	{#if onresize}
 		<div
 			class="sidebar-resizer"
@@ -373,7 +415,7 @@
 		border: 1px solid var(--line);
 		border-radius: 4px;
 		font-family: var(--mono);
-		font-size: 11px;
+		font-size: 12px;
 	}
 	.lang-btn {
 		border: none;
@@ -459,7 +501,7 @@
 	}
 	.group {
 		font-family: var(--mono);
-		font-size: 11px;
+		font-size: 12px;
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
 		color: var(--muted);
@@ -511,7 +553,7 @@
 		align-items: center;
 		gap: 5px;
 		min-width: 0;
-		font-size: 11px;
+		font-size: 12px;
 		line-height: 1.25;
 		color: var(--muted);
 	}
@@ -677,27 +719,201 @@
 		background: var(--card);
 		color: var(--text);
 	}
-	@media (hover: none) {
-		.entry.current .entry-actions {
-			opacity: 1;
-			pointer-events: auto;
-		}
-	}
-	.notify-hint {
-		margin: 4px 4px 8px;
-		padding: 10px 12px;
-		border: 1px solid var(--line);
-		border-radius: 8px;
-		background: var(--card);
+	/* Touch: the actions are in a sheet (⋯ or a long press), and everything is big enough for a finger. */
+	.row-more {
+		all: unset;
+		flex: none;
+		width: 44px;
+		height: 44px;
 		display: grid;
-		gap: 6px;
+		place-items: center;
+		border-radius: 10px;
+		color: var(--muted);
+		font-size: 20px;
+		line-height: 1;
+		-webkit-tap-highlight-color: transparent;
+	}
+	.row-more:active {
+		background: color-mix(in srgb, var(--text) 8%, transparent);
+	}
+	.sidebar.touch .entry-actions {
+		display: none;
+	}
+	.sidebar.touch .open {
+		padding: 9px 4px 9px 10px;
+		-webkit-touch-callout: none;
+		user-select: none;
+		-webkit-user-select: none;
+	}
+	.sidebar.touch .entry-title {
+		font-size: 15px;
+	}
+	.sidebar.touch .new,
+	.sidebar.touch .search-row {
+		min-height: 44px;
+		box-sizing: border-box;
+	}
+	.sidebar.touch .new {
+		font-size: 15px;
+	}
+	.sidebar.touch .search-row input {
+		font-size: 16px;
+	}
+	.sidebar.touch .lang-switch {
+		padding: 0 2px;
+	}
+	.sidebar.touch .lang-btn {
+		min-width: 44px;
+		min-height: 44px;
 		font-size: 13px;
 	}
-	.nh-title {
+	.sidebar.touch .foot-btn {
+		min-height: 44px;
+		font-size: 14px;
+	}
+	.sidebar.touch .device-card {
+		min-height: 44px;
+		box-sizing: border-box;
+	}
+	.sidebar.touch .device-card select {
+		font-size: 15px;
+		height: 40px;
+		line-height: 40px;
+	}
+	.sidebar.touch .add-dev {
+		width: 44px;
+		height: 44px;
+		margin: -4px -4px -4px 0;
+	}
+	.sidebar.touch .notify-hint {
+		font-size: 13.5px;
+	}
+	.sidebar.touch .nh-on {
+		padding: 10px 8px;
+	}
+	.sidebar.touch .nh-on {
+		min-height: 44px;
+		box-sizing: border-box;
+	}
+	.sidebar.touch .nh-x {
+		width: 44px;
+		height: 44px;
+	}
+	.sheet-scrim {
+		all: unset;
+		position: fixed;
+		inset: 0;
+		z-index: 80;
+		background: rgb(0 0 0 / 0.3);
+	}
+	.row-sheet {
+		position: fixed;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 81;
+		box-sizing: border-box;
+		display: flex;
+		flex-direction: column;
+		padding: 8px 12px max(14px, env(safe-area-inset-bottom));
+		background: var(--card);
+		border-radius: 20px 20px 0 0;
+		box-shadow: var(--shadow-lg);
+		animation: sheet-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	@keyframes sheet-up {
+		from {
+			transform: translateY(100%);
+		}
+	}
+	.row-sheet .grip {
+		align-self: center;
+		width: 36px;
+		height: 5px;
+		border-radius: 3px;
+		background: var(--line-strong);
+		margin-bottom: 6px;
+	}
+	.sheet-title {
+		margin: 4px 8px 8px;
+		font-size: 14px;
+		color: var(--muted);
+	}
+	.row-sheet button {
+		all: unset;
 		display: flex;
 		align-items: center;
-		gap: 6px;
-		font-weight: 550;
+		gap: 14px;
+		min-height: 52px;
+		padding: 0 10px;
+		border-radius: 12px;
+		font-size: 16px;
+		color: var(--text);
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+	}
+	.row-sheet button:active {
+		background: var(--panel);
+	}
+	.row-sheet button.danger {
+		color: var(--bad);
+	}
+	/* Short screens (a phone on its side): the whole drawer scrolls, the list never shrinks to nothing. */
+	@media (max-height: 520px) {
+		.sidebar {
+			overflow-y: auto;
+		}
+		.history {
+			flex: none;
+			overflow: visible;
+		}
+		.loop {
+			max-height: none;
+		}
+	}
+	/* Asked once, quietly, under the list: a line with "Turn on" and ×. */
+	.notify-hint {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 4px 6px 10px;
+		border-radius: 8px;
+		background: var(--panel);
+		color: var(--muted);
+		font-size: 12.5px;
+	}
+	.nh-text {
+		flex: 1;
+		min-width: 0;
+		line-height: 1.35;
+	}
+	.nh-on {
+		all: unset;
+		cursor: pointer;
+		flex: none;
+		font-weight: 600;
+		color: var(--accent);
+		padding: 4px 6px;
+		border-radius: 6px;
+	}
+	.nh-x {
+		all: unset;
+		cursor: pointer;
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 26px;
+		height: 26px;
+		border-radius: 6px;
+	}
+	.nh-on:hover,
+	.nh-x:hover {
+		background: var(--hover);
+		color: var(--text);
+	}
+	.nh-on:focus-visible,
+	.nh-x:focus-visible {
+		outline: 2px solid var(--accent);
 	}
 	.empty {
 		font-size: 13px;

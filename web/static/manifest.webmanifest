@@ -1,0 +1,17 @@
+{
+	"name": "webacp",
+	"short_name": "webacp",
+	"description": "Your computer's coding agents, from any browser or phone.",
+	"id": "/app",
+	"start_url": "/app",
+	"scope": "/",
+	"display": "standalone",
+	"orientation": "any",
+	"background_color": "#fafaf8",
+	"theme_color": "#fafaf8",
+	"icons": [
+		{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+		{ "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+		{ "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+	]
+}

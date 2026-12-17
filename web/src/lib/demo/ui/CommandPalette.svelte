@@ -8,6 +8,8 @@
 	import { pinnedMap, splitPinnedHistory, togglePin } from '../chat/pinned.ts';
 
 	let { chat, open, onclose, onopenshortcuts }: { chat: Chat; open: boolean; onclose: () => void; onopenshortcuts?: () => void } = $props();
+	/** A touch screen: no arrow keys to hint at, no shortcuts to list. */
+	const touch = typeof window !== 'undefined' && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
 	let query = $state('');
 	let active = $state(0);
 	let inputEl: HTMLInputElement | undefined = $state();
@@ -113,7 +115,7 @@
 				run: () => togglePin(deviceKey, sid)
 			});
 		}
-		if (onopenshortcuts) {
+		if (onopenshortcuts && !touch) {
 			out.push({
 				key: 'act-shortcuts',
 				group: t.groupActions,
@@ -277,7 +279,7 @@
 					{/each}
 				{/if}
 			</div>
-			<div class="pal-foot">{t.navHint}</div>
+			{#if !touch}<div class="pal-foot">{t.navHint}</div>{/if}
 		</div>
 	</div>
 {/if}
@@ -329,9 +331,23 @@
 		display: grid;
 		gap: 2px;
 	}
+	@media (hover: none) and (pointer: coarse) {
+		.pal-item {
+			min-height: 48px;
+			box-sizing: border-box;
+		}
+		.pal-head input {
+			font-size: 16px;
+		}
+		.pal-head :global(.demo-icon) {
+			width: 44px;
+			height: 44px;
+			margin: -8px -8px -8px 0;
+		}
+	}
 	.pal-group {
 		font-family: var(--mono);
-		font-size: 10.5px;
+		font-size: 12px;
 		font-weight: 600;
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
