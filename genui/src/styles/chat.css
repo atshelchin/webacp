@@ -946,6 +946,15 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 .c-pair-panel { display: flex; flex-direction: column; gap: 10px; width: 100%; text-align: start; }
 .c-pair-step { margin: 4px 0 0; font-size: 14.5px; }
 .c-cmd-big .c-cmd-text { padding: 12px 14px; font-size: 13px; }
+.c-cmd-acts { display: flex; flex: none; gap: 6px; }
+/* A phone: the command takes the width, its buttons under it (a line broken in three beside a button reads badly). */
+@media (max-width: 640px) {
+	.c-cmd-big { flex-direction: column; align-items: stretch; }
+	.c-cmd-big .c-cmd-acts { justify-content: flex-end; }
+	.c-pair-wait { border-radius: 16px; text-align: start; font-size: 13px; text-wrap: balance; }
+	.c-pair-step, .c-pair-hint { text-wrap: pretty; }
+	.c-installed { display: inline-block; margin-top: 2px; }
+}
 .c-pair-check { display: grid; justify-items: center; gap: 8px; margin-top: 6px; }
 .c-pair-digits { font-size: 34px; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
 .c-pair-wait { display: inline-flex; align-items: center; gap: 10px; margin-top: 6px; padding: 9px 16px; border-radius: 999px; background: var(--c-soft); color: var(--color-muted); font-size: 13.5px; }
@@ -982,7 +991,14 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 .c-activity-what { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-activity-detail { min-width: 0; overflow: hidden; color: var(--color-muted); text-overflow: ellipsis; white-space: nowrap; }
 .c-advanced { padding-top: 4px; border-top: 1px solid var(--c-line); }
-.c-advanced summary { padding: 8px 0; font-size: 14px; font-weight: 600; cursor: pointer; }
+.c-advanced.c-set-fold[open] { gap: 22px; }
+/* A section that opens: its title and a short count on one line, a chevron that turns. */
+.c-set-fold > summary { display: flex; align-items: center; gap: 8px; min-height: 36px; list-style: none; cursor: pointer; }
+.c-set-fold > summary::-webkit-details-marker { display: none; }
+.c-set-fold > summary::after { content: ''; width: 7px; height: 7px; margin: 0 4px 3px 0; border-right: 1.6px solid var(--color-muted); border-bottom: 1.6px solid var(--color-muted); transform: rotate(45deg); transition: transform var(--duration); }
+.c-set-fold[open] > summary::after { margin-bottom: -3px; transform: rotate(-135deg); }
+.c-set-fold-count { margin-left: auto; color: var(--color-muted); font-size: 13.5px; }
+.c-set-fold[open] { display: flex; flex-direction: column; gap: 8px; }
 .c-field { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .c-field-label { font-size: 13.5px; font-weight: 560; }
 .c-set-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 14px; }

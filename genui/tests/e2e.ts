@@ -269,7 +269,8 @@ async function chatPage(page: Page, url: string, world: World, sub3: Awaited<Ret
 	await step('Connect: pairing code and the install command for the OS (macOS / Linux and Windows tabs)', async () => {
 		await page.click('.c-pair-go');
 		await page.waitFor(exists('.c-pair-wait .c-pulse'), 'waiting status');
-		const code = await page.eval<string>(`(${text('.c-pair-wait')} ?? '').match(/[A-Z2-9]{4}-[A-Z2-9]{4}/)?.[0]`);
+		// The code is in the commands (the waiting line says only how long it is valid).
+		const code = await page.eval<string>(`(${text('.c-installed')} ?? '').match(/[A-Z2-9]{4}-[A-Z2-9]{4}/)?.[0]`);
 		if (!code) throw new Error('no code');
 		const unix = await page.eval<string>(text('.c-cmd-text'));
 		await page.click(await byText(page, '.c-tab', 'Windows'));

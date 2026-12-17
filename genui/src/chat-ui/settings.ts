@@ -113,10 +113,12 @@ export function openSettings(ctx: Ctx): void {
 	};
 	scope.effect(() => paintNotify(hub.notifyOn.get()));
 
-	// agent access
+	// agent access: one line ("18 of 20 on"); the switches open under it
 	const tools = h('div', 'c-tools');
+	const toolsCount = h('span', 'c-set-fold-count');
 	scope.effect(() => {
 		const list = hub.tools.get();
+		toolsCount.textContent = t(s.agentAccessCount, { on: list.filter((x) => x.enabled).length, all: list.length });
 		tools.replaceChildren(
 			...hub.toolGroups
 				.filter((g) => list.some((x) => x.group === g.id))
@@ -125,7 +127,6 @@ export function openSettings(ctx: Ctx): void {
 						'div',
 						'c-tool-group',
 						h('h4', 'c-tool-group-title', g.title),
-						h('p', 'c-tool-group-note', g.description),
 						...list
 							.filter((x) => x.group === g.id)
 							.map((x) => {
@@ -294,15 +295,25 @@ export function openSettings(ctx: Ctx): void {
 	});
 	const advanced = h(
 		'details',
-		'c-advanced',
-		h('summary', '', s.advanced),
+		'c-advanced c-set-fold',
+		h('summary', '', h('span', 'c-set-title', s.advanced)),
+		section(s.widgetDomains, h('p', 'c-set-text', s.widgetDomainsNote), domains),
+		section(s.activity, activity),
+		...(programsSection ? [programsSection] : []),
 		relayRow,
 		h('div', 'c-set-actions', forget),
+	);
+	const access = h(
+		'details',
+		'c-set-fold',
+		h('summary', '', h('span', 'c-set-title', s.agentAccess), toolsCount),
+		h('p', 'c-set-text', s.agentAccessNote),
+		tools,
 	);
 
 	m.body.append(
 		section(s.appearance, appearance),
-		section(s.language, language, h('p', 'c-set-text', s.langNote)),
+		section(s.language, language),
 		section(
 			s.voiceTitle,
 			voiceRow,
@@ -325,11 +336,8 @@ export function openSettings(ctx: Ctx): void {
 		),
 		section(s.notifications, notify),
 		tasksSection_,
-		section(s.agentAccess, h('p', 'c-set-text', s.agentAccessNote), tools),
-		section(s.widgetDomains, h('p', 'c-set-text', s.widgetDomainsNote), domains),
-		section(s.activity, h('p', 'c-set-text', s.activityNote), activity),
+		h('section', 'c-set', access),
 		browsersSection,
-		...(programsSection ? [programsSection] : []),
 		advanced,
 	);
 	// Shown complete: once the parts that load apart are in, or after a short while without them

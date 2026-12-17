@@ -9,9 +9,18 @@
 import { openScanner, scannerAvailable } from '../scan/scan.ts';
 import { t } from '../i18n/i18n.ts';
 import type { Ctx } from './context.ts';
-import { Scope, type View, copyButton, gButton, h, icon, spinner, withCode } from './dom.ts';
+import { Scope, type View, copyButton, gButton, h, icon, spinner, touchDevice, withCode } from './dom.ts';
 import { signal } from '../signal.ts';
 import '../i18n/i18n-more.ts';
+
+/** On a phone the command is for another machine: the system's share sheet (AirDrop, Messages, mail) sends it there. */
+function shareButton(command: string, label: string): HTMLElement[] {
+	if (!touchDevice() || typeof navigator.share !== 'function') return [];
+	const b = h('button', 'c-chip-btn', icon('upload', { size: 14 }), h('span', 'c-label', label));
+	b.type = 'button';
+	b.addEventListener('click', () => void navigator.share({ text: command }).catch(() => {}));
+	return [b];
+}
 
 export function createPairing(ctx: Ctx): View {
 	const { s, hub } = ctx;
@@ -155,8 +164,9 @@ export function createPairing(ctx: Ctx): View {
 				for (const b of tabs.children) b.setAttribute('aria-selected', String((b as HTMLElement).dataset.os === os));
 				panel.replaceChildren(
 					h('p', 'c-pair-step', s.pairPaste),
-					h('div', 'c-cmd-row c-cmd-big', h('code', 'c-cmd-text', command), copyButton(() => command, { copy: s.copy, copied: s.copied }, true, 'c-chip-btn')),
-					h('p', 'c-pair-hint', withCode(s.pairHint), ' ', s.pairInstalled, ' ', h('code', 'c-code c-installed', commands.installed)),
+					h('div', 'c-cmd-row c-cmd-big', h('code', 'c-cmd-text', command), h('div', 'c-cmd-acts', copyButton(() => command, { copy: s.copy, copied: s.copied }, true, 'c-chip-btn'), ...shareButton(command, s.pairShare))),
+					h('p', 'c-pair-hint', withCode(s.pairHint)),
+					h('p', 'c-pair-hint', s.pairInstalled, ' ', h('code', 'c-code c-installed', commands.installed)),
 				);
 			};
 			for (const [key, label] of [
