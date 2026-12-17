@@ -40,7 +40,7 @@
 
 ## 能做什么
 
-- **任何 [ACP](https://agentclientprotocol.com) agent。** Claude Code、Codex、goose、OpenCode、Grok Build、Antigravity、CodeBuddy Code、DeepSeek Harness 自动发现；其他的写进 `config.toml` 即可。
+- **任何 [ACP](https://agentclientprotocol.com) agent。** Claude Code、Codex、Antigravity、OpenCode、goose、Grok Build、DeepSeek Harness、WorkBuddy Code 自动发现；其他的写进 `config.toml` 即可。
 - **在浏览器里确认。** 页面会显示 agent 发出的授权请求。已配对页面可以切换权限模式，部分模式和已有放行规则允许操作直接执行。请只配对可信页面。
 - **多台电脑、多个 agent 同时跑**；刷新页面或断网后对话接着来（agent 默认等你两小时）。
 - **文件与隔离预览。** agent 做出来的图片、PDF、音视频、网页、3D 模型，在对话里直接打开。文件接口会过滤 `.env`、SSH 密钥等敏感路径；HTML、SVG、组件和 3D 模型运行在独立的 `preview.webacp.dev` 源下。agent 自身仍使用本机权限。

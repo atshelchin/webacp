@@ -473,9 +473,9 @@ wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
 ← {"jsonrpc":"2.0","id":3,"result":{"protocolVersion":1,"agentInfo":{"name":"@agentclientprotocol/claude-agent-acp","title":"Claude Agent","version":"0.115.0"},"agentCapabilities":{…}}}
 ```
 
-`_meta.webacp.cwd`（可选，0.3.3 起）：接下来会话要用的目录。它在共享目录或这个应用自己的目录里时，agent 进程就在这个目录里启动；否则从第一个共享目录启动。有些 agent（实测 CodeBuddy Code）执行 shell 命令时用的是进程所在的目录，而不是会话的 `cwd`，所以相对路径会落到别处。
+`_meta.webacp.cwd`（可选，0.3.3 起）：接下来会话要用的目录。它在共享目录或这个应用自己的目录里时，agent 进程就在这个目录里启动；否则从第一个共享目录启动。有些 agent（实测 WorkBuddy Code）执行 shell 命令时用的是进程所在的目录，而不是会话的 `cwd`，所以相对路径会落到别处。
 
-以 npm 包发布的 agent（Claude Code、Codex 的适配器，CodeBuddy Code）由设备自己安装并保持最新（0.3.4 起）：`webacp up` 启动后几秒就在后台装好，之后每 6 小时查一次新版本，在后台装到新的版本目录里，下一个会话起用新版本，正在跑的会话不受影响。所以启动一个 agent 通常只要零点几秒到一两秒。设备刚装上、包还没装好时，会先用 `npx` 启动：第一次可能要下载，最长约 2 分钟，界面上要有"正在启动"的状态。
+以 npm 包发布的 agent（Claude Code、Codex 的适配器，WorkBuddy Code）由设备自己安装并保持最新（0.3.4 起）：`webacp up` 启动后几秒就在后台装好，之后每 6 小时查一次新版本，在后台装到新的版本目录里，下一个会话起用新版本，正在跑的会话不受影响。所以启动一个 agent 通常只要零点几秒到一两秒。设备刚装上、包还没装好时，会先用 `npx` 启动：第一次可能要下载，最长约 2 分钟，界面上要有"正在启动"的状态。
 
 ### 3.4 会话、提示、取消
 
@@ -1056,7 +1056,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 
 - **先把 agent 关住，再让它干活。** 设备只能拒绝 agent 来**问**的操作；agent 不问就做的那些（用户自己放行过的命令和工具、它认为只读的命令），设备看不到。所以每个 agent 可以带一份"没人看着时怎么启动"的参数，任务开会话时放进 `session/new` 的 `_meta`（页面开的会话不带）。带了并且会话开成了，`last.contained` 就是 `true`。
   - 内置的 **Claude Code** 有这份参数：不读用户、项目、本地三处设置文件（里面的放行规则、钩子、插件都不生效，所以每个要许可的操作都会来问设备）；内置工具只留读、写、改、按名字找、按内容找这五个文件工具，没有 Shell、没有联网、没有子 agent；不接设备没给的 MCP 服务；文件工具在任何模式下都出不了会话目录。代价：登录状态不在设置文件里，不受影响，但靠设置文件里的 `apiKeyHelper` 或 `env` 认证的用法在任务里不生效；应用目录的 `CLAUDE.md` 不会自动读（目录的规矩照旧在第一条提示里）。
-  - 其他内置 agent（Codex、goose、OpenCode、CodeBuddy Code、DeepSeek Harness）没有：设备不知道它们的适配器有这样的入口。它们照样能跑任务，`contained` 是 `false`，问到设备的照样按下面的规则答，不问的按它们自己的规则。
+  - 其他内置 agent（Codex、goose、OpenCode、WorkBuddy Code、DeepSeek Harness）没有：设备不知道它们的适配器有这样的入口。它们照样能跑任务，`contained` 是 `false`，问到设备的照样按下面的规则答，不问的按它们自己的规则。
   - 设备主人自己加的 agent 可以在 `config.toml` 的 `[[agents]]` 里写 `unattended_meta = { … }`（一张表，原样放进 `_meta`）。
   - `<webacp-task>` 里的话跟着变：关住了的，说"别的事在这次运行里做不了或会被拒绝"；没关住的，说"别的事来问会被拒绝，不问也不许做，这次运行没有人看着"。后一句只是嘱咐，不是限制。
 - 开会话以后、发提示之前，设备先确认 agent 处在会询问的模式（Claude Code 的 `default`、Codex 的 `read-only` 等）：会话的回答里写着别的模式，或者没写而设备又没能在开会话时带上，就再设一次；设不上，这次运行记为 `failed`，什么都不让它做。

@@ -4,7 +4,7 @@ export const prerender = true;
 
 const BODY = `# webacp
 
-> Open, end-to-end encrypted protocol for driving the coding agents already on a user's computer (Claude Code, Codex, goose, OpenCode, and custom ACP agents) from any static web page, phone browser, or AI workflow. Zero open ports, zero VPNs, zero token billing on your server.
+> Open, end-to-end encrypted protocol for driving the coding agents already on a user's computer (Claude Code, Codex, Antigravity, OpenCode, goose, and custom ACP agents) from any static web page, phone browser, or AI workflow. Zero open ports, zero VPNs, zero token billing on your server.
 
 ## Architecture
 

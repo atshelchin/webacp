@@ -11,12 +11,12 @@ export interface InstallGuide {
 const guides: Record<string, InstallGuide> = {
 	claude: { site: 'https://docs.anthropic.com/en/docs/claude-code', command: 'npm i -g @anthropic-ai/claude-code', note: 'Then run `claude` once to sign in.' },
 	codex: { site: 'https://github.com/openai/codex', command: 'npm i -g @openai/codex', note: 'Then run `codex login`.' },
-	goose: { site: 'https://block.github.io/goose/', note: 'Install goose, then run `goose configure`.' },
-	opencode: { site: 'https://opencode.ai', command: 'npm i -g opencode-ai' },
-	grok: { site: 'https://x.ai', note: 'Install the Grok Build CLI, then sign in.' },
 	antigravity: { site: 'https://antigravity.google', note: 'Install Antigravity, then sign in.' },
-	codebuddy: { site: 'https://www.codebuddy.ai', note: 'Install CodeBuddy Code, run it once, then type `/login`.' },
+	opencode: { site: 'https://opencode.ai', command: 'npm i -g opencode-ai' },
+	goose: { site: 'https://block.github.io/goose/', note: 'Install goose, then run `goose configure`.' },
+	grok: { site: 'https://x.ai', note: 'Install the Grok Build CLI, then sign in.' },
 	deepseek: { site: 'https://www.deepseek.com', note: 'Install DeepSeek Harness, then sign in.' },
+	codebuddy: { site: 'https://www.workbuddy.ai', command: 'npm i -g @tencent-ai/codebuddy-code', note: 'Install WorkBuddy Code (formerly CodeBuddy Code), run `codebuddy` once, then type `/login`.' },
 };
 
 /** How to install `id` on the computer, or a plain note for unknown agents. */

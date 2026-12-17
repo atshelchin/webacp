@@ -44,8 +44,8 @@ connects out to a relay, so a browser can reach the agent from anywhere, and not
 
 ## What you get
 
-- **Any [ACP](https://agentclientprotocol.com) agent.** Claude Code, Codex, goose, OpenCode, Grok Build, Antigravity,
-  CodeBuddy Code and DeepSeek Harness are found automatically; add any other in `config.toml`.
+- **Any [ACP](https://agentclientprotocol.com) agent.** Claude Code, Codex, Antigravity, OpenCode, goose, Grok Build,
+  DeepSeek Harness and WorkBuddy Code are found automatically; add any other in `config.toml`.
 - **Permission prompts in the browser.** A paired page can switch agent modes. Some modes and existing allow rules let actions run without asking. Pair only pages you trust.
 - **Several computers, several agents at once**, and conversations that survive a page reload or a dropped
   connection (the agent waits for you, two hours by default).

@@ -156,7 +156,7 @@ try {
 	assert.equal(await page.evaluate(() => localStorage.getItem('webacp.relay')), 'ws://127.0.0.1:5281');
 	assert.equal(await page.evaluate(() => window.historyChannels.size), 1);
 	await page.getByRole('link', { name: 'webacp', exact: true }).click();
-	const demo = page.getByRole('link', { name: 'Open App' });
+	const demo = page.getByRole('link', { name: 'Open Workspace' });
 	await demo.waitFor();
 	assert.equal(await page.evaluate(() => window.historyChannels.size), 0);
 	await demo.click();

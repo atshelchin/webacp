@@ -271,10 +271,7 @@ pub fn builtin() -> Vec<AgentSpec> {
                 &[],
             )
         },
-        AgentSpec {
-            env: vec![("GOOSE_MODE".into(), "approve".into())],
-            ..spec("goose", "goose", "goose", &["acp"])
-        },
+        spec("antigravity", "Antigravity", "agy", &["acp"]),
         AgentSpec {
             env: vec![
                 ("OPENCODE_PERMISSION".into(), OPENCODE_ASK_PERMISSION.into()),
@@ -282,10 +279,15 @@ pub fn builtin() -> Vec<AgentSpec> {
             ],
             ..spec("opencode", "OpenCode", "opencode", &["acp"])
         },
+        AgentSpec {
+            env: vec![("GOOSE_MODE".into(), "approve".into())],
+            ..spec("goose", "goose", "goose", &["acp"])
+        },
         spec("grok", "Grok Build", "grok", &["agent", "stdio"]),
-        spec("antigravity", "Antigravity", "agy", &["acp"]),
-        // Tencent's CodeBuddy Code, the standalone CLI (WorkBuddy's bundled
-        // copy only runs inside WorkBuddy: it gets its login from the app).
+        deepseek_harness(),
+        // Tencent's WorkBuddy Code (formerly CodeBuddy Code), the standalone CLI
+        // (`@tencent-ai/codebuddy-code`; WorkBuddy's bundled desktop copy only
+        // runs inside WorkBuddy: it gets its login from the app).
         // It needs one login in a terminal (`npx -y @tencent-ai/codebuddy-code`,
         // then /login); until then `session/new` answers "Authentication
         // required".
@@ -301,13 +303,12 @@ pub fn builtin() -> Vec<AgentSpec> {
             },
             ..npm(
                 "codebuddy",
-                "CodeBuddy Code",
+                "WorkBuddy Code",
                 "@tencent-ai/codebuddy-code",
                 "codebuddy",
                 &["--acp"],
             )
         },
-        deepseek_harness(),
     ]
 }
 

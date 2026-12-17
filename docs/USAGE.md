@@ -51,14 +51,14 @@ webacp finds these by itself (their command on `PATH`, their settings folder, or
 |---|---|---|
 | Claude Code | `npx @agentclientprotocol/claude-agent-acp` | `default` |
 | Codex | `npx @agentclientprotocol/codex-acp` | `read-only` |
-| goose | `goose acp` | `approve` |
-| OpenCode | `opencode acp` | ask for shell and edits |
-| Grok Build | `grok agent stdio` | the agent's own |
 | Antigravity | `agy acp` | the agent's own |
-| CodeBuddy Code | `npx -y @tencent-ai/codebuddy-code --acp` (log in once in a terminal: run it without `--acp`, then `/login`; WorkBuddy's bundled copy only runs inside WorkBuddy) | `default` (Always Ask) |
+| OpenCode | `opencode acp` | ask for shell and edits |
+| goose | `goose acp` | `approve` |
+| Grok Build | `grok agent stdio` | the agent's own |
 | DeepSeek Harness | `dsh --profile acp` (on macOS, from the app when `dsh` is not on `PATH`); without `DEEPSEEK_API_KEY`, sessions use the DeepSeek account signed in to the app | sandbox `read-only`: it asks before changes |
+| WorkBuddy Code (formerly CodeBuddy Code) | `npx -y @tencent-ai/codebuddy-code --acp` (log in once in a terminal: run it without `--acp`, then `/login`; WorkBuddy's bundled copy only runs inside WorkBuddy) | `default` (Always Ask) |
 
-Agents published as npm packages (Claude Code's and Codex's adapters, CodeBuddy Code) are installed by webacp in `~/.config/webacp/agents/` and kept up to date in the background, so a session starts in about a second instead of waiting for `npx` to check for, and download, a new version (measured: 159 s for CodeBuddy Code the morning after a release). Until one is installed, it starts through `npx`. `webacp agents` shows the installed versions.
+Agents published as npm packages (Claude Code's and Codex's adapters, WorkBuddy Code) are installed by webacp in `~/.config/webacp/agents/` and kept up to date in the background, so a session starts in about a second instead of waiting for `npx` to check for, and download, a new version (measured: 159 s for WorkBuddy Code the morning after a release). Until one is installed, it starts through `npx`. `webacp agents` shows the installed versions.
 
 Add any other ACP agent in `config.toml`:
 
