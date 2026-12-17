@@ -157,7 +157,10 @@ try {
   await talk(page, pcmOf(english), { speed: 8 });
   await talk(page, room(1.6), { speed: 8 });
   await sleep(1000);
-  check(!page.heard.some((m) => m.method.startsWith("_webacp/voice/")), "after hanging up, nothing is heard");
+  check(!page.heard.some((m) => m.method.startsWith("_webacp/voice/") && m.method !== "_webacp/voice/ended"), "after hanging up, nothing is heard");
+  // Audio with no call: the page is told there is none (so a page that thinks it is in one calls again), not often.
+  const told = page.heard.filter((m) => m.method === "_webacp/voice/ended");
+  check(told.length >= 1 && told.length <= 2, `audio with no call is answered by voice/ended, now and then (${told.length}×)`);
 } finally {
   up.kill();
   await sleep(300);
