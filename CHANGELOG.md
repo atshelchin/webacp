@@ -4,6 +4,17 @@ What changed in each release of webacp (the `webacp` command, the relay and the 
 
 ## [Unreleased]
 
+### Added
+- Calls end a turn early when its words sound finished: at 30% of the chosen pause for a plain question, at 50% for a finished sentence (end of speech to first reply audio 2.0 s → 0.86 s on the bench). While someone talks, the words heard so far go to the page (`_webacp/voice/partial`).
+- Dictation: `_webacp/voice/call {dictate: true}` gives the words back as text (`heard {dictated: true}`) and never prompts the agent; devices list `voice-dictate` in `_webacp/info.features`. The demo's microphone dictates into the message box; voice messages moved beside the paperclip (desktop) and into the + sheet (phones).
+- Audio on a connection with no call is answered with `_webacp/voice/ended` (at most every 2 s), so a page still in a call after webacp restarted calls again.
+- The site can be added to a phone's home screen (web manifest, icons).
+
+### Changed
+- Phones: the voice call is a full-screen view (an orb following both voices, live captions, mute / end / show the conversation), settings a bottom sheet; the call keeps the screen on and comes back after the microphone stops, a reconnect or a webacp restart.
+- Phones: agents, conversation actions and settings are sheets and full-screen lists; no keyboard hints on touch; 44 px touch targets; tables scroll instead of breaking words; long messages fold; pairing leads with scanning the QR code.
+- A reply's first synthesis batch is its first piece alone: first sound for Japanese, Korean, Russian and French 850 → 450 ms.
+
 ## [0.11.0] - 2026-12-17
 
 Includes all protocol, GenUI, security, and performance work previously staged under Unreleased, plus voice call, streaming TTS, keyboard guard, document preview, and zero-signup onboarding improvements:
