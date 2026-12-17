@@ -1078,7 +1078,9 @@ fn detect_script_lang(text: &str, hint: Option<&str>) -> Option<String> {
 
 fn is_stt_noise_artifact(text: &str) -> bool {
     let t = text.trim();
-    (t.starts_with('[') && t.ends_with(']'))
+    // Only punctuation ("." for a noise): no words at all.
+    !t.chars().any(char::is_alphanumeric)
+        || (t.starts_with('[') && t.ends_with(']'))
         || (t.starts_with('(') && t.ends_with(')'))
         || (t.starts_with('*') && t.ends_with('*') && t.len() <= 24)
 }
@@ -1915,5 +1917,15 @@ mod tests {
         c.queue.push_back(("可以".into(), Some("zh".into())));
         assert_eq!(c.unqueue(), 1);
         assert!(c.flush().is_empty());
+    }
+
+    #[test]
+    fn a_recognizers_punctuation_alone_is_nothing() {
+        for t in [".", "。", "…", " ? ", "[noise]"] {
+            assert!(is_stt_noise_artifact(t), "{t:?}");
+        }
+        for t in ["好", "OK.", "3"] {
+            assert!(!is_stt_noise_artifact(t), "{t:?}");
+        }
     }
 }
