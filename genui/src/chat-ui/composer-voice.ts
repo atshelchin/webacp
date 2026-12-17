@@ -157,9 +157,16 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 	const mute = callButton('mic', s.voiceMute, () => cv.voice.toggleMute(), 'c-call-btn c-call-mute', 26);
 	const stageMain = callButton('square', s.voiceInterrupt, primary, 'c-call-btn c-call-main', 26);
 	const end = iconButton('phone', s.voiceEnd, o.hangUp, 'c-call-btn c-call-end', 26);
+	// Something the agent put in the conversation meanwhile (a block to look at or use): one tap away.
+	const showNew = h('button', 'c-call-new', icon('sparkles', { size: 15 }), h('span', 'c-call-new-text'));
+	showNew.type = 'button';
+	showNew.hidden = true;
+	showNew.addEventListener('click', () => setFolded(true));
+	const blocks = () => cv.items.peek().reduce((n, i) => n + (i.kind === 'ui' ? 1 : 0), 0);
+	let seenBlocks = blocks();
 	const labelled = (b: HTMLButtonElement) => h('div', 'c-call-ctl', b, h('span', 'c-call-ctl-label'));
 	const controls = h('div', 'c-call-controls', labelled(mute), labelled(stageMain), labelled(end));
-	stage.append(top, h('div', 'c-call-center', bigOrb, words), ask, controls);
+	stage.append(top, h('div', 'c-call-center', bigOrb, words), showNew, ask, controls);
 	stage.addEventListener('keydown', (e) => {
 		if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
 		if (e.key === 'Escape') o.hangUp();
@@ -184,6 +191,8 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 	};
 	function setFolded(on: boolean) {
 		folded = on;
+		// Folded to read the conversation: what is in it now has been seen.
+		if (on) (seenBlocks = blocks()), (showNew.hidden = true);
 		placeStage();
 	}
 	phone.addEventListener('change', placeStage);
@@ -378,6 +387,9 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 			voiceRow.toggleAttribute('data-error', phase === 'error');
 			voiceRow.toggleAttribute('data-silent', silent && !busy);
 			paintAsk();
+			const fresh = blocks() - seenBlocks;
+			showNew.hidden = fresh <= 0 || !ask.hidden;
+			if (fresh > 0) setText(showNew.lastElementChild as HTMLElement, t(s.voiceNewInChat, { agent }));
 			placeStage();
 		},
 	};

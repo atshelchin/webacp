@@ -1532,6 +1532,8 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 }
 @media (max-width: 700px) {
 	.c-voicebar { gap: 10px; padding: 4px 2px 2px 6px; }
+	.c-vb-status { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+	.c-vb-caption { font-size: 14px; -webkit-line-clamp: 1; }
 	.c-orb-sm { width: 34px; }
 	.c-vb-main span { display: none; }
 	.c-vb-main { width: 44px; padding: 0; }
@@ -1585,6 +1587,10 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 .c-call-caption { display: -webkit-box; margin: 0; overflow: hidden; font-size: 21px; font-weight: 500; line-height: 1.45; letter-spacing: -0.01em; text-wrap: balance; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow-wrap: anywhere; }
 .c-call-caption[data-you] { color: var(--color-muted); }
 .c-call-caption:empty { display: none; }
+.c-call-new { display: flex; align-items: center; justify-content: center; gap: 8px; align-self: center; max-width: calc(100% - 32px); min-height: 44px; margin: 0 16px 10px; padding: 0 18px; border: 1px solid var(--c-line); border-radius: 22px; background: var(--c-raise); color: var(--color-foreground); font: inherit; font-size: 14.5px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.06); cursor: pointer; animation: c-call-in 280ms var(--ease) both; }
+.c-call-new[hidden] { display: none; }
+.c-call-new > svg { flex: none; color: var(--color-primary); }
+.c-call-new-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-call-ask { margin: 0 16px 8px; padding: 14px 16px 12px; border: 1px solid var(--c-line); border-radius: 20px; background: var(--c-raise); box-shadow: 0 8px 28px rgb(0 0 0 / 0.08); }
 .c-call-ask[hidden] { display: none; }
 .c-call[data-open]:has(.c-call-ask:not([hidden])) .c-orb-lg { width: min(32vw, 18vh, 140px); }

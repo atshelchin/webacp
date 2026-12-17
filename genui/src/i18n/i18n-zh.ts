@@ -238,6 +238,7 @@ export const zh: Strings = {
 	voiceUnmute: '取消静音',
 	voiceEnd: '结束语音对话',
 	voiceHangUp: '挂断',
+	voiceNewInChat: '对话里有新内容 · 查看',
 	voiceWaitsForYou: '{agent} 在等你同意',
 	voiceShowChat: '查看对话',
 	voiceBackToCall: '回到通话',

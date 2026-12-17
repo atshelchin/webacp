@@ -463,11 +463,16 @@ await runChatPage({
 				assert(await T('document.querySelector(".c-call-end").getBoundingClientRect().bottom <= 640'), 'hang-up below the screen');
 				if (shots) await page.screenshot(join(shots, 'phone320-muted.png'));
 			}
+			// The agent draws a block meanwhile: the call screen says so, one tap away.
+			await T(`void T.c().send('!tool ui_render ' + JSON.stringify({ document: { version: 1, id: 'during-call', revision: 1, state: {}, root: { id: 'r', type: 'text', text: 'A block' } } }))`);
+			await page.waitFor('T.visible(".c-call .c-call-new") === 1', 'the call says there is something new');
+			if (shots) await page.screenshot(join(shots, `${tag}-new-in-chat.png`));
 			await press(page, '.c-call-fold');
 			await page.waitFor('!T.visible(".c-call[data-open]") && T.visible(".c-voicebar .c-vb-expand")', 'folded into the message box');
 			if (shots) await page.screenshot(join(shots, `${tag}-folded.png`));
 			await press(page, '.c-vb-expand');
 			await page.waitFor('T.visible(".c-call[data-open]")', 'back to the call');
+			assert(await T('T.visible(".c-call .c-call-new") === 0'), 'seen: no longer offered');
 			await page.waitFor(`(() => {
 				const {x, y} = T.box(".c-call-end");
 				return !!document.elementFromPoint(x, y)?.closest(".c-call-end");
