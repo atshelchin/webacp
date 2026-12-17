@@ -8,6 +8,11 @@ import { loadTranscript, saveTranscript } from './transcripts.ts';
 import type { DeviceInfo, Item, Restored } from './types.ts';
 import { ChatPart, loadJson, nextId, saveJson } from './util.ts';
 
+/** The answer kept for a permission request still open when the page went away. */
+export const RELOADED = 'webacp:reloaded';
+/** What earlier versions kept instead. */
+const LEGACY_RELOADED = 'No answer (the page was reloaded)';
+
 export class Keeping extends ChatPart {
 	#saveTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -63,7 +68,9 @@ export class Keeping extends ChatPart {
 		const items = (kept.items as any[]).map((item) => {
 			const copy = { ...item, id: nextId() };
 			delete copy.rpcId;
-			if (copy.kind === 'permission' && !copy.answer) copy.answer = 'No answer (the page was reloaded)';
+			// Not answered before the page went: closed here, shown as such (not as a choice anyone made); a request
+			// the agent still waits on comes again as a live card, which takes its place (Thread.svelte).
+			if (copy.kind === 'permission' && (!copy.answer || copy.answer === LEGACY_RELOADED)) copy.answer = RELOADED;
 			if (copy.kind === 'form' && copy.values === undefined) copy.values = null;
 			if (copy.kind === 'device' && !copy.outcome) copy.outcome = 'expired';
 			if (copy.kind === 'user' && copy.audio?.data) {

@@ -46,7 +46,7 @@ async function demoComponents() {
 			setup(builder) {
 				builder.onLoad({ filter: /\.css$/ }, ({ path, suffix }) =>
 					suffix === '?raw' ? { contents: readFileSync(path, 'utf8'), loader: 'text' } : undefined);
-				builder.onLoad({ filter: /(ShareTree|FolderPicker|FolderNav|Spinner|LoadingDots|Thread|Composer|AttachmentPreview|ToolRow|DeviceCard|VoiceBubble|VoicePanel|VoiceBar|WidgetFrame)\.svelte$/ }, ({ path }) => ({
+				builder.onLoad({ filter: /(ShareTree|FolderPicker|FolderNav|Spinner|LoadingDots|Thread|Composer|AttachmentPreview|ToolRow|DeviceCard|PermissionCard|VoiceBubble|VoicePanel|VoiceBar|WidgetFrame)\.svelte$/ }, ({ path }) => ({
 					contents: compile(readFileSync(path, 'utf8'), { filename: path, css: 'injected' }).js.code
 				}));
 				builder.onLoad({ filter: /chat\.svelte\.ts$/ }, () => ({ contents: "export { message } from './util.ts'" }));
@@ -438,4 +438,37 @@ test('a widget keeps input across code view and redraws an offscreen canvas when
 	assert.equal(await frame.locator('canvas[data-painted]').getAttribute('data-painted'), '255', 'a pixel was drawn in the layout event');
 	assert.equal(await input.inputValue(), 'unsaved');
 	assert.equal(await ticks(), 2, 'the loop resumes even before the visibility report');
+});
+
+// A pending request kept over a reload is shown as not answered (not as a choice); asked again live, only the live card shows.
+// A long message of the person's shows its first lines and opens on a tap.
+test('a request left open by a reload gives way to the live one, and long messages open on a tap', async (t) => {
+	const page = await componentPage(t);
+	if (!page) return;
+	await page.evaluate(() => {
+		const option = { optionId: 'y', kind: 'allow_once', name: 'Allow' };
+		window.showChat({
+			status: 'online', agentId: 'test', cwd: '/project', busy: false,
+			queued: [], waitingPermissions: [], configOptions: [], waitingCards: [],
+			items: [
+				{ kind: 'user', id: 1, text: Array.from({ length: 14 }, (_, i) => `Line ${i + 1}`).join('\n') },
+				{ kind: 'permission', id: 2, rpcId: 1, callId: 'c1', title: 'Edit a.txt', options: [option], answer: 'webacp:reloaded' },
+				{ kind: 'permission', id: 3, rpcId: 2, callId: 'c2', title: 'Edit b.txt', options: [option], answer: 'No answer (the page was reloaded)' },
+				{ kind: 'permission', id: 4, rpcId: 9, callId: 'c1', title: 'Edit a.txt', options: [option] }
+			]
+		});
+	});
+	const expired = page.locator('.answered.expired');
+	assert.equal(await expired.count(), 1, 'c1 is asked again live: only the live card');
+	assert.match(await expired.innerText(), /Edit b\.txt[^]*Not answered: the page was reloaded/);
+	assert.doesNotMatch(await expired.innerText(), /You chose/);
+	assert.equal(await page.locator('.demo-request').count(), 1);
+
+	const bubble = page.locator('.user .bubble');
+	const clamped = await bubble.evaluate((b) => b.clientHeight);
+	assert.ok(await bubble.evaluate((b) => b.classList.contains('clamped')));
+	await page.getByRole('button', { name: 'Show more' }).click();
+	assert.ok((await bubble.evaluate((b) => b.clientHeight)) > clamped, 'opened past its first lines');
+	await page.getByRole('button', { name: 'Show less' }).click();
+	assert.equal(await bubble.evaluate((b) => b.clientHeight), clamped);
 });

@@ -20,6 +20,7 @@
 	import ImageViewer from '../files/ImageViewer.svelte';
 	import AttachmentPreview from '../ui/AttachmentPreview.svelte';
 	import { atLeast } from '../chat/util.ts';
+	import { RELOADED } from '../chat/keeping.svelte.ts';
 	import type { SentAttachment } from '../chat/types.ts';
 	import {
 		attachmentBadgeLabel,
@@ -49,6 +50,20 @@
 	let activeTurnCursor = $state(-1);
 	let flashTimer: ReturnType<typeof setTimeout> | undefined;
 	const t = $derived(ui($lang).thread);
+	/** Long messages of the person's, opened past their first lines. */
+	let openUsers = $state<Record<number, boolean>>({});
+	const isLong = (text: string) => text.length > 480 || text.split('\n').length > 8;
+	/** A narrow screen: the turns pill would sit on the text, so it shows only while scrolling. */
+	let narrow = $state(typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches);
+	let scrolling = $state(false);
+	let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		const query = window.matchMedia('(max-width: 640px)');
+		const update = () => (narrow = query.matches);
+		query.addEventListener('change', update);
+		return () => query.removeEventListener('change', update);
+	});
+	const turnNavShown = $derived(!narrow || outlineOpen || (scrolling && !atBottom));
 
 	const userTurns = $derived.by(() => {
 		const out: { id: number; index: number; label: string }[] = [];
@@ -88,8 +103,12 @@
 	const displayRows = $derived.by((): DisplayRow[] => {
 		const list = chat.items;
 		const out: DisplayRow[] = [];
+		// A request left open by a reload, asked again live: only the live card shows.
+		const live = new Set<string>();
+		for (const it of list) if (it.kind === 'permission' && it.callId && !isReloaded(it.answer)) live.add(it.callId);
 		for (let idx = 0; idx < list.length; idx++) {
 			const it = list[idx];
+			if (it.kind === 'permission' && it.callId && isReloaded(it.answer) && live.has(it.callId)) continue;
 			if (it.kind === 'tool' && it.status === 'completed') {
 				let end = idx + 1;
 				while (end < list.length && list[end].kind === 'tool' && (list[end] as ToolItem).status === 'completed') {
@@ -105,6 +124,9 @@
 		}
 		return out;
 	});
+	function isReloaded(answer: string | undefined) {
+		return answer === RELOADED || answer === 'No answer (the page was reloaded)';
+	}
 	async function copyMessage(id: number, text: string) {
 		try {
 			await navigator.clipboard.writeText(text);
@@ -226,6 +248,9 @@
 	function onScroll() {
 		if (!scroller) return;
 		atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+		scrolling = true;
+		if (scrollTimer) clearTimeout(scrollTimer);
+		scrollTimer = setTimeout(() => (scrolling = false), 1800);
 	}
 	function toBottom() {
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
@@ -277,7 +302,7 @@
 <svelte:window onkeydown={onKey} />
 <div class="scroller" bind:this={scroller} onscroll={onScroll}>
 	{#if userTurns.length >= 2}
-		<div class="turn-nav-host">
+		<div class="turn-nav-host" class:hidden={!turnNavShown}>
 			<div class="turn-nav-wrap">
 				<button
 					type="button"
@@ -390,12 +415,19 @@
 						</div>
 					{/if}
 					{#if item.audio}<VoiceBubble url={item.audio.url} seconds={item.audio.seconds} />{/if}
-					{#if item.text}<div class="bubble">{item.text}</div>{/if}
+					{#if item.text}
+						{@const long = isLong(item.text)}
+						<div class="bubble" class:clamped={long && !openUsers[item.id]}>{item.text}</div>
+						{#if long}
+							<button type="button" class="more" aria-expanded={!!openUsers[item.id]} onclick={() => (openUsers[item.id] = !openUsers[item.id])}>{openUsers[item.id] ? t.showLess : t.showMore}</button>
+						{/if}
+					{/if}
 					{#if item.segments && item.segments.some((s) => !s.main)}
 						<div class="speaker-segments" aria-label={t.otherVoicesLabel} title={t.otherVoicesTitle}><span class="ignored">{t.otherVoicesText}</span></div>
 					{/if}
 					{#if item.text}
 						<div class="user-actions">
+							{#if copiedId === item.id}<span class="copied-note" role="status">{t.copiedNote}</span>{/if}
 							<button class="demo-action" onclick={() => copyMessage(item.id, item.text)} aria-label={t.copyUser} title={t.copyUser}><Icon name={copiedId === item.id ? 'check' : 'copy'} size={14} /></button>
 							{#if onreuse}
 								<button class="demo-action" onclick={() => onreuse(item.text)} aria-label={t.reuseUser} title={t.reuseUser}><Icon name="pencil" size={14} /></button>
@@ -411,6 +443,7 @@
 					<div class="msg-actions">
 						<button class="demo-action" onclick={() => copyMessage(item.id, item.text)} aria-label={t.copyReply} title={t.copyTitle}><Icon name={copiedId === item.id ? 'check' : 'copy'} size={15} /></button>
 						<button class="demo-action" class:on={chat.speakingId === item.id} onclick={() => chat.readAloud(item)} aria-label={chat.speakingId === item.id ? t.stopReading : t.readAloud} title={chat.speakingId === item.id ? t.stopReading : t.readAloud}><Icon name={chat.speakingId === item.id ? 'stop' : 'speaker'} size={15} /></button>
+						{#if copiedId === item.id}<span class="copied-note" role="status">{t.copiedNote}</span>{/if}
 					</div>
 					{/if}
 				</div>
@@ -451,13 +484,16 @@
 		{#if starting}<div class="working"><LoadingDots /> {t.startingAgent(chat.agent?.name ?? 'Agent')}</div>
 		{:else if chat.busy && !chat.waitingPermissions.length}<div class="working"><LoadingDots /></div>{/if}
 	</div>
+	<!-- Held at the scroller's foot, just above the message box whatever its height. -->
+	{#if !atBottom}
+		<div class="bottom-host">
+			<button class="to-bottom" class:streaming={chat.busy} onclick={toBottom} aria-label={t.jumpLatest}>
+				{#if chat.busy}<span class="sb-dot" aria-hidden="true"></span><span class="sb-label">{t.streamingBelow}</span>{/if}
+				<Icon name="arrow-down" size={16} />
+			</button>
+		</div>
+	{/if}
 </div>
-{#if !atBottom}
-	<button class="to-bottom" class:streaming={chat.busy} onclick={toBottom} aria-label={t.jumpLatest}>
-		{#if chat.busy}<span class="sb-dot" aria-hidden="true"></span><span class="sb-label">{t.streamingBelow}</span>{/if}
-		<Icon name="arrow-down" size={16} />
-	</button>
-{/if}
 {#if viewing}<ImageViewer src={viewing.src} alt={viewing.alt} onclose={() => (viewing = null)} />{/if}
 {#if previewAtt}
 	<AttachmentPreview
@@ -516,6 +552,11 @@
 	.turn-nav-wrap {
 		position: relative;
 		pointer-events: auto;
+		transition: opacity 180ms ease;
+	}
+	.turn-nav-host.hidden .turn-nav-wrap {
+		opacity: 0;
+		pointer-events: none;
 	}
 	.turn-pill {
 		all: unset;
@@ -753,7 +794,7 @@
 		font-size: 12.5px;
 	}
 	.speaker-segments .ignored {
-		color: var(--faint);
+		color: var(--muted);
 	}
 	.bubble {
 		max-width: 75%;
@@ -764,6 +805,38 @@
 		overflow-wrap: anywhere;
 		line-height: 1.6;
 		font-size: 15.5px;
+	}
+	/* Eight lines and a fade (a line clamp let part of a ninth show in the bubble's padding). */
+	.bubble.clamped {
+		max-height: calc(1.6em * 8 + 20px);
+		overflow: hidden;
+		mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent calc(100% - 4px));
+		-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent calc(100% - 4px));
+	}
+	.more {
+		all: unset;
+		cursor: pointer;
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--accent);
+		padding: 2px 6px;
+		border-radius: 6px;
+	}
+	.more:focus-visible {
+		outline: 2px solid var(--accent);
+	}
+	.copied-note {
+		align-self: center;
+		font-size: 12.5px;
+		color: var(--muted);
+		padding: 0 4px;
+		animation: note-in 140ms ease-out;
+	}
+	@keyframes note-in {
+		from {
+			opacity: 0;
+			transform: translateY(2px);
+		}
 	}
 	.agent {
 		font-size: 15.5px;
@@ -792,6 +865,33 @@
 		.msg-actions,
 		.user-actions {
 			opacity: 1;
+		}
+	}
+	/* Fingers: each action a whole 44px square; the icons stay where they were. */
+	@media (hover: none) and (pointer: coarse) {
+		.msg-actions,
+		.user-actions {
+			gap: 0;
+			margin-top: 0;
+		}
+		.msg-actions {
+			margin-left: -12px;
+		}
+		.user-actions {
+			margin: -6px -12px -6px 0;
+		}
+		.msg-actions .demo-action,
+		.user-actions .demo-action {
+			min-width: 44px;
+			min-height: 44px;
+			padding: 0;
+			display: grid;
+			place-items: center;
+			box-sizing: border-box;
+		}
+		.more {
+			padding: 12px 8px;
+			margin: -8px 0;
 		}
 	}
 	.msg-actions button.on:not(:hover) {
@@ -832,23 +932,33 @@
 		font-size: 13.5px;
 		min-height: 24px;
 	}
+	.bottom-host {
+		position: sticky;
+		bottom: 14px;
+		height: 0;
+		display: flex;
+		justify-content: center;
+		pointer-events: none;
+		z-index: 4;
+	}
 	.to-bottom {
-		position: absolute;
-		left: 50%;
-		transform: translateX(-50%);
-		bottom: 150px;
-		min-width: 34px;
-		height: 34px;
+		pointer-events: auto;
+		transform: translateY(-100%);
+		min-width: 36px;
+		height: 36px;
 		border-radius: 999px;
 		padding: 0;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		gap: 6px;
-		background: var(--bg);
+		background: color-mix(in srgb, var(--bg) 88%, transparent);
+		backdrop-filter: blur(8px);
+		-webkit-backdrop-filter: blur(8px);
 		color: var(--text);
 		border: 1px solid var(--line);
 		box-shadow: var(--shadow);
+		cursor: pointer;
 	}
 	.to-bottom.streaming {
 		padding: 0 12px;
@@ -918,7 +1028,8 @@
 			max-width: 200px;
 		}
 		.to-bottom {
-			bottom: 110px;
+			min-width: 40px;
+			height: 40px;
 		}
 	}
 </style>

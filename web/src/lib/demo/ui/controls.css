@@ -24,16 +24,26 @@
 	padding: 5px;
 	border-radius: 6px;
 }
-.demo-icon:hover,
-.demo-action:hover {
+/* Only where there is a pointer that hovers: on touch, a tapped button would stay grey. */
+@media (hover: hover) {
+	.demo-icon:hover,
+	.demo-action:hover {
+		background: var(--hover);
+		color: var(--text);
+	}
+}
+.demo-icon:active,
+.demo-action:active {
 	background: var(--hover);
 	color: var(--text);
 }
 .demo-link {
 	font-size: 13px;
 }
-.demo-link:hover {
-	color: var(--text);
+@media (hover: hover) {
+	.demo-link:hover {
+		color: var(--text);
+	}
 }
 .demo-round {
 	width: 36px;

@@ -291,4 +291,25 @@
 		min-height: 90px;
 		align-items: center;
 	}
+	/* Fingers: the buttons are always there, so they get a row of their own above the diagram (floating, they
+	   covered its first node), each big enough to hit. */
+	@media (hover: none) and (pointer: coarse) {
+		.diagram {
+			flex-direction: column;
+			align-items: safe center;
+			padding-top: 8px;
+		}
+		.mmd-bar {
+			position: static;
+			align-self: flex-end;
+			margin: 0 -8px 8px 0;
+			gap: 6px;
+		}
+		.mmd-bar button {
+			min-height: 40px;
+			padding: 0 12px;
+			font-size: 13px;
+			border-radius: 10px;
+		}
+	}
 </style>

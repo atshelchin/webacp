@@ -194,15 +194,26 @@
 		overflow-x: auto;
 		font-size: 0.94em;
 	}
+	/* Cells keep their words whole (the table scrolls sideways instead): `anywhere` above would let a narrow
+	   screen squeeze a column to one letter per line. A cell wraps at about 22em; a long URL still breaks. */
 	.md :global(th),
 	.md :global(td) {
 		border: 1px solid var(--line);
 		padding: 6px 12px;
 		text-align: left;
+		vertical-align: top;
+		overflow-wrap: break-word;
+		word-break: normal;
+		max-width: 22em;
 	}
 	.md :global(th) {
 		background: var(--panel);
 		font-weight: 600;
+		white-space: nowrap;
+	}
+	.md :global(table) {
+		-webkit-overflow-scrolling: touch;
+		overscroll-behavior-x: contain;
 	}
 	.md :global(.code) {
 		margin: 0 0 14px;
@@ -272,6 +283,28 @@
 	}
 	.md :global(.expand-code:hover) {
 		color: var(--code-fg);
+	}
+	/* Fingers: the code's buttons are a whole 44px tall, not a 12px line of text. */
+	@media (hover: none) and (pointer: coarse) {
+		.md :global(.code-head) {
+			padding: 0 2px 0 14px;
+		}
+		.md :global(.code-btns) {
+			gap: 0;
+		}
+		.md :global(.copy-code),
+		.md :global(.wrap-code) {
+			display: inline-flex;
+			align-items: center;
+			min-height: 44px;
+			padding: 0 12px;
+			font-size: 13px;
+		}
+		.md :global(.expand-code) {
+			min-height: 44px;
+			padding: 12px;
+			font-size: 13px;
+		}
 	}
 	/* highlight.js tokens */
 	.md :global(.hljs-keyword),
