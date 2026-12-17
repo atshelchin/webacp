@@ -205,7 +205,7 @@
 				</button>
 				<button type="button" class="way" onclick={() => chat.beginPairing(chat.adding)} disabled={chat.signingIn}>
 					<Icon name="terminal" size={18} />
-					<span class="way-text"><strong>{chat.pairState === 'ended' ? t.connectAgain : t.connectPrimary}</strong><small>{t.cmdRowHint}</small></span>
+					<span class="way-text"><strong>{chat.pairState === 'ended' ? t.connectAgain : t.cmdRowTitle}</strong><small>{t.cmdRowHint}</small></span>
 					<Icon name="chevron-right" size={16} />
 				</button>
 			</div>

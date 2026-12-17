@@ -245,8 +245,9 @@
 				'你电脑上的编程 Agent，打开手机或网页就能用。代码就在你电脑里跑，直接用本机现成订阅；免注册、不用上云，不交第二份钱。',
 			nav: { demo: '工作台', pricing: '定价', github: 'GitHub' },
 			hero: {
-				h1Line1: '你电脑上的编程 Agent，',
-				h1Line2: '打开手机或网页就能用',
+				// U+200B: where a narrow screen may break the line (the CSS keeps the words whole).
+				h1Line1: '你电脑上的\u200b编程 Agent，',
+				h1Line2: '打开手机或网页\u200b就能用',
 				lead: '代码就在你电脑里跑，直接用本机现成订阅；免注册、不用上云，不交第二份钱。',
 				ctaPrimary: '打开工作台',
 				ctaSecondary: '安装 CLI ↓',
@@ -980,10 +981,13 @@
 		font-size: clamp(30px, 3.3vw, 46px);
 		line-height: 1.16;
 		letter-spacing: -0.02em;
+		word-break: keep-all;
 	}
 
 	.hero-copy h1 span {
 		display: block;
+		/* On a phone a line breaks into two of even length, not one word (or "用。") left on its own. */
+		text-wrap: balance;
 	}
 
 	.period {
@@ -1777,6 +1781,28 @@
 	@media (max-width: 460px) {
 		.nav-links a:nth-child(n + 2) {
 			display: none;
+		}
+	}
+
+	/* Touch: links and small buttons get a 44 px place to tap, looking the same. */
+	@media (hover: none) and (pointer: coarse) {
+		.nav-links a,
+		.lang-btn,
+		.foot-links a,
+		.copy-btn {
+			position: relative;
+		}
+		.nav-links a::after,
+		.lang-btn::after,
+		.foot-links a::after,
+		.copy-btn::after {
+			content: '';
+			position: absolute;
+			left: 50%;
+			top: 50%;
+			width: max(100%, 44px);
+			height: max(100%, 44px);
+			transform: translate(-50%, -50%);
 		}
 	}
 </style>
