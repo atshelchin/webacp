@@ -31,6 +31,8 @@ describe('foldThread', () => {
 		const running = (name: string) => it({ kind: 'tool', callId: `c${n}`, title: `webacp: ${name}`, status: 'in_progress', content: [], own: name });
 		const items = [user('quiz'), failed('ui_render'), own('ui_guide'), own('ui_render'), block('quiz', 'Quiz'), own('set_conversation_title'), tool('Write notes.md'), agent('Answer below.')];
 		expect(words(foldThread(items))).toEqual(['user', 'ui', 'tool', 'agent']);
+		// Claude Code loading its tools' definitions is its own bookkeeping.
+		expect(words(foldThread([user('hi'), tool('ToolSearch', 'other'), agent('Hello')]))).toEqual(['user', 'agent']);
 		// A failure never fixed in its turn, and a step still running, stay.
 		const later = [user('again'), failed('ui_render'), agent('I could not draw it.'), user('next'), running('ui_render')];
 		expect(words(foldThread(later))).toEqual(['user', 'tool', 'agent', 'user', 'tool']);

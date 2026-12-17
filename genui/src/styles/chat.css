@@ -1576,7 +1576,7 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 .c-call-title { display: flex; flex-direction: column; align-items: center; min-width: 0; line-height: 1.25; }
 .c-call-name { max-width: 100%; overflow: hidden; font-size: 15.5px; font-weight: 640; text-overflow: ellipsis; white-space: nowrap; }
 .c-call-time { color: var(--color-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.c-call-center { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: clamp(20px, 5vh, 40px); min-height: 0; padding: 0 28px; }
+.c-call-center { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: clamp(20px, 5vh, 40px); min-height: 0; overflow: hidden; padding: 8px 28px; }
 .c-orb-lg { width: min(56vw, 34vh, 240px); }
 .c-call-words { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; max-width: 30rem; min-height: 7.5em; text-align: center; }
 .c-call-status { margin: 0; color: var(--color-muted); font-size: 15px; font-weight: 560; }
@@ -1589,6 +1589,11 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 .c-call-ask[hidden] { display: none; }
 .c-call[data-open]:has(.c-call-ask:not([hidden])) .c-orb-lg { width: min(32vw, 18vh, 140px); }
 .c-call[data-open]:has(.c-call-ask:not([hidden])) .c-call-words { min-height: 0; }
+.c-call[data-open]:has(.c-call-ask:not([hidden])) .c-call-caption { display: none; }
+.c-call[data-open]:has(.c-call-ask:not([hidden])) .c-call-center { gap: 12px; }
+@media (max-height: 700px) {
+	.c-call[data-open]:has(.c-call-ask:not([hidden])) .c-orb-lg { width: 64px; }
+}
 .c-call-ask-head { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; color: var(--color-muted); font-size: 13.5px; }
 .c-call-ask-what { display: -webkit-box; margin: 0 0 12px; overflow: hidden; font-family: var(--font-mono); font-size: 14px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
 .c-call-ask-options { display: flex; flex-direction: column; gap: 8px; }

@@ -104,6 +104,9 @@ export function foldThread(items: readonly Item[], from = 0): ThreadRow[] {
 	return rows;
 }
 
+/** Steps an agent takes for itself, by their title (as the agent reports them). */
+const AGENT_BOOKKEEPING: ReadonlySet<string> = new Set(['ToolSearch']);
+
 /** Steps that only drew or read what the person sees: once done, the block itself is what they did. */
 const INTERFACE_STEPS: ReadonlySet<string> = new Set(['ui_render', 'ui_patch', 'ui_get', 'ui_guide', 'ui_toast', 'set_conversation_title']);
 
@@ -121,7 +124,13 @@ export function doneInterfaceSteps(items: readonly Item[], from = 0): Set<number
 	for (let i = start; i < items.length; i++) {
 		const item = items[i]!;
 		if (startsTurn(item)) failed = new Map();
-		if (item.kind !== 'tool' || !item.own || !INTERFACE_STEPS.has(item.own)) continue;
+		if (item.kind !== 'tool') continue;
+		// An agent's own bookkeeping (Claude Code loading the definitions of its tools): nothing the person asked for.
+		if (!item.own && AGENT_BOOKKEEPING.has(item.title.trim()) && item.status === 'completed') {
+			hide.add(item.id);
+			continue;
+		}
+		if (!item.own || !INTERFACE_STEPS.has(item.own)) continue;
 		if (item.status === 'completed') {
 			hide.add(item.id);
 			for (const id of failed.get(item.own) ?? []) hide.add(id);
