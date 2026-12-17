@@ -18,7 +18,10 @@ function ask(sessionId, path, call = { title: path, kind: "edit", locations: [{ 
   return new Promise((resolve) => {
     const id = nextId++;
     waiting.set(id, resolve);
-    const options = [{ optionId: "yes", kind: "allow_once", name: "Allow" }, { optionId: "no", kind: "reject_once", name: "Reject" }];
+    // FAKE_AGENT_ASK: the three answers Claude Code gives, long one included.
+    const options = process.env.FAKE_AGENT_ASK
+      ? [{ optionId: "yes", kind: "allow_once", name: "Yes" }, { optionId: "always", kind: "allow_always", name: "Yes, and don't ask again for ls commands" }, { optionId: "no", kind: "reject_once", name: "No" }]
+      : [{ optionId: "yes", kind: "allow_once", name: "Allow" }, { optionId: "no", kind: "reject_once", name: "Reject" }];
     send({ id, method: "session/request_permission", params: { sessionId, options, toolCall: { toolCallId: `t${id}`, ...call } } });
   });
 }

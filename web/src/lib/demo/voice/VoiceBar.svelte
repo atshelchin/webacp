@@ -578,13 +578,13 @@
 		{#if asking}
 			<!-- The conversation is hidden behind this screen: its question is answered here. -->
 			<div class="st-ask">
-				<p class="st-status" aria-live="assertive">{t.permHere}</p>
+				<p class="st-status" aria-live="assertive">{t.permHere}<small>{t.permSayHint}</small></p>
 				<PermissionCard item={asking} agent={chat.agentName || chat.agent?.name || 'Agent'} onanswer={(id) => chat.answer(asking, id)} />
 			</div>
 		{:else}
 			<div class="st-center">{@render orb('big')}</div>
 		{/if}
-		<div class="st-words">
+		<div class="st-words" class:gone={!!asking}>
 			{#if !asking}<p class="st-status" aria-live="polite">{needsChat ? t.waitingInChat : status}</p>{/if}
 			{#if needsChat && !asking}
 				<button class="st-open" onclick={() => (stage = false)}>{t.showChat}</button>
@@ -742,7 +742,7 @@
 		inset: 0;
 		z-index: 60;
 		display: grid;
-		grid-template-rows: auto 1fr auto auto;
+		grid-template-rows: auto minmax(0, 1fr) auto auto;
 		background: var(--bg);
 		padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 		animation: rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -786,7 +786,8 @@
 	.st-ask {
 		display: flex;
 		flex-direction: column;
-		justify-content: center;
+		/* Taller than the room (iPhone SE): it scrolls from its top, none of it cut off. */
+		justify-content: safe center;
 		gap: 12px;
 		padding: 0 20px;
 		min-height: 0;
@@ -795,15 +796,43 @@
 	.st-ask .st-status {
 		text-align: center;
 		color: var(--text);
-		font-weight: 500;
+		font-weight: 600;
+		font-size: 17px;
+		margin: 0;
 	}
-	/* The card's answers are what this screen is for now: big enough for a thumb. */
-	.st-ask :global(.options button) {
+	.st-ask .st-status small {
+		display: block;
+		margin-top: 4px;
+		font-size: 14px;
+		font-weight: 400;
+		color: var(--muted);
+	}
+	.st-words.gone {
+		min-height: 0;
+	}
+	/* The card's answers are what this screen is for now: one full-width row each, big enough for a thumb,
+	   however long an answer's words (Claude Code's "Yes, and don't ask again for … commands"). */
+	.stage .st-ask :global(.card .options) {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+	}
+	.stage .st-ask :global(.card .options button) {
+		width: 100%;
 		min-height: 52px;
+		height: auto;
+		padding: 12px 18px;
+		border-radius: 14px;
 		font-size: 16px;
-		flex: 1;
+		line-height: 1.3;
 		justify-content: center;
 		text-align: center;
+		white-space: normal;
+		box-sizing: border-box;
+	}
+	.stage .st-ask :global(.card .options button.always) {
+		border-style: solid;
+		border-color: var(--line-strong);
 	}
 	.st-open {
 		all: unset;

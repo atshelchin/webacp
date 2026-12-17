@@ -583,7 +583,8 @@ const DICT = {
 			unmute: 'Unmute',
 			tapUnmute: 'Tap to unmute',
 			callLost: 'The call keeps dropping on the computer. End it and start again.',
-			permHere: 'It needs your OK first — tap, or just say “yes” or “no”:',
+			permHere: 'It needs your OK first',
+			permSayHint: 'Tap, or just say “yes” or “no”.',
 			stopAgent: 'Stop the agent',
 			endVoice: 'End the voice conversation',
 			voiceSettings: 'Voice settings',
@@ -1363,7 +1364,8 @@ const DICT = {
 			unmute: '取消静音',
 			tapUnmute: '点一下取消静音',
 			callLost: '电脑那边的通话一直断开。结束后重新开始吧。',
-			permHere: '它要先得到你的同意——点一下，或者直接说“可以”“不行”：',
+			permHere: '它要先得到你的同意',
+			permSayHint: '点一下，或者直接说「可以」「不行」。',
 			stopAgent: '停止 Agent',
 			endVoice: '结束语音对话',
 			voiceSettings: '语音设置',
@@ -1708,6 +1710,7 @@ const ZH_PERMISSION_LABELS: Record<string, string> = {
 	'allow always': '始终允许',
 	'always allow': '始终允许',
 	yes: '允许',
+	no: '拒绝',
 	reject: '拒绝',
 	'reject once': '拒绝一次',
 	deny: '拒绝',
@@ -1719,6 +1722,10 @@ export function permissionOptionLabel(l: Lang, name: string, kind?: string): str
 	const exact = ZH_PERMISSION_LABELS[name.trim().toLowerCase()];
 	if (exact) return exact;
 	if (kind === 'allow_always' && /^always/i.test(name.trim())) return '始终允许';
+	// Claude Code: "Yes, and don't ask again for sw_vers commands".
+	const again = /^yes,? and don'?t ask again for (.+?)(?: commands?)?$/i.exec(name.trim());
+	if (again) return `允许，${again[1]} 以后不再问`;
+	if (/^yes,? (?:and )?allow all edits/i.test(name.trim())) return '允许，这次的修改都不再问';
 	return name;
 }
 
