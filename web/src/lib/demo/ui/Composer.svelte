@@ -703,6 +703,10 @@
 			<div class="tiles">
 				<button class="tile" onclick={() => ((sheetOpen = false), picker?.click())} disabled={!ready}><Icon name="paperclip" size={22} /><span>{t.filesTile}</span></button>
 				<button class="tile" onclick={() => ((sheetOpen = false), camera?.click())} disabled={!ready}><Icon name="camera" size={22} /><span>{t.cameraTile}</span></button>
+				{#if chat.speech?.hasDictation}
+					<!-- The microphone dictates; a voice message (the recording kept, its words with it) is here. -->
+					<button class="tile" onclick={() => ((sheetOpen = false), void record())} disabled={!ready} aria-label={t.recordTitle}><Icon name="speaker" size={22} /><span>{t.voiceMsgTile}</span></button>
+				{/if}
 				<button class="tile" onclick={() => ((sheetOpen = false), (folderOpen = true))}><Icon name="folder" size={22} /><span class="tile-name demo-truncate">{shortCwd || t.folder}</span></button>
 			</div>
 			{#if chat.modes}
@@ -902,6 +906,11 @@
 			<button class="chip icon" onclick={() => picker?.click()} disabled={!ready} aria-label={t.attachLabel} title={t.attachTitle}>
 				<Icon name="paperclip" size={16} />
 			</button>
+			{#if chat.speech?.hasDictation && !dictating}
+				<button class="chip icon" onclick={record} disabled={!ready} aria-label={t.recordTitle} title={t.recordTitle}>
+					<Icon name="speaker" size={16} />
+				</button>
+			{/if}
 			<div class="folder">
 				<button class="chip" onclick={() => (folderOpen = !folderOpen)} disabled={chat.status !== 'online'} title={chat.cwd}>
 					<Icon name={chat.inAppFolder ? 'data' : 'folder'} size={14} />{shortCwd || t.folder}

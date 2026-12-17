@@ -38,13 +38,14 @@ export class Speech extends ChatPart {
 	/** Whether the connected computer supports real-time Silero-VAD voice calls (`_webacp/voice/call`). */
 	get hasDeviceCall(): boolean {
 		const chat = this.chat;
-		return !!chat.conn && chat.status === 'online' && !!chat.info?.speech?.call && !!chat.info?.speech?.languages?.length;
+		// Reactive state first: `conn` is a plain field, and a check that stops at it is never looked at again.
+		return chat.status === 'online' && !!chat.info?.speech?.call && !!chat.info?.speech?.languages?.length && !!chat.conn;
 	}
 
 	/** Whether the computer can dictate (a call that only gives words back): `voice-dictate` in its features.
 	 * Older computers would take a dictation for a call and send the words to the agent. */
 	get hasDictation(): boolean {
-		return this.hasDeviceCall && !!this.chat.info?.features?.includes('voice-dictate');
+		return !!this.chat.info?.features?.includes('voice-dictate') && this.hasDeviceCall;
 	}
 
 	/** The computer's speech, when it has some: it then reads replies aloud and hears voice messages. */

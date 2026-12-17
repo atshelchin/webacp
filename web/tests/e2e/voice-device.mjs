@@ -52,6 +52,7 @@ await recordVoice({ built, root, fake, models, reply: REPLY, measureAudio }, asy
 
 	// Settings: the voices of the computer.
 	await page.getByRole('button', { name: 'Settings' }).click();
+	await page.getByRole('tab', { name: 'Voice' }).click({ timeout: 10000 }).catch(() => {});
 	await page.getByText('Voice', { exact: true }).first().waitFor({ timeout: 10000 }).catch(() => {});
 	await sleep(1500);
 	await page.screenshot({ path: path.join(os.tmpdir(), 'webacp-settings.png') });
