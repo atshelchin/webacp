@@ -171,7 +171,7 @@ When the relay ends a connection itself, it **first** sends a notification, then
 | 4002 | `ts` is more than 5 minutes from the relay's clock | Ask the person to correct their computer's clock |
 | 4003 | Not paired, paired with another site, or revoked | Delete the stored pairing and pair again |
 | 4004 | The device closed this channel (for example, the device no longer has this pairing) | Tell the person; pair again if needed |
-| 4005 | Connected with an account (2.8): the free week is over and the owner is not a member; `reason` starts with `upgrade_required` and carries the payment page address | Show the person where to become a member |
+| 4005 | The free week is over: connected with an account (2.8) and the owner is not a member, or the computer has no owner and its own free week is over (then `reason` starts with `upgrade_required: sign_in:`); `reason` starts with `upgrade_required` and ends with the payment page address. The `reason` in `_webacp/closed` is whole; the close frame's may be cut | Show the person where to become a member; with `sign_in:`, `webacp login` on the computer first |
 | 1009 | Message over 32 MiB | — |
 
 Pages also close a connection themselves with two codes of their own. They are page-local: the relay never sends them, and they are kept apart from the relay's codes above.

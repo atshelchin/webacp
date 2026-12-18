@@ -151,7 +151,14 @@ const DICT = {
 				cta: 'Become a member',
 				after: 'Paid already? Coming back to this tab reconnects by itself, or',
 				paid: 'reconnect now',
-				checking: 'Checking…'
+				checking: 'Checking…',
+				// The computer was only ever paired: membership belongs to a wallet, so the computer signs in first.
+				signIn: {
+					lead: 'Your conversations and files are safe on your computer; nothing was deleted. To pick up where you left off, two steps:',
+					step1: 'On the computer, run',
+					step2: 'Become a member below, with the same wallet',
+					after: 'Done both?'
+				}
 			},
 			loadingThread: 'Loading conversation…',
 			loadError: 'Could not load the conversation.',
@@ -1158,7 +1165,13 @@ const DICT = {
 				cta: '成为会员',
 				after: '已付款？回到这个页面会自动连接，或',
 				paid: '现在重新连接',
-				checking: '正在确认…'
+				checking: '正在确认…',
+				signIn: {
+					lead: '你的对话和文件都还在电脑上，一条没丢。要从这里接着用，做两步：',
+					step1: '在电脑上运行',
+					step2: '用同一个钱包，在下面成为会员',
+					after: '两步都做完了？'
+				}
 			},
 			loadingThread: '正在加载对话…',
 			loadError: '无法加载此对话。',

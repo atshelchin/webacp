@@ -24,7 +24,15 @@
 <section class="upgrade" aria-labelledby="upgrade-title">
 	<div class="art" aria-hidden="true"><Icon name="clock" size={26} /></div>
 	<h1 id="upgrade-title">{t.title}</h1>
-	<p class="lead">{t.lead}</p>
+	{#if chat.upgradeSignIn}
+		<p class="lead">{t.signIn.lead}</p>
+		<ol class="steps">
+			<li><span class="n" aria-hidden="true">1</span><span>{t.signIn.step1} <code>webacp login</code></span></li>
+			<li><span class="n" aria-hidden="true">2</span><span>{t.signIn.step2}</span></li>
+		</ol>
+	{:else}
+		<p class="lead">{t.lead}</p>
+	{/if}
 
 	<div class="plan">
 		<div class="price"><strong>{t.price}</strong><span>{t.per}</span></div>
@@ -38,7 +46,7 @@
 	</div>
 
 	<p class="back">
-		{t.after}
+		{chat.upgradeSignIn ? t.signIn.after : t.after}
 		<button type="button" class="link" onclick={again} disabled={checking} aria-live="polite">{checking ? t.checking : t.paid}</button>
 	</p>
 </section>
@@ -75,6 +83,44 @@
 		color: var(--muted);
 		font-size: 14.5px;
 		line-height: 1.6;
+	}
+	.steps {
+		width: 100%;
+		box-sizing: border-box;
+		margin: 2px 0 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: 8px;
+		text-align: left;
+		font-size: 14px;
+		line-height: 1.5;
+	}
+	.steps li {
+		display: flex;
+		gap: 10px;
+		align-items: center;
+	}
+	.n {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		border-radius: 50%;
+		background: var(--accent-soft);
+		color: var(--accent);
+		font-size: 12px;
+		font-weight: 650;
+	}
+	code {
+		padding: 2px 6px;
+		border-radius: 6px;
+		background: var(--code-inline);
+		font-family: var(--mono);
+		font-size: 13px;
+		user-select: all;
+		white-space: nowrap;
 	}
 	.plan {
 		width: 100%;

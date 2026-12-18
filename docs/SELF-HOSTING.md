@@ -23,9 +23,9 @@ Edit `wrangler.toml` before deploying:
   `webacp-relay.<you>.workers.dev` address.
 - `GITHUB_REPO`: where the installers it serves download webacp from. Keep `atshelchin/webacp` unless you publish
   your own builds.
-- `SUB3_PRODUCT`: only used by wallet sign-in membership checks (`docs/DESIGN.md` §14). Clear or remove it when
-  self-hosting without a sub3 membership product (otherwise wallet-signed-in accounts will be gated after the 7-day
-  trial). Pairing does not need it.
+- `SUB3_PRODUCT`: the membership product (`docs/DESIGN.md` §14). With it set, every computer gets a 7-day free week
+  (paired or signed in with a wallet), then needs an owner who is a member. Clear or remove it when self-hosting
+  without a sub3 membership product: then nothing is gated, pairing or wallet sign-in.
 - `SUB3_ITEM` (optional, default `pro`): the product's membership tier, which the "become a member" link opens sub3's
   checkout on.
 

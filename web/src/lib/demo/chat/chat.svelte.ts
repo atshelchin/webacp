@@ -303,7 +303,7 @@ export class Chat implements Host {
 // explicit allowlist, with types and defaults taken from the owners.
 const shared = [
 	'relay', 'pairing', 'online', 'pairState', 'pairCode', 'pairSeconds',
-	'pairCheck', 'account', 'accountState', 'accountNote', 'upgrade', 'signingIn',
+	'pairCheck', 'account', 'accountState', 'accountNote', 'upgrade', 'upgradeSignIn', 'signingIn',
 	'pairNote', 'adding', 'checkNotice', 'joining', 'relayAsk', 'info',
 	'managedAgents', 'manageOs', 'manageJobs', 'manageNote', 'manageLoading',
 	'terminalOpen', 'settingsTab',

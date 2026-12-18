@@ -294,10 +294,11 @@ async fn presence(env: &Env, url: &Url) -> Result<Response> {
 pub(crate) fn refuse_socket(code: u16, reason: &str) -> Result<Response> {
     let pair = WebSocketPair::new()?;
     pair.server.accept()?;
-    let reason = truncate(reason, 120);
+    // The whole reason in the notification (a payment link is longer than a
+    // close frame holds); only the close frame's copy is cut.
     pair.server
         .send_with_str(proto::closed_notification(code, reason))?;
-    pair.server.close(Some(code), Some(reason))?;
+    pair.server.close(Some(code), Some(truncate(reason, 120)))?;
     Response::from_websocket(pair.client)
 }
 
@@ -404,7 +405,9 @@ impl DurableObject for Device {
                         self.kick(None, true);
                     }
                 }
-                Response::from_json(&serde_json::json!({ "previous": previous }))
+                Response::from_json(
+                    &serde_json::json!({ "previous": previous, "first": self.first_seen().await? }),
+                )
             }
             "/internal/online" => {
                 Response::from_json(&serde_json::json!({ "online": self.device(None).is_some() }))
@@ -450,6 +453,7 @@ impl DurableObject for Device {
                     return Response::error("Expected a WebSocket upgrade", 426);
                 }
                 if path == "/v1/device" {
+                    self.first_seen().await?;
                     let pair = WebSocketPair::new()?;
                     self.accept_device(&pair.server)?;
                     return Response::from_websocket(pair.client);
@@ -524,6 +528,18 @@ impl Device {
             .collect()
     }
 
+    /// When this device first came to the relay (Unix ms): its free week
+    /// counts from then. Devices from before this was kept start now.
+    async fn first_seen(&self) -> Result<u64> {
+        let storage = self.state.storage();
+        if let Some(first) = storage.get::<u64>("first").await? {
+            return Ok(first);
+        }
+        let now = now_ms();
+        storage.put("first", now).await?;
+        Ok(now)
+    }
+
     fn accept_device(&self, server: &WebSocket) -> Result<()> {
         // A device that reconnects replaces its old socket.
         for old in open_websockets(&self.state, DEVICE_TAG) {
@@ -578,7 +594,21 @@ impl Device {
             }
         };
         // A device with an owner serves pages while the account may: its
-        // free week, or a membership. Revoked keys stop here too.
+        // free week, or a membership. Revoked keys stop here too. One with
+        // none has a free week of its own on a relay that sells membership;
+        // then it needs an owner who is a member.
+        if owner.is_none()
+            && let Some(product) = account::product(&self.env)
+            && now_ms() >= self.first_seen().await? + account::trial_ms(&self.env)
+        {
+            return refuse_socket(
+                close::UPGRADE_REQUIRED,
+                &format!(
+                    "upgrade_required: sign_in: this computer's free week has ended; run `webacp login` on it and become a member at {}",
+                    account::checkout_url(&self.env, &product, None)
+                ),
+            );
+        }
         if let Some(owner) = &owner {
             let issued = req
                 .headers()
@@ -703,9 +733,8 @@ impl Device {
 /// Close a browser's socket, saying why first (see
 /// [`proto::closed_notification`]).
 fn close_browser(ws: &WebSocket, code: u16, reason: &str) {
-    let reason = truncate(reason, 120);
     let _ = ws.send_with_str(proto::closed_notification(code, reason));
-    let _ = ws.close(Some(code), Some(reason));
+    let _ = ws.close(Some(code), Some(truncate(reason, 120)));
 }
 
 /// A close reason must fit in a control frame (123 bytes).

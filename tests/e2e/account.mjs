@@ -10,7 +10,7 @@
 // node --experimental-strip-types tests/e2e/account.mjs <webacp> <root> <clients/ts/index.ts>
 import fs from "node:fs";
 import path from "node:path";
-import { RELAY, HTTP, sleep, within, check, sign as signEd, newKey, finish, startDevice } from "./lib.mjs";
+import { RELAY, HTTP, sleep, within, check, sign as signEd, newKey, finish, startDevice, pairDevice } from "./lib.mjs";
 import { accountFixture } from "./account-fixture.mjs";
 
 const [bin, root, e2ePath] = process.argv.slice(2);
@@ -162,6 +162,31 @@ try {
   await sleep(2500);
   const after = await new Page(key, device.id, device.pub, { token: pageToken }).open();
   check(!(after instanceof Page), "after signing out, the account's pages are refused", str(after));
+
+  // 8. A computer with no owner has a free week of its own too: signing out or in again does not start another.
+  const paired = await newKey();
+  const pairing = await pairDevice({ bin, env, key: paired, origin: ORIGIN });
+  check(pairing.out.status === 0, "a page pairs with the signed-out computer", pairing.out.stderr.slice(-400));
+  const unowned = await new Page(paired, device.id, device.pub).open();
+  check(
+    !(unowned instanceof Page) && unowned.code === 4005 && /^upgrade_required: sign_in: .*webacp login/.test(unowned.reason) && /item=/.test(unowned.reason) && !/user=/.test(unowned.reason),
+    "past its free week, a paired page is told to sign the computer in and become a member",
+    str(unowned)
+  );
+  const strangerLower = stranger.address.toLowerCase();
+  check((await login(stranger)).code === 0, "the computer signs in with another wallet");
+  await sleep(1000);
+  const fresh = await new Page(paired, device.id, device.pub).open();
+  check(
+    !(fresh instanceof Page) && fresh.code === 4005 && !fresh.reason.includes("sign_in") && fresh.reason.endsWith(`&user=${strangerLower}`),
+    "a new wallet does not start the computer's free week again; the whole payment link arrives",
+    str(fresh)
+  );
+  members.add(strangerLower);
+  await sleep(1000);
+  const paid = await new Page(paired, device.id, device.pub).open();
+  check(paid instanceof Page && (await paid.offer(null)) === "ok", "once that wallet is a member, the paired page gets in");
+  paid.ws?.close();
 } finally {
   up?.kill("SIGINT");
   sub3.close();

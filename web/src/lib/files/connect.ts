@@ -73,7 +73,8 @@ export function open(
 					}
 					else if (status === 'closed' && detail?.code !== 1000) {
 						const reason = detail?.reason ?? '';
-						if (reason.startsWith('upgrade_required')) fail(`The free week is over: become a member at ${upgradeUrl(reason) || 'sub3.dev'}`);
+						if (reason.startsWith('upgrade_required: sign_in:')) fail(`This computer's free week is over: run \`webacp login\` on it, then become a member at ${upgradeUrl(reason) || 'sub3.dev'}`);
+						else if (reason.startsWith('upgrade_required')) fail(`The free week is over: become a member at ${upgradeUrl(reason) || 'sub3.dev'}`);
 						else if (detail?.code === REFUSED || detail?.code === 4003 || detail?.code === 4001) fail(reason || 'The computer would not let this browser in');
 						else fail(reason || 'The connection closed');
 					}

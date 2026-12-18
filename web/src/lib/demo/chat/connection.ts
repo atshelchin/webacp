@@ -162,6 +162,7 @@ export class Connection extends ChatPart {
 					const reason = detail?.reason ?? '';
 					if (reason.startsWith('upgrade_required')) {
 						// The free week is over: say where to become a member; no retrying meanwhile.
+						chat.upgradeSignIn = reason.startsWith('upgrade_required: sign_in:');
 						chat.upgrade = upgradeUrl(reason) || chat.accountState?.upgrade || 'https://sub3.dev';
 						return;
 					}

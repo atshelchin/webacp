@@ -50,14 +50,16 @@ pub fn sub3_base(env: &Env) -> String {
 }
 
 /// The free week (`TRIAL_MS` overrides it, for tests).
-fn trial_ms(env: &Env) -> u64 {
+pub(crate) fn trial_ms(env: &Env) -> u64 {
     env.var("TRIAL_MS")
         .ok()
         .and_then(|v| v.to_string().parse().ok())
         .unwrap_or(TRIAL_MS)
 }
 
-fn product(env: &Env) -> Option<String> {
+/// The membership product; none on a relay that sells none (self-hosted):
+/// then nobody needs to be a member, signed in or paired.
+pub(crate) fn product(env: &Env) -> Option<String> {
     env.var("SUB3_PRODUCT")
         .ok()
         .map(|v| v.to_string())
@@ -72,6 +74,21 @@ fn member_item(env: &Env) -> String {
         .map(|v| v.to_string())
         .filter(|i| !i.is_empty())
         .unwrap_or_else(|| "pro".into())
+}
+
+/// sub3's checkout for the membership, paid for `owner` when there is one
+/// (without, sub3 asks who pays).
+pub(crate) fn checkout_url(env: &Env, product: &str, owner: Option<&str>) -> String {
+    let mut url = format!(
+        "{}/checkout?product={product}&item={}",
+        sub3_base(env),
+        member_item(env)
+    );
+    if let Some(owner) = owner.filter(|o| !o.is_empty()) {
+        url.push_str("&user=");
+        url.push_str(owner);
+    }
+    url
 }
 
 /// What a sub3 session token says, once its signature checked out.
@@ -283,7 +300,7 @@ pub async fn owner(mut req: Request, env: &Env) -> Result<Response> {
         account_stub(env, &t.owner)?
             .fetch_with_request(internal(
                 "/internal/add-device",
-                &json!({ "id": body.device, "pub": body.public, "name": name }),
+                &json!({ "id": body.device, "pub": body.public, "name": name, "first": previous["first"] }),
             )?)
             .await
     } else {
@@ -449,8 +466,12 @@ impl DurableObject for Account {
             "/internal/add-device" => {
                 const MAX_DEVICES: usize = 64;
                 let now = now_ms();
-                if storage.get::<u64>("first").await?.is_none() {
-                    storage.put("first", now).await?;
+                // The free week is the computer's too: one used up with a
+                // pairing code does not start again by signing in.
+                let seen = body["first"].as_u64().unwrap_or(now).min(now);
+                let first = storage.get::<u64>("first").await?;
+                if first.is_none_or(|f| seen < f) {
+                    storage.put("first", seen).await?;
                 }
                 let id = body["id"].as_str().unwrap_or_default().to_string();
                 let mut devices = self.devices().await?;
@@ -575,16 +596,8 @@ impl Account {
 
     /// sub3's checkout for the membership, paid for this account's owner.
     fn checkout_url(&self, product: &str) -> String {
-        let mut url = format!(
-            "{}/checkout?product={product}&item={}",
-            sub3_base(&self.env),
-            member_item(&self.env)
-        );
-        if let Some(owner) = self.state.id().name().filter(|o| !o.is_empty()) {
-            url.push_str("&user=");
-            url.push_str(&owner);
-        }
-        url
+        let owner = self.state.id().name();
+        checkout_url(&self.env, product, owner.as_deref())
     }
 
     async fn access(&self, product: &str) -> Option<Access> {
@@ -598,7 +611,11 @@ impl Account {
             .unwrap_or(ACCESS_TTL_MS);
         let now = now_ms();
         if cached.as_ref().is_some_and(|a| {
-            let ttl = if a.member { ttl } else { ttl.min(NON_MEMBER_TTL_MS) };
+            let ttl = if a.member {
+                ttl
+            } else {
+                ttl.min(NON_MEMBER_TTL_MS)
+            };
             now.saturating_sub(a.checked) < ttl
                 && a.until
                     .is_none_or(|until_s| until_s.saturating_mul(1000) > now)

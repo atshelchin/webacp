@@ -48,6 +48,8 @@ export class Shared {
 	accountState = $state<AccountState | null>(null);
 	accountNote = $state('');
 	upgrade = $state('');
+	/** The computer itself is past its free week with no owner: it signs in (`webacp login`) before membership helps. */
+	upgradeSignIn = $state(false);
 	signingIn = $state(false);
 	adding = $state(false);
 	checkNotice = $state('');

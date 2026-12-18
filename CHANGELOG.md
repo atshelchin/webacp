@@ -23,6 +23,7 @@ What changed in each release of webacp (the `webacp` command, the relay and the 
 - The device writes down what it gives the agent itself and the record does not hold (the app folder's rules in front of the first prompt, a conversation handed over, its words in a call or a scheduled run, what its MCP server offered): `.webacp/context/<session>.jsonl` in the app's folder.
 
 ### Changed
+- The official relay: a computer that is only paired gets a free week too (from when it first came to the relay; computers from before, from now), then a page is told to sign the computer in (`webacp login`) and become a member (`4005`, `upgrade_required: sign_in:`). A computer's week does not start again by signing in, with any wallet. Self-hosted relays without `SUB3_PRODUCT` gate nothing. The payment link in `_webacp/closed` is no longer cut short at 120 bytes (it lost the wallet it was for).
 - Phones: the voice call is a full-screen view (an orb following both voices, live captions, mute / end / show the conversation), settings a bottom sheet; the call keeps the screen on and comes back after the microphone stops, a reconnect or a webacp restart.
 - Phones: agents, conversation actions and settings are sheets and full-screen lists; no keyboard hints on touch; 44 px touch targets; tables scroll instead of breaking words; long messages fold; pairing leads with scanning the QR code.
 - A reply's first synthesis batch is its first piece alone: first sound for Japanese, Korean, Russian and French 850 → 450 ms.
