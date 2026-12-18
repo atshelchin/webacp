@@ -13,6 +13,8 @@
 //! - [`grok`]: Grok Build keeps the history as the model reads it, with its
 //!   system prompt, its tools and the instruction files it read; nothing to
 //!   check it against either.
+//! - [`pi`]: pi keeps its system prompt in sections, its tools and every
+//!   message, as a tree of lines; nothing to check it against.
 //!
 //! The formats are the agents' own and not documented: every reader takes a
 //! line it does not know as absent, and says what it could not rebuild
@@ -36,6 +38,7 @@ pub mod claude;
 pub mod codex;
 pub mod grok;
 pub mod ledger;
+pub mod pi;
 pub mod scan;
 pub mod seams;
 pub mod sources;

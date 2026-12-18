@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::account::{self, Account, Author, Item};
 use super::scan::{self, Level};
 use super::sources::{self, Looked, Reviewed, Source, State};
-use super::{claude, codex, grok, ledger, seams};
+use super::{claude, codex, grok, ledger, pi, seams};
 
 /// Who asks.
 pub struct Asker<'a> {
@@ -143,6 +143,13 @@ fn account_of(dir: &Path, params: &Value) -> Result<Told, Refused> {
                 && !read.items.is_empty()
             {
                 return Ok(told(account::of_grok(&read, &relayed), &entry));
+            }
+        }
+        "pi" => {
+            if let Some(read) = pi::locate(session).and_then(|file| pi::Record::read(&file).ok())
+                && !read.items.is_empty()
+            {
+                return Ok(told(account::of_pi(&read, &relayed), &entry));
             }
         }
         _ => {}

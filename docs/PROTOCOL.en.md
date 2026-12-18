@@ -1157,7 +1157,7 @@ Parameters: `sessionId` (a conversation of this app, else `-32602`); `request` (
 | `evidence` | Meaning |
 |---|---|
 | `verified` | The agent's own record of the request: the whole body, rebuilt, has the digest the agent wrote for it. Only Claude Code keeps such a digest today |
-| `recorded` | The agent's own record, with nothing to check it against (Codex and Grok Build keep no digest, `why: "no-digest"`; an older Grok Build keeps no tool definitions either, `"no-tools"`), or with a digest that differs (`"digest-differs"`) |
+| `recorded` | The agent's own record, with nothing to check it against (Codex, Grok Build and pi keep no digest, `why: "no-digest"`; an older Grok Build keeps no tool definitions either, `"no-tools"`), or with a digest that differs (`"digest-differs"`) |
 | `partial` | Part of the agent's record is missing: messages that cannot be found (`"messages-missing"`), or no system prompt and tools for this request (`"no-system-prompt"`) |
 | `relayed` | This agent does not record what it sends the model (`"no-record"`): only what passed through the device, that is what the page sent, what the device added and what the agent showed. Its system prompt, its own tools and what it adds by itself are **not in it** |
 

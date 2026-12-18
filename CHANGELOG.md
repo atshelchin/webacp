@@ -17,6 +17,7 @@ What changed in each release of webacp (the `webacp` command, the relay and the 
 - **Go on without what is installed**: found something in a conversation's context you do not want there? The inspector offers to go on in a new session where the agent starts without anything installed for it on the computer: no instruction files, skills, plugins, hooks or MCP servers. It is handed the conversation so far, and nothing on the computer is changed (`bare` in `_meta.webacp` of `session/new`; Claude Code today, `bare_meta` for an agent of your own in `config.toml`).
 - GenUI apps: the context summary (Settings, or a line in the conversation) looks for words in the texts the page may read, keeps the account as a file (saying what it leaves out), and offers to go on without what is installed.
 - The context of a **Grok Build** conversation is read from Grok's own session folder: its system prompt, its tools, the instruction files it read and the reminders it writes itself.
+- The context of a **pi** conversation is read from pi's own session file: its system prompt by section, its tools, the skills it lists, and what the model counted.
 - The device writes down what it gives the agent itself and the record does not hold (the app folder's rules in front of the first prompt, a conversation handed over, its words in a call or a scheduled run, what its MCP server offered): `.webacp/context/<session>.jsonl` in the app's folder.
 
 ### Changed

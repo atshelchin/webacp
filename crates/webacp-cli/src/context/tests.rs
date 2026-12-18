@@ -1882,3 +1882,170 @@ fn a_block_of_a_joined_prompt_is_known_only_where_it_starts() {
     assert_eq!(relayed.leading("This is not it"), None);
     assert_eq!(relayed.leading("so: Th"), None);
 }
+
+// ---- pi ------------------------------------------------------------------------
+
+#[test]
+fn a_pi_session_is_read_along_its_last_branch() {
+    use super::pi;
+    let home = std::env::temp_dir().join(format!("webacp-context-pi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let _folder = Folder(home.clone());
+    let sessions = home.join("agent/sessions/--code-project--");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let file = sessions.join("2026-12-17T14-00-16-521Z_p1.jsonl");
+    let message = |id: &str, parent: &str, message: Value| json!({ "type": "message", "id": id, "parentId": parent, "message": message });
+    let lines = [
+        json!({ "type": "session", "version": 3, "id": "p1", "cwd": "/code/project" }),
+        json!({ "type": "model_change", "id": "a", "parentId": null, "provider": "x", "modelId": "m1" }),
+        message(
+            "b",
+            "a",
+            json!({ "role": "system", "content": "",
+            "sections": { "cwd": "Working in /code/project", "skills": "<skills>\n- deploy: ship it\n</skills>", "preamble": "You are a coding assistant.", "later": "Something new." },
+            "toolsAdded": [{ "name": "read", "description": "Read a file", "parameters": { "type": "object" } }] }),
+        ),
+        message(
+            "c",
+            "b",
+            json!({ "role": "user", "content": [{ "type": "text", "text": format!("{RULES}\n\nwhy does deploy.sh fail?") }] }),
+        ),
+        // A turn the person went back from: not on the last line's branch.
+        message(
+            "d",
+            "c",
+            json!({ "role": "assistant", "content": [{ "type": "text", "text": "A first answer, left behind." }] }),
+        ),
+        message(
+            "e",
+            "c",
+            json!({ "role": "assistant", "content": [
+            { "type": "thinking", "thinking": "Read the script.", "thinkingSignature": "s" },
+            { "type": "toolCall", "id": "t1", "name": "read", "arguments": { "path": "deploy.sh" } }] }),
+        ),
+        message(
+            "f",
+            "e",
+            json!({ "role": "toolResult", "toolCallId": "t1", "toolName": "read", "isError": false,
+            "content": [{ "type": "text", "text": "set -u" }, { "type": "image", "mimeType": "image/png", "data": "AAAA" }] }),
+        ),
+        message(
+            "g",
+            "f",
+            json!({ "role": "toolResult", "toolCallId": "t0", "toolName": "bash", "content": [{ "type": "text", "text": "noise taken out later" }] }),
+        ),
+        json!({ "type": "context_edit", "id": "h", "parentId": "g", "targetId": "g", "replacement": null }),
+        message(
+            "i",
+            "h",
+            json!({ "role": "assistant", "model": "m1", "content": [{ "type": "text", "text": "DEPLOY_ENV is unset." }],
+            "usage": { "input": 900, "cacheRead": 80, "cacheWrite": 20, "output": 7 } }),
+        ),
+    ];
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(&file, format!("{text}{{\"type\":\"mess")).unwrap();
+
+    // By the session's id in the file's name; or where pi-acp says, if that
+    // is one of pi's own session files.
+    assert_eq!(pi::locate_in(&home, "p1"), Some(file.clone()));
+    assert_eq!(pi::locate_in(&home, "p2"), None);
+    assert_eq!(pi::locate_in(&home, "../p1"), None);
+    let elsewhere = home.join("elsewhere.jsonl");
+    std::fs::write(&elsewhere, "").unwrap();
+    std::fs::create_dir_all(home.join("pi-acp")).unwrap();
+    let map = |to: &std::path::Path| {
+        std::fs::write(
+            home.join("pi-acp/session-map.json"),
+            json!({ "version": 1, "sessions": { "acp1": { "sessionId": "p1", "sessionFile": to } } }).to_string(),
+        )
+        .unwrap();
+    };
+    map(&file);
+    assert_eq!(pi::locate_in(&home, "acp1"), Some(file.clone()));
+    map(&elsewhere);
+    assert_eq!(pi::locate_in(&home, "acp1"), None);
+
+    let record = pi::Record::read(&file).unwrap();
+    let kinds: Vec<(&str, &str, &str)> = record
+        .items
+        .iter()
+        .map(|item| (item.role.as_str(), item.kind.as_str(), item.name.as_str()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            // The sections in pi's order, one it adds later after them.
+            ("system", "section", "preamble"),
+            ("system", "section", "skills"),
+            ("system", "section", "cwd"),
+            ("system", "section", "later"),
+            ("system", "tool", "read"),
+            ("user", "message", ""),
+            ("assistant", "thinking", ""),
+            ("assistant", "tool_call", "read"),
+            ("tool", "tool_result", "read"),
+            ("assistant", "message", ""),
+        ]
+    );
+    assert_eq!(
+        record.items[8].text,
+        "set -u\n[image/png, 4 characters of base64]"
+    );
+    assert_eq!(record.items[8].about, "deploy.sh");
+    assert_eq!(
+        (record.input_tokens, record.answer, record.model.as_str()),
+        (Some(1000), 1, "m1")
+    );
+
+    let (app_dir, _app) = app(
+        "pi",
+        "pi",
+        &passed(),
+        &[json!({ "what": "context", "text": RULES })],
+    );
+    let relayed = ledger::read(&app_dir, "s1");
+    let account = account::of_pi(&record, &relayed);
+    assert_eq!(
+        (account.evidence, account.why, account.input_tokens),
+        (Evidence::Recorded, Some("no-digest"), Some(1000))
+    );
+    let told: Vec<(Author, &str, bool, bool)> = account
+        .items
+        .iter()
+        .map(|item| (item.author, item.kind, item.shown, item.answer))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (Author::Agent, "system_prompt", false, false),
+            (Author::Installed, "skills", false, false),
+            (Author::Agent, "system_prompt", false, false),
+            (Author::Agent, "system_prompt", false, false),
+            (Author::Agent, "tool", false, false),
+            // The prompt's blocks, joined by pi's adapter: the device's (its
+            // words, the app's rules in them, its closing), the person's.
+            (Author::Webacp, "device_context", false, false),
+            (Author::App, "app_context", false, false),
+            (Author::Webacp, "device_context", false, false),
+            (Author::You, "message", true, false),
+            (Author::Model, "thinking", true, false),
+            (Author::Model, "tool_call", true, false),
+            (Author::World, "tool_result", true, false),
+            (Author::Model, "reply", true, true),
+        ]
+    );
+    assert_eq!(account.items[8].text, "why does deploy.sh fail?");
+    assert_eq!(account.items[1].label, "sections.skills");
+    // A file that ends in the middle of a turn has no count for its last request.
+    let cut: String = lines[..7].iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(&file, cut).unwrap();
+    let record = pi::Record::read(&file).unwrap();
+    assert_eq!((record.input_tokens, record.answer), (None, 0));
+    // (Line "d" is on no branch of the last line "f"; "e" is.)
+    assert!(
+        !record
+            .items
+            .iter()
+            .any(|item| item.text.contains("left behind"))
+    );
+}

@@ -1157,7 +1157,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `evidence` | 含义 |
 |---|---|
 | `verified` | agent 自己的请求记录，重建出的整个请求体和 agent 为它留的摘要一致。现在只有 Claude Code 留这个摘要 |
-| `recorded` | agent 自己的记录，但无从核对（Codex 和 Grok Build 不留摘要，`why: "no-digest"`；Grok Build 较早的版本连工具定义也不留，`"no-tools"`），或者摘要对不上（`"digest-differs"`） |
+| `recorded` | agent 自己的记录，但无从核对（Codex、Grok Build 和 pi 不留摘要，`why: "no-digest"`；Grok Build 较早的版本连工具定义也不留，`"no-tools"`），或者摘要对不上（`"digest-differs"`） |
 | `partial` | agent 的记录缺了一部分：有消息找不到（`"messages-missing"`），或者没有这次请求的系统提示词和工具（`"no-system-prompt"`） |
 | `relayed` | 这个 agent 不记录它发给模型的内容（`"no-record"`）：只有经过设备的部分，也就是页面发的、设备加的、agent 显示出来的。它的系统提示词、自带的工具、它自己加的东西都**不在里面** |
 

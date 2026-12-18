@@ -22,6 +22,7 @@ use super::claude::{self, Check, Note};
 use super::codex;
 use super::grok;
 use super::ledger::{Relayed, Said, Step, Wrote};
+use super::pi;
 
 /// Who wrote an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -1092,6 +1093,92 @@ pub fn of_grok(record: &grok::Record, relayed: &Relayed) -> Account {
         at: String::new(),
         model: String::new(),
         input_tokens: None,
+        items,
+    }
+}
+
+// ---- pi ------------------------------------------------------------------------
+
+/// A pi session's branch, as an account.
+pub fn of_pi(record: &pi::Record, relayed: &Relayed) -> Account {
+    let mut items: Vec<Item> = Vec::new();
+    let answer_from = record.items.len() - record.answer;
+    let mut answer_at = None;
+    for (at, recorded) in record.items.iter().enumerate() {
+        if at == answer_from && record.answer > 0 {
+            answer_at = Some(items.len());
+        }
+        let text = recorded.text.as_str();
+        match (recorded.role.as_str(), recorded.kind.as_str()) {
+            // The skills it lists are what is installed for it; the other
+            // sections are its own words.
+            ("system", "section") if recorded.name == "skills" => {
+                items.push(item(Author::Installed, "skills", text).label("sections.skills"));
+            }
+            ("system", "section") => items.push(
+                item(Author::Agent, "system_prompt", text)
+                    .label(format!("sections.{}", recorded.name)),
+            ),
+            ("system", "tool") => {
+                let tool: Value = serde_json::from_str(text).unwrap_or_default();
+                items.push(tool_item(&tool));
+            }
+            // What came in as the user's: the page's or this device's, block
+            // by block as the device saw them.
+            ("user", "message") => from_page_joined(text, relayed, &mut items),
+            ("user", _) => items.push(
+                item(Author::You, "attachment", text)
+                    .title(&recorded.name)
+                    .shown(),
+            ),
+            ("assistant", "message") => items.push(item(Author::Model, "reply", text).shown()),
+            ("assistant", "thinking") => {
+                items.push(item(Author::Model, "thinking", text).shown());
+            }
+            ("assistant", "tool_call") => {
+                let (_, short, server) = tool_owner(&recorded.name);
+                let title = if short.is_empty() {
+                    recorded.name.clone()
+                } else {
+                    short
+                };
+                items.push(
+                    item(Author::Model, "tool_call", text)
+                        .title(title)
+                        .detail(if server.is_empty() {
+                            recorded.about.clone()
+                        } else {
+                            server
+                        })
+                        .shown(),
+                );
+            }
+            ("tool", "tool_result") => items.push(result_item(
+                &recorded.name,
+                &recorded.about,
+                text.to_string(),
+            )),
+            // A line replaced by an edit of the context, and what this
+            // reader does not know: nobody here vouches for it.
+            (_, kind) => items.push(item(Author::Unknown, "other", text).label(kind)),
+        }
+    }
+    // The answer to the latest request: not in what the model counted.
+    if let Some(from) = answer_at {
+        for made in &mut items[from..] {
+            made.answer = true;
+        }
+    }
+    Account {
+        agent: "pi".into(),
+        version: None,
+        evidence: Evidence::Recorded,
+        why: Some("no-digest"),
+        requests: 0,
+        request: 0,
+        at: String::new(),
+        model: record.model.clone(),
+        input_tokens: record.input_tokens.filter(|_| answer_at.is_some()),
         items,
     }
 }
