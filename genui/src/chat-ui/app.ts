@@ -379,6 +379,15 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 		scope.on(vv, 'resize', fit);
 		scope.on(vv, 'scroll', fit);
 		fit();
+		// iOS may send its last resize before the keyboard has finished moving (a second opening on
+		// an iPhone kept the box behind the keyboard): measure again for a moment after focus moves.
+		let settle: number[] = [];
+		const follow = () => {
+			for (const t of settle) clearTimeout(t);
+			settle = [120, 320, 650].map((ms) => window.setTimeout(fit, ms));
+		};
+		scope.on(document, 'focusin', follow);
+		scope.on(document, 'focusout', follow);
 	}
 
 	// ---- toasts from the engine ---------------------------------------------------------

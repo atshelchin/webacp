@@ -109,6 +109,12 @@ export function createComposer(ctx: Ctx): ComposerView {
 	scope.add(() => (openOptionsPanel()?.close(), openFolderPanel()?.close()));
 	const send = iconButton('arrow-up', s.send, () => submit(), 'c-send');
 	const queue = iconButton('clock', s.queuePrompt, () => submit(), 'c-send c-queue-send');
+	// Pressing send keeps the message box focused. On a phone the box losing focus closes the keyboard,
+	// the page grows back and the button slides out from under the finger before the tap ends:
+	// on an iPhone the message was then never sent.
+	for (const b of [send, queue]) scope.on(b, 'pointerdown', (e: PointerEvent) => {
+		if (document.activeElement === input) e.preventDefault();
+	});
 	queue.append(h('span', '', s.queuePrompt));
 	const stop = iconButton('square', s.stop, () => conv().cancel(), 'c-round c-stop', 14);
 	const opening = signal<{ cv: Conversation } | null>(null);
