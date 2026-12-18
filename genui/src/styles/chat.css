@@ -1043,7 +1043,7 @@ a.g-button.c-chip-btn { text-decoration: none; }
 .c-set-fold > summary::-webkit-details-marker { display: none; }
 .c-set-fold > summary::after { content: ''; width: 7px; height: 7px; margin: 0 4px 3px 0; border-right: 1.6px solid var(--color-muted); border-bottom: 1.6px solid var(--color-muted); transform: rotate(45deg); transition: transform var(--duration); }
 .c-set-fold[open] > summary::after { margin-bottom: -3px; transform: rotate(-135deg); }
-.c-set-fold-count { margin-left: auto; color: var(--color-muted); font-size: 13.5px; }
+.c-set-fold-count { margin-left: auto; padding-left: 12px; color: var(--color-muted); font-size: 13.5px; white-space: nowrap; }
 /* A fold stays a plain block (a flex <details> does not unfold, Chrome 159): its rows are spaced by margins. */
 .c-set-fold > summary ~ * { margin-top: 8px; }
 .c-advanced.c-set-fold > summary ~ * { margin-top: 22px; }
@@ -1776,6 +1776,8 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 	.g-dialog:not([data-size='sm']) .g-dialog-body { flex: 1; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 	.c-segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 	.c-seg { padding: 0 12px; }
+	/* Five choices or more (the pause): tighter, so the last one is not hidden past the edge. */
+	.c-segmented:has(> .c-seg:nth-child(5)) .c-seg { padding: 0 7px; }
 }
 
 /* Dictation (composer.ts): the mic stays lit and breathes while it listens. */
