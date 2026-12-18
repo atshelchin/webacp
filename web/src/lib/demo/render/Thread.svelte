@@ -39,8 +39,27 @@
 	} from '../files/files.ts';
 	import FileCard from '../files/FileCard.svelte';
 	import FileViewer from '../files/FileViewer.svelte';
+	import Seam from '../context/ContextSeam.svelte';
+	import type { ContextSeam, PlacedSeams } from '../../../../../clients/ts/context.ts';
 
-	let { chat, starting, checkNotice, onreuse }: { chat: Chat; starting: boolean; checkNotice: Snippet; onreuse?: (text: string) => void } = $props();
+	let {
+		chat,
+		starting,
+		checkNotice,
+		onreuse,
+		seams = null,
+		onseam
+	}: {
+		chat: Chat;
+		starting: boolean;
+		checkNotice: Snippet;
+		onreuse?: (text: string) => void;
+		/** Where the model was given something this chat does not show, by the person's messages. */
+		seams?: PlacedSeams | null;
+		onseam?: (seam: ContextSeam) => void;
+	} = $props();
+	// Each of the person's messages by its place among them: what seams are placed by.
+	const userPlace = $derived(new Map(chat.items.filter((item) => item.kind === 'user').map((item, at) => [item.id, at])));
 	let scroller: HTMLElement | undefined = $state();
 	let content: HTMLElement | undefined = $state();
 	let atBottom = $state(true);
@@ -389,6 +408,10 @@
 			{@const item = row.item}
 			{@const i = row.idx}
 			{#if item.kind === 'user'}
+				{@const place = userPlace.get(item.id) ?? -1}
+				{#if seams?.start && onseam && place === seams.startAt}
+					<Seam seam={seams.start} agentName={chat.agentName} later={place > 0} still={seen.quiet} onopen={onseam} />
+				{/if}
 				<div class="user" data-user-id={item.id} class:flash={highlightedUserId === item.id} in:rise|global={{ on: !seen.quiet }}>
 					{#if item.attachments?.length}
 						<div class="attached">
@@ -450,6 +473,11 @@
 						</div>
 					{/if}
 				</div>
+				{#if onseam}
+					{#each seams?.under.get(place) ?? [] as seam (seam.turn)}
+						<Seam {seam} agentName={chat.agentName} still={seen.quiet} onopen={onseam} />
+					{/each}
+				{/if}
 			{:else if item.kind === 'agent'}
 				<div class="agent" in:rise|global={{ on: !seen.quiet }}>
 					<RichText text={item.text} {chat} />
@@ -495,6 +523,11 @@
 			{/if}
 			{/if}
 		{/each}
+		{#if onseam && !chat.busy}
+			{#each seams?.loose ?? [] as seam (seam.turn)}
+				<Seam {seam} agentName={chat.agentName} still={seen.quiet} onopen={onseam} />
+			{/each}
+		{/if}
 		{#if chat.updating}<div class="working"><LoadingDots /> {t.updatingWebacp(chat.info?.name ?? '')}</div>{/if}
 		{#if starting}<div class="working"><LoadingDots /> {t.startingAgent(chat.agent?.name ?? 'Agent')}</div>
 		{:else if chat.busy && !chat.waitingPermissions.length}<div class="working"><LoadingDots /></div>{/if}

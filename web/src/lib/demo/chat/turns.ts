@@ -90,8 +90,12 @@ export class Turns extends ChatPart {
 					// A recorded conversation with another agent chosen, or that its
 					// agent cannot reopen (another computer…): a new session goes on
 					// from it, and the device hands it the conversation so far.
-					const reopened = restored.record && restored.agent !== chat.agentId ? false : await chat.lifecycle.reopen(restored);
-					if (!reopened && restored.record) chat.continues = restored.sessionId;
+					// (Or one to go on bare: that is a new session too.)
+					const reopened = restored.record && (restored.agent !== chat.agentId || restored.bare) ? false : await chat.lifecycle.reopen(restored);
+					if (!reopened && restored.record) {
+						chat.continues = restored.sessionId;
+						chat.bare = !!restored.bare;
+					}
 				}
 				if (chat.phase === 'idle') await chat.lifecycle.startSession();
 			});

@@ -149,6 +149,10 @@ export class Chat implements Host {
 	/** The recorded session the next one goes on from: the device hands the
 	 * new agent the whole conversation so far (`_meta.webacp.continues`). */
 	continues = '';
+	/** The next session starts without what is installed for the agent on the
+	 * computer: instruction files, skills, plugins, hooks, MCP servers
+	 * (`_meta.webacp.bare`). */
+	bare = false;
 	/** During `session/load`: hide the replay (the page has the transcript),
 	 * or show it and rebuild the figures from the tool calls. */
 	replay: 'hide' | 'show' | null = null;

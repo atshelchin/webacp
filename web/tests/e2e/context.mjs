@@ -27,7 +27,7 @@ const { home, env } = testDevice('context', fake);
 const configFile = path.join(home, 'config.toml');
 const base = fs.readFileSync(configFile, 'utf8');
 // No upkeep run, no scheduled runs: only the turns this test holds.
-const rest = `${base}\n${CLAUDE ? `[[agents]]\nid = "claude"\nname = "Claude Code"\ncommand = ${JSON.stringify(CLAUDE)}\n` : ''}[memory]\nenabled = false\n[tasks]\nenabled = false\n`;
+const rest = `${base}\n${CLAUDE ? `[[agents]]\nid = "claude"\nname = "Claude Code"\ncommand = ${JSON.stringify(CLAUDE)}\nbare_meta = { claudeCode = { options = { settingSources = [], strictMcpConfig = true } } }\n` : ''}[memory]\nenabled = false\n[tasks]\nenabled = false\n`;
 /** The page may manage this computer (it reads every item), or not. */
 const configure = (manages) => fs.writeFileSync(configFile, `${manages ? `manage_origins = [${JSON.stringify(origin)}]\n` : ''}${rest}`);
 configure(true);
@@ -71,8 +71,11 @@ async function say(page, words, answer, wait = 30000) {
 	for (let i = 0; i < 120 && !(await box.isEnabled().catch(() => false)); i++) await sleep(500);
 	await box.fill(words);
 	await box.press('Enter');
-	await page.getByText(answer, { exact: true }).first().waitFor({ timeout: wait }).catch(() => {});
-	return page.getByText(answer, { exact: true }).first().isVisible().catch(() => false);
+	// The agent's own words, and the turn over (a number in a seam is not an answer).
+	const said = page.locator('.thread .agent').getByText(answer, { exact: true }).last();
+	await said.waitFor({ timeout: wait }).catch(() => {});
+	await page.locator('.thread .working').waitFor({ state: 'detached', timeout: wait }).catch(() => {});
+	return said.isVisible().catch(() => false);
 }
 
 const panel = (page) => page.locator('aside.context');
@@ -177,6 +180,66 @@ try {
 	await sleep(1500);
 	check((await mark.textContent().catch(() => '')) === '1', 'sources: after a turn the count is asked again and still stands');
 
+	// ---- In the conversation: where the model was given something the chat does not show ----
+	const seams = page.locator('.thread .seam');
+	await seams.first().waitFor({ timeout: 15000 }).catch(() => {});
+	const firstSeam = ((await seams.first().textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ');
+	// The computer restarted and the fake agent reopens nothing: the second message went to a new
+	// session. Its context starts there, and the chat says so there.
+	check(firstSeam.includes('context starts again here') && firstSeam.includes('This app') && firstSeam.includes('webacp'), 'seams: the conversation says what the model was given where its context starts, and by whom', firstSeam.slice(0, 200));
+	const between = await page.evaluate(() => {
+		const seam = document.querySelector('.thread .seam');
+		const said = [...document.querySelectorAll('.thread .user')];
+		const after = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+		return !!seam && said.length === 2 && after(said[0], seam) && after(seam, said[1]);
+	});
+	check(between, 'seams: it stands above the message that started this session, not the conversation\'s first');
+	await seams.first().click();
+	await panel(page).locator('.place').waitFor({ timeout: 15000 }).catch(() => {});
+	const place = ((await panel(page).locator('.place').textContent().catch(() => '')) ?? '').trim();
+	const placed = await panel(page).locator('.body .row').count();
+	check(place.includes('before the first message in its context') && placed > 0 && firstSeam.includes(`${placed} things`), 'seams: picked, the inspector lists exactly what came in there', `${placed} rows: ${place.slice(0, 100)}`);
+	check((await panel(page).locator('.body .row .row-kind', { hasText: 'Your message' }).count()) === 0, 'seams: and nothing the chat shows');
+	await shot(page, 'fake-seam');
+	await panel(page).getByRole('button', { name: 'This place only' }).click();
+	await panel(page).locator('.place').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+
+	// ---- Words looked for in everything the model was given ---------------------------
+	const search = panel(page).getByRole('searchbox');
+	await search.fill('SHOW_WIDGET');
+	await panel(page).locator('.row-around mark').first().waitFor({ timeout: 15000 }).catch(() => {});
+	const hits = await panel(page).locator('.body .row').count();
+	const marked = (await panel(page).locator('.row-around mark').first().textContent().catch(() => '')) ?? '';
+	check(hits > 0 && marked.toLowerCase() === 'show_widget', 'search: words are found whatever their case, and shown where they are', `${hits} items, "${marked}"`);
+	await panel(page).locator('.body .row').first().click();
+	await panel(page).locator('.detail pre mark.found').first().waitFor({ timeout: 15000 }).catch(() => {});
+	check((await panel(page).locator('.detail pre mark.found').count()) > 0, 'search: an item opened from the search shows every place');
+	await shot(page, 'fake-search');
+	await panel(page).getByRole('button', { name: 'Back', exact: true }).click();
+	await search.fill('no such words anywhere 7f3a');
+	await panel(page).locator('.note', { hasText: 'is not in what the model was given' }).waitFor({ timeout: 15000 }).catch(() => {});
+	check((await panel(page).locator('.body .row').count()) === 0, 'search: words that are nowhere find nothing');
+	await search.fill('');
+	await panel(page).getByRole('tab', { name: 'Overview' }).waitFor({ timeout: 5000 });
+
+	// ---- The whole account, kept as a file --------------------------------------------
+	const [download] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), panel(page).getByRole('button', { name: 'Document', exact: true }).click()]);
+	const keptFile = path.join(home, 'kept.md');
+	await download.saveAs(keptFile);
+	const kept = fs.readFileSync(keptFile, 'utf8');
+	check(kept.startsWith('# What the model was given') && kept.includes('ECHO<<again>>ECHO') && kept.includes('<webacp-context>') && kept.includes('show_widget'), 'keep: the document holds every text, the device\'s and the app\'s included', `${kept.length} characters`);
+	check(/\| `[0-9a-f]{16}` \|/.test(kept) && kept.includes('Only what passed through webacp'), 'keep: with how far to trust it and each source\'s fingerprint');
+	const [data] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), panel(page).getByRole('button', { name: 'Data', exact: true }).click()]);
+	const dataFile = path.join(home, 'kept.json');
+	await data.saveAs(dataFile);
+	const parsed = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+	check(parsed.account.items.length === parsed.account.total && parsed.account.items.every((item) => typeof item.text === 'string'), 'keep: the data holds every item with its text', `${parsed.account.items.length} items`);
+
+	// An agent with no way to start without what is installed for it is not offered one.
+	await panel(page).getByRole('tab', { name: 'Sources' }).click();
+	await panel(page).locator('.standing').waitFor({ timeout: 15000 });
+	check((await panel(page).locator('.bare').count()) === 0, 'bare: not offered for an agent that has no such way');
+
 	// ---- Another app's conversation, from a page that may manage the computer --------
 	await panel(page).getByRole('button', { name: 'Other apps' }).click();
 	const thisApp = panel(page).locator('.row.plain', { hasText: origin });
@@ -209,9 +272,12 @@ try {
 	// ---- Claude Code: its own record, checked ------------------------------------
 	if (CLAUDE) {
 		const claude = await pairedPage('claude');
-		check(await say(claude, 'What is 17 + 25? Reply with just the number.', '42', 180000), 'claude: a turn is held');
-		await sleep(1500);
+		const held = await say(claude, 'What is 17 + 25? Reply with just the number.', '42', 180000);
+		if (!held) await shot(claude, 'claude-no-turn');
+		check(held, 'claude: a turn is held', ((await claude.locator('.thread').textContent().catch(() => '')) ?? '').slice(-300));
 		await openInspector(claude);
+		// Claude Code writes the end of a turn a moment after it: the inspector reads again by itself.
+		await panel(claude).locator('.sum', { hasText: 'as the model counted them' }).waitFor({ timeout: 20000 }).catch(() => {});
 		const said = (await panel(claude).locator('.evidence').textContent()) ?? '';
 		check(said.includes('Complete.') && said.includes('checked against the digest'), 'claude: the account is its own record, checked against its digest', said.slice(0, 200));
 		const whom = await authors(claude);
@@ -231,6 +297,31 @@ try {
 		await shot(claude, 'claude-sources');
 		await panel(claude).getByRole('tab', { name: 'Overview' }).click();
 		await shot(claude, 'claude');
+		const opening = ((await claude.locator('.thread .seam').first().textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ');
+		check(opening.includes('Before your first message') && opening.includes('Claude Code') && opening.includes('Installed on your computer'), 'claude: the conversation says what stood before the first message: the agent\'s and what is installed', opening.slice(0, 220));
+
+		// Go on without what is installed: the next session has none of it.
+		await panel(claude).getByRole('tab', { name: 'Sources' }).click();
+		const installedBefore = await panel(claude).locator('.body .row', { has: claude.locator('.row-kind', { hasText: 'Installed on your computer' }) }).count();
+		await panel(claude).getByRole('button', { name: 'Go on without what is installed' }).click();
+		await claude.getByText('starts again without what is installed').first().waitFor({ timeout: 15000 }).catch(() => {});
+		check(await say(claude, 'And 3 + 4? Reply with just the number.', '7', 180000), 'claude: the conversation goes on in a new session');
+		await openInspector(claude);
+		await panel(claude).locator('.evidence', { hasText: 'Complete.' }).waitFor({ timeout: 30000 }).catch(() => {});
+		check(((await panel(claude).locator('.evidence').textContent()) ?? '').includes('checked against the digest'), 'bare: the new session\'s account is Claude Code\'s own record too', ((await panel(claude).locator('.evidence').textContent()) ?? '').slice(0, 120));
+		await panel(claude).getByRole('tab', { name: 'Sources' }).click();
+		await panel(claude).locator('.standing').waitFor({ timeout: 15000 });
+		await panel(claude).locator('p.bare').waitFor({ timeout: 15000 }).catch(() => {});
+		const bareKinds = await panel(claude).locator('.body .row .row-kind').allTextContents();
+		const installedAfter = bareKinds.filter((kind) => kind.includes('Installed on your computer')).length;
+		check(((await panel(claude).locator('p.bare').textContent().catch(() => '')) ?? '').includes('was started without'), 'bare: the new conversation says it was started without what is installed');
+		check(!bareKinds.some((kind) => kind.startsWith('Instruction file')) && installedAfter < installedBefore, 'bare: no instruction file is in its context, and less of what is installed', `${installedBefore} installed sources before, ${installedAfter} after: ${[...new Set(bareKinds.map((kind) => kind.split('Installed')[0]))].join(', ')}`);
+		check(bareKinds.some((kind) => kind.includes('This app')), 'bare: the app\'s own tools are still there');
+		await panel(claude).getByRole('tab', { name: 'In order' }).click();
+		const handed = await read(claude, 'Earlier conversation, handed over');
+		check(!!handed.text?.includes('17 + 25'), 'bare: it was handed the conversation so far', (handed.text ?? handed.note).slice(0, 120));
+		await shot(claude, 'claude-bare');
+		await panel(claude).getByRole('tab', { name: 'Overview' }).click();
 
 		// The same page, no longer one that may manage the computer: names and
 		// sizes, not the text of what the agent and the person's files added.
@@ -245,7 +336,7 @@ try {
 		const locked = await read(claude, 'System prompt');
 		check(locked.text === null && locked.note.includes('may not read this text'), 'claude: it cannot read the system prompt', locked.text?.slice(0, 60) ?? locked.note.slice(0, 120));
 		const still = await read(claude, 'Your message');
-		check(!!still.text?.includes('17 + 25'), 'claude: it still reads what it sent itself');
+		check(!!still.text?.includes('3 + 4'), 'claude: it still reads what it sent itself', (still.text ?? still.note).slice(0, 80));
 		await shot(claude, 'claude-summary');
 	}
 } catch (error) {

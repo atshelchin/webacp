@@ -6,7 +6,7 @@ import type { DeviceAction, FormSpec } from '../tools/tools.ts';
 import type { Attachment } from '../files/files.ts';
 import type { Recording } from '../voice/voice.ts';
 
-export type AgentInfo = { id: string; name: string; available: boolean; deniedModes: string[]; /** The launch command (may be npx or a path): fallback copy for install hints. */ command?: string };
+export type AgentInfo = { id: string; name: string; available: boolean; deniedModes: string[]; /** It can start without what is installed for it on the computer (`_meta.webacp.bare`). */ bare?: boolean; /** The launch command (may be npx or a path): fallback copy for install hints. */ command?: string };
 export type Parked = { run: number; agent: string; sessions: string[]; parkedSeconds: number };
 /** The computer getting speech: bytes so far and in all, and for which languages. */
 export type SpeechInstall = { done: number; total: number; lang: string };
@@ -99,7 +99,7 @@ export type WaitingItem = Extract<Item, { kind: 'permission' }> | Extract<Item, 
 
 export type { Goal, Proposal } from '../coach/loop.ts';
 export type { HistoryEntry } from '../../../../../clients/ts/history.ts';
-export type Restored = { sessionId: string; agent: string; cwd: string; record?: string; targetAgent?: string };
+export type Restored = { sessionId: string; agent: string; cwd: string; record?: string; targetAgent?: string; /** Go on in a session started without what is installed for the agent. */ bare?: boolean };
 
 /** A browser a computer let in through the wallet sign-in (`_webacp/account`). */
 export interface Grant {

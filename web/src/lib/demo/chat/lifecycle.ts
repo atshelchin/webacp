@@ -176,11 +176,12 @@ export class Lifecycle extends ChatPart {
 				.filter(([configId]) => !configId.startsWith('__'))
 				.map(([configId, value]) => ({ configId, value }));
 			const continues = chat.continues;
+			const bare = chat.bare;
 			const session = await chat.conn!.request('session/new', {
 				cwd: chat.cwd,
 				mcpServers: [],
 				...(configOptions.length ? { configOptions } : {}),
-				...(continues ? { _meta: { webacp: { continues } } } : {})
+				...(continues || bare ? { _meta: { webacp: { ...(continues ? { continues } : {}), ...(bare ? { bare: true } : {}) } } } : {})
 			});
 			if (chat.agentId !== agentId || chat.generation !== gen) {
 				await this.stopAgent();
@@ -191,6 +192,7 @@ export class Lifecycle extends ChatPart {
 			chat.turns.startSegment();
 			chat.conversations.continued = continues;
 			chat.continues = '';
+			chat.bare = false;
 			chat.config.takeSession(session, agentId, true);
 			chat.phase = 'ready';
 			await chat.config.restoreSessionChoices(agentId);
@@ -213,6 +215,7 @@ export class Lifecycle extends ChatPart {
 		chat.figures = 0;
 		chat.restored = null;
 		chat.continues = '';
+		chat.bare = false;
 		sessionStorage.removeItem(`webacp.current.${chat.device?.id ?? ''}`);
 		localStorage.removeItem(`webacp.last.${chat.device?.id ?? ''}`);
 		if (chat.callActive) void chat.speech.endDeviceCall();
@@ -235,6 +238,40 @@ export class Lifecycle extends ChatPart {
 		chat.config.cachedOptions();
 		if (running) await this.exclusive(() => this.stopAgent());
 		this.prepare();
+	}
+
+	/** Whether this conversation can go on in a session started without what
+	 * is installed for the agent on the computer. */
+	get canGoBare(): boolean {
+		const chat = this.chat;
+		return !!(chat.sessionId || chat.restored?.sessionId) && chat.items.length > 0 && !!chat.info?.agents.find((a) => a.id === chat.agentId)?.bare;
+	}
+
+	/** Go on with this conversation in a new session of the same agent, started
+	 * without what is installed for it on the computer (instruction files,
+	 * skills, plugins, hooks, MCP servers): for a person who found something
+	 * in the context they do not want there. Same screen; the device hands the
+	 * new session everything so far, with the next message. */
+	async continueBare(): Promise<boolean> {
+		const chat = this.chat;
+		const going = chat.sessionId || chat.restored?.sessionId;
+		if (!going || !this.canGoBare) return false;
+		if (chat.callActive) void chat.speech.endDeviceCall();
+		if (chat.busy) chat.cancel();
+		chat.generation++;
+		const record = chat.history.find((h) => h.sessionId === going)?.record ?? recordFile(going);
+		const restored: Restored = { sessionId: going, agent: chat.restored?.agent ?? chat.agentId, cwd: chat.cwd, record, bare: true };
+		chat.restored = restored;
+		if (chat.device) {
+			saveJson(`webacp.current.${chat.device.id}`, restored, 'sessionStorage');
+			saveJson(`webacp.last.${chat.device.id}`, restored);
+		}
+		const running = chat.phase !== 'idle' || !!chat.sessionId;
+		chat.sessionId = '';
+		chat.phase = 'idle';
+		chat.notice(ui(get(lang)).notices.nowBare(chat.agentName), 'info');
+		if (running) await this.exclusive(() => this.stopAgent());
+		return true;
 	}
 
 	async setAgent(id: string) {
@@ -301,6 +338,7 @@ export class Lifecycle extends ChatPart {
 		chat.items = kept?.items ?? [];
 		chat.figures = kept?.figures ?? 0;
 		chat.continues = '';
+		chat.bare = false;
 		// A conversation from another computer may name an agent this one lacks.
 		const usable = chat.info?.agents.some((a) => a.id === entry.agent && a.available) ?? true;
 		chat.agentId = usable ? entry.agent : (chat.info?.agents.find((a) => a.available)?.id ?? entry.agent);

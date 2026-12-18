@@ -130,23 +130,47 @@
 	let toolsOpen = $state(false);
 	// What the model was given in this conversation (`_webacp/context`); it takes the tools panel's place.
 	let contextOpen = $state(false);
-	// Sources of this conversation's context that are new or changed since the person last looked: asked
-	// after each turn, shown on the button.
+	// Sources of this conversation's context that are new or changed since the person last looked (shown on
+	// the button), and where in the conversation the model was given something the chat does not show (the
+	// seams, drawn in the thread): asked when a conversation is shown and after each of its turns.
 	let contextSince = $state(0);
+	let contextSeams = $state<{ session: string; told: import('../../../../clients/ts/context.ts').ContextSeams; placed: import('../../../../clients/ts/context.ts').PlacedSeams } | null>(null);
+	/** What the inspector opens on: the items of the seam the person picked. */
+	let contextFocus = $state<import('../../../../clients/ts/context.ts').ContextSeam | null>(null);
 	let contextWasBusy = false;
+	let contextRead = '';
 	$effect(() => {
 		const busy = chat.busy;
 		const session = chat.conversation;
 		const conn = chat.conn;
+		const ready = !!session && !!conn && chat.status === 'online' && !!chat.info?.features?.includes('context') && chat.items.length > 0;
 		if (!session) contextSince = 0;
-		if (contextWasBusy && !busy && session && conn && chat.info?.features?.includes('context')) {
+		if (contextSeams && contextSeams.session !== session) {
+			contextSeams = null;
+			contextFocus = null;
+		}
+		// Once for a conversation that is shown, then when a turn of it ends.
+		const first = ready && !busy && contextRead !== session;
+		if (ready && (first || (contextWasBusy && !busy))) {
+			contextRead = session;
 			void import('../../../../clients/ts/context.ts')
-				.then(async ({ readSourceCounts, toLookAt }) => {
-					const counts = await readSourceCounts((method, params) => conn.request(method, params), session);
-					if (chat.conversation === session) contextSince = toLookAt(counts);
+				.then(async ({ readSeams, placeSeams, toLookAt }) => {
+					const told = await readSeams((method, params) => conn!.request(method, params), session);
+					if (chat.conversation !== session) return;
+					contextSince = toLookAt(told.sources);
+					const said = chat.items.filter((item) => item.kind === 'user').map((item) => item.text ?? '');
+					contextSeams = { session, told, placed: placeSeams(told, said) };
 				})
+				// A device that does not tell seams yet still says how its sources stand.
+				.catch(() =>
+					import('../../../../clients/ts/context.ts').then(async ({ readSourceCounts, toLookAt }) => {
+						const counts = await readSourceCounts((method, params) => conn!.request(method, params), session);
+						if (chat.conversation === session) contextSince = toLookAt(counts);
+					})
+				)
 				.catch(() => {});
 		}
+		if (!session) contextRead = '';
 		contextWasBusy = busy;
 	});
 	let paletteOpen = $state(false);
@@ -449,7 +473,7 @@
 				{#await import('#lib/demo/render/Thread.svelte')}
 					<div class="center" role="status">{t.workspace.loadingThread}</div>
 				{:then view}
-					<view.default {chat} {starting} {checkNotice} onreuse={(text) => { if (chat.voiceMode) void chat.setVoiceMode(false); queueMicrotask(() => composer?.fill(text)); }} />
+					<view.default {chat} {starting} {checkNotice} seams={contextSeams?.placed ?? null} onseam={(seam) => ((contextFocus = seam), (contextOpen = true), (toolsOpen = false))} onreuse={(text) => { if (chat.voiceMode) void chat.setVoiceMode(false); queueMicrotask(() => composer?.fill(text)); }} />
 				{:catch}
 					<div class="center" role="alert">
 						<p>{t.workspace.loadError}</p>
@@ -492,7 +516,7 @@
 		{#await import('#lib/demo/context/ContextPanel.svelte')}
 			<aside class="panel" role="status">{t.context.loading}</aside>
 		{:then context}
-			<context.default {chat} onclose={() => (contextOpen = false)} onsince={(n) => (contextSince = n)} />
+			<context.default {chat} bind:focus={contextFocus} onclose={() => ((contextOpen = false), (contextFocus = null))} onsince={(n) => (contextSince = n)} />
 		{:catch}
 			<aside class="panel" role="alert">{t.workspace.toolsError} <button type="button" onclick={() => (contextOpen = false)}>{t.workspace.close}</button></aside>
 		{/await}

@@ -5,6 +5,9 @@
 	// the device's rules found in it, and the standing sources (each skill,
 	// file, MCP server) with which of them the person has looked at. A page
 	// that may manage the computer can also look at another app's conversation.
+	// Words can be looked for in every text, the whole account kept as a file,
+	// and the conversation gone on with in a session that starts without what
+	// is installed for the agent.
 	import { lang, ui } from '#lib/i18n.ts';
 	import '../ui/controls.css';
 	import Icon from '../ui/Icon.svelte';
@@ -12,22 +15,32 @@
 	import {
 		ANSWER,
 		AUTHORS,
+		asFindings,
 		type AuditedApp,
 		type Author,
 		type ContextItem,
 		type ContextItemText,
+		type ContextSearch,
+		type ContextSeam,
 		type ContextSource,
 		type ContextSourceText,
 		type ContextSources,
 		type ContextSummary,
 		diffLines,
 		flagged,
+		type KeptWords,
+		keptMarkdown,
+		placesIn,
 		readApps,
 		readContext,
 		readContextItem,
+		readContextTexts,
 		readSource,
 		readSources,
 		reviewSources,
+		SEARCH_MIN,
+		SEARCH_RULE,
+		searchContext,
 		sourcesInOrder,
 		toLookAt,
 		share,
@@ -38,7 +51,18 @@
 		worst
 	} from '../../../../../clients/ts/context.ts';
 
-	let { chat, onclose, onsince }: { chat: Chat; onclose: () => void; onsince?: (sources: number) => void } = $props();
+	let {
+		chat,
+		onclose,
+		onsince,
+		focus = $bindable(null)
+	}: {
+		chat: Chat;
+		onclose: () => void;
+		onsince?: (sources: number) => void;
+		/** A place in the conversation the person picked there: only what came in at it is listed. */
+		focus?: ContextSeam | null;
+	} = $props();
 	const t = $derived(ui($lang).context);
 
 	let tab = $state<'overview' | 'timeline' | 'sources'>('overview');
@@ -69,6 +93,13 @@
 	let copied = $state(false);
 	let back: HTMLButtonElement | undefined = $state();
 	let text: HTMLPreElement | undefined = $state();
+	/** Words looked for in every text of the account. */
+	let query = $state('');
+	let found = $state<ContextSearch | null>(null);
+	let searching = $state(false);
+	let searchError = $state('');
+	/** The account being read whole, to keep as a file: items read so far, of how many. */
+	let keeping = $state<{ read: number; total: number } | null>(null);
 
 	// When its agent is gone (the computer restarted) the chat still shows the
 	// conversation but holds no session: the one last inspected is that one.
@@ -95,7 +126,13 @@
 	const total = $derived((summary?.tokens.input ?? 0) + (summary?.tokens.answer ?? 0));
 	const mine = $derived((summary?.authors ?? []).filter((a) => spoken(a.author)).reduce((n, a) => n + a.tokens, 0));
 	const toLook = $derived(summary ? flagged(summary.items) : []);
-	const groups = $derived(summary ? timeline(summary.items, { only, unseen: unseen && !only }) : []);
+	// A place picked in the conversation: what came in there, and nothing else.
+	const here = $derived(focus && summary && at === undefined ? new Set(focus.ids) : null);
+	const groups = $derived(!summary ? [] : here ? timeline(summary.items.filter((item) => here.has(item.id))) : timeline(summary.items, { only, unseen: unseen && !only }));
+	const wanted = $derived(query.trim());
+	const looking = $derived(Array.from(wanted).length >= SEARCH_MIN);
+	/** Whether this conversation can be gone on with bare (it was not started so). */
+	const canGoBare = $derived(!elsewhere && !summary?.bare && chat.lifecycle.canGoBare);
 	const byAuthor = $derived.by(() => {
 		const map = new Map<Author, ContextItem[]>();
 		for (const item of summary?.items ?? []) {
@@ -106,6 +143,13 @@
 		return map;
 	});
 
+	// An agent writes the end of a turn (the answer, what the model counted) a
+	// moment after the turn: an account whose latest request has no answer yet
+	// is read again shortly, a few times.
+	const SETTLE_MS = 2500;
+	const SETTLES = 3;
+	let settles = 0;
+	let again: ReturnType<typeof setTimeout> | undefined;
 	let asked = 0;
 	async function load() {
 		const conn = chat.conn;
@@ -118,6 +162,11 @@
 			if (mine !== asked) return;
 			summary = read;
 			sources = standing;
+			clearTimeout(again);
+			if (at === undefined && read.requests > 0 && !read.tokens.counted && !chat.busy && settles < SETTLES) {
+				settles++;
+				again = setTimeout(() => !chat.busy && at === undefined && void load(), SETTLE_MS);
+			}
 		} catch (e) {
 			if (mine !== asked) return;
 			error = e instanceof Error ? e.message : String(e);
@@ -139,15 +188,63 @@
 		sources = null;
 		at = undefined;
 		only = null;
+		query = '';
+		settles = 0;
 		closeDetail();
 	});
+	// A place picked in the conversation: its items, in order.
+	$effect(() => {
+		if (!focus) return;
+		tab = 'timeline';
+		query = '';
+		at = undefined;
+		closeDetail();
+	});
+	// Words typed: looked for on the computer, a moment after the last key.
+	let searches = 0;
+	$effect(() => {
+		const words = wanted;
+		const request = summary?.request;
+		const place = where;
+		const of = session;
+		const mine = ++searches;
+		searchError = '';
+		if (!looking || !summary || !chat.conn) {
+			found = null;
+			searching = false;
+			return;
+		}
+		searching = true;
+		const timer = setTimeout(async () => {
+			try {
+				const answer = await searchContext(ask, of, words, request || undefined, place);
+				if (mine === searches) found = answer;
+			} catch (e) {
+				if (mine === searches) searchError = e instanceof Error ? e.message : String(e);
+			} finally {
+				if (mine === searches) searching = false;
+			}
+		}, 250);
+		return () => clearTimeout(timer);
+	});
+	// An item opened from a search: its first place comes into view.
+	$effect(() => {
+		if (!detail || !looking) return;
+		queueMicrotask(() => text?.querySelector('mark.found')?.scrollIntoView({ block: 'center' }));
+	});
+	/** The marks of a text: what the rules found, and where the words looked for are. */
+	const marksOf = (read: { text: string; findings: ContextItemText['findings'] }) => (looking ? [...read.findings, ...asFindings(placesIn(read.text, wanted))] : read.findings);
 	// A turn ended: the latest request is a new one.
 	let wasBusy = false;
 	$effect(() => {
 		const busy = chat.busy;
-		if (wasBusy && !busy && at === undefined) void load();
+		if (wasBusy && !busy && at === undefined) {
+			settles = 0;
+			void load();
+		}
 		wasBusy = busy;
 	});
+	$effect(() => () => clearTimeout(again));
 
 	let asking = 0;
 	async function show(item: ContextItem) {
@@ -236,6 +333,50 @@
 		browsing = false;
 		tab = 'overview';
 	}
+	/** Keep the whole account as a file: a document to read, or the data. */
+	async function keep(format: 'md' | 'json') {
+		if (!summary || keeping || !chat.conn) return;
+		keeping = { read: 0, total: summary.total };
+		error = '';
+		try {
+			const account = await readContextTexts(ask, session, summary.request || undefined, where, (read, total) => (keeping = { read, total }));
+			const standing = sources ?? (await readSources(ask, session, summary.request || undefined, where).catch(() => null));
+			const title = elsewhere?.title ?? chat.history.find((h) => h.sessionId === session)?.title ?? '';
+			const when = new Date();
+			const words: KeptWords = {
+				...t.kept,
+				evidenceOf: (evidence, agent) => `${t.evidence[evidence].head} ${t.evidence[evidence].body(agent)}`,
+				why: (why) => t.why[why] ?? '',
+				tokens: t.tokens,
+				request: t.requestOf,
+				author: authorName,
+				kind: (item) => t.kinds[item.kind] ?? t.sourceKinds[item.kind] ?? item.kind,
+				rule: (rule) => t.rules[rule]?.name ?? rule,
+				level: (level) => t.level[level],
+				source: (source) => (sourceName(source) === sourceKind(source) ? sourceKind(source) : `${sourceKind(source)}: ${sourceName(source)}`),
+				state: (state) => t.sourceStates[state],
+				fingerprint: t.fingerprint,
+				notReadable: t.notReadable,
+				sealed: t.sealed,
+				truncated: t.truncated
+			};
+			const body = format === 'json' ? JSON.stringify({ kept: when.toISOString(), account, sources: standing }, null, '\t') : keptMarkdown(account, standing, { title, agentName, when }, words);
+			const url = URL.createObjectURL(new Blob([body], { type: format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8' }));
+			const link = document.createElement('a');
+			link.href = url;
+			link.download = `context-${session.slice(0, 8)}-${when.toISOString().slice(0, 10)}.${format}`;
+			link.click();
+			setTimeout(() => URL.revokeObjectURL(url), 10_000);
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			keeping = null;
+		}
+	}
+	/** Go on with this conversation without what is installed for the agent. */
+	async function goBare() {
+		if (await chat.lifecycle.continueBare()) onclose();
+	}
 	const sourceKind = (source: ContextSource) => t.sourceKinds[source.kind] ?? source.kind;
 	function sourceName(source: ContextSource): string {
 		if (source.key === 'app:instructions') return t.appInstructions;
@@ -286,6 +427,23 @@
 		<span class="row-side">
 			<span class="num">{shortCount(item.tokens)}</span>
 			{#if level}<span class="pill {level}">{t.level[level]}</span>{:else if !item.readable}<Icon name="lock" size={12} />{/if}
+		</span>
+	</button>
+{/snippet}
+
+{#snippet hit(item: ContextSearch['hits'][number])}
+	{@const around = item.around}
+	{@const level = worst(item.findings)}
+	<button type="button" class="row" onclick={() => show(item)}>
+		<span class="gutter k-{item.author}" aria-hidden="true"></span>
+		<span class="row-text">
+			<span class="row-kind"><span>{kindName(item)}</span><span class="then">{authorName(item.author)}</span>{#if item.title}<span class="then faint">{item.title}</span>{/if}</span>
+			<!-- Text only, cut where the words are. -->
+			<span class="row-around">{around.before ? '…' : ''}{around.text.slice(0, around.start)}<mark>{around.text.slice(around.start, around.end)}</mark>{around.text.slice(around.end)}{around.after ? '…' : ''}</span>
+		</span>
+		<span class="row-side">
+			{#if item.count > 1}<span class="num">×{item.count}</span>{/if}
+			{#if level}<span class="pill {level}">{t.level[level]}</span>{/if}
 		</span>
 	</button>
 {/snippet}
@@ -360,6 +518,25 @@
 			</div>
 		</div>
 
+		<label class="search">
+			<Icon name="search" size={14} />
+			<input type="search" bind:value={query} placeholder={t.search.placeholder} aria-label={t.search.placeholder} autocomplete="off" spellcheck="false" />
+			{#if looking && found && !searching}<span class="muted num" role="status">{t.search.count(found.matches, found.items)}</span>{/if}
+		</label>
+
+		{#if looking}
+			<div class="body" aria-busy={searching}>
+				{#if searchError}
+					<p class="note small" role="alert">{t.failed(searchError)}</p>
+				{:else if !found}
+					<p class="note small" role="status">{t.search.looking}</p>
+				{:else}
+					{#each found.hits as item (item.id)}{@render hit(item)}{:else}<p class="note small">{t.search.none(wanted)}</p>{/each}
+					{#if found.items > found.hits.length}<p class="note small">{t.search.more(found.items - found.hits.length)}</p>{/if}
+					{#if found.unread}<p class="note small"><Icon name="lock" size={13} /> {t.search.unread(found.unread)}</p>{/if}
+				{/if}
+			</div>
+		{:else}
 		<div class="tabs" role="tablist">
 			<button type="button" role="tab" aria-selected={tab === 'overview'} class:on={tab === 'overview'} onclick={() => (tab = 'overview')}>
 				{t.tabOverview}{#if toLook.length}<span class="pill {worst(toLook.flatMap((i) => i.findings))}">{toLook.length}</span>{/if}
@@ -413,6 +590,14 @@
 							<p class="faint">{t.markOnlyThere}</p>
 						{/if}
 					</div>
+					{#if summary.bare}
+						<p class="bare">{t.bare.is(agentName)}</p>
+					{:else if canGoBare && sources.sources.some((source) => source.author === 'installed')}
+						<div class="bare">
+							<p>{t.bare.offer(agentName)}</p>
+							<button type="button" class="secondary" disabled={chat.busy} onclick={goBare}>{t.bare.go}</button>
+						</div>
+					{/if}
 					{#each ordered as source (source.key)}
 						{@const level = worst(source.findings)}
 						<button type="button" class="row" onclick={() => showSource(source)}>
@@ -432,16 +617,34 @@
 					<p class="note small" role="status">{t.loading}</p>
 				{/if}
 			{:else}
-				<div class="filters">
-					<button type="button" class="chip" aria-pressed={unseen && !only} disabled={!!only} onclick={() => (unseen = !unseen)}>{t.onlyUnseen}</button>
-					{#if only}<button type="button" class="chip" aria-pressed="true" onclick={() => (only = null)}>{authorName(only)} ✕</button>{/if}
-				</div>
+				{#if here && focus}
+					<div class="place">
+						<p>{focus.turn === 0 ? t.seams.hereStart(focus.ids.length) : t.seams.here(focus.ids.length, focus.said, focus.cut)}</p>
+						<button type="button" class="chip" aria-pressed="true" onclick={() => (focus = null)}>{t.seams.all} ✕</button>
+					</div>
+				{:else}
+					<div class="filters">
+						<button type="button" class="chip" aria-pressed={unseen && !only} disabled={!!only} onclick={() => (unseen = !unseen)}>{t.onlyUnseen}</button>
+						{#if only}<button type="button" class="chip" aria-pressed="true" onclick={() => (only = null)}>{authorName(only)} ✕</button>{/if}
+					</div>
+				{/if}
 				{#each groups as group (group.since)}
 					<h3 class="request-head">{group.since === ANSWER ? t.answerHead : group.since ? t.requestHead(group.since) : t.orderHead}</h3>
 					{#each group.items as item (item.id)}{@render row(item, true)}{/each}
 				{:else}
 					<p class="note small">{t.emptyFilter}</p>
 				{/each}
+			{/if}
+		</div>
+		{/if}
+		<div class="keep">
+			{#if keeping}
+				<span role="status">{t.keep.reading(keeping.read, keeping.total)}</span>
+			{:else}
+				<Icon name="download" size={13} />
+				<span>{t.keep.label}</span>
+				<button type="button" class="demo-link" onclick={() => keep('md')} title={t.keep.documentTitle}>{t.keep.document}</button>
+				<button type="button" class="demo-link" onclick={() => keep('json')} title={t.keep.dataTitle}>{t.keep.data}</button>
 			{/if}
 		</div>
 	{/if}
@@ -503,7 +706,7 @@
 						<label><input type="checkbox" bind:checked={reveal} /> {t.reveal}</label>
 					</div>
 					<!-- Text only: nothing of an item is ever markup here. -->
-					<pre class:reveal bind:this={text}>{#each stretches(detail.text, detail.findings) as part, i (i)}{#if part.invisible}<span class="inv" data-finding={part.finding ? detail.findings.indexOf(part.finding) : undefined} title={t.spells}>{part.text}</span>{:else if part.finding}<mark class={part.finding.level} data-finding={detail.findings.indexOf(part.finding)}>{part.text}</mark>{:else}{part.text}{/if}{/each}</pre>
+					<pre class:reveal bind:this={text}>{#each stretches(detail.text, marksOf(detail)) as part, i (i)}{#if part.invisible}<span class="inv" data-finding={part.finding ? detail.findings.indexOf(part.finding) : undefined} title={t.spells}>{part.text}</span>{:else if part.finding?.rule === SEARCH_RULE}<mark class="found">{part.text}</mark>{:else if part.finding}<mark class={part.finding.level} data-finding={detail.findings.indexOf(part.finding)}>{part.text}</mark>{:else}{part.text}{/if}{/each}</pre>
 					{#if detail.truncated}<p class="note small">{t.truncated}</p>{/if}
 				{/if}
 			</div>
@@ -803,6 +1006,20 @@
 	pre.reveal .inv { display: inline; padding: 0 3px; border-radius: 3px; font-weight: 600; background: #ff6b6b; color: #14161b; }
 	.detail-foot { display: flex; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); }
 	.detail-foot:empty { display: none; }
+	.search { display: flex; align-items: center; gap: 8px; margin: 10px 14px 0; padding: 0 10px; height: 32px; border: 1px solid var(--line); border-radius: 9px; color: var(--muted); font-size: 12px; transition: border-color 0.15s ease; }
+	.search:focus-within { border-color: var(--accent); }
+	.search input { all: unset; flex: 1; min-width: 0; font-size: 13px; color: var(--text); }
+	.search input::placeholder { color: var(--faint); }
+	.search input::-webkit-search-cancel-button { cursor: pointer; }
+	.row-around { font-size: 12.5px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+	.row-around mark, pre mark.found { color: inherit; border-radius: 2px; background: color-mix(in srgb, var(--accent) 30%, transparent); border-bottom: 1.5px solid var(--accent); }
+	.keep { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+	.keep .demo-link { color: var(--accent); }
+	.place { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 4px 2px; padding: 9px 12px; border-radius: 10px; background: var(--accent-soft); font-size: 12.5px; line-height: 1.5; }
+	.place p { margin: 0; flex: 1 1 200px; overflow-wrap: anywhere; }
+	.bare { margin: 8px 4px; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+	.bare p { margin: 0 0 8px; }
+	p.bare { margin: 8px 4px; }
 	.secondary.primary { background: var(--text); color: var(--card); border-color: var(--text); }
 	.secondary:disabled { opacity: 0.5; cursor: default; }
 	.elsewhere { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin: 0 18px 8px; padding: 7px 11px; border-radius: 8px; background: var(--accent-soft); font-size: 12.5px; }
@@ -826,6 +1043,6 @@
 		.secondary:hover { background: var(--hover); }
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.bar button { transition: none; }
+		.bar button, .search { transition: none; }
 	}
 </style>

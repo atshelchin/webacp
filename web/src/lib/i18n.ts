@@ -541,6 +541,7 @@ const DICT = {
 			reopenFailedShow: 'This conversation could not be reopened on your computer.',
 			reopenFailedNew: 'The earlier session could not be reopened: this message starts a new one.',
 			nowWith: (name: string) => `Now with ${name}.`,
+			nowBare: (name: string) => `From your next message on, ${name} starts again without what is installed for it on your computer (instruction files, skills, plugins, hooks, MCP servers). It is given the conversation so far.`,
 			pickedUp: (name: string) => `Picked up ${name} where you left it. What it wrote meanwhile follows.`,
 			stopped: 'Stopped.',
 			stoppedReason: (r: string) => `Stopped: ${r}`,
@@ -751,6 +752,7 @@ const DICT = {
 				'digest-differs': 'The request rebuilt from the record does not have the digest the agent wrote for it, so it is not proven to be what went out.',
 				'messages-missing': 'Some messages are not in the agent\'s file (it starts after they were sent).',
 				'no-system-prompt': 'The agent\'s file does not hold this request\'s system prompt and tools.',
+				'no-tools': 'The agent\'s folder does not hold the tool definitions it sent (an older version), and it keeps no digest of a request: there is nothing to check its record against.',
 				'no-digest': 'This agent keeps no digest of a request: there is nothing to check its record against.',
 				'no-record': ''
 			} as Record<string, string>,
@@ -873,7 +875,56 @@ const DICT = {
 			truncated: 'The text is longer than can be shown here.',
 			sealed: 'The agent keeps this encrypted: the model reads it, nobody else can. Only its length is known.',
 			notReadable: 'This page may not read this text: it comes from the agent or from your own files. Open the conversation on webacp.dev to read it.',
-			summaryOnly: 'This page is shown who wrote each item and how large it is. It may not read what the agent and your own files added.'
+			summaryOnly: 'This page is shown who wrote each item and how large it is. It may not read what the agent and your own files added.',
+			seams: {
+				open: 'See what the model was given here',
+				start: (n: number) => (n === 1 ? 'Before your first message, the model was given 1 thing this chat does not show' : `Before your first message, the model was given ${n} things this chat does not show`),
+				startLater: (n: number) => (n === 1 ? 'The model\'s context starts again here. Before this message it was given 1 thing this chat does not show' : `The model's context starts again here. Before this message it was given ${n} things this chat does not show`),
+				turn: (n: number) => (n === 1 ? 'With this message, the model was also given 1 thing this chat does not show' : `With this message, the model was also given ${n} things this chat does not show`),
+				routine: (agent: string, n: number) => (n === 1 ? `${agent} added a note of its own` : `${agent} added ${n} notes of its own`),
+				flagged: (n: number) => (n === 1 ? '1 to look at' : `${n} to look at`),
+				hereStart: (n: number) => (n === 1 ? 'The 1 thing the model was given before the first message in its context, which the chat does not show.' : `The ${n} things the model was given before the first message in its context, which the chat does not show.`),
+				here: (n: number, said: string, cut: boolean) => `${n === 1 ? 'The 1 thing' : `The ${n} things`} the model was given with “${said}${cut ? '…' : ''}” that the chat does not show.`,
+				all: 'This place only'
+			},
+			search: {
+				placeholder: 'Look for words in everything the model was given',
+				looking: 'Looking…',
+				count: (places: number, items: number) => (places === 1 ? '1 place' : `${places} places in ${items === 1 ? '1 item' : `${items} items`}`),
+				none: (words: string) => `“${words}” is not in what the model was given.`,
+				more: (n: number) => (n === 1 ? '1 more item has it. Look for more words to narrow it down.' : `${n} more items have it. Look for more words to narrow it down.`),
+				unread: (n: number) => (n === 1 ? '1 item was not looked in: this page may not read it. On webacp.dev the search covers everything.' : `${n} items were not looked in: this page may not read them. On webacp.dev the search covers everything.`)
+			},
+			keep: {
+				label: 'Keep a copy:',
+				document: 'Document',
+				documentTitle: 'A Markdown file with every text in the order the model read it, to read, send or compare later',
+				data: 'Data',
+				dataTitle: 'The same as JSON, for a program',
+				reading: (read: number, total: number) => `Reading ${read} of ${total} items…`
+			},
+			kept: {
+				title: 'What the model was given',
+				conversation: 'Conversation',
+				agent: 'Agent',
+				evidence: 'How far to trust this',
+				size: 'Size',
+				kept: 'Kept',
+				partial: 'Kept from a page that may not read what the agent and the computer\'s own files added: those texts are not in this file. A page that may manage the computer (webacp.dev) keeps them all.',
+				byAuthor: 'Who put in how much',
+				items: 'Items',
+				findings: 'What the rules found',
+				noFindings: 'No rule matched. The rules find known shapes; a text that persuades in ordinary words passes them.',
+				sources: 'Standing sources',
+				inOrder: 'Everything, in the order the model reads it',
+				answer: 'the model\'s answer to this request',
+				hidden: (spelled: string) => `(hidden text that spells “${spelled}”)`
+			},
+			bare: {
+				offer: (agent: string) => `Found something here you do not want in the conversation? You can go on in a new session where ${agent} starts without anything installed for it on this computer: no instruction files, skills, plugins, hooks or MCP servers. Your own settings for it (the model you chose, what it may do unasked) are not read either. It is given the conversation so far. Nothing on your computer is changed or removed.`,
+				go: 'Go on without what is installed',
+				is: (agent: string) => `This conversation was started without what is installed for ${agent} on this computer: no instruction files, skills, plugins, hooks or MCP servers.`
+			}
 		},
 		proposal: {
 			prefix: 'Proposal',
@@ -1480,6 +1531,7 @@ const DICT = {
 			reopenFailedShow: '无法在电脑上重新打开该对话。',
 			reopenFailedNew: '原会话未能重连，本条消息将为你开启新会话。',
 			nowWith: (name: string) => `已切换为 ${name} 继续当前对话。`,
+			nowBare: (name: string) => `从你的下一条消息起，${name} 会重新开始，不加载这台电脑上为它安装的东西（指令文件、skill、插件、hook、MCP 服务），并拿到到目前为止的对话。`,
 			pickedUp: (name: string) => `已接管之前运行中的 ${name}，后续输出如下。`,
 			stopped: '已停止生成。',
 			stoppedReason: (r: string) => `已停止（${r}）。`,
@@ -1691,6 +1743,7 @@ const DICT = {
 				'digest-differs': '按记录重建出的请求，和 agent 为它留的摘要对不上，所以不能证明这就是发出去的内容。',
 				'messages-missing': '有些消息不在 agent 的文件里（文件是在它们发出之后才开始记的）。',
 				'no-system-prompt': 'agent 的文件里没有这次请求的系统提示词和工具。',
+				'no-tools': '这个 agent 的目录里没有它发出的工具定义（较早的版本），它也不给请求留摘要，记录无从核对。',
 				'no-digest': '这个 agent 不给请求留摘要，它的记录无从核对。',
 				'no-record': ''
 			} as Record<string, string>,
@@ -1813,7 +1866,56 @@ const DICT = {
 			truncated: '原文太长，这里显示不全。',
 			sealed: 'Agent 把这一项加密保存：模型读得到，别人读不到，只知道长度。',
 			notReadable: '这个页面不能读这一项的原文：它来自 agent 或你自己的文件。请在 webacp.dev 打开这个对话查看。',
-			summaryOnly: '这个页面只能看到每一项是谁写的、有多大，不能读 agent 和你自己的文件加进去的内容。'
+			summaryOnly: '这个页面只能看到每一项是谁写的、有多大，不能读 agent 和你自己的文件加进去的内容。',
+			seams: {
+				open: '看看模型在这里拿到了什么',
+				start: (n: number) => `在你的第一条消息之前，模型拿到了 ${n} 项对话里看不到的内容`,
+				startLater: (n: number) => `模型的上下文从这里重新开始。在这条消息之前，它拿到了 ${n} 项对话里看不到的内容`,
+				turn: (n: number) => `随这条消息，模型还拿到了 ${n} 项对话里看不到的内容`,
+				routine: (agent: string, n: number) => `${agent} 自己加了 ${n} 条提示`,
+				flagged: (n: number) => `${n} 项要看`,
+				hereStart: (n: number) => `模型上下文里第一条消息之前，它拿到、对话里看不到的 ${n} 项。`,
+				here: (n: number, said: string, cut: boolean) => `随“${said}${cut ? '…' : ''}”这条消息，模型拿到、对话里看不到的 ${n} 项。`,
+				all: '只看这一处'
+			},
+			search: {
+				placeholder: '在模型拿到的所有内容里找',
+				looking: '正在找…',
+				count: (places: number, items: number) => `${items} 项里 ${places} 处`,
+				none: (words: string) => `模型拿到的内容里没有“${words}”。`,
+				more: (n: number) => `还有 ${n} 项也有。多写几个字可以缩小范围。`,
+				unread: (n: number) => `有 ${n} 项没找：这个页面不能读它们。在 webacp.dev 上搜索覆盖全部。`
+			},
+			keep: {
+				label: '保存一份：',
+				document: '文档',
+				documentTitle: '一个 Markdown 文件，按模型读到的顺序带上每一段原文，可以自己留着、发给别人看、以后对比',
+				data: '数据',
+				dataTitle: '同样的内容，JSON 格式，给程序用',
+				reading: (read: number, total: number) => `正在读第 ${read} / ${total} 项…`
+			},
+			kept: {
+				title: '模型拿到了什么',
+				conversation: '对话',
+				agent: 'Agent',
+				evidence: '可信到什么程度',
+				size: '大小',
+				kept: '保存时间',
+				partial: '这份是在一个不能读"agent 和这台电脑自己的文件加进去的内容"的页面上保存的，那些原文不在这个文件里。能管理这台电脑的页面（webacp.dev）可以保存全部。',
+				byAuthor: '谁放进去多少',
+				items: '项数',
+				findings: '规则发现了什么',
+				noFindings: '没有规则命中。规则只认得已知的形状；用平常的话劝诱的文字不会被它发现。',
+				sources: '常驻来源',
+				inOrder: '全部内容，按模型读到的顺序',
+				answer: '模型对这次请求的回答',
+				hidden: (spelled: string) => `（看不见的文字，拼出来是“${spelled}”）`
+			},
+			bare: {
+				offer: (agent: string) => `在这里发现了不想让它进对话的东西？可以换一个新会话接着聊：${agent} 启动时不加载这台电脑上为它安装的任何东西，没有指令文件、skill、插件、hook、MCP 服务；你给它定的设置（选的模型、允许它不问就做的事）也不读。它会拿到到目前为止的对话。电脑上的东西不会被改动或删除。`,
+				go: '不带已安装的内容接着聊',
+				is: (agent: string) => `这个对话开始时没有加载这台电脑上为 ${agent} 安装的东西：没有指令文件、skill、插件、hook、MCP 服务。`
+			}
 		},
 		proposal: {
 			prefix: '提案',

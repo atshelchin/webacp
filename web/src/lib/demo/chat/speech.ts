@@ -77,8 +77,11 @@ export class Speech extends ChatPart {
 			if (chat.phase === 'idle' && chat.restored) {
 				const restored = chat.restored;
 				chat.restored = null;
-				const reopened = restored.record && restored.agent !== chat.agentId ? false : await chat.lifecycle.reopen(restored);
-				if (!reopened && restored.record) chat.continues = restored.sessionId;
+				const reopened = restored.record && (restored.agent !== chat.agentId || restored.bare) ? false : await chat.lifecycle.reopen(restored);
+				if (!reopened && restored.record) {
+					chat.continues = restored.sessionId;
+					chat.bare = !!restored.bare;
+				}
 			}
 			if (chat.phase === 'idle') await chat.lifecycle.startSession();
 		});
