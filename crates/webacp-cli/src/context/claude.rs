@@ -13,9 +13,13 @@
 //!
 //! A message with no blob is one the conversation's own lines already hold:
 //! an assistant message is the blocks of the `assistant` lines that share its
-//! id, a user message is one `user` line, or the tool results that answer one
-//! assistant message. A hash is the SHA-256 of the message as JSON with
-//! sorted keys and no spaces ([`canonical`]).
+//! id, a user message is one `user` line (a string, or that string as one
+//! text block), or the tool results that answer one assistant message, and a
+//! system message is a note (`attachment` with `renderedRole: "system"`)
+//! without its reminder tags. A hash is the SHA-256 of the message as JSON with
+//! sorted keys and no spaces ([`canonical`]), taken of the message as it
+//! went out: a blob may hold its content as a string where one text block
+//! was sent ([`as_sent`]).
 //!
 //! `requestDigest` is the same hash over the whole body: `params`, `system`,
 //! `tools` and `messages`, each `cache_control` put back where `cacheControl`
@@ -233,10 +237,9 @@ impl Session {
                     }
                 }
                 "api-request-blob" => {
-                    if let Some(hash) = entry["hash"].as_str() {
-                        session
-                            .messages
-                            .insert(hash.to_string(), Arc::new(entry["message"].take()));
+                    if let Some(hash) = entry["hash"].as_str().map(str::to_owned) {
+                        let message = as_sent(entry["message"].take(), &hash);
+                        session.messages.insert(hash, Arc::new(message));
                     }
                 }
                 "assistant" => {
@@ -291,6 +294,25 @@ impl Session {
                     users.push(content);
                 }
                 "attachment" => {
+                    // A note given as a system message goes out as one
+                    // message, without the reminder tags Claude Code keeps
+                    // around its text; it does not always write a blob for
+                    // it (seen with the note that the working folder changed).
+                    if entry["renderedRole"] == "system" {
+                        let blocks: Option<Vec<Value>> =
+                            entry["rendered"].as_array().and_then(|parts| {
+                                parts
+                                    .iter()
+                                    .map(|part| {
+                                        let text = part["content"].as_str()?;
+                                        Some(json!({ "type": "text", "text": untagged(text) }))
+                                    })
+                                    .collect()
+                            });
+                        if let Some(blocks) = blocks.filter(|blocks| !blocks.is_empty()) {
+                            session.hold(json!({ "role": "system", "content": blocks }));
+                        }
+                    }
                     let texts: Vec<String> = entry["rendered"]
                         .as_array()
                         .into_iter()
@@ -355,6 +377,12 @@ impl Session {
             session.messages.entry(digest(&message)).or_insert(message);
         }
         for content in users {
+            // Words written down as a string may have gone out as one text
+            // block ([`as_sent`]): a request names the one that did.
+            if let Some(text) = content.as_str() {
+                session
+                    .hold(json!({ "role": "user", "content": [{ "type": "text", "text": text }] }));
+            }
             session.hold(json!({ "role": "user", "content": content }));
         }
         Ok(session)
@@ -473,6 +501,31 @@ impl Session {
         };
         Some(request)
     }
+}
+
+/// A note's text without the reminder tags Claude Code keeps around it.
+fn untagged(text: &str) -> &str {
+    text.strip_prefix("<system-reminder>\n")
+        .and_then(|text| text.strip_suffix("\n</system-reminder>"))
+        .unwrap_or(text)
+}
+
+/// A recorded message as it went out. Claude Code writes some messages down
+/// with their content as a string and sends them, and hashes them, with it
+/// as one text block (seen where a conversation goes on after it was summed
+/// up: its note of the date, the person's next words). The hash is of what
+/// was sent: where the recorded form does not have it and the other has, the
+/// other is the message.
+fn as_sent(message: Value, hash: &str) -> Value {
+    let Some(text) = message["content"].as_str() else {
+        return message;
+    };
+    if digest(&message) == hash {
+        return message;
+    }
+    let mut sent = message.clone();
+    sent["content"] = json!([{ "type": "text", "text": text }]);
+    if digest(&sent) == hash { sent } else { message }
 }
 
 /// The size and digest of the body `record` describes; no digest when a

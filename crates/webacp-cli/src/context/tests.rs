@@ -194,6 +194,66 @@ fn a_request_is_rebuilt_and_checked_against_the_digest() {
 }
 
 #[test]
+fn a_message_written_down_otherwise_than_it_went_out_is_known_by_its_hash() {
+    let shape = json!({
+        "system": [{ "type": "text", "text": "You are Claude Code." }],
+        "tools": [{ "name": "Bash", "description": "Run a command", "input_schema": { "type": "object" } }],
+    });
+    let params = json!({ "model": "claude-test", "max_tokens": 1000 });
+    let block = |text: &str| json!([{ "type": "text", "text": text }]);
+    // As they went out: each with its content as one text block.
+    let dated = json!({ "role": "system", "content": block("Today's date is 2026-12-18."), "output_config": { "effort": "high" } });
+    let peer = json!({ "role": "user", "content": block("webacp-9d: all 11 pages pass") });
+    let moved = json!({ "role": "system", "content": block("The working folder is now /tmp/x.") });
+    let typed = json!({ "role": "user", "content": "and now?" });
+    let request = |messages: &[&Value]| {
+        let body = json!({
+            "model": "claude-test", "max_tokens": 1000,
+            "system": shape["system"], "tools": shape["tools"], "messages": messages,
+        });
+        json!({
+            "type": "api-request", "id": "r1", "timestamp": "2026-12-18T02:15:14.940Z", "version": "2.1.332",
+            "querySource": "sdk", "shapeHash": digest(&shape), "params": params, "keep": 0,
+            "tail": messages.iter().map(|message| digest(message)).collect::<Vec<_>>(),
+            "cacheControl": [],
+            "requestDigest": digest(&body),
+        })
+    };
+    let lines = vec![
+        json!({ "type": "api-request-shape", "shapeHash": digest(&shape), "shape": shape }),
+        // A blob that holds the string, under the hash of what was sent.
+        json!({ "type": "api-request-blob", "hash": digest(&dated),
+            "message": { "role": "system", "content": "Today's date is 2026-12-18.", "output_config": { "effort": "high" } } }),
+        // Another session's words: a line of the conversation, a string.
+        json!({ "type": "user", "isMeta": true, "message": { "role": "user", "content": "webacp-9d: all 11 pages pass" } }),
+        // A note with no blob: kept with reminder tags around its text.
+        json!({ "type": "attachment", "renderedRole": "system", "attachment": { "type": "environment" },
+            "rendered": [{ "content": "<system-reminder>\nThe working folder is now /tmp/x.\n</system-reminder>" }] }),
+        // Words that did go out as a string are still found as one.
+        json!({ "type": "user", "message": { "role": "user", "content": "and now?" } }),
+        request(&[&dated, &peer, &moved, &typed]),
+    ];
+    let (path, _folder) = file("as-sent", &lines);
+    let session = Session::read(&path).unwrap();
+    let rebuilt = session.request(0).unwrap();
+    assert_eq!(rebuilt.check, Check::Verified, "{rebuilt:?}");
+    let sent: Vec<&Value> = rebuilt
+        .messages
+        .iter()
+        .map(|message| &**message.as_ref().unwrap())
+        .collect();
+    assert_eq!(sent, [&dated, &peer, &moved, &typed]);
+
+    // A blob whose hash is of neither form is kept as it is written: the
+    // request that names it is then not what the digest says, and says so.
+    let mut odd = lines.clone();
+    odd[1]["message"]["content"] = json!("Today's date is 2026-12-19.");
+    let (path, _folder) = file("as-sent-odd", &odd);
+    let session = Session::read(&path).unwrap();
+    assert_eq!(session.request(0).unwrap().check, Check::Mismatch);
+}
+
+#[test]
 fn what_cannot_be_rebuilt_is_said_not_guessed() {
     let recorded = recorded();
     let without = |skip: &dyn Fn(&Value) -> bool| -> Vec<Value> {
