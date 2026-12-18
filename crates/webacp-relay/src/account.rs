@@ -61,6 +61,16 @@ fn product(env: &Env) -> Option<String> {
         .filter(|p| !p.is_empty())
 }
 
+/// The membership sub3 sells for the product (`SUB3_ITEM` overrides it): the
+/// checkout page needs the item, or it says the link names no product or item.
+fn member_item(env: &Env) -> String {
+    env.var("SUB3_ITEM")
+        .ok()
+        .map(|v| v.to_string())
+        .filter(|i| !i.is_empty())
+        .unwrap_or_else(|| "pro".into())
+}
+
 /// What a sub3 session token says, once its signature checked out.
 #[derive(Debug, Clone)]
 pub struct Token {
@@ -556,8 +566,22 @@ impl Account {
             "member": member,
             "memberEnds": access.and_then(|a| a.until).map(|s| s * 1000),
             "allowed": allowed,
-            "upgrade": format!("{}/checkout?product={product}", sub3_base(&self.env)),
+            "upgrade": self.checkout_url(&product),
         }))
+    }
+
+    /// sub3's checkout for the membership, paid for this account's owner.
+    fn checkout_url(&self, product: &str) -> String {
+        let mut url = format!(
+            "{}/checkout?product={product}&item={}",
+            sub3_base(&self.env),
+            member_item(&self.env)
+        );
+        if let Some(owner) = self.state.id().name().filter(|o| !o.is_empty()) {
+            url.push_str("&user=");
+            url.push_str(&owner);
+        }
+        url
     }
 
     async fn access(&self, product: &str) -> Option<Access> {

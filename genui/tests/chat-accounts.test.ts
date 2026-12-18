@@ -151,7 +151,7 @@ describe('connecting by account (no pairing code)', () => {
 		await a.hub.start();
 		await until(() => a.hub.accountView.peek().webacp?.allowed === false);
 		await until(() => a.c().items.peek().some((i) => i.kind === 'notice' && i.text.includes('free week')), 'said once');
-		expect(a.hub.accountView.peek().webacp?.upgrade).toBe(`${world.sub3Issuer}/checkout?product=webacp/relay`); // the released relay's SUB3_PRODUCT
+		expect(a.hub.accountView.peek().webacp?.upgrade).toBe(`${world.sub3Issuer}/checkout?product=webacp/relay&item=pro&user=${a.address}`); // the released relay's SUB3_PRODUCT, its one tier, the owner
 		expect(a.c().status.peek()).toBe('closed');
 		expect(a.c().reconnecting.peek()).toBe(false);
 	});
@@ -425,7 +425,7 @@ describe('against the released 0.4.0 relay and device', () => {
 		const acct = world.accountOf('0x' + 'ab'.repeat(20));
 		acct.member = true;
 		acct.memberEnds = 1_900_000_000_000;
-		expect(await ownedDevices(world.fetch, world.relay, token)).toMatchObject({ kind: 'ok', devices: [], account: { member: true, memberEnds: 1_900_000_000_000, allowed: true, upgrade: `${world.sub3Issuer}/checkout?product=webacp/relay` } });
+		expect(await ownedDevices(world.fetch, world.relay, token)).toMatchObject({ kind: 'ok', devices: [], account: { member: true, memberEnds: 1_900_000_000_000, allowed: true, upgrade: `${world.sub3Issuer}/checkout?product=webacp/relay&item=pro&user=0x${'ab'.repeat(20)}` } });
 		expect(await ownedDevices(world.fetch, world.relay, 'x.y.z')).toEqual({ kind: 'refused', status: 401, reason: 'The sub3 sign-in is not valid or has expired' });
 		const offline = async () => Promise.reject(new TypeError('Failed to fetch'));
 		expect(await ownedDevices(offline, world.relay, token)).toEqual({ kind: 'error', reason: 'Failed to fetch' });

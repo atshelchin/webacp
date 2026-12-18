@@ -459,7 +459,7 @@ export class World {
 
 	accountOf(owner: string): FakeAccount {
 		let a = this.accountsData.get(owner);
-		if (!a) this.accountsData.set(owner, (a = { first: Date.now(), trialEnds: Date.now() + 7 * 86_400_000, member: null, devices: [], revoked: new Set(), before: 0, upgrade: `${this.sub3Issuer}/checkout?product=webacp/relay` }));
+		if (!a) this.accountsData.set(owner, (a = { first: Date.now(), trialEnds: Date.now() + 7 * 86_400_000, member: null, devices: [], revoked: new Set(), before: 0, upgrade: `${this.sub3Issuer}/checkout?product=webacp/relay&item=pro&user=${owner}` }));
 		return a;
 	}
 

@@ -22,6 +22,7 @@ What changed in each release of webacp (the `webacp` command, the relay and the 
 - Calls: a few words the recognizer says were mostly music or another sound (it now tags each clip) are not a turn, nor is a lone "um" or "嗯" unless the agent just asked a question: a song through the speakers no longer prompts the agent. Longer speech over music still does, and so does a short yes or no when the agent asked or waits for a permission (a real "可以" in a room with a sound in it is tagged as music too).
 
 ### Fixed
+- "Become a member" (GenUI and the demo) opened sub3 saying the link names no product or item: the relay's upgrade link now names the membership tier (`pro`, `SUB3_ITEM` to change it) and the account it is for.
 - Calls: talking while the agent waits for a permission no longer cancels its turn; the words wait, as while it works with a tool. When webacp cuts a turn short, or a turn ends with permission requests still open, it answers them `cancelled` and closes their cards on every page (`_webacp/answered` with `from: null`).
 - Calls: a permission request that reaches webacp just after a call cut the turn (it was already on its way) is answered `cancelled` too; the turn no longer hangs on it, holding back everything said after.
 

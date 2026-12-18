@@ -26,6 +26,8 @@ Edit `wrangler.toml` before deploying:
 - `SUB3_PRODUCT`: only used by wallet sign-in membership checks (`docs/DESIGN.md` §14). Clear or remove it when
   self-hosting without a sub3 membership product (otherwise wallet-signed-in accounts will be gated after the 7-day
   trial). Pairing does not need it.
+- `SUB3_ITEM` (optional, default `pro`): the product's membership tier, which the "become a member" link opens sub3's
+  checkout on.
 
 ```sh
 npx wrangler login
