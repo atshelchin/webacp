@@ -117,6 +117,19 @@ describe('lifecycle', () => {
 		expect(c.items.peek().filter((i) => i.kind === 'notice')).toEqual([]);
 	});
 
+	test('webacp restarted under an agent that cannot reopen sessions: the message goes in a new session on one agent start, none stopped', async () => {
+		const { c, state } = await ready({ loadSession: false });
+		await c.send('first');
+		const session = c.sessionId.peek();
+		state.noAgentOnce = true;
+		await c.send('again');
+		expect(state.inits.length).toBe(2);
+		expect(state.stops).toBe(0);
+		expect(state.loads).toEqual([]);
+		expect(c.sessionId.peek()).not.toBe(session);
+		expect(texts(state.prompts.at(-1)!.prompt)).toContain('again');
+	});
+
 	test('the agent exits: a notice with the last stderr lines, the next message starts a new agent', async () => {
 		const { c, state } = await ready();
 		await c.send('!exit');

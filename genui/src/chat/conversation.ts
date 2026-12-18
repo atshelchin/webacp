@@ -386,6 +386,7 @@ export class ConversationImpl implements Conversation {
 
 	/** Free the channel: end its agent (not kept for a resume, §3.4). */
 	async #stopAgent() {
+		this.#idleAgent = null;
 		if (this.status.peek() !== 'online' || !this.#conn) return;
 		try {
 			await this.#conn.request('_webacp/stop');
@@ -701,7 +702,11 @@ export class ConversationImpl implements Conversation {
 		try {
 			await this.waitOnline();
 			const init = await this.#initialize(restored.agent, restored.cwd);
-			if (!init?.agentCapabilities?.loadSession) throw new Error('cannot reopen sessions');
+			if (!init?.agentCapabilities?.loadSession) {
+				// Started, and able only to begin anew: a new session goes on this agent, not a second one.
+				this.#idleAgent = { conn: this.#conn!, agent: restored.agent, cwd: restored.cwd };
+				throw new Error('cannot reopen sessions');
+			}
 			const loaded = await this.#conn!.request('session/load', { sessionId: restored.sessionId, cwd: restored.cwd, mcpServers: [] });
 			// The agent's replay goes through the same reading as a device record.
 			if (replay === 'show') this.#rebuild(await this.#steps([(await readRecords()).replayEntries(this.#replayed, this.env.now())]));
@@ -853,6 +858,7 @@ export class ConversationImpl implements Conversation {
 	async retire() {
 		if (this.#retired) return;
 		this.#retired = true;
+		this.#idleAgent = null;
 		this.warming.set(false);
 		this.voice.stop();
 		await this.flush().catch(() => {});
@@ -1458,6 +1464,7 @@ export class ConversationImpl implements Conversation {
 				case '_webacp/tasks/changed':
 					return this.hub.tasksChanged(params);
 				case '_webacp/agent_exited': {
+					this.#idleAgent = null;
 					this.#deviceTurn = null;
 					this.#callTurn = null;
 					this.#own = 0;
@@ -1618,13 +1625,18 @@ export class ConversationImpl implements Conversation {
 		return init;
 	}
 
+	/** An agent this channel started that holds no session yet (a reopen it could not do). */
+	#idleAgent: { conn: WebAcpConnection; agent: string; cwd: string } | null = null;
+
 	async #startSession() {
 		this.phase.set('starting');
 		try {
 			await this.waitOnline();
 			const agentId = this.agentId.peek();
 			const cwd = this.cwd.peek();
-			await this.#initialize(agentId, cwd);
+			const idle = this.#idleAgent;
+			this.#idleAgent = null;
+			if (!idle || idle.conn !== this.#conn || idle.conn.closed || idle.agent !== agentId || idle.cwd !== cwd) await this.#initialize(agentId, cwd);
 			const chosen = this.hub.choices(agentId);
 			const configOptions = Object.entries(chosen).map(([configId, value]) => ({ configId, value }));
 			const continues = this.#continues;
