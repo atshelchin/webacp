@@ -514,6 +514,8 @@ export interface VoiceConversationState {
 	partial?: string;
 	/** A device call: their last words that went to the agent (shown until the reply starts). */
 	said?: string;
+	/** A device call: the computer lowered the reading because the person may be talking over it. */
+	ducked?: boolean;
 }
 
 export interface Voice {

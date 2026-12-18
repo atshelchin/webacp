@@ -266,6 +266,7 @@ export const zh: Strings = {
 	manageComputer: '这台电脑',
 	manageComputerText: '安装、登录 agent，设置密钥，重启 webacp。',
 	manageInConsole: '打开控制台',
+	voiceHearingYou: '在听你说…',
 	speechTitle: '电脑上的语言和声音',
 	speechInstalledCount: '已装 {n} 种',
 	speechOwn: '本机语言',

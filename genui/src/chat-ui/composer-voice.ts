@@ -355,6 +355,12 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 				// It waits for the person: no "thinking", no Stop (the card's own buttons answer it).
 				look = 'listening';
 				state = t(s.voiceWaitsForYou, { agent });
+			} else if (speaking && st?.ducked) {
+				// The person may be talking over it: the reading is lowered, the screen listens.
+				look = 'hearing';
+				state = s.voiceHearingYou;
+				text = saying;
+				want = ['square', s.voiceInterrupt];
 			} else if (speaking) {
 				look = 'speaking';
 				state = t(s.voiceSpeaking, { agent });

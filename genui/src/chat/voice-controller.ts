@@ -373,7 +373,8 @@ export class VoiceController implements Voice {
 		const state = this.conversation.peek();
 		if (state && (state.speaking !== speaking || (Math.abs(this.#level - state.level) >= LEVEL_STEP && at - this.#shownAt >= METER_MS))) {
 			this.#shownAt = at;
-			this.#patch({ level: this.#level, speaking });
+			// A reading that starts or ends is never ducked any more (a duck left without its release).
+			this.#patch({ level: this.#level, speaking, ...(state.speaking !== speaking ? { ducked: false } : {}) });
 		}
 		this.#cues(at, speaking, state);
 		this.#talkFrame = this.#env.frame(() => this.#callMeter(run));
@@ -476,12 +477,19 @@ export class VoiceController implements Voice {
 				if (this.conversation.peek()?.said) this.#patch({ said: '' });
 				return;
 			case '_webacp/voice/barge':
-				if (params?.action === 'duck') player?.duck(DUCK);
-				else if (params?.action === 'release') player?.duck(1);
+				// The screen says it heard them at once (a quiet voice that ends up not cutting in
+				// at least shows it was noticed: they speak up), not only the lowered reading.
+				if (params?.action === 'duck') {
+					player?.duck(DUCK);
+					this.#patch({ ducked: true });
+				} else if (params?.action === 'release') {
+					player?.duck(1);
+					this.#patch({ ducked: false });
+				}
 				// Stopped: what plays and what waits (the computer stopped saying it).
 				else if (params?.action === 'interrupt') {
 					player?.flush();
-					this.#patch({ speaking: false });
+					this.#patch({ speaking: false, ducked: false });
 				}
 				return;
 			case '_webacp/voice/hearing':

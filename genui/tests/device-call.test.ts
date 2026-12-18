@@ -130,6 +130,20 @@ describe('a voice call on the computer: the conversation', () => {
 		expect(c.voice.conversation.peek()?.phase).toBe('listening');
 	});
 
+	test('the computer lowering its reading (someone may be talking over it) shows at once; its release clears it', async () => {
+		const { c, world } = await withMic();
+		await c.voice.converse(true);
+		const conn = world.conns.at(-1)!;
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/barge', params: { action: 'duck' } });
+		await until(() => c.voice.conversation.peek()?.ducked === true, 'ducked');
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/barge', params: { action: 'release' } });
+		await until(() => c.voice.conversation.peek()?.ducked === false, 'released');
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/barge', params: { action: 'duck' } });
+		await conn.send({ jsonrpc: '2.0', method: '_webacp/voice/barge', params: { action: 'interrupt' } });
+		await until(() => c.voice.conversation.peek()?.ducked === false, 'cleared by the cut-in');
+		await c.voice.converse(false);
+	});
+
 	test('losing the connection releases both devices; back online the call starts again by itself', async () => {
 		const { c, mics, closed, world, env } = await withMic();
 		await c.voice.converse(true);

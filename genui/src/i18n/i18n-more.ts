@@ -44,6 +44,7 @@ const more = {
 	manageComputer: 'This computer',
 	manageComputerText: 'Install and sign in agents, set keys, restart webacp.',
 	manageInConsole: 'Open the console',
+	voiceHearingYou: 'Listening to you…',
 	speechTitle: 'Languages and voices on your computer',
 	speechInstalledCount: '{n} installed',
 	speechOwn: 'its own',
