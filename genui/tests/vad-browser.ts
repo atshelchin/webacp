@@ -24,6 +24,28 @@ let t0 = 0;
 		const rec = await r.finish(0, 3.5, [[0.5, 1.5]]);
 		return { seconds: rec.seconds, mime: rec.mime, riff: atob(rec.data.slice(0, 8)).slice(0, 4) };
 	},
+	/** The system's default input changes: a mic with `lost` is closed and says so, once; a change of something else is not one. */
+	async defaultChanges() {
+		const media = navigator.mediaDevices;
+		const real = media.enumerateDevices.bind(media);
+		let group = '';
+		media.enumerateDevices = async () => (await real()).map((d) => (d.kind === 'audioinput' && d.deviceId === 'default' && group ? ({ ...d.toJSON(), groupId: group } as MediaDeviceInfo) : d));
+		let lost = 0;
+		const call = await openBrowserMic({ lost: () => void lost++ });
+		const settled = () => new Promise((done) => setTimeout(done, 300));
+		await settled();
+		media.dispatchEvent(new Event('devicechange'));
+		await settled();
+		const sameDefault = lost;
+		group = 'headphones';
+		media.dispatchEvent(new Event('devicechange'));
+		media.dispatchEvent(new Event('devicechange'));
+		await settled();
+		const after = lost;
+		call.close();
+		media.enumerateDevices = real;
+		return { sameDefault, after };
+	},
 	/** ms per 32 ms chunk in this browser (the same code the worklet runs), on noise. */
 	async bench() {
 		const s = new Silero(decodeSileroWeights(await (await fetch(weightsUrl)).arrayBuffer()));

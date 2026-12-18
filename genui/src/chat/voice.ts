@@ -230,11 +230,13 @@ export async function openBrowserMic(options: MicOptions = {}): Promise<MicLike>
 	globalThis.addEventListener?.('pointerdown', gesture, true);
 	globalThis.addEventListener?.('keydown', gesture, true);
 	let stopVad = () => {};
+	let unlistenDevices = () => {};
 	let closed = false;
 	const close = () => {
 		if (closed) return;
 		closed = true;
 		stopVad();
+		unlistenDevices();
 		globalThis.removeEventListener?.('pointerdown', gesture, true);
 		globalThis.removeEventListener?.('keydown', gesture, true);
 		globalThis.removeEventListener?.('pagehide', close);
@@ -245,11 +247,32 @@ export async function openBrowserMic(options: MicOptions = {}): Promise<MicLike>
 	// Leaving the page always releases the microphone (and the browser's recording indicator).
 	globalThis.addEventListener?.('pagehide', close);
 	// The system took it away (a phone locked or rang, another app): say so once, closed.
-	stream.getAudioTracks()[0]?.addEventListener('ended', () => {
+	const track = stream.getAudioTracks()[0];
+	track?.addEventListener('ended', () => {
 		if (closed) return;
 		close();
 		options.lost?.();
 	});
+	// Headphones put on mid-call: Chrome keeps the microphone it opened on the system's
+	// default, so when the default changes, a call is lost the same way and opens the new one.
+	// (Only Chromium lists a "default" input; Safari and Firefox move the call themselves or not at all.)
+	const media = navigator.mediaDevices;
+	if (options.lost && track?.getSettings?.().deviceId === 'default' && typeof media.enumerateDevices === 'function') {
+		const defaultGroup = () =>
+			media
+				.enumerateDevices()
+				.then((list) => list.find((d) => d.kind === 'audioinput' && d.deviceId === 'default')?.groupId ?? '')
+				.catch(() => '');
+		const opened = defaultGroup();
+		const changed = () =>
+			void Promise.all([opened, defaultGroup()]).then(([before, now]) => {
+				if (closed || !before || !now || before === now) return;
+				close();
+				options.lost?.();
+			});
+		media.addEventListener?.('devicechange', changed);
+		unlistenDevices = () => media.removeEventListener?.('devicechange', changed);
+	}
 	const floats = typeof analyser.getFloatTimeDomainData === 'function' ? new Float32Array(analyser.fftSize) : null;
 	const bytes = new Uint8Array(analyser.fftSize);
 	const samples = floats ?? new Float32Array(analyser.fftSize);

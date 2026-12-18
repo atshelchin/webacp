@@ -49,6 +49,8 @@ try {
 	const log = await page.eval<[number, number][]>('V.log()');
 	if (process.env.VAD_DEBUG) console.log(log.map((e: number[]) => `${(e[0]! / 1000).toFixed(2)}:${e[1]!.toFixed(2)}/${(e[2] ?? 0).toFixed(3)}`).join(" "));
 	await page.eval('V.stop()');
+	const change = await page.eval<{ sameDefault: number; after: number }>('V.defaultChanges()');
+	check(change.sameDefault === 0 && change.after === 1, `headphones put on mid-call: the call's microphone is lost once and opened again (${JSON.stringify(change)})`);
 
 	const ms = await page.eval<number>('V.bench()');
 	check(ms < 2, `${ms.toFixed(3)} ms per 32 ms chunk in Chrome (${((ms / 32) * 100).toFixed(1)}% of one core)`);
