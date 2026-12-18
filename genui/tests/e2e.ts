@@ -891,6 +891,8 @@ async function twoRelays(page: Page, url: string, relays: [string, string]) {
 		await page.click(await byText(page, '.c-side-row', 'Settings'));
 		await page.waitFor(exists('.c-settings .c-relay'), 'settings', 10_000);
 		await page.click('.c-settings .c-advanced summary');
+		// Advanced unfolds (a quarter second) before its rows are there to see.
+		await page.waitFor(`document.querySelector('.c-settings .c-relay').checkVisibility()`, 'advanced open', 3000);
 		const offered = await page.eval<{ shown: boolean; values: string[] }>(`({ shown: document.querySelector('.c-settings .c-relay').checkVisibility(), values: [...document.querySelectorAll('.c-settings .c-relay option')].map((o) => o.value) })`);
 		if (!offered.shown || JSON.stringify(offered.values) !== JSON.stringify(relays)) throw new Error(`offered: ${JSON.stringify(offered)}`);
 		await page.key('Escape');

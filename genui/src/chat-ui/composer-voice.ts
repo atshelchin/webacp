@@ -301,7 +301,11 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 			clearTimeout(timerSilent);
 			phone.removeEventListener('change', placeStage);
 			document.documentElement.removeAttribute('data-call-screen');
-			stage.remove();
+			// Hung up: the call screen goes down rather than vanishing (at once when motion is reduced).
+			if (stage.hasAttribute('data-open') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+				stage.setAttribute('data-leaving', '');
+				setTimeout(() => stage.remove(), 200);
+			} else stage.remove();
 		},
 		update() {
 			const st = cv.voice.conversation.get();

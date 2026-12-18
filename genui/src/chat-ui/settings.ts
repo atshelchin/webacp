@@ -141,6 +141,20 @@ export function openSettings(ctx: Ctx): void {
 	const manageSection = section(s.manageComputer, h('div', 'c-set-row', h('span', 'c-set-text', s.manageComputerText), console_));
 	scope.effect(() => void (manageSection.hidden = !hub.device.get()));
 
+	// what the model was given in this conversation (./inspect.ts): a summary here; all of it is read on
+	// webacp.dev, which the computer trusts for that (an app's page is itself one of the context's sources)
+	const inspect = h('button', 'g-button c-chip-btn', s.inspectOpen);
+	inspect.type = 'button';
+	inspect.addEventListener('click', () => {
+		inspect.disabled = true;
+		import('./inspect.ts').then(
+			(view) => (m.close(), view.openInspector(ctx)),
+			() => ctx.toast(s.lazyFailed, 'error'),
+		).finally(() => void (inspect.disabled = false));
+	});
+	const inspectSection = section(s.inspectEntry, h('div', 'c-set-row', h('span', 'c-set-text', s.inspectEntryText), inspect));
+	scope.effect(() => void (inspectSection.hidden = !hub.info.get()?.features?.includes('context')));
+
 	// notifications
 	const notify = h('div', 'c-set-row');
 	let answer: string | null = null;
@@ -381,6 +395,7 @@ export function openSettings(ctx: Ctx): void {
 		),
 		section(s.notifications, notify),
 		manageSection,
+		inspectSection,
 		tasksSection_,
 		h('section', 'c-set', access),
 		browsersSection,

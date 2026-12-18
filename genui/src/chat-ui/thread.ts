@@ -252,8 +252,11 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 	};
 
 	let lastUser = -1;
+	/** The thread has been on screen once: from then on a new item may come in with a short rise. */
+	let shown = false;
 	function paint(earlierStart?: number) {
 		const items = c.items.peek();
+		const created: HTMLElement[] = [];
 		const busy = c.busy.peek();
 		const start = earlierStart ?? windowStart(items, limit, first);
 		first = items[start] && { id: items[start]!.id, at: start };
@@ -298,6 +301,7 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 				const factory = ITEM_VIEWS[item.kind] as (item: Item, place: ItemPlace, ctx: Ctx, c: Conversation) => ItemView;
 				entry = { view: factory(item, place, ctx, c), item, place };
 				entry.view.el.dataset.itemId = String(item.id);
+				created.push(entry.view.el);
 				entries.set(row.key, entry);
 			} else if (entry.item !== item || entry.place !== place) {
 				entry.item = item;
@@ -308,6 +312,14 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 		}
 		for (const [key, entry] of entries) if (!seen.has(key)) drop(key, entry);
 		placeInOrder(content, nodes, footer);
+		// A message arriving as it happens rises in; a whole thread (opened, switched, older ones) does not.
+		if (shown && earlierStart === undefined && created.length <= 2 && !reduced) {
+			for (const el of created) {
+				el.classList.add('c-enter');
+				el.addEventListener('animationend', () => el.classList.remove('c-enter'), { once: true });
+			}
+		}
+		shown = true;
 		// A new message from the person brings the latest into view. An action in a block does
 		// not: the block answers in place, and the view stays where the person works.
 		if (turn && turn.id !== lastUser) {

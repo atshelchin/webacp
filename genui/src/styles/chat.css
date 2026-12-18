@@ -179,6 +179,34 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 /* Phones: a menu is a bottom sheet. */
 .c-menu-scrim { position: fixed; inset: 0; z-index: 79; background: var(--backdrop, rgb(0 0 0 / 0.32)); animation: c-fade-in 180ms var(--ease); }
 @keyframes c-fade-in { from { opacity: 0; } }
+/* A message arriving as it happens (thread.ts): a short rise; the person's own from the right. */
+.c-thread > .c-enter { animation: c-item-in 240ms var(--ease) both; }
+.c-thread > .c-user.c-enter { transform-origin: 100% 100%; animation-name: c-user-in; }
+@keyframes c-item-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes c-user-in { from { opacity: 0; transform: translateY(6px) scale(0.97); } }
+/* A light, quick answer to a press: the button gives a little (pointer and touch alike). */
+.c-send, .c-talk, .c-call-btn, .c-perm-btn, .g-button, .c-chip-btn, .c-icon-btn, .c-suggestion { transition: transform 120ms var(--ease), background-color var(--duration), color var(--duration), opacity var(--duration); }
+.c-send:active:not(:disabled), .c-talk:active:not(:disabled), .c-perm-btn:active, .g-button:active:not(:disabled), .c-chip-btn:active:not(:disabled), .c-icon-btn:active:not(:disabled), .c-suggestion:active { transform: scale(0.96); }
+.c-call-btn:active:not(:disabled) { transform: scale(0.93); }
+/* The message box's buttons come in softly as they swap (talk → send while typing, and back). */
+.c-actions > button { animation: c-btn-in 180ms var(--ease); }
+@keyframes c-btn-in { from { opacity: 0; transform: scale(0.85); } }
+/* An answered permission folds into its line. */
+.c-perm[data-state='answered'] .c-perm-answered { animation: c-fade-in 220ms var(--ease); }
+/* Hanging up: the call screen goes down. */
+.c-call[data-open][data-leaving] { animation: c-call-out 200ms var(--ease) forwards; pointer-events: none; }
+@keyframes c-call-out { to { opacity: 0; transform: translateY(16px); } }
+/* Sections that open (Settings, details) unfold instead of jumping, where the browser can. */
+@supports selector(::details-content) {
+	.c-set-fold, .c-perm-detail { interpolate-size: allow-keywords; }
+	.c-set-fold::details-content, .c-perm-detail::details-content { block-size: 0; overflow: clip; transition: block-size 240ms var(--ease), content-visibility 240ms; transition-behavior: allow-discrete; }
+	.c-set-fold[open]::details-content, .c-perm-detail[open]::details-content { block-size: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.c-thread > .c-enter, .c-actions > button, .c-perm[data-state='answered'] .c-perm-answered, .c-call[data-open][data-leaving] { animation: none; }
+	.c-set-fold::details-content, .c-perm-detail::details-content { transition: none; }
+	.c-send:active, .c-talk:active, .c-call-btn:active, .c-perm-btn:active, .g-button:active, .c-chip-btn:active, .c-icon-btn:active, .c-suggestion:active { transform: none; }
+}
 .c-menu.c-menu-sheet {
 	inset: auto 0 0 0;
 	min-width: 0;
@@ -1007,14 +1035,15 @@ a.g-button.c-chip-btn { text-decoration: none; }
 .c-speech-problem { color: var(--color-danger); }
 @media (max-width: 480px) { .c-speech-lang { grid-template-columns: 1fr; } .c-speech-voice { max-width: none; flex: 1; } }
 
-.c-advanced.c-set-fold[open] { gap: 22px; }
 /* A section that opens: its title and a short count on one line, a chevron that turns. */
 .c-set-fold > summary { display: flex; align-items: center; gap: 8px; min-height: 36px; list-style: none; cursor: pointer; }
 .c-set-fold > summary::-webkit-details-marker { display: none; }
 .c-set-fold > summary::after { content: ''; width: 7px; height: 7px; margin: 0 4px 3px 0; border-right: 1.6px solid var(--color-muted); border-bottom: 1.6px solid var(--color-muted); transform: rotate(45deg); transition: transform var(--duration); }
 .c-set-fold[open] > summary::after { margin-bottom: -3px; transform: rotate(-135deg); }
 .c-set-fold-count { margin-left: auto; color: var(--color-muted); font-size: 13.5px; }
-.c-set-fold[open] { display: flex; flex-direction: column; gap: 8px; }
+/* A fold stays a plain block (a flex <details> does not unfold, Chrome 159): its rows are spaced by margins. */
+.c-set-fold > summary ~ * { margin-top: 8px; }
+.c-advanced.c-set-fold > summary ~ * { margin-top: 22px; }
 .c-field { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .c-field-label { font-size: 13.5px; font-weight: 560; }
 .c-set-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 14px; }
