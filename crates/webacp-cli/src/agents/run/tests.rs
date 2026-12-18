@@ -455,3 +455,72 @@ async fn a_permission_request_expires_while_parked_and_the_page_hears_of_it() {
     );
     run.leave(true);
 }
+
+/// A call's cut-in cancels the turn while the agent's question is already on
+/// its way: it arrives after the cancel, and is answered `cancelled` at
+/// once (nobody is left to answer it; the turn would hang on it).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_question_that_comes_after_a_cut_in_is_answered_cancelled() {
+    let running = Arc::new(Running::new());
+    let lot = lot(Duration::from_secs(60), 8, PARK_BUFFER_BYTES);
+    let (_, a) = lot.start(
+        echo_run(&running, "k"),
+        Some(("app".into(), "https://app.example".into())),
+        None,
+        Some(joining()),
+    );
+    let mut a = a.unwrap();
+    let live = a.live.clone();
+    let terminal = a.terminal;
+    live.locked(|st| {
+        st.turn = Some(Turn {
+            number: 1,
+            key: "p1".into(),
+            session: Some("s1".into()),
+            terminal,
+            from: Value::Null,
+            queued: None,
+            cut: false,
+        })
+    });
+    let cancel =
+        json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": "s1" } });
+    assert!(live.cancel_own(terminal, &cancel));
+    // `cat` says it back: the agent asks, after the cancel.
+    let ask = json!({ "jsonrpc": "2.0", "id": 7, "method": "session/request_permission",
+        "params": { "sessionId": "s1", "options": [], "toolCall": { "toolCallId": "t7" } } });
+    live.with_run(|run| run.send(&ask));
+    let closed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match a.recv().await {
+                Some(ToTerminal::Line(line)) if line.contains("_webacp/answered") => break line,
+                Some(_) => {}
+                None => panic!("the page stays"),
+            }
+        }
+    })
+    .await
+    .expect("the page hears it was closed");
+    let closed: Value = serde_json::from_str(&closed).unwrap();
+    assert_eq!(closed["params"]["id"], 7);
+    assert_eq!(closed["params"]["from"], Value::Null);
+    assert!(live.locked(|st| st.open.is_empty()), "nothing left open");
+    assert!(
+        live.with_run(|run| run.pending_permissions.is_empty())
+            .unwrap()
+    );
+    // Not every question: one for a turn that was not cut waits for the person.
+    live.locked(|st| st.turn.as_mut().unwrap().cut = false);
+    live.with_run(|run| {
+        run.send(
+            &json!({ "jsonrpc": "2.0", "id": 8, "method": "session/request_permission",
+        "params": { "sessionId": "s1", "options": [], "toolCall": { "toolCallId": "t8" } } }),
+        )
+    });
+    assert!(
+        until(|| live.locked(|st| st.open.len() == 1)).await,
+        "it waits for the person"
+    );
+    a.leave(true);
+}

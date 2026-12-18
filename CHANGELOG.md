@@ -21,6 +21,7 @@ What changed in each release of webacp (the `webacp` command, the relay and the 
 
 ### Fixed
 - Calls: talking while the agent waits for a permission no longer cancels its turn; the words wait, as while it works with a tool. When webacp cuts a turn short, or a turn ends with permission requests still open, it answers them `cancelled` and closes their cards on every page (`_webacp/answered` with `from: null`).
+- Calls: a permission request that reaches webacp just after a call cut the turn (it was already on its way) is answered `cancelled` too; the turn no longer hangs on it, holding back everything said after.
 
 ## [0.11.0] - 2026-12-17
 

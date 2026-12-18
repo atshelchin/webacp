@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Speech, spokenAnswer } from '../../src/lib/demo/chat/speech.ts';
+import { Speech, spokenAnswer, refusalFirst } from '../../src/lib/demo/chat/speech.ts';
 import { Files } from '../../src/lib/demo/chat/files.ts';
 import { DeviceVoice, Mic, Speaker, Sentences, languageOf, matchWakeWord, speakable } from '../../src/lib/demo/voice/voice.ts';
 
@@ -420,6 +420,19 @@ test('a permission answered aloud: a short yes, always or no; anything longer is
 	for (const t of ['总是允许', 'always allow', '以后都可以']) assert.equal(spokenAnswer(t), 'always', t);
 	for (const t of ['不行', '不要。', '拒绝', '不对', '不好', '算了', 'No.', "don't", 'cancel']) assert.equal(spokenAnswer(t), 'no', t);
 	for (const t of ['还有别的吗', '帮我看看这个文件夹里有哪些文件', 'what does this command do', '', '嗯']) assert.equal(spokenAnswer(t), null, t);
+});
+
+test('a permission answered aloud: only words that are all an answer, not a yes word inside other words', () => {
+	// Heard in a real room: another voice nearby, the agent's own question coming back, a person going on.
+	for (const t of ['意思是早上好。', '你好', '早上好', '银行', '对面那个', '好像不对劲', '不好意思', '可以吗？', '好的，今天我们练习德语', '可以，但是别删文件', 'Go to the folder', 'okay so what is next'])
+		assert.equal(spokenAnswer(t), null, t);
+	for (const t of ['嗯，好的', '好的好的', '可以的', '行，去吧', '那就运行吧', '对的', 'ok, do it', 'yes please', 'Sure, go ahead.']) assert.equal(spokenAnswer(t), 'yes', t);
+	for (const t of ['不用了', '先别', '不要不要', 'No, don\'t.', '算了吧']) assert.equal(spokenAnswer(t), 'no', t);
+});
+
+test('a refusal said first and then something else: no to the question, the rest a message', () => {
+	for (const t of ['算了，先不用了。现在几点了？', '不用了，现在几点了？', '不对，我是说另一个文件夹', 'No, look at the other folder.']) assert.equal(refusalFirst(t), true, t);
+	for (const t of ['不用了', '不好意思，我想问一下', '可以，但是别删文件', '现在几点了？', '不要紧，继续说']) assert.equal(refusalFirst(t), false, t);
 });
 
 test('a permission answered aloud: never "always" by voice, never the agent\'s own echo', () => {

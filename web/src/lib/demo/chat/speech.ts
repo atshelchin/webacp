@@ -287,7 +287,9 @@ export class Speech extends ChatPart {
 		const item = chat.waitingPermissions?.[0];
 		if (!item || chat.voiceMuted || item.kind !== 'permission') return false;
 		const said = spokenAnswer(text);
-		if (!said) return false;
+		// "不用了，现在几点了？": no to the question, and the rest goes on as a message (so false: not taken).
+		const refusing = !said && refusalFirst(text);
+		if (!said && !refusing) return false;
 		const t = ui(get(lang)).voiceBar;
 		const drop = () => {
 			chat.callQueuedText = '';
@@ -313,6 +315,11 @@ export class Speech extends ChatPart {
 			}
 		}
 		const options = item.options;
+		if (refusing) {
+			const reject = options.find((o) => o.kind === 'reject_once') ?? options.find((o) => o.kind?.startsWith('reject'));
+			if (reject) chat.answer(item, reject.optionId);
+			return false;
+		}
 		const option =
 			said === 'yes'
 					? (options.find((o) => o.kind === 'allow_once') ?? options.find((o) => o.kind?.startsWith('allow')))
@@ -577,16 +584,48 @@ function inferScriptLang(text: string, hint: string): string {
 	return hint;
 }
 
-/** A short spoken yes / always / no (Chinese or English), or nothing: longer speech is not an answer. */
+/** What may make up a spoken answer: the answers, and the small words around them. Each is a run of units (a
+ * CJK character, or a Latin word). */
+const ANSWER_WORDS: Record<'always' | 'no' | 'yes' | 'filler', string[]> = {
+	always: ['总是允许', '一直允许', '都允许', '以后都可以', '以后都允许', '永远允许', 'always allow', 'always'],
+	no: ['不行', '不要', '不可以', '不允许', '拒绝', '不对', '不好', '先别', '别做', '别运行', '别', '不用', '算了', '取消', '停', '不', 'no', 'nope', 'deny', 'dont', 'do not', 'reject', 'cancel', 'stop'],
+	yes: ['可以', '允许', '同意', '好的', '好', '行', '确定', '没问题', '继续', '去吧', '是的', '是', '对', '对的', '当然', '运行', '执行', '批准', '没事', 'yes', 'yeah', 'yep', 'yup', 'allow', 'ok', 'okay', 'sure', 'go ahead', 'do it', 'approve', 'fine', 'go'],
+	filler: ['嗯', '唔', '啊', '呀', '吧', '的', '了', '哦', '噢', '喔', '呢', '那', '就', '请', '嘛', '啦', '呗', '吗', '我', '先', '去', '这个', '一下', 'um', 'uh', 'oh', 'well', 'please', 'just', 'then', 'it', 'and']
+};
+const unitsOf = (text: string): string[] => text.toLowerCase().replace(/['’]/g, '').match(/[a-z0-9]+|[^\s\p{P}\p{S}a-z0-9]/gu) ?? [];
+const PHRASES = (Object.entries(ANSWER_WORDS) as [keyof typeof ANSWER_WORDS, string[]][])
+	.flatMap(([kind, words]) => words.map((w) => ({ kind, units: unitsOf(w) })))
+	.sort((a, b) => b.units.length - a.units.length);
+
+/** The answer `text` is made of, every unit of it an answer or a small word around one; else null. */
+function answerOf(text: string): 'yes' | 'always' | 'no' | null {
+	const units = unitsOf(text);
+	if (!units.length || units.length > 12) return null;
+	const kinds = new Set<string>();
+	for (let at = 0; at < units.length; ) {
+		const hit = PHRASES.find((p) => p.units.every((u, i) => units[at + i] === u));
+		if (!hit) return null;
+		kinds.add(hit.kind);
+		at += hit.units.length;
+	}
+	// "…吗" asks, it does not answer ("可以吗？" is the agent's own question coming back).
+	if (units.includes('吗')) return null;
+	return kinds.has('always') ? 'always' : kinds.has('no') ? 'no' : kinds.has('yes') ? 'yes' : null;
+}
+
+/** A spoken yes / always / no (Chinese or English), or nothing: words that are not all an answer are not one
+ * ("意思是早上好" has 好 in it, and is not a yes). */
 export function spokenAnswer(text: string): 'yes' | 'always' | 'no' | null {
-	const t = text.toLowerCase().replace(/['’]/g, '').replace(/[\s,.!?;:，。！？、；：~…"“”‘]+/g, ' ').trim();
-	if (!t || [...t.replace(/ /g, '')].length > 12 || t.split(' ').length > 4) return null;
-	const flat = t.replace(/ /g, '');
-	const any = (words: string[]) => words.some((w) => (/^[a-z]/.test(w) ? new RegExp(`(^| )${w}( |$)`).test(t) : flat.includes(w)));
-	if (any(['总是允许', '一直允许', '都允许', '以后都可以', 'always allow', 'always'])) return 'always';
-	if (any(['不行', '不要', '不可以', '不允许', '拒绝', '不对', '不好', '先别', '别做', '别运行', '不用', '算了', 'no', 'nope', 'deny', 'dont', 'reject', 'cancel'])) return 'no';
-	if (any(['可以', '允许', '同意', '好的', '好', '行', '确定', '没问题', '继续', '去吧', '是的', '对', 'yes', 'yeah', 'yep', 'allow', 'ok', 'okay', 'sure', 'go ahead', 'do it', 'approve'])) return 'yes';
-	return null;
+	return answerOf(text);
+}
+
+/** A refusal said first, then something else ("不用了，现在几点了？"): the refusal answers the question, and the
+ * rest is a message. Only a no: a yes with more to it ("可以，但别删文件") waits for a clear answer. */
+export function refusalFirst(text: string): boolean {
+	const at = text.search(/[，,。.！!？?；;]/);
+	if (at <= 0) return false;
+	const rest = text.slice(at).replace(/^[\s\p{P}]+/u, '');
+	return !!rest && answerOf(text.slice(0, at)) === 'no' && answerOf(text) === null;
 }
 
 /** Base64 PCM of silence as long as `data` (cached by length: the pieces are all about the same). */

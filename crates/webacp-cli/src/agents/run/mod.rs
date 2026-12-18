@@ -728,6 +728,9 @@ struct Turn {
     terminal: u32,
     from: Value,
     queued: Option<String>,
+    /// The device cut it (a call's cut-in): a question the agent asks for it
+    /// now was on its way before the cancel, and is answered `cancelled`.
+    cut: bool,
 }
 
 /// A prompt waiting for the current turn to end.
@@ -1051,6 +1054,7 @@ impl State {
             terminal,
             from: from.clone(),
             queued: queued.clone(),
+            cut: false,
         });
         if shared {
             let mut params =
@@ -1384,6 +1388,9 @@ impl Live {
                     .is_some_and(|turn| turn.terminal == terminal);
             if own && let Some(run) = st.run.as_mut() {
                 run.send_from_page(cancel);
+                if let Some(turn) = st.turn.as_mut() {
+                    turn.cut = true;
+                }
                 // Its questions to the person go with it (ACP: a client that cancels answers them `cancelled`).
                 let session = cancel.pointer("/params/sessionId").and_then(Value::as_str);
                 st.cancel_permissions(session);
@@ -1677,6 +1684,20 @@ impl Live {
                 (Some(_), Some(id)) => {
                     st.open.push((id_key(id), line.clone()));
                     st.send_all(line);
+                    // Asked for a turn the device has cut: nobody is left to answer it.
+                    let session = message.pointer("/params/sessionId").and_then(Value::as_str);
+                    if method == Some("session/request_permission")
+                        && st
+                            .turn
+                            .as_ref()
+                            .is_some_and(|t| t.cut && t.session.as_deref() == session)
+                    {
+                        tracing::debug!(
+                            run = self.id,
+                            "a question for a turn that was cut: cancelled"
+                        );
+                        st.cancel_permissions(session);
+                    }
                 }
                 (None, Some(id)) => {
                     let key = id_key(id);
