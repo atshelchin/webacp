@@ -567,6 +567,25 @@ impl Call {
         echo_overlap(heard, &said) >= 0.6
     }
 
+    /// The person asks it to stop ("等一下", "wait"), and those are not words of its own reply coming back
+    /// (it says "请等一下" itself): heard over music, or matching its words by chance, they still stop it.
+    fn told_to_stop(&self, heard: &str) -> bool {
+        let Some(phrase) = stop_phrase(heard) else {
+            return false;
+        };
+        let own = self.reading.as_ref().is_some_and(|r| {
+            r.sentences.iter().any(|(_, s)| {
+                let s: String = s
+                    .to_lowercase()
+                    .chars()
+                    .filter(|c| !is_edge_sep(*c))
+                    .collect();
+                s.contains(phrase)
+            })
+        });
+        !own
+    }
+
     fn commit_paused_barge(&mut self) -> Vec<Effect> {
         self.barge_paused = false;
         self.paused_text.clear();
@@ -663,13 +682,14 @@ impl Call {
             && self.quiets.remove(&turn)
         {
             let own = params.get("error").is_some()
-                || units(&text) < 2
-                || is_stt_noise_artifact(&text)
-                || heard_in_noise(&text, sound)
-                || is_filler(&text)
-                || is_backchannel(&text)
-                || self.echoes(&text)
-                || echo_overlap(&text, &self.tail) >= 0.6;
+                || (!self.told_to_stop(&text)
+                    && (units(&text) < 2
+                        || is_stt_noise_artifact(&text)
+                        || heard_in_noise(&text, sound)
+                        || is_filler(&text)
+                        || is_backchannel(&text)
+                        || self.echoes(&text)
+                        || echo_overlap(&text, &self.tail) >= 0.6));
             tracing::debug!(own, "soft speech over its voice");
             if own {
                 return Vec::new();
@@ -700,8 +720,8 @@ impl Call {
             if !failed
                 && !text.is_empty()
                 && !is_stt_noise_artifact(&text)
-                && !heard_in_noise(&text, sound)
-                && !self.echoes(&text)
+                && (self.told_to_stop(&text)
+                    || (!heard_in_noise(&text, sound) && !self.echoes(&text)))
             {
                 return self.commit_paused_barge();
             }
@@ -799,7 +819,8 @@ impl Call {
         // room with a sound in it is tagged as music too.
         let filler = is_filler(&text) && !self.asked();
         let noise = heard_in_noise(&text, sound)
-            && !((self.asking || self.asked()) && is_short_answer(&text));
+            && !((self.asking || self.asked()) && is_short_answer(&text))
+            && !self.told_to_stop(&text);
         if filler || noise {
             tracing::debug!(sound, filler, "a call heard a sound, not a turn");
         }
@@ -816,7 +837,10 @@ impl Call {
             ));
             return out;
         }
-        if self.barge_paused && (is_backchannel(&text) || self.echoes(&text)) {
+        if self.barge_paused
+            && !self.told_to_stop(&text)
+            && (is_backchannel(&text) || self.echoes(&text))
+        {
             let mut out = self.resume_paused_barge();
             out.push(Effect::Notify(
                 "_webacp/voice/hearing",
@@ -1258,6 +1282,61 @@ fn detect_script_lang(text: &str, hint: Option<&str>) -> Option<String> {
 /// of it). More words over music are someone talking over it: kept.
 fn heard_in_noise(text: &str, sound: Option<&str>) -> bool {
     sound.is_some_and(|s| s != "Speech") && units(text) <= 4
+}
+
+/// Words that ask it to stop talking ("等一下", "先别说了", "wait", "hold on"). Said in a room with music
+/// on, the recognizer tags them as music too; they still stop it: a song rarely sings them, and missing a
+/// real "等一下" is worse than stopping for a lyric.
+fn stop_phrase(text: &str) -> Option<&'static str> {
+    const ZH: &[&str] = &[
+        "等一下",
+        "等一等",
+        "等等",
+        "等会",
+        "停一下",
+        "停下",
+        "停停",
+        "别说",
+        "不要说",
+        "别念",
+        "打住",
+        "暂停",
+        "闭嘴",
+        "安静",
+    ];
+    const EN: &[&str] = &[
+        "wait",
+        "stop",
+        "hold on",
+        "hang on",
+        "pause",
+        "enough",
+        "shut up",
+        "one moment",
+        "one sec",
+    ];
+    let lower = text.to_lowercase();
+    let squeezed: String = lower
+        .chars()
+        .filter(|c| !is_edge_sep(*c) && !c.is_ascii_punctuation())
+        .collect();
+    if squeezed == "停" {
+        return Some("停");
+    }
+    if let Some(p) = ZH.iter().find(|p| squeezed.contains(**p)) {
+        return Some(p);
+    }
+    let words = format!(
+        " {} ",
+        lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    EN.iter()
+        .find(|p| words.contains(&format!(" {p} ")))
+        .copied()
 }
 
 /// Words, counting each Chinese, Japanese or Korean character as one.
@@ -2303,6 +2382,60 @@ mod tests {
         );
         let out = c.words(&json!({ "turn": 2, "text": "Ba baby你。", "sound": "BGM" }));
         assert!(!sent(&out), "{out:?}");
+    }
+
+    #[test]
+    fn words_asking_it_to_stop_cut_in_even_when_tagged_as_music() {
+        // In a real room with music on, "等一下" was tagged `BGM` and taken for the music: it went on.
+        let barge = |text: &str| {
+            let mut c = Call::new("s1".into(), 7, &json!({ "smartBarge": true }));
+            let _ = prompted(&mut c);
+            c.agent_said(&chunk("s1", "好的，我看了一下。今天下午三点你要去看牙医，回来以后把读书清单整理一下。先确认预约时间。"));
+            let _ = c.apply(vec![Heard::Interrupt { continued: false }]);
+            c.turns += 1;
+            c.barge_checks.insert(c.turns);
+            let out = c.words(&json!({ "turn": c.turns, "text": text, "sound": "BGM" }));
+            out.iter()
+                .any(|e| matches!(e, Effect::ToAgent(m) if m["method"] == "session/cancel"))
+        };
+        for text in ["等一下。", "先别说了。", "停。", "Wait.", "Hold on!"] {
+            assert!(barge(text), "{text:?}");
+        }
+        // Its words match by chance ("…一下。先…" has the pairs of "等一下先"): still the person.
+        assert!(barge("等一下先。"));
+        // Its own "请等一下" coming back: its echo, it goes on.
+        let mut c = Call::new("s1".into(), 7, &json!({ "smartBarge": true }));
+        let _ = prompted(&mut c);
+        c.agent_said(&chunk("s1", "好的，请等一下，我查一查。"));
+        c.speech(
+            "_webacp/speech/audio",
+            &json!({ "stream": "call-1", "seq": 0, "text": "好的，请等一下，我查一查。" }),
+        );
+        c.reading.as_mut().unwrap().played = Some(0);
+        c.played_frame = Some(c.ear.frames());
+        let _ = c.apply(vec![Heard::Interrupt { continued: false }]);
+        c.turns += 1;
+        c.barge_checks.insert(c.turns);
+        let out = c.words(&json!({ "turn": c.turns, "text": "请等一下。", "sound": "Speech" }));
+        assert!(
+            !out.iter()
+                .any(|e| matches!(e, Effect::ToAgent(m) if m["method"] == "session/cancel")),
+            "{out:?}"
+        );
+        // A final "别说了" tagged as music is a turn, not a sound.
+        let mut c = call();
+        let out = c.words(&json!({ "turn": 1, "text": "别说了。", "sound": "BGM" }));
+        assert!(
+            out.iter().any(|e| matches!(e, Effect::Prompt { .. })),
+            "{out:?}"
+        );
+        // What the music itself makes of it: it goes on.
+        for text in ["Mm.", "Ba baby你。", "一忘别。", "Stopwatch."] {
+            assert!(!barge(text), "{text:?}");
+        }
+        assert!(stop_phrase("等等，我想想").is_some());
+        assert!(!stop_phrase("停车场在哪").is_some());
+        assert!(!stop_phrase("unstoppable").is_some());
     }
 
     #[test]

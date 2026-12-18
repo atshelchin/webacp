@@ -28,6 +28,7 @@ What changed in each release of webacp (the `webacp` command, the relay and the 
 - After paying for WebACP's membership, the page still said the free week had ended until it was reloaded, and the relay went on refusing for up to 5 minutes: the relay now asks sub3 again after 30 s for someone who is not a member, and GenUI and the demo ask again when the page is back in front (and GenUI every 20 s), then connect to the computer.
 - Calls: talking while the agent waits for a permission no longer cancels its turn; the words wait, as while it works with a tool. When webacp cuts a turn short, or a turn ends with permission requests still open, it answers them `cancelled` and closes their cards on every page (`_webacp/answered` with `from: null`).
 - Calls: speech too soft to cut in, heard over the agent's voice, is no longer lost: when it ends its words are heard, and if they are the person's (not the agent's own, not a sound, not a lone "嗯") the agent stops and they are the next turn.
+- Calls: "等一下", "先别说了", "wait", "hold on" said with music on in the room stop the agent again: the recognizer tagged them as music too and they were taken for it, or for the agent's own words when they shared a few characters with its reply. The agent's own "请等一下" coming back from the speaker still does not stop it.
 - Calls: a permission request that reaches webacp just after a call cut the turn (it was already on its way) is answered `cancelled` too; the turn no longer hangs on it, holding back everything said after.
 
 ## [0.11.0] - 2026-12-17
