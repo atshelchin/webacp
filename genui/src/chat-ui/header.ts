@@ -95,7 +95,7 @@ export function createHeader(ctx: Ctx, o: HeaderOptions): View {
 		const c = hub.current.get();
 		const paired = !!hub.device.get() && !hub.pairing.get().adding;
 		agentButton.hidden = !paired;
-		const name = c.agentName.get() || c.agent.get()?.name || '';
+		const name = c.agentName.get() || c.agent.get()?.name || hub.agentNameOf(c.agentId.get());
 		agentName.textContent = name || s.agentLabel;
 		agentButton.disabled = !hub.info.get() || (c.phase.get() === 'starting' && !c.warming.get());
 		const indicator = c.indicator.get();

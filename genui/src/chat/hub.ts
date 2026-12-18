@@ -309,6 +309,16 @@ export class HubImpl implements Hub {
 			}),
 			() => unwatch?.(),
 		);
+		// The computer's agents by name, kept: a fresh load while it is offline still says whose conversation it is.
+		this.#stops.push(
+			effect(() => {
+				const agents = this.info.get()?.agents;
+				const id = this.deviceNow()?.id;
+				if (!agents?.length || !id) return;
+				const names = Object.fromEntries(agents.map((a) => [a.id, a.name]));
+				if (JSON.stringify(names) !== JSON.stringify(readJson(this.env.prefs, this.key(`agentNames.${id}`), {}, isObject))) writeJson(this.env.prefs, this.key(`agentNames.${id}`), names);
+			}),
+		);
 		// The address names the conversation on screen, so a copied link opens it: once it is in the
 		// list (a session made ahead and not used yet is in no list, and a reload could not open it).
 		this.#stops.push(
@@ -925,6 +935,14 @@ export class HubImpl implements Hub {
 			return true;
 		}
 		return false;
+	}
+
+	agentNameOf(id: string): string {
+		const live = this.info.get()?.agents.find((a) => a.id === id)?.name;
+		if (live) return live;
+		const device = this.device.get()?.id;
+		const kept = device ? readJson<Record<string, unknown>>(this.env.prefs, this.key(`agentNames.${device}`), {}, isObject)[id] : undefined;
+		return typeof kept === 'string' ? str(kept, 120) : '';
 	}
 
 	async newConversation(options: { agentId?: string; cwd?: string } = {}): Promise<Conversation> {

@@ -514,6 +514,16 @@ describe('more pickers', () => {
 		expect(t.env.hashes.at(-1)).toBe('');
 	});
 
+	test('the computer’s agents are named offline too, as last seen there', async () => {
+		const { c, hub } = await ready();
+		const id = c.agentId.peek();
+		const name = hub.info.peek()!.agents.find((a) => a.id === id)!.name;
+		expect(hub.agentNameOf(id)).toBe(name);
+		(hub as any).info.set(null); // the computer gone, the page loaded afresh
+		expect(hub.agentNameOf(id)).toBe(name);
+		expect(hub.agentNameOf('never-seen')).toBe('');
+	});
+
 	test('the address names a conversation only once it is in the list: a session not used yet is in none', async () => {
 		const { c, hub } = await ready();
 		const env = hub.env as unknown as { hashes: string[] };

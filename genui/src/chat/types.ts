@@ -832,6 +832,8 @@ export interface Hub {
 	refreshPresence(): Promise<void>;
 	/** The current device's `_webacp/info`. */
 	readonly info: ReadonlySignal<DeviceInfo | null>;
+	/** An agent's name on the current computer: from its `_webacp/info`, or as last seen there (offline, a fresh load). */
+	agentNameOf(id: string): string;
 
 	// conversations
 	readonly conversations: ReadonlySignal<Conversation[]>;
