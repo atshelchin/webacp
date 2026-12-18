@@ -3,7 +3,7 @@
 // is visually secondary and never focused by default. Answered: one line.
 import type { PermissionItem } from '../../chat/types.ts';
 import { t } from '../../i18n/i18n.ts';
-import { Scope, clock, h, icon, touchDevice } from '../dom.ts';
+import { Scope, clock, h, icon, permissionOrder, touchDevice } from '../dom.ts';
 import type { ItemFactory } from './types.ts';
 
 const tone = (kind: string) => (kind.startsWith('reject') ? 'reject' : kind === 'allow_always' ? 'always' : 'allow');
@@ -45,7 +45,7 @@ export const permissionView: ItemFactory<PermissionItem> = (item, _place, ctx, c
 			parts.push(d);
 		}
 		const options = h('div', 'c-perm-options');
-		item.options.forEach((o, i) => {
+		permissionOrder(item.options).forEach((o, i) => {
 			const b = h('button', 'c-perm-btn');
 			b.type = 'button';
 			b.dataset.tone = tone(o.kind);
@@ -59,7 +59,7 @@ export const permissionView: ItemFactory<PermissionItem> = (item, _place, ctx, c
 		const foot = h('div', 'c-perm-foot');
 		const left = () => Math.max(0, item.expiresAt - Date.now()) / 1000;
 		const tick = () => {
-			foot.textContent = `${t(s.permExpires, { time: clock(left()) })} ${item.options.length > 1 && !touchDevice() ? t(s.permKeys, { n: Math.min(9, item.options.length) }) : ''}`.trim();
+			foot.textContent = [t(s.permExpires, { time: clock(left()) }), item.options.length > 1 && !touchDevice() ? t(s.permKeys, { n: Math.min(9, item.options.length) }) : ''].filter(Boolean).join(' · ');
 		};
 		if (item.expiresAt > Date.now()) {
 			tick();

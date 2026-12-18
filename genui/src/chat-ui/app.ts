@@ -23,7 +23,7 @@ import { t } from '../i18n/i18n.ts';
 import { type ReadonlySignal, signal } from '../signal.ts';
 import { createComposer } from './composer.ts';
 import type { ChatInputs, Ctx } from './context.ts';
-import { Scope, type View, h, icon, placeInOrder } from './dom.ts';
+import { Scope, type View, h, icon, permissionOrder, placeInOrder } from './dom.ts';
 import { createEmpty } from './empty.ts';
 import { createHeader } from './header.ts';
 import { lazy } from './lazy.ts';
@@ -359,7 +359,7 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 		if (waiting?.kind !== 'permission' || waiting.answer !== undefined) return;
 		// Never hijack digits while focus is inside any editable field (even an empty composer).
 		if (field) return;
-		const option = waiting.options[n - 1];
+		const option = permissionOrder(waiting.options)[n - 1];
 		if (!option) return;
 		e.preventDefault();
 		hub.current.peek().answerPermission(waiting.id, option.optionId);

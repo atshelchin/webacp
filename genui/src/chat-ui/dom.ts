@@ -405,6 +405,13 @@ export function onLongPress(el: HTMLElement, run: () => void, ms = 450): void {
 	);
 }
 
+/** The options as shown and numbered everywhere (card, keys 1–9, call): allow, then reject, "always" last.
+ * In the agent's order "always" may come first, and a habitual "1" would grant it for good. */
+export function permissionOrder<T extends { kind: string }>(options: readonly T[]): T[] {
+	const rank = (kind: string) => (kind === 'allow_always' ? 2 : kind.startsWith('reject') ? 1 : 0);
+	return [...options].sort((a, b) => rank(a.kind) - rank(b.kind));
+}
+
 /** Places `list` in `parent` in order, moving only nodes that are out of place. */
 export function placeInOrder(parent: Node, nodes: Node[], before: Node | null = null): void {
 	let ref: Node | null = before;

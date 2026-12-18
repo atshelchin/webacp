@@ -5,7 +5,7 @@ import { MIN_SECONDS } from '../chat/voice-base.ts';
 import type { Conversation, Hub, VoiceMessageState } from '../chat/types.ts';
 import { type Strings, t } from '../i18n/i18n.ts';
 import { setHidden } from './composer.ts';
-import { type IconName, clock, gButton, h, icon, iconButton, text } from './dom.ts';
+import { type IconName, clock, gButton, h, icon, iconButton, permissionOrder, text } from './dom.ts';
 import '../i18n/i18n-more.ts';
 
 /** The waveform's bars (the engine keeps the last 48 levels). */
@@ -238,8 +238,7 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 		}
 		const options = h('div', 'c-call-ask-options');
 		// Yes first, then No; "always" last and quieter (a call is no time to widen what it may do).
-		const rank = (kind: string) => (kind === 'allow_once' ? 0 : kind.startsWith('reject') ? 1 : 2);
-		for (const opt of [...item.options].sort((x, y) => rank(x.kind) - rank(y.kind))) {
+		for (const opt of permissionOrder(item.options)) {
 			const b = gButton(opt.name, opt.kind === 'allow_once' ? 'primary' : opt.kind.startsWith('reject') ? 'secondary' : 'ghost', () => cv.answerPermission(item.id, opt.optionId));
 			b.dataset.kind = opt.kind;
 			options.append(b);

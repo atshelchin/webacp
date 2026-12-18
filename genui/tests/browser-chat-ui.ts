@@ -250,10 +250,12 @@ if (params.has('narrow')) {
 		assert($('.c-perm[data-state="waiting"]'), 'still waiting while typing');
 		type('');
 		input().blur();
-		key(document.body, { key: '2' });
+		// The agent lists "always" first; the card (and its numbers) put it last: a habitual 1 allows once.
+		equal($$<HTMLButtonElement>('.c-perm-btn').map((b) => b.dataset.tone).join(' '), 'allow reject always', 'allow, reject, always');
+		key(document.body, { key: '1' });
 		await until(() => $('.c-perm[data-state="answered"]'), 'answered', 5000);
 		await until(() => agent.permissionAnswers.length > 0, 'the device got the answer');
-		equal(agent.permissionAnswers.at(-1)?.outcome?.optionId, 'once', 'option 2');
+		equal(agent.permissionAnswers.at(-1)?.outcome?.optionId, 'once', 'key 1');
 		assert($('.c-perm-answered')!.textContent!.includes('Allow'), 'collapsed to "You chose Allow"');
 		await idle();
 	});

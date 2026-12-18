@@ -1740,8 +1740,6 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 @media (max-width: 640px) {
 	.c-perm-options { flex-direction: column; align-items: stretch; }
 	.c-perm-btn { justify-content: center; width: 100%; min-height: 46px; font-size: 15.5px; }
-	.c-perm-btn[data-tone='allow'] { order: -2; }
-	.c-perm-btn[data-tone='reject'] { order: -1; }
 	.c-perm-btn[data-tone='always'] { min-height: 40px; font-size: 14px; }
 }
 

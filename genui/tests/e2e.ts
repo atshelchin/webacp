@@ -369,7 +369,7 @@ async function chatPage(page: Page, url: string, world: World, sub3: Awaited<Ret
 		const view = await page.eval<{ block: number; scroller: number; top: number }>(`({ block: document.querySelector('.c-ui-body[data-document=lesson]').closest('.c-block').getBoundingClientRect().top, scroller: document.querySelector('.c-scroller').getBoundingClientRect().top, top: document.querySelector('.c-scroller').scrollTop })`);
 		if (view.block < view.scroller - 1 && view.top !== top) throw new Error(`the block left the view: ${JSON.stringify(view)} (was at ${top})`);
 	});
-	await step('a non-UI permission card: "always" secondary and not focused; answered with the key 2', async () => {
+	await step('a non-UI permission card: "always" secondary, last and not focused; answered with the key 1', async () => {
 		await send(page, 'Please save my progress');
 		await page.waitFor(equals('.c-perm[data-state=waiting] .c-perm-title', 'Write data/progress.json'), 'permission card', 10_000);
 		const state = await page.eval(`(() => {
@@ -377,8 +377,10 @@ async function chatPage(page: Page, url: string, world: World, sub3: Awaited<Ret
 			return { tone: always.dataset.tone, focused: document.activeElement === always, detail: document.querySelector('.c-perm-detail pre').textContent };
 		})()`);
 		if (state.tone !== 'always' || state.focused || !state.detail.includes('data/progress.json')) throw new Error(JSON.stringify(state));
+		const tones = await page.eval<string>(`[...document.querySelectorAll('.c-perm-btn')].map((b) => b.dataset.tone).join(' ')`);
+		if (tones !== 'allow reject always') throw new Error(`order: ${tones}`);
 		await page.eval('document.activeElement.blur()');
-		await press(page, '2');
+		await press(page, '1');
 		await page.waitFor(`${text('.c-perm[data-state=answered] .c-perm-answered strong')} === 'Allow'`, 'answered "Allow"');
 		await page.waitFor(`[...document.querySelectorAll('.c-tool-title')].some((t) => t.textContent === 'Edit data/progress.json')`, 'the edit row');
 		await page.waitFor(`${text('.c-block [data-id=feedback]')} === 'Progress saved.'`, 'agent saw the answer', 15_000);
