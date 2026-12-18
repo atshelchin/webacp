@@ -151,6 +151,61 @@ try {
 	check((await panel(page).locator('.evidence').count()) === 1, 'fake: after the computer restarts the context is read again', ((await panel(page).textContent()) ?? '').slice(0, 300));
 	await shot(page, 'fake-restarted');
 
+	// ---- What is there conversation after conversation, and what the person looked at ----
+	const sources = (name) => panel(page).locator('.row', { has: page.locator('.row-title', { hasText: name }) });
+	await panel(page).getByRole('tab', { name: 'Sources' }).click();
+	await panel(page).locator('.standing').waitFor({ timeout: 15000 });
+	check(((await panel(page).locator('.standing').textContent()) ?? '').includes('None has been looked at yet'), 'sources: at first none has been looked at');
+	const listed = await panel(page).locator('.body .row').count();
+	check(listed >= 3 && (await sources('show_widget').count()) === 1, 'sources: the app\'s tools and instructions are listed one by one', `${listed}`);
+	await panel(page).getByRole('button', { name: 'Mark all as looked at' }).click();
+	await panel(page).locator('.standing', { hasText: 'Nothing is new' }).waitFor({ timeout: 15000 }).catch(() => {});
+	check((await panel(page).locator('.state.reviewed').count()) === listed, 'sources: marked, all of them are looked at', `${await panel(page).locator('.state.reviewed').count()} of ${listed}`);
+	const book = path.join(home, 'context-reviewed.json');
+	check(fs.existsSync(book) && Object.keys(JSON.parse(fs.readFileSync(book, 'utf8'))).some((space) => space.startsWith('app:')), 'sources: the computer keeps what was looked at');
+
+	// One taken back: it is the one thing new since.
+	await sources('show_widget').click();
+	await panel(page).getByRole('button', { name: 'Take that back' }).click();
+	await panel(page).getByRole('button', { name: 'I have looked at it' }).waitFor({ timeout: 15000 });
+	await panel(page).getByRole('button', { name: 'Back', exact: true }).click();
+	check(((await panel(page).locator('.standing').textContent()) ?? '').includes('0 changed, 1 new'), 'sources: what is new since the person looked is said', ((await panel(page).locator('.standing').textContent()) ?? '').slice(0, 120));
+	const mark = page.getByRole('button', { name: 'Inspect context' }).locator('.count');
+	check((await mark.textContent().catch(() => '')) === '1', 'sources: the way in shows how many');
+	await shot(page, 'fake-sources');
+	check(await say(page, 'ECHO<<again>>ECHO', 'again'), 'fake: another turn');
+	await sleep(1500);
+	check((await mark.textContent().catch(() => '')) === '1', 'sources: after a turn the count is asked again and still stands');
+
+	// ---- Another app's conversation, from a page that may manage the computer --------
+	await panel(page).getByRole('button', { name: 'Other apps' }).click();
+	const thisApp = panel(page).locator('.row.plain', { hasText: origin });
+	await thisApp.waitFor({ timeout: 15000 });
+	await thisApp.click();
+	const held = panel(page).locator('.row.plain', { hasText: 'hello from the context test' });
+	await held.waitFor({ timeout: 15000 });
+	await held.click();
+	await panel(page).locator('.elsewhere').waitFor({ timeout: 15000 });
+	await panel(page).locator('.evidence').waitFor({ timeout: 15000 });
+	check(((await panel(page).locator('.elsewhere').textContent()) ?? '').includes(origin), 'elsewhere: an app\'s conversation is opened by its folder');
+	await panel(page).getByRole('button', { name: 'Back to this conversation' }).click();
+	await panel(page).locator('.elsewhere').waitFor({ state: 'detached', timeout: 15000 });
+
+	// The same page, no longer one that may manage the computer.
+	await stop();
+	configure(false);
+	await start();
+	for (let i = 0; i < 60 && !(await again.isEnabled().catch(() => false)); i++) await sleep(500);
+	await again.click().catch(() => {});
+	await panel(page).locator('.evidence', { hasText: 'may not read' }).waitFor({ timeout: 30000 }).catch(() => {});
+	await panel(page).getByRole('tab', { name: 'Sources' }).click();
+	await panel(page).locator('.standing').waitFor({ timeout: 15000 });
+	check((await panel(page).getByRole('button', { name: 'Mark all as looked at' }).count()) === 0 && ((await panel(page).locator('.standing').textContent()) ?? '').includes('done on webacp.dev'), 'sources: a page that may not manage the computer cannot mark them');
+	check((await panel(page).getByRole('button', { name: 'Other apps' }).count()) === 0, 'elsewhere: nor look at other apps');
+	await stop();
+	configure(true);
+	await start();
+
 	// ---- Claude Code: its own record, checked ------------------------------------
 	if (CLAUDE) {
 		const claude = await pairedPage('claude');
@@ -169,6 +224,11 @@ try {
 		check(!!device.text?.includes('<webacp-context>'), 'claude: what the device added is found in the agent\'s own record', (device.text ?? device.note).slice(0, 100));
 		const asked = await read(claude, 'Your message');
 		check(!!asked.text?.includes('17 + 25'), 'claude: the person\'s words are theirs in the agent\'s record', (asked.text ?? asked.note).slice(0, 100));
+		await panel(claude).getByRole('tab', { name: 'Sources' }).click();
+		await panel(claude).locator('.standing').waitFor({ timeout: 15000 });
+		const kinds = await panel(claude).locator('.body .row .row-kind').allTextContents();
+		check(kinds.filter((kind) => kind.startsWith('Skill')).length > 1 && kinds.some((kind) => kind.startsWith('Instruction file')), 'claude: each skill and each instruction file is a source of its own', `${kinds.length} sources`);
+		await shot(claude, 'claude-sources');
 		await panel(claude).getByRole('tab', { name: 'Overview' }).click();
 		await shot(claude, 'claude');
 

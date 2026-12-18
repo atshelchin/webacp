@@ -1,8 +1,10 @@
 <script lang="ts">
 	// What the model was given in this conversation, by who wrote it
 	// (`_webacp/context`, docs/PROTOCOL.md §3.16): the whole of it at a glance,
-	// the items in the order the model reads them, and any item's text with
-	// what the device's rules found in it.
+	// the items in the order the model reads them, any item's text with what
+	// the device's rules found in it, and the standing sources (each skill,
+	// file, MCP server) with which of them the person has looked at. A page
+	// that may manage the computer can also look at another app's conversation.
 	import { lang, ui } from '#lib/i18n.ts';
 	import '../ui/controls.css';
 	import Icon from '../ui/Icon.svelte';
@@ -10,13 +12,24 @@
 	import {
 		ANSWER,
 		AUTHORS,
+		type AuditedApp,
 		type Author,
 		type ContextItem,
 		type ContextItemText,
+		type ContextSource,
+		type ContextSourceText,
+		type ContextSources,
 		type ContextSummary,
+		diffLines,
 		flagged,
+		readApps,
 		readContext,
 		readContextItem,
+		readSource,
+		readSources,
+		reviewSources,
+		sourcesInOrder,
+		toLookAt,
 		share,
 		shortCount,
 		spoken,
@@ -25,11 +38,23 @@
 		worst
 	} from '../../../../../clients/ts/context.ts';
 
-	let { chat, onclose }: { chat: Chat; onclose: () => void } = $props();
+	let { chat, onclose, onsince }: { chat: Chat; onclose: () => void; onsince?: (sources: number) => void } = $props();
 	const t = $derived(ui($lang).context);
 
-	let tab = $state<'overview' | 'timeline'>('overview');
+	let tab = $state<'overview' | 'timeline' | 'sources'>('overview');
 	let summary = $state<ContextSummary | null>(null);
+	let sources = $state<ContextSources | null>(null);
+	let pickedSource = $state<ContextSource | null>(null);
+	let sourceDetail = $state<ContextSourceText | null>(null);
+	let whole = $state(false);
+	let marking = $state(false);
+	/** Another app's conversation, looked at from a page that may manage the computer. */
+	let elsewhere = $state<{ app: string; label: string; sessionId: string; title: string } | null>(null);
+	let browsing = $state(false);
+	let apps = $state<AuditedApp[] | null>(null);
+	let browsed = $state<AuditedApp | null>(null);
+	let held = $state<{ sessionId: string; title: string; agent: string; updated: number }[] | null>(null);
+	let browseError = $state('');
 	let loading = $state(false);
 	let error = $state('');
 	/** The request looked at; none = the latest, followed as the conversation goes on. */
@@ -52,10 +77,20 @@
 		if (chat.conversation) known = chat.conversation;
 		else if (!chat.items.length) known = '';
 	});
-	const session = $derived(chat.conversation || (chat.items.length ? known : ''));
+	const session = $derived(elsewhere?.sessionId ?? (chat.conversation || (chat.items.length ? known : '')));
+	const where = $derived(elsewhere ? { app: elsewhere.app } : undefined);
 	const supported = $derived(!!chat.info?.features?.includes('context'));
 	const online = $derived(chat.status === 'online');
-	const agentName = $derived(chat.agentName || summary?.agent || 'The agent');
+	const agentName = $derived(
+		(elsewhere ? chat.info?.agents.find((a) => a.id === summary?.agent)?.name : chat.agentName) || summary?.agent || 'The agent'
+	);
+	const ordered = $derived(sources ? sourcesInOrder(sources.sources) : []);
+	const since = $derived(toLookAt(sources?.counts));
+	const ask = (method: string, params: Record<string, unknown>) => chat.conn!.request(method, params);
+	// The mark on the way in follows what is read and marked here (for this conversation, not another app's).
+	$effect(() => {
+		if (sources && !elsewhere) onsince?.(since);
+	});
 	// With the answer to the request: where the conversation stands now.
 	const total = $derived((summary?.tokens.input ?? 0) + (summary?.tokens.answer ?? 0));
 	const mine = $derived((summary?.authors ?? []).filter((a) => spoken(a.author)).reduce((n, a) => n + a.tokens, 0));
@@ -79,9 +114,10 @@
 		loading = true;
 		error = '';
 		try {
-			const read = await readContext((method, params) => conn.request(method, params), session, at);
+			const [read, standing] = await Promise.all([readContext(ask, session, at, where), readSources(ask, session, at, where)]);
 			if (mine !== asked) return;
 			summary = read;
+			sources = standing;
 		} catch (e) {
 			if (mine !== asked) return;
 			error = e instanceof Error ? e.message : String(e);
@@ -100,6 +136,7 @@
 	$effect(() => {
 		void session;
 		summary = null;
+		sources = null;
 		at = undefined;
 		only = null;
 		closeDetail();
@@ -123,7 +160,7 @@
 		if (!conn || !summary || !item.readable || item.sealed) return;
 		const mine = ++asking;
 		try {
-			const read = await readContextItem((method, params) => conn.request(method, params), session, item.id, summary.request || undefined);
+			const read = await readContextItem(ask, session, item.id, summary.request || undefined, where);
 			if (mine === asking) detail = read;
 		} catch (e) {
 			if (mine === asking) detailError = e instanceof Error ? e.message : String(e);
@@ -133,12 +170,79 @@
 		asking++;
 		picked = null;
 		detail = null;
+		pickedSource = null;
+		sourceDetail = null;
 	}
 	async function copy() {
-		if (!detail) return;
-		await navigator.clipboard.writeText(detail.text);
+		const shown = detail ?? sourceDetail;
+		if (!shown) return;
+		await navigator.clipboard.writeText(shown.text);
 		copied = true;
 	}
+	async function showSource(source: ContextSource) {
+		pickedSource = source;
+		sourceDetail = null;
+		detailError = '';
+		copied = false;
+		whole = false;
+		queueMicrotask(() => back?.focus());
+		if (!chat.conn || !sources || !source.readable) return;
+		const mine = ++asking;
+		try {
+			const read = await readSource(ask, session, source.key, sources.request || undefined, where);
+			if (mine === asking) sourceDetail = read;
+		} catch (e) {
+			if (mine === asking) detailError = e instanceof Error ? e.message : String(e);
+		}
+	}
+	/** Say the person looked at these sources as they are now (or take it back). */
+	async function mark(which: 'all' | ContextSource[], undo = false) {
+		if (!chat.conn || !sources || marking) return;
+		marking = true;
+		try {
+			await reviewSources(ask, session, which, { undo, at: sources.request || undefined, where });
+			const standing = await readSources(ask, session, sources.request || undefined, where);
+			sources = standing;
+			if (pickedSource) pickedSource = standing.sources.find((s) => s.key === pickedSource!.key) ?? pickedSource;
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			marking = false;
+		}
+	}
+	async function browse() {
+		browsing = true;
+		browsed = null;
+		held = null;
+		browseError = '';
+		try {
+			apps = await readApps(ask);
+		} catch (e) {
+			browseError = e instanceof Error ? e.message : String(e);
+		}
+	}
+	async function browseApp(app: AuditedApp) {
+		browsed = app;
+		held = null;
+		try {
+			const answer = await ask('_webacp/context/conversations', { app: app.app });
+			held = Array.isArray(answer?.conversations) ? answer.conversations : [];
+		} catch (e) {
+			browseError = e instanceof Error ? e.message : String(e);
+		}
+	}
+	function look(app: AuditedApp, conversation: { sessionId: string; title: string }) {
+		elsewhere = { app: app.app, label: app.origin || app.label || app.app, sessionId: conversation.sessionId, title: conversation.title || t.untitled };
+		browsing = false;
+		tab = 'overview';
+	}
+	const sourceKind = (source: ContextSource) => t.sourceKinds[source.kind] ?? source.kind;
+	function sourceName(source: ContextSource): string {
+		if (source.key === 'app:instructions') return t.appInstructions;
+		if (source.key === 'app:rules') return t.appRules;
+		return source.name || sourceKind(source);
+	}
+	const when = (ms: number) => new Date(ms).toLocaleDateString($lang === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric' });
 	/** Bring a finding's place in the text into view. */
 	function jump(finding: number) {
 		reveal = true;
@@ -188,15 +292,24 @@
 
 <aside class="panel context" aria-label={t.title}>
 	<!-- Behind an open item, the lists are out of reach of the keyboard and of a screen reader. -->
-	<div class="main" inert={!!picked}>
+	<div class="main" inert={!!picked || !!pickedSource || browsing}>
 	<div class="head">
 		<h2>{t.title}</h2>
 		<span class="head-actions">
+			{#if chat.info?.manage && supported && online}
+				<button type="button" class="demo-icon" onclick={browse} aria-label={t.elsewhere} title={t.elsewhereTitle}><Icon name="folder" size={15} /></button>
+			{/if}
 			<button type="button" class="demo-icon" onclick={() => load()} disabled={loading || !supported || !online} aria-label={t.refresh} title={t.refresh}><Icon name="reload" size={15} /></button>
 			<button type="button" class="demo-icon" onclick={onclose} aria-label={t.close}><Icon name="x" size={16} /></button>
 		</span>
 	</div>
 
+	{#if elsewhere}
+		<p class="elsewhere">
+			<span>{t.looking(elsewhere.label, elsewhere.title)}</span>
+			<button type="button" class="demo-link" onclick={() => (elsewhere = null)}>{t.backToMine}</button>
+		</p>
+	{/if}
 	{#if !supported}
 		<p class="note">{chat.info ? t.unsupported : t.offline}</p>
 	{:else if !session}
@@ -252,6 +365,9 @@
 				{t.tabOverview}{#if toLook.length}<span class="pill {worst(toLook.flatMap((i) => i.findings))}">{toLook.length}</span>{/if}
 			</button>
 			<button type="button" role="tab" aria-selected={tab === 'timeline'} class:on={tab === 'timeline'} onclick={() => (tab = 'timeline')}>{t.tabTimeline}</button>
+			<button type="button" role="tab" aria-selected={tab === 'sources'} class:on={tab === 'sources'} onclick={() => (tab = 'sources')}>
+				{t.tabSources}{#if since}<span class="pill review">{since}</span>{/if}
+			</button>
 		</div>
 
 		<div class="body">
@@ -281,6 +397,40 @@
 						</section>
 					{/if}
 				{/each}
+			{:else if tab === 'sources'}
+				{#if sources}
+					{@const counts = sources.counts}
+					<div class="standing" class:since={since > 0}>
+						<p>
+							{#if !counts.total}{t.noSources}
+							{:else if counts.unreviewed === counts.total}{t.sourcesFirst(counts.total)}
+							{:else if since}{t.sourcesSince(counts.changed, counts.new)}
+							{:else}{t.sourcesSame}{/if}
+						</p>
+						{#if summary.full && counts.total > counts.reviewed}
+							<button type="button" class="secondary" disabled={marking} onclick={() => mark('all')}>{marking ? t.marking : t.markAll}</button>
+						{:else if !summary.full && counts.total}
+							<p class="faint">{t.markOnlyThere}</p>
+						{/if}
+					</div>
+					{#each ordered as source (source.key)}
+						{@const level = worst(source.findings)}
+						<button type="button" class="row" onclick={() => showSource(source)}>
+							<span class="gutter k-{source.author}" aria-hidden="true"></span>
+							<span class="row-text">
+								<span class="row-kind"><span>{sourceKind(source)}</span><span class="then">{authorName(source.author)}</span>{#if source.detail}<span class="then faint">{source.detail}</span>{/if}</span>
+								<span class="row-title">{sourceName(source)}</span>
+								{#if source.path || source.start}<span class="row-under">{source.path ?? source.start}</span>{/if}
+							</span>
+							<span class="row-side">
+								<span class="state {source.state}">{t.sourceStates[source.state]}</span>
+								{#if level}<span class="pill {level}">{t.level[level]}</span>{:else if !source.readable}<Icon name="lock" size={12} />{/if}
+							</span>
+						</button>
+					{/each}
+				{:else}
+					<p class="note small" role="status">{t.loading}</p>
+				{/if}
 			{:else}
 				<div class="filters">
 					<button type="button" class="chip" aria-pressed={unseen && !only} disabled={!!only} onclick={() => (unseen = !unseen)}>{t.onlyUnseen}</button>
@@ -362,6 +512,122 @@
 					<button type="button" class="secondary" onclick={copy}>{copied ? t.copied : t.copy}</button>
 				</div>
 			{/if}
+		</section>
+	{/if}
+
+	{#if pickedSource}
+		{@const source = pickedSource}
+		<section class="detail" aria-label={sourceName(source)}>
+			<div class="detail-head">
+				<button type="button" class="demo-icon" bind:this={back} onclick={closeDetail} aria-label={t.back} onkeydown={(e) => e.key === 'Escape' && closeDetail()}>←</button>
+				<h3>{sourceName(source)}</h3>
+			</div>
+			<div class="detail-body">
+				<dl>
+					<dt>{t.who}</dt>
+					<dd><span class="who"><span class="dot k-{source.author}" aria-hidden="true"></span>{authorName(source.author)}</span></dd>
+					<dt>{t.what}</dt>
+					<dd>{sourceKind(source)}{#if source.detail}<span class="then muted">{source.detail}</span>{/if}</dd>
+					{#if source.path}
+						<dt>{t.path}</dt>
+						<dd><code>{source.path}</code></dd>
+					{/if}
+					<dt>{t.state}</dt>
+					<dd>
+						<span class="state {source.state}">{t.sourceStates[source.state]}</span>
+						{#if source.lookedAt}<span class="then muted">{t.lookedAt(when(source.lookedAt), source.lookedBy ?? '')}</span>{/if}
+					</dd>
+					<dt>{t.fingerprint}</dt>
+					<dd><code>{source.fingerprint}</code><span class="then muted num">{t.bytes(source.bytes.toLocaleString())}</span></dd>
+				</dl>
+
+				{#each sourceDetail?.findings ?? [] as finding, i (i)}
+					{@const rule = t.rules[finding.rule]}
+					<div class="finding {finding.level}">
+						<h4>{rule?.name ?? finding.rule}</h4>
+						<p>{rule?.why ?? ''}</p>
+						{#if finding.hidden}<p class="spells">{t.spells}: <code>{finding.hidden}</code></p>{/if}
+						<button type="button" class="demo-link" onclick={() => ((whole = true), jump(i))}>{t.findInText}</button>
+					</div>
+				{/each}
+
+				{#if !source.readable}
+					<p class="note small"><Icon name="lock" size={13} /> {t.notReadable}</p>
+				{:else if detailError}
+					<p class="note small" role="alert">{t.failed(detailError)}</p>
+				{:else if !sourceDetail}
+					<p class="note small" role="status">{t.loading}</p>
+				{:else}
+					{@const changed = source.state === 'changed'}
+					<div class="text-bar">
+						{#if changed}
+							<span class="switch">
+								<button type="button" class="chip" aria-pressed={!whole} onclick={() => (whole = false)}>{t.showChange}</button>
+								<button type="button" class="chip" aria-pressed={whole} onclick={() => (whole = true)}>{t.showWhole}</button>
+							</span>
+						{:else}
+							<span>{t.text}</span>
+						{/if}
+						{#if whole || !changed}<label><input type="checkbox" bind:checked={reveal} /> {t.reveal}</label>{/if}
+					</div>
+					{#if changed && !whole}
+						{#if typeof sourceDetail.was === 'string'}
+							<!-- Text only, as everywhere here. -->
+							<pre class="diff">{#each diffLines(sourceDetail.was, sourceDetail.text) as line, i (i)}<span class={line.kind}>{line.kind === 'gone' ? '- ' : line.kind === 'new' ? '+ ' : '  '}{line.text}{'\n'}</span>{/each}</pre>
+						{:else}
+							<p class="note small">{t.wasNotKept}</p>
+						{/if}
+					{:else}
+						<pre class:reveal bind:this={text}>{#each stretches(sourceDetail.text, sourceDetail.findings) as part, i (i)}{#if part.invisible}<span class="inv" data-finding={part.finding ? sourceDetail.findings.indexOf(part.finding) : undefined} title={t.spells}>{part.text}</span>{:else if part.finding}<mark class={part.finding.level} data-finding={sourceDetail.findings.indexOf(part.finding)}>{part.text}</mark>{:else}{part.text}{/if}{/each}</pre>
+					{/if}
+				{/if}
+			</div>
+			<div class="detail-foot">
+				{#if summary?.full}
+					{#if source.state === 'reviewed'}
+						<button type="button" class="secondary" disabled={marking} onclick={() => mark([source], true)}>{t.unmark}</button>
+					{:else}
+						<button type="button" class="secondary primary" disabled={marking} onclick={() => mark([source])}>{marking ? t.marking : t.mark}</button>
+					{/if}
+				{/if}
+				{#if sourceDetail}<button type="button" class="secondary" onclick={copy}>{copied ? t.copied : t.copy}</button>{/if}
+			</div>
+		</section>
+	{/if}
+
+	{#if browsing}
+		<section class="detail" aria-label={t.elsewhere}>
+			<div class="detail-head">
+				<button type="button" class="demo-icon" onclick={() => (browsed ? ((browsed = null), (held = null)) : (browsing = false))} aria-label={t.back}>←</button>
+				<h3>{browsed ? t.pickConversation(browsed.origin || browsed.label || browsed.app) : t.pickApp}</h3>
+			</div>
+			<div class="detail-body list">
+				{#if browseError}
+					<p class="note small" role="alert">{t.failed(browseError)}</p>
+				{:else if browsed}
+					{#each held ?? [] as conversation (conversation.sessionId)}
+						<button type="button" class="row plain" onclick={() => look(browsed!, conversation)}>
+							<span class="row-text">
+								<span class="row-title">{conversation.title || t.untitled}</span>
+								<span class="row-under">{conversation.agent} · {when(conversation.updated)}</span>
+							</span>
+						</button>
+					{:else}
+						<p class="note small" role={held ? undefined : 'status'}>{held ? t.noConversations : t.loading}</p>
+					{/each}
+				{:else}
+					{#each apps ?? [] as app (app.app)}
+						<button type="button" class="row plain" onclick={() => browseApp(app)}>
+							<span class="row-text">
+								<span class="row-title">{app.origin || app.label || app.app}</span>
+								<span class="row-under">{t.conversationsCount(app.conversations)}{#if app.updated} · {when(app.updated)}{/if}</span>
+							</span>
+						</button>
+					{:else}
+						<p class="note small" role={apps ? undefined : 'status'}>{apps ? t.noApps : t.loading}</p>
+					{/each}
+				{/if}
+			</div>
 		</section>
 	{/if}
 </aside>
@@ -536,6 +802,24 @@
 	pre .inv { display: none; }
 	pre.reveal .inv { display: inline; padding: 0 3px; border-radius: 3px; font-weight: 600; background: #ff6b6b; color: #14161b; }
 	.detail-foot { display: flex; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); }
+	.detail-foot:empty { display: none; }
+	.secondary.primary { background: var(--text); color: var(--card); border-color: var(--text); }
+	.secondary:disabled { opacity: 0.5; cursor: default; }
+	.elsewhere { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin: 0 18px 8px; padding: 7px 11px; border-radius: 8px; background: var(--accent-soft); font-size: 12.5px; }
+	.elsewhere .demo-link { color: var(--accent); }
+	.standing { margin: 8px 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; line-height: 1.5; }
+	.standing.since { border-color: var(--warn); }
+	.standing p { margin: 0 0 8px; }
+	.standing p:last-child { margin: 0; }
+	.state { font-size: 11px; white-space: nowrap; color: var(--faint); }
+	.state.reviewed { color: var(--ok); }
+	.state.changed, .state.new { color: var(--warn); font-weight: 600; }
+	.switch { display: flex; gap: 6px; }
+	pre.diff span { display: block; }
+	pre.diff .gone { background: rgb(255 107 107 / 0.2); }
+	pre.diff .new { background: rgb(76 195 138 / 0.22); }
+	.detail-body.list { padding: 6px 8px 18px; }
+	.row.plain { grid-template-columns: minmax(0, 1fr); padding: 9px 12px; }
 	.secondary { all: unset; cursor: pointer; font-size: 13px; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 8px; }
 	.secondary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 	@media (hover: hover) {

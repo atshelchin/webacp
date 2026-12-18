@@ -130,6 +130,25 @@
 	let toolsOpen = $state(false);
 	// What the model was given in this conversation (`_webacp/context`); it takes the tools panel's place.
 	let contextOpen = $state(false);
+	// Sources of this conversation's context that are new or changed since the person last looked: asked
+	// after each turn, shown on the button.
+	let contextSince = $state(0);
+	let contextWasBusy = false;
+	$effect(() => {
+		const busy = chat.busy;
+		const session = chat.conversation;
+		const conn = chat.conn;
+		if (!session) contextSince = 0;
+		if (contextWasBusy && !busy && session && conn && chat.info?.features?.includes('context')) {
+			void import('../../../../clients/ts/context.ts')
+				.then(async ({ readSourceCounts, toLookAt }) => {
+					const counts = await readSourceCounts((method, params) => conn.request(method, params), session);
+					if (chat.conversation === session) contextSince = toLookAt(counts);
+				})
+				.catch(() => {});
+		}
+		contextWasBusy = busy;
+	});
 	let paletteOpen = $state(false);
 	let shortcutsOpen = $state(false);
 	let mainDropDepth = $state(0);
@@ -318,7 +337,7 @@
 						><Icon name="terminal" size={17} /></button>
 					{/if}
 				{/if}
-				<button type="button" class="icon-button" class:active={contextOpen} onclick={() => ((contextOpen = !contextOpen), (toolsOpen = false))} aria-label={t.context.open} title={t.context.openTitle}><Icon name="scan" size={17} /></button>
+				<button type="button" class="icon-button" class:active={contextOpen} onclick={() => ((contextOpen = !contextOpen), (toolsOpen = false))} aria-label={t.context.open} title={contextSince ? t.context.sinceTitle(contextSince) : t.context.openTitle}><Icon name="scan" size={17} />{#if contextSince}<span class="count" aria-hidden="true">{contextSince}</span>{/if}</button>
 				<button type="button" class="icon-button" class:active={toolsOpen} onclick={() => ((toolsOpen = !toolsOpen), (contextOpen = false))} aria-label={t.header.toolsTitle} title={t.header.toolsTitle}><Icon name="panel" size={18} /></button>
 				<button type="button" class="icon-button sc-help" onclick={() => (shortcutsOpen = true)} aria-label={t.shortcuts.title} title={`${t.shortcuts.title} (?)`}>?</button>
 			{:else}
@@ -473,7 +492,7 @@
 		{#await import('#lib/demo/context/ContextPanel.svelte')}
 			<aside class="panel" role="status">{t.context.loading}</aside>
 		{:then context}
-			<context.default {chat} onclose={() => (contextOpen = false)} />
+			<context.default {chat} onclose={() => (contextOpen = false)} onsince={(n) => (contextSince = n)} />
 		{:catch}
 			<aside class="panel" role="alert">{t.workspace.toolsError} <button type="button" onclick={() => (contextOpen = false)}>{t.workspace.close}</button></aside>
 		{/await}
@@ -557,6 +576,20 @@
 	.app.with-sidebar.with-tools {
 		grid-template-columns: var(--sidebar-w, 276px) 1fr 320px;
 	}
+	.icon-button .count {
+		position: absolute;
+		top: 1px;
+		right: 0;
+		min-width: 14px;
+		height: 14px;
+		padding: 0 3px;
+		box-sizing: border-box;
+		border-radius: 7px;
+		background: var(--warn);
+		color: #fff;
+		font: 600 10px/14px var(--sans);
+		text-align: center;
+	}
 	/* The context is read, not glanced at: wider. */
 	.app.with-context {
 		grid-template-columns: 1fr minmax(360px, 30vw);
@@ -615,6 +648,7 @@
 	}
 	.icon-button {
 		all: unset;
+		position: relative;
 		cursor: pointer;
 		flex-shrink: 0;
 		width: 32px;
