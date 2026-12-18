@@ -513,6 +513,15 @@ describe('more pickers', () => {
 		expect(c.items.peek()[0]).toMatchObject({ kind: 'notice', text: 'That conversation is not on this computer yet (or it has not synced).' });
 		expect(t.env.hashes.at(-1)).toBe('');
 	});
+
+	test('the address names a conversation only once it is in the list: a session not used yet is in none', async () => {
+		const { c, hub } = await ready();
+		const env = hub.env as unknown as { hashes: string[] };
+		await until(() => !!c.conversationId.peek(), 'the session made ahead');
+		expect(env.hashes.at(-1) ?? '').toBe('');
+		await c.send('hi');
+		await until(() => env.hashes.at(-1) === `#c=${c.conversationId.peek()}`, 'named once listed');
+	});
 });
 
 describe('the app folder, notifications, account', () => {

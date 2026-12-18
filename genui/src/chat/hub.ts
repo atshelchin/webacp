@@ -309,12 +309,14 @@ export class HubImpl implements Hub {
 			}),
 			() => unwatch?.(),
 		);
-		// The address names the conversation on screen, so a copied link opens it.
+		// The address names the conversation on screen, so a copied link opens it: once it is in the
+		// list (a session made ahead and not used yet is in no list, and a reload could not open it).
 		this.#stops.push(
 			effect(() => {
 				const id = this.current.get().conversationId.get();
+				const listed = !!id && this.history.get().some((h) => h.sessionId === id || h.segments?.includes(id));
 				if (this.#openTarget) return;
-				env.location.replaceHash(id ? `#c=${encodeURIComponent(id)}` : '');
+				env.location.replaceHash(listed ? `#c=${encodeURIComponent(id)}` : '');
 			}),
 		);
 		this.#stops.push(
