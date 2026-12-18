@@ -134,6 +134,7 @@ export class HubImpl implements Hub {
 	readonly #chosen = signal('');
 	readonly #online = signal<Record<string, boolean | undefined>>({});
 	readonly accountView = signal<AccountView>({ state: 'off', computers: 0, needsGrant: false });
+	readonly weekOver = signal<{ upgrade: string | null } | null>(null);
 	readonly devices: ReadonlySignal<PairedDevice[]>;
 	readonly device: ReadonlySignal<PairedDevice | null>;
 	readonly hasDevice: ReadonlySignal<boolean>;
@@ -643,6 +644,7 @@ export class HubImpl implements Hub {
 	}
 
 	setPresence(device: string, online: boolean) {
+		if (online) this.weekOver.set(null);
 		if (this.#online.peek()[device] !== online) this.#online.set({ ...this.#online.peek(), [device]: online });
 	}
 
@@ -755,8 +757,10 @@ export class HubImpl implements Hub {
 		if (this.accountView.peek().webacp?.allowed === false) void this.refreshAccount();
 	}
 
-	/** The relay's 4005: WebACP's free week is over and the owner is not a member. */
-	upgradeRequired(link: string | null) {
+	/** The relay's 4005: WebACP's free week is over and the owner is not a member, or (`signIn`) the
+	 * computer has no owner and its own week is over: it signs in before a membership can count. */
+	upgradeRequired(link: string | null, signIn = false) {
+		if (signIn) return void this.weekOver.set({ upgrade: link });
 		const view = this.accountView.peek();
 		const webacp = { trialEnds: view.webacp?.trialEnds ?? null, member: view.webacp?.member ?? false, allowed: false, upgrade: link ?? view.webacp?.upgrade ?? null };
 		this.accountView.set({ ...view, webacp });

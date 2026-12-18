@@ -15,7 +15,7 @@ import { b64url } from '../../clients/ts/base64url.ts';
 import { ownedDevices } from '../../clients/ts/accounts.ts';
 import { until } from './chat-kit.ts';
 import { World, chatAgent, fakeToken, signGrant } from './fake-relay.ts';
-import { accountFixture, fakeDom, tokenIssuer, trackedPage } from './chat-fixture.ts';
+import { accountFixture, fakeDom, pairedBrowser, tokenIssuer, trackedPage } from './chat-fixture.ts';
 
 const stops = accountFixture();
 
@@ -159,6 +159,28 @@ describe('connecting by account (no pairing code)', () => {
 		a.env.fire('focus');
 		await until(() => a.hub.accountView.peek().webacp?.allowed === true, 'member now');
 		await until(() => a.c().status.peek() === 'online', 'connected again'); // the agent starts with the next message
+	});
+
+	test("a computer only paired, past its own free week: 4005 `sign_in:` says sign in first, keeps the whole link, and connects again once done", async () => {
+		const { world } = await setup();
+		const p = await pairedBrowser(stops, world);
+		await p.hub.start();
+		await until(() => p.c().status.peek() === 'online', 'paired and online');
+		// Longer than the close frame's 120 bytes: only `_webacp/closed` has all of it.
+		const link = `${world.sub3Issuer}/checkout?product=webacp/relay&item=pro&from=${'x'.repeat(100)}`;
+		world.pairedWeekOver = `upgrade_required: sign_in: this computer's free week has ended; run \`webacp login\` on it and become a member at ${link}`;
+		// The connection drops (as on a relay update); coming back, the week is over.
+		for (const c of world.conns) if (!c.gone) c.kick(1012, 'restarting');
+		await until(() => p.hub.weekOver.peek() !== null, 'refused', 8000);
+		expect(p.hub.weekOver.peek()).toEqual({ upgrade: link });
+		expect(p.hub.accountView.peek().webacp).toBeUndefined(); // not an account's membership
+		await until(() => p.c().items.peek().some((i) => i.kind === 'notice' && i.text === 'This computer’s free WebACP week has ended.'), 'said');
+		expect(p.c().reconnecting.peek()).toBe(false);
+		// `webacp login` and a membership later: "Done, connect".
+		world.pairedWeekOver = null;
+		p.c().reconnect(true);
+		await until(() => p.c().status.peek() === 'online', 'connected again');
+		expect(p.hub.weekOver.peek()).toBeNull();
 	});
 
 	test('a leftover session from another sub3 than the relay trusts: never sent, one sign-in asked; pairing still possible', async () => {

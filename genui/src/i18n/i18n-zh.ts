@@ -583,6 +583,8 @@ export const zh: Strings = {
 	webacpTrial: 'WebACP 免费周：还剩 {days}',
 	webacpUpgrade: 'WebACP 免费周已结束：连接登录了 WebACP 的电脑需要 WebACP 会员（与本应用的套餐无关）。',
 	webacpUpgradeLink: '成为 WebACP 会员',
+	webacpSignInSteps: '要接着用：在电脑上运行 `webacp login`，再用同一个钱包成为会员。',
+	webacpSignInDone: '做完了，连接',
 	viaAccount: '已登录',
 	viaPairing: '已配对',
 	terminalsCount: '{n} 个浏览器',

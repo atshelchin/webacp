@@ -134,6 +134,7 @@ export const zh: ChatStrings = {
 	askClosed: '已在另一个浏览器里回答。',
 	detachedFailed: '这个浏览器跟不上 agent，也没能重新接上。你发下一条消息时会重新打开这段对话。',
 	upgradeRequired: 'WebACP 的免费周已结束：连接登录了 WebACP 的电脑需要 WebACP 会员。',
+	computerWeekOver: '这台电脑的 WebACP 免费周已结束。',
 };
 
 useChatZh(zh);

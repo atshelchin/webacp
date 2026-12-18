@@ -292,6 +292,8 @@ const en = {
 	signInAgain: 'Confirm in your wallet',
 	webacpUpgrade: 'Your WebACP free week has ended: connecting to computers signed in to WebACP needs a WebACP membership (separate from this app’s plan).',
 	webacpUpgradeLink: 'Become a WebACP member',
+	webacpSignInSteps: 'To go on: run `webacp login` on the computer, then become a member with the same wallet.',
+	webacpSignInDone: 'Done, connect',
 	viaAccount: 'Signed in',
 	viaPairing: 'Paired',
 	terminalsCount: '{n} browsers',

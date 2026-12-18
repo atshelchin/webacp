@@ -147,6 +147,7 @@ const en = {
 	askClosed: 'Answered in another browser.',
 	detachedFailed: 'This browser could not keep up with the agent and could not join it again. Your next message reopens the conversation.',
 	upgradeRequired: 'Your WebACP free week has ended: connecting to computers signed in to WebACP needs a WebACP membership.',
+	computerWeekOver: 'This computer’s free WebACP week has ended.',
 };
 
 export type ChatStrings = typeof en;

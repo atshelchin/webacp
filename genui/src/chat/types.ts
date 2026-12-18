@@ -928,6 +928,8 @@ export interface Hub {
 	// connecting as the computers' owner (WebACP accounts, §2.8)
 	/** What connecting by account looks like now (see `AccountView`). */
 	readonly accountView: ReadonlySignal<AccountView>;
+	/** The computer was only paired (no owner) and its free week on the relay is over (4005 `sign_in:`): set until it connects again. */
+	readonly weekOver: ReadonlySignal<{ upgrade: string | null } | null>;
 	/** Ask the relay for the owner's computers again. */
 	refreshAccount(): Promise<void>;
 	/** The browsers the owner let use the current computer (`_webacp/account`); null when it cannot say. */

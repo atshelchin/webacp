@@ -400,6 +400,9 @@ export class ConversationImpl implements Conversation {
 
 	// ---- Thread ---------------------------------------------------------------
 	notice(text: string, tone: 'info' | 'error' = 'info') {
+		// Said again with nothing in between (each refused reconnect, each reload): once is enough.
+		const last = this.thread.list.at(-1);
+		if (last?.kind === 'notice' && last.text === text) return;
 		this.thread.push({ kind: 'notice', text, tone });
 	}
 
@@ -1357,6 +1360,8 @@ export class ConversationImpl implements Conversation {
 			this.phase.set('idle');
 			if (!this.#turnWaiter?.lost) this.busy.set(false);
 			this.terminals.set([]);
+			// A retry that ends in a refusal is not reconnecting any more (the ones still tried say so again below).
+			if (fatal) this.reconnecting.set(false);
 		});
 		this.#deviceTurn = null;
 		if (account && (code === 4003 || code === 4004 || code === CLOSE_ACCOUNT_REFUSED)) {
@@ -1386,8 +1391,10 @@ export class ConversationImpl implements Conversation {
 		if (code === CLOSE_UPGRADE_REQUIRED) {
 			this.#failLostTurn();
 			this.#dropCards();
-			this.hub.upgradeRequired(upgradeLink(reason));
-			this.notice(this.s.upgradeRequired, 'info');
+			// The whole reason comes in `_webacp/closed` (the close frame's copy may be cut, and the link with it).
+			const signIn = /^upgrade_required:\s*sign_in:/.test(reason);
+			this.hub.upgradeRequired(upgradeLink(reason), signIn);
+			this.notice(signIn ? this.s.computerWeekOver : this.s.upgradeRequired, 'info');
 			return;
 		}
 		if (code === 4003) {

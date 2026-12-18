@@ -761,7 +761,8 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 	line-height: 1.5;
 	resize: none;
 }
-.c-input::placeholder { color: var(--color-muted); opacity: 0.85; }
+/* One line, cut with "…" (a long one at 320 px wrapped under the buttons, half a line showing). */
+.c-input::placeholder { color: var(--color-muted); opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .c-bar { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .c-actions { display: flex; flex: none; align-items: center; gap: 6px; margin-left: auto; }
 .c-round, .c-send {
@@ -1739,6 +1740,11 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 	.c-banner.c-install { flex-wrap: wrap; }
 	.c-banner.c-install .c-banner-acts { order: 3; width: 100%; padding-left: 26px; }
 	.c-banner.c-install .c-banner-acts .c-icon-btn { margin-left: auto; }
+	/* The computer's own free week: the two steps beside the icon, the link and "Done" on a row of their own. */
+	.c-banner.c-week { flex-wrap: wrap; }
+	.c-banner.c-week .c-banner-text { flex: 1 1 0; }
+	.c-banner.c-week .c-code { white-space: nowrap; }
+	.c-banner.c-week .c-banner-acts { order: 3; width: 100%; padding-left: 26px; }
 }
 
 /* "Show as a code": the file card's head, the image's actions, a draft attachment */

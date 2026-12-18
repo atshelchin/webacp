@@ -23,7 +23,7 @@ import { t } from '../i18n/i18n.ts';
 import { type ReadonlySignal, signal } from '../signal.ts';
 import { createComposer } from './composer.ts';
 import type { ChatInputs, Ctx } from './context.ts';
-import { Scope, type View, h, icon, permissionOrder, placeInOrder } from './dom.ts';
+import { Scope, type View, h, icon, permissionOrder, placeInOrder, withCode } from './dom.ts';
 import { createEmpty } from './empty.ts';
 import { createHeader } from './header.ts';
 import { lazy } from './lazy.ts';
@@ -281,6 +281,25 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 				a.rel = 'noopener noreferrer';
 				b.append(a);
 			}
+			b.setAttribute('role', 'status');
+			parts.push(b);
+		}
+		// The computer was only paired and its own free week is over: it signs in, then membership.
+		const over = hub.weekOver.get();
+		if (over) {
+			const acts = h('div', 'c-banner-acts');
+			if (over.upgrade) {
+				const a = h('a', 'c-link', s.webacpUpgradeLink);
+				a.href = over.upgrade;
+				a.target = '_blank';
+				a.rel = 'noopener noreferrer';
+				acts.append(a);
+			}
+			const again = h('button', 'c-link', s.webacpSignInDone);
+			again.type = 'button';
+			again.addEventListener('click', () => hub.current.peek().reconnect(true));
+			acts.append(again);
+			const b = h('div', 'c-banner c-upgrade c-week', icon('info', { size: 16 }), h('span', 'c-banner-text', withCode(s.webacpSignInSteps)), acts);
 			b.setAttribute('role', 'status');
 			parts.push(b);
 		}

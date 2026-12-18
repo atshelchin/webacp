@@ -417,6 +417,8 @@ export class World {
 	/** The sub3 the relay and the devices trust (the relay's SUB3, the device's `[account] sub3`). */
 	sub3Issuer = 'https://sub3.test';
 	sub3Chain = 5042;
+	/** Set: a computer with no owner is past its own free week and pages paired with it are refused 4005 with this reason. */
+	pairedWeekOver: string | null = null;
 	/** Device id → its owner's address (lowercase), after `webacp login`. */
 	owners = new Map<string, string>();
 	/** The relay's account objects, by owner. */
@@ -571,7 +573,7 @@ export class World {
 			if (account && issued * 1000 < a.before) return { refuse: [4003, 'Sign-ins before a revocation no longer count: sign in again'], account: null };
 			const status = this.accountStatus(owner);
 			if (!status.allowed) return { refuse: [4005, `upgrade_required: the free week has ended; become a member at ${status.upgrade}`], account: null };
-		}
+		} else if (paired && this.pairedWeekOver) return { refuse: [4005, this.pairedWeekOver], account: null };
 		this.verified++;
 		return { refuse: null, account };
 	}
@@ -833,7 +835,7 @@ export class World {
 			page.readyState = 1;
 			if (refuse) {
 				deliver(() => page.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method: '_webacp/closed', params: { code: refuse[0], reason: refuse[1] } }) }));
-				setTimeout(() => end(refuse[0], refuse[1]), 1);
+				setTimeout(() => end(refuse[0], refuse[1].slice(0, 120)), 1);
 				return;
 			}
 			conn = new Conn(ws, q.get('key') ?? '', this);
