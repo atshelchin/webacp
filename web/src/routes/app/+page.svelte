@@ -11,6 +11,7 @@
 	import ShortcutsModal from '#lib/demo/ui/ShortcutsModal.svelte';
 	import Sidebar from '#lib/demo/ui/Sidebar.svelte';
 	import PairingView from '#lib/demo/devices/PairingView.svelte';
+	import UpgradeView from '#lib/demo/devices/UpgradeView.svelte';
 	import VoiceBar from '#lib/demo/voice/VoiceBar.svelte';
 	import AttachmentPreview from '#lib/demo/ui/AttachmentPreview.svelte';
 	import { isExtractableDocument } from '#lib/demo/files/files.ts';
@@ -394,14 +395,9 @@
 		{/if}
 
 		{#if chat.upgrade}
-			<div class="banner upgrade">
-				{t.workspace.upgradeOver}
-				<a href={chat.upgrade} target="_blank" rel="noopener noreferrer">{t.workspace.becomeMember}</a> {t.workspace.withWalletThen}
-				<button type="button" class="link" onclick={() => chat.retryAfterUpgrade()}>{t.workspace.tryAgain}</button>.
-			</div>
-		{/if}
-
-		{#if !paired}
+			<!-- The free week is over: a page of its own, not a line over a page that seems to still work. -->
+			<div class="center"><UpgradeView {chat} /></div>
+		{:else if !paired}
 			<div class="center"><PairingView {chat} /></div>
 		{:else if empty}
 			<div class="center">
@@ -1065,13 +1061,6 @@
 		border-radius: 8px;
 		padding: 10px 14px;
 		margin-bottom: 10px;
-	}
-	.banner.upgrade {
-		margin: 10px 14px 0;
-		width: auto;
-		color: var(--warn);
-		border-color: color-mix(in srgb, var(--warn) 45%, transparent);
-		background: color-mix(in srgb, var(--warn) 8%, var(--card));
 	}
 	.banner .link {
 		margin-left: auto;

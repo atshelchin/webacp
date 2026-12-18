@@ -72,13 +72,17 @@ await runWallet({ bin, root, home, relay: RELAY, url: DEMO }, async ({ page, sho
 	const left = (await (await fetch(`${RELAY.replace(/^ws/, 'http')}/v1/devices`, { headers: { Authorization: `Bearer ${token(new URL(DEMO).origin, Math.floor(Date.now() / 1000))}`, Origin: new URL(DEMO).origin } })).json()).account?.trialEnds - Date.now();
 	if (left > 0) await sleep(left + 1500);
 	await page.reload();
-	const banner = page.locator('.banner.upgrade');
+	const banner = page.locator('section.upgrade');
 	await banner.waitFor({ timeout: 20000 }).catch(() => {});
 	check(await banner.isVisible().catch(() => false), 'after the free week the page says to become a member', await page.locator('body').innerText().catch(() => ''));
+	check(
+		((await banner.getByRole('link', { name: /Become a member/ }).getAttribute('href').catch(() => '')) ?? '').startsWith(SUB3) && !(await box.isVisible().catch(() => false)),
+		'it is a page of its own: the way to pay, no message box that cannot send'
+	);
 	await shot('upgrade');
 	members.add(owner);
 	await sleep(1000);
-	await banner.getByRole('button', { name: 'try again' }).click().catch(() => {});
+	await banner.getByRole('button', { name: 'reconnect now' }).click().catch(() => {});
 	for (let i = 0; i < 60 && !(await box.isEnabled().catch(() => false)); i++) await sleep(500);
 	check(await box.isEnabled().catch(() => false) && !(await banner.isVisible().catch(() => false)), 'a member gets back in');
 
