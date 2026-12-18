@@ -1042,6 +1042,15 @@
 	@media (hover: hover) {
 		.secondary:hover { background: var(--hover); }
 	}
+	/* A small screen: what stands above the lists (how far to trust it, the sizes) scrolls away
+	   with them, so the lists get the screen; the title, the tabs and "keep a copy" stay. */
+	@media (max-width: 640px), (max-height: 620px) {
+		.main { overflow-y: auto; overscroll-behavior: contain; }
+		.body { flex: none; overflow: visible; }
+		.head { position: sticky; top: 0; z-index: 2; background: var(--card); }
+		.tabs { position: sticky; top: 44px; z-index: 2; background: var(--card); }
+		.keep { position: sticky; bottom: 0; margin-top: auto; background: var(--card); }
+	}
 	@media (prefers-reduced-motion: reduce) {
 		.bar button, .search { transition: none; }
 	}

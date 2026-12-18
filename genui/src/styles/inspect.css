@@ -71,6 +71,8 @@
 .c-seam[data-level='review'] .c-seam-rule { background: color-mix(in srgb, var(--color-warning) 45%, var(--color-border)); }
 .c-seam[data-level='danger'] .c-seam-rule { background: color-mix(in srgb, var(--color-error) 45%, var(--color-border)); }
 .c-seam-words { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 10px; row-gap: 1px; max-width: 86%; }
+.c-seam-lead { text-wrap: balance; }
+.c-seam-words > .c-seam-lead:not(:last-child) { flex: 0 0 100%; }
 .c-seam:hover .c-seam-lead { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--color-border); }
 .c-seam-who { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .c-seam-who .c-inspect-dot { width: 8px; height: 8px; border-radius: 2.5px; }

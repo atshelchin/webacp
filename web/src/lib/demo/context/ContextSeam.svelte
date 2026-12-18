@@ -96,6 +96,11 @@
 		row-gap: 1px;
 		max-width: 86%;
 	}
+	/* The sentence on a line of its own, evenly broken; who and how much under it. */
+	.seam:not(.routine) .lead {
+		flex: 0 0 100%;
+		text-wrap: balance;
+	}
 	.seam:hover .lead {
 		text-decoration: underline;
 		text-underline-offset: 3px;
