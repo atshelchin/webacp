@@ -10,6 +10,7 @@
 //! that put things into the context: the person's own files are not for it
 //! to read.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -157,11 +158,16 @@ fn account_of(dir: &Path, params: &Value) -> Result<Told, Refused> {
     Ok(told(account::of_relayed(agent, &relayed), &entry))
 }
 
-/// The standing sources of an account, where each is on this computer, and
-/// where each stands against what the person looked at.
-fn standing(told: &Told, asker: &Asker) -> Vec<(Source, State, Option<Looked>)> {
+/// A source with where it stands against what the person looked at.
+pub(super) type Standing = (Source, State, Option<Looked>);
+
+/// The standing sources of an account, and where each stands against what
+/// the person looked at. `located`: with where each is on this computer
+/// (folders are searched for it: only for an answer that says where).
+fn standing(told: &Told, asker: &Asker, located: bool) -> Vec<Standing> {
     let mut found = sources::of(&told.account);
-    if told.account.agent == "claude"
+    if located
+        && told.account.agent == "claude"
         && let Some(config) = claude::config_dir()
     {
         sources::locate_claude_skills(&mut found, told.cwd.as_deref(), &config);
@@ -174,8 +180,86 @@ fn standing(told: &Told, asker: &Asker) -> Vec<(Source, State, Option<Looked>)> 
         .collect()
 }
 
+/// The places in an account's items that the person has looked at: where
+/// each source that reads as it did when they looked at it is in an item's
+/// text. By item, in UTF-16 units (what findings are placed in).
+pub(super) type LookedAt = HashMap<usize, Vec<(usize, usize)>>;
+
+pub(super) fn looked_at(account: &Account, standing: &[Standing]) -> LookedAt {
+    let mut places = LookedAt::new();
+    for (source, state, _) in standing {
+        if *state != State::Reviewed {
+            continue;
+        }
+        for (id, bytes) in &source.at {
+            let text = &account.items[*id].text;
+            // An earlier copy that read otherwise is not what they looked at.
+            if text.get(bytes.clone()) != Some(source.text.as_str()) {
+                continue;
+            }
+            let start = text[..bytes.start].encode_utf16().count();
+            let end = start + source.text.encode_utf16().count();
+            places.entry(*id).or_default().push((start, end));
+        }
+    }
+    places
+}
+
+/// What the rules find in item `id`, each finding marked when it lies in a
+/// place the person has looked at.
+fn found_in(id: usize, item: &Item, looked: &LookedAt) -> Vec<scan::Finding> {
+    let mut found = scan::scan(item.author, &item.text);
+    if let Some(places) = looked.get(&id) {
+        for finding in &mut found {
+            finding.looked = places
+                .iter()
+                .any(|(start, end)| *start <= finding.start && finding.end <= *end);
+        }
+    }
+    found
+}
+
+/// The worst of the findings the person has not looked at: what makes an
+/// item one to look at.
+fn loudest(found: &[scan::Finding]) -> Option<Level> {
+    found
+        .iter()
+        .filter(|finding| !finding.looked)
+        .map(|finding| finding.level)
+        .max()
+}
+
+/// Each rule once: at its worst among the places the person has not looked
+/// at, or, where they looked at every place of it, saying so.
+fn rules_of(found: &[scan::Finding]) -> Vec<Value> {
+    let mut rules: Vec<(&str, Level, bool)> = Vec::new();
+    for finding in found {
+        match rules.iter_mut().find(|(rule, ..)| *rule == finding.rule) {
+            Some((_, level, looked)) if *looked == finding.looked => {
+                *level = (*level).max(finding.level);
+            }
+            // The first place of it they have not looked at.
+            Some((_, level, looked)) if *looked => {
+                (*level, *looked) = (finding.level, false);
+            }
+            Some(_) => {}
+            None => rules.push((finding.rule, finding.level, finding.looked)),
+        }
+    }
+    rules
+        .iter()
+        .map(|(rule, level, looked)| {
+            let mut one = json!({ "rule": rule, "level": level });
+            if *looked {
+                one["looked"] = json!(true);
+            }
+            one
+        })
+        .collect()
+}
+
 /// How many sources there are in each state.
-fn counts(standing: &[(Source, State, Option<Looked>)]) -> Value {
+fn counts(standing: &[Standing]) -> Value {
     let of = |state: State| standing.iter().filter(|(_, s, _)| *s == state).count();
     json!({
         "total": standing.len(),
@@ -233,14 +317,6 @@ fn start_of(text: &str) -> String {
 }
 
 fn header(id: usize, item: &Item, tokens: u64, found: &[scan::Finding], readable: bool) -> Value {
-    // Each rule once, at its worst.
-    let mut rules: Vec<(&str, Level)> = Vec::new();
-    for finding in found {
-        match rules.iter_mut().find(|(rule, _)| *rule == finding.rule) {
-            Some((_, level)) => *level = (*level).max(finding.level),
-            None => rules.push((finding.rule, finding.level)),
-        }
-    }
     json!({
         "id": id,
         "author": item.author,
@@ -256,7 +332,7 @@ fn header(id: usize, item: &Item, tokens: u64, found: &[scan::Finding], readable
         "answer": item.answer,
         "readable": readable,
         "start": if readable { start_of(&item.text) } else { String::new() },
-        "findings": rules.iter().map(|(rule, level)| json!({ "rule": rule, "level": level })).collect::<Vec<_>>(),
+        "findings": rules_of(found),
     })
 }
 
@@ -264,19 +340,23 @@ fn header(id: usize, item: &Item, tokens: u64, found: &[scan::Finding], readable
 /// a conversation, its items listed without their text.
 pub fn summary(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused> {
     let told = account_of(dir, params)?;
-    let mut answer = summarize(&told.account, params, asker.full);
-    answer["sources"] = counts(&standing(&told, asker));
+    let standing = standing(&told, asker, false);
+    let looked = looked_at(&told.account, &standing);
+    let mut answer = summarize(&told.account, params, asker.full, &looked);
+    answer["sources"] = counts(&standing);
     answer["bare"] = json!(told.bare);
     Ok(answer)
 }
 
-/// An account as a page is told it: `full` for a page that reads all.
-pub(super) fn summarize(account: &Account, params: &Value, full: bool) -> Value {
+/// An account as a page is told it: `full` for a page that reads all;
+/// `looked`: the places in it the person has looked at.
+pub(super) fn summarize(account: &Account, params: &Value, full: bool, looked: &LookedAt) -> Value {
     let tokens = tokens(account);
     let found: Vec<Vec<scan::Finding>> = account
         .items
         .iter()
-        .map(|item| scan::scan(item.author, &item.text))
+        .enumerate()
+        .map(|(id, item)| found_in(id, item, looked))
         .collect();
     let authors: Vec<Value> = AUTHORS
         .iter()
@@ -294,7 +374,7 @@ pub(super) fn summarize(account: &Account, params: &Value, full: bool) -> Value 
             }
             let level = |level: Level| {
                 mine()
-                    .filter(|(i, _)| found[*i].iter().map(|f| f.level).max() == Some(level))
+                    .filter(|(i, _)| loudest(&found[*i]) == Some(level))
                     .count()
             };
             Some(json!({
@@ -382,7 +462,9 @@ pub fn item(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused>
         .get("id")
         .and_then(Value::as_u64)
         .ok_or_else(|| Refused::Invalid("`id` is required".into()))? as usize;
-    read(&account_of(dir, params)?.account, id, asker.full)
+    let told = account_of(dir, params)?;
+    let looked = looked_at(&told.account, &standing(&told, asker, false));
+    read(&told.account, id, asker.full, &looked)
 }
 
 const NOT_FOR_APPS: &str = "Only a page that may manage this computer reads what the agent and this computer's own files put into the context";
@@ -390,14 +472,7 @@ const NOT_FOR_APPS: &str = "Only a page that may manage this computer reads what
 /// A source as a page lists it.
 fn source_header(source: &Source, state: State, looked: Option<&Looked>, full: bool) -> Value {
     let readable = full || open_to_apps(source.author);
-    let found = scan::scan(source.author, &source.text);
-    let mut rules: Vec<(&str, Level)> = Vec::new();
-    for finding in &found {
-        match rules.iter_mut().find(|(rule, _)| *rule == finding.rule) {
-            Some((_, level)) => *level = (*level).max(finding.level),
-            None => rules.push((finding.rule, finding.level)),
-        }
-    }
+    let found = found_of(source, state);
     json!({
         "key": source.key,
         "author": source.author,
@@ -414,8 +489,18 @@ fn source_header(source: &Source, state: State, looked: Option<&Looked>, full: b
         "items": source.items,
         "readable": readable,
         "start": if readable { start_of(&source.text) } else { String::new() },
-        "findings": rules.iter().map(|(rule, level)| json!({ "rule": rule, "level": level })).collect::<Vec<_>>(),
+        "findings": rules_of(&found),
     })
+}
+
+/// What the rules find in a source: looked at, all of it, where the source
+/// reads as it did when the person looked at it.
+fn found_of(source: &Source, state: State) -> Vec<scan::Finding> {
+    let mut found = scan::scan(source.author, &source.text);
+    for finding in &mut found {
+        finding.looked = state == State::Reviewed;
+    }
+    found
 }
 
 /// `_webacp/context/sources {sessionId, request?}`: the standing sources of
@@ -424,7 +509,7 @@ fn source_header(source: &Source, state: State, looked: Option<&Looked>, full: b
 /// where each stands against what the person looked at.
 pub fn sources(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused> {
     let told = account_of(dir, params)?;
-    let standing = standing(&told, asker);
+    let standing = standing(&told, asker, true);
     Ok(json!({
         "sessionId": params["sessionId"],
         "request": told.account.request,
@@ -445,7 +530,7 @@ pub fn source(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refuse
         .and_then(Value::as_str)
         .ok_or_else(|| Refused::Invalid("`key` is required".into()))?;
     let told = account_of(dir, params)?;
-    let standing = standing(&told, asker);
+    let standing = standing(&told, asker, true);
     let (source, state, looked) = standing
         .iter()
         .find(|(source, ..)| source.key == key)
@@ -458,7 +543,7 @@ pub fn source(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refuse
         answer["path"] = Value::Null;
     }
     answer["text"] = json!(source.text);
-    answer["findings"] = json!(scan::scan(source.author, &source.text));
+    answer["findings"] = json!(found_of(source, *state));
     answer["request"] = json!(told.account.request);
     if *state == State::Changed {
         answer["was"] = json!(looked.as_ref().and_then(|looked| looked.text.clone()));
@@ -471,6 +556,11 @@ pub fn source(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refuse
 /// they are now (`undo`: take that back). Only for a page that may manage
 /// this computer. A fingerprint that is no longer the source's is skipped:
 /// what is marked is what was looked at.
+///
+/// A finding in a source the person looked at is no longer a reason to look
+/// ([`looked_at`]). So `all` leaves out the sources a rule found something
+/// in (`left`: how many): those are marked one by one, by someone who was
+/// shown the finding.
 pub fn review(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused> {
     if !asker.full {
         return Err(Refused::Denied(
@@ -478,14 +568,17 @@ pub fn review(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refuse
         ));
     }
     let told = account_of(dir, params)?;
-    let standing = standing(&told, asker);
+    let standing = standing(&told, asker, false);
     let undo = params.get("undo").and_then(Value::as_bool) == Some(true);
+    let mut left: Vec<&Source> = Vec::new();
     let chosen: Vec<&Source> = if params.get("all").and_then(Value::as_bool) == Some(true) {
-        standing
+        let (flagged, plain): (Vec<&Source>, Vec<&Source>) = standing
             .iter()
             .filter(|(_, state, _)| undo || *state != State::Reviewed)
             .map(|(source, ..)| source)
-            .collect()
+            .partition(|source| !undo && !scan::scan(source.author, &source.text).is_empty());
+        left = flagged;
+        plain
     } else {
         let asked = params
             .get("sources")
@@ -508,13 +601,17 @@ pub fn review(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refuse
         book.unmark(&chosen, agent, app)
     } else {
         book.mark(&chosen, agent, app, asker.by)
+            .and_then(|done| book.leave(&left, agent, app).map(|()| done))
     }
     .map_err(|error| Refused::Invalid(format!("Could not keep it: {error}")))?;
     // As it stands now.
-    let standing = self::standing(&told, asker);
-    Ok(
-        json!({ "reviewed": if undo { 0 } else { done }, "forgotten": if undo { done } else { 0 }, "counts": counts(&standing) }),
-    )
+    let standing = self::standing(&told, asker, false);
+    Ok(json!({
+        "reviewed": if undo { 0 } else { done },
+        "forgotten": if undo { done } else { 0 },
+        "left": left.len(),
+        "counts": counts(&standing),
+    }))
 }
 
 /// Where `text` is cut to carry at most `most` characters of it: the byte
@@ -531,7 +628,12 @@ fn cut_at(text: &str, most: usize) -> (usize, usize) {
 }
 
 /// Item `id` of an account, for a page that reads all (`full`) or not.
-pub(super) fn read(account: &Account, id: usize, full: bool) -> Result<Value, Refused> {
+pub(super) fn read(
+    account: &Account,
+    id: usize,
+    full: bool,
+    looked: &LookedAt,
+) -> Result<Value, Refused> {
     let item = account.items.get(id).ok_or_else(|| {
         Refused::Invalid(format!(
             "This context has items 0 to {}",
@@ -541,7 +643,7 @@ pub(super) fn read(account: &Account, id: usize, full: bool) -> Result<Value, Re
     if !(full || open_to_apps(item.author)) {
         return Err(Refused::Denied(NOT_FOR_APPS.into()));
     }
-    let found = scan::scan(item.author, &item.text);
+    let found = found_in(id, item, looked);
     let tokens = tokens(account);
     let mut answer = header(id, item, tokens[id], &found, true);
     // The places are in UTF-16 units, so a finding past the cut is left out.
@@ -564,14 +666,16 @@ pub(super) fn read(account: &Account, id: usize, full: bool) -> Result<Value, Re
 /// read with `_webacp/context`.
 pub fn seams(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused> {
     let told = account_of(dir, params)?;
-    let mut answer = seams_of(&told.account);
+    let standing = standing(&told, asker, false);
+    let mut answer = seams_of(&told.account, &looked_at(&told.account, &standing));
     answer["sessionId"] = params["sessionId"].clone();
-    answer["sources"] = counts(&standing(&told, asker));
+    answer["sources"] = counts(&standing);
     Ok(answer)
 }
 
-/// The seams of an account as a page is told them.
-pub(super) fn seams_of(account: &Account) -> Value {
+/// The seams of an account as a page is told them. An item is flagged for
+/// a finding the person has not looked at (`looked`: the places they have).
+pub(super) fn seams_of(account: &Account, looked: &LookedAt) -> Value {
     let tokens = tokens(account);
     let listed: Vec<Value> = seams::of(account)
         .iter()
@@ -593,11 +697,7 @@ pub(super) fn seams_of(account: &Account) -> Value {
                     }
                     None => parts.push((item.author, item.kind, 1, tokens[*id])),
                 }
-                if let Some(level) = scan::scan(item.author, &item.text)
-                    .iter()
-                    .map(|finding| finding.level)
-                    .max()
-                {
+                if let Some(level) = loudest(&found_in(*id, item, looked)) {
                     flagged += 1;
                     worst = worst.max(Some(level));
                     first_flagged.get_or_insert(*id);
@@ -697,12 +797,13 @@ pub fn search(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refuse
             QUERY.end()
         )));
     }
-    let account = account_of(dir, params)?.account;
-    Ok(search_in(&account, &query, asker.full))
+    let told = account_of(dir, params)?;
+    let looked = looked_at(&told.account, &standing(&told, asker, false));
+    Ok(search_in(&told.account, &query, asker.full, &looked))
 }
 
 /// The answer of a search for `query` (already [`folded`]) in an account.
-pub(super) fn search_in(account: &Account, query: &str, full: bool) -> Value {
+pub(super) fn search_in(account: &Account, query: &str, full: bool, looked: &LookedAt) -> Value {
     const BEFORE: usize = 48;
     const AFTER: usize = 120;
     let length = query.chars().count();
@@ -737,7 +838,7 @@ pub(super) fn search_in(account: &Account, query: &str, full: bool) -> Value {
         let units = |chars: &[char]| chars.iter().map(|c| c.len_utf16()).sum::<usize>();
         let start = units(&around[..first - from]);
         let end = start + units(&around[first - from..(first - from + length).min(around.len())]);
-        let found = scan::scan(item.author, &item.text);
+        let found = found_in(id, item, looked);
         let mut hit = header(id, item, tokens[id], &found, true);
         hit["count"] = json!(count);
         hit["places"] = json!(places);

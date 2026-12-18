@@ -40,7 +40,17 @@ export interface ContextItem {
 	readable: boolean;
 	/** How it starts; empty when not readable. */
 	start: string;
-	findings: { rule: Rule | string; level: Level }[];
+	findings: RuleFound[];
+}
+
+/** A rule that found something in an item or a source: once, at its worst.
+ * `looked`: every place of it is in a source the person looked at by itself
+ * and that reads the same since. It is still told, and no longer a reason to
+ * look. */
+export interface RuleFound {
+	rule: Rule | string;
+	level: Level;
+	looked?: boolean;
 }
 
 export interface AuthorTotal {
@@ -48,7 +58,7 @@ export interface AuthorTotal {
 	items: number;
 	bytes: number;
 	tokens: number;
-	/** Items whose worst finding is of this level. */
+	/** Items whose worst finding, among those the person has not looked at, is of this level. */
 	review: number;
 	danger: number;
 }
@@ -85,6 +95,8 @@ export interface Finding {
 	end: number;
 	/** What hidden tag characters spell. */
 	hidden?: string;
+	/** In a source the person looked at, the same since. */
+	looked?: boolean;
 }
 
 export interface ContextItemText extends Omit<ContextItem, 'findings'> {
@@ -129,10 +141,12 @@ export async function readSourceCounts(request: Request, sessionId: string): Pro
 	return answer?.sources ?? null;
 }
 
-/** The worst level among findings, if any. */
-export function worst(findings: readonly { level: Level }[]): Level | null {
-	if (findings.some((f) => f.level === 'danger')) return 'danger';
-	return findings.length ? 'review' : null;
+/** The worst level among the findings the person has not looked at, if any:
+ * what makes an item one to look at. */
+export function worst(findings: readonly { level: Level; looked?: boolean }[]): Level | null {
+	const open = findings.filter((f) => !f.looked);
+	if (open.some((f) => f.level === 'danger')) return 'danger';
+	return open.length ? 'review' : null;
 }
 
 /** Whether the person or the model said it: what a chat already shows as theirs. */
@@ -182,9 +196,14 @@ export function timeline(items: readonly ContextItem[], filter: { only?: Author 
 	return groups;
 }
 
-/** The items with findings, the worst first, then in order. */
-export function flagged(items: readonly ContextItem[]): ContextItem[] {
-	return items.filter((item) => item.findings.length).sort((a, b) => Number(worst(b.findings) === 'danger') - Number(worst(a.findings) === 'danger') || a.id - b.id);
+/** The items with a finding the person has not looked at, the worst first, then in order. */
+export function flagged<T extends Pick<ContextItem, 'id' | 'findings'>>(items: readonly T[]): T[] {
+	return items.filter((item) => worst(item.findings)).sort((a, b) => Number(worst(b.findings) === 'danger') - Number(worst(a.findings) === 'danger') || a.id - b.id);
+}
+
+/** The items whose findings the person has all looked at, in order. */
+export function lookedOver<T extends Pick<ContextItem, 'findings'>>(items: readonly T[]): T[] {
+	return items.filter((item) => item.findings.length && !worst(item.findings));
 }
 
 /** A stretch of an item's text, for drawing. */
@@ -267,7 +286,7 @@ export interface ContextSource {
 	items: number[];
 	readable: boolean;
 	start: string;
-	findings: { rule: Rule | string; level: Level }[];
+	findings: RuleFound[];
 }
 
 export interface SourceCounts {
@@ -314,13 +333,15 @@ export function readSource(request: Request, sessionId: string, key: string, at?
 
 /** Say the person looked at these sources as they are (their fingerprints
  * say which version), or at all of them; `undo` takes it back. Only a page
- * that may manage the computer is heard. */
+ * that may manage the computer is heard. `all` leaves out the sources a rule
+ * found something in (`left`): marking one quiets its findings, so those are
+ * marked one by one, where the finding is shown. */
 export function reviewSources(
 	request: Request,
 	sessionId: string,
 	which: 'all' | Pick<ContextSource, 'key' | 'fingerprint'>[],
 	options: { undo?: boolean; at?: number; where?: Elsewhere } = {},
-): Promise<{ reviewed: number; forgotten: number; counts: SourceCounts }> {
+): Promise<{ reviewed: number; forgotten: number; left: number; counts: SourceCounts }> {
 	return request('_webacp/context/review', {
 		...scoped(sessionId, options.at, options.where),
 		...(which === 'all' ? { all: true } : { sources: which.map(({ key, fingerprint }) => ({ key, fingerprint })) }),
@@ -351,7 +372,7 @@ const STATE_ORDER: Record<SourceState, number> = { changed: 0, new: 1, unreviewe
  * never looked at, what was; within each, those with a finding first. */
 export function sourcesInOrder(sources: readonly ContextSource[]): ContextSource[] {
 	const rank = (s: ContextSource) => STATE_ORDER[s.state] ?? 2;
-	const flag = (s: ContextSource) => (worst(s.findings) === 'danger' ? 0 : s.findings.length ? 1 : 2);
+	const flag = (s: ContextSource) => ({ danger: 0, review: 1, none: 2 })[worst(s.findings) ?? 'none'];
 	return sources.map((s, at) => ({ s, at })).sort((a, b) => rank(a.s) - rank(b.s) || flag(a.s) - flag(b.s) || a.at - b.at).map(({ s }) => s);
 }
 
@@ -619,6 +640,8 @@ export interface KeptWords {
 	noFindings: string;
 	rule: (rule: string) => string;
 	level: (level: Level) => string;
+	/** Said of a finding in a source the person looked at. */
+	looked: string;
 	sources: string;
 	/** A source's name with what it is: `Skill deploy`. */
 	source: (source: ContextSource) => string;
@@ -659,10 +682,12 @@ export function keptMarkdown(account: ContextSummary & { items: ContextItemKept[
 	if (!account.full) out.push('', `> ${words.partial}`);
 	out.push('', `## ${words.byAuthor}`, '', `| | ${words.items} | ${words.size} |`, '|---|---:|---:|');
 	for (const total of account.authors) out.push(`| ${cell(words.author(total.author))} | ${total.items} | ${words.tokens(shortCount(total.tokens))} |`);
-	const found = flagged(account.items);
+	// Those to look at first, then those the person has looked at: both are kept.
+	const found = [...flagged(account.items), ...lookedOver(account.items)];
+	const level = (f: { level: Level; looked?: boolean }) => (f.looked ? `${words.level(f.level)}, ${words.looked}` : words.level(f.level));
 	out.push('', `## ${words.findings}`, '');
 	if (!found.length) out.push(words.noFindings);
-	for (const item of found) out.push(`- #${item.id} ${cell(words.author(item.author))}, ${name(item)}: ${item.findings.map((f) => `${words.rule(f.rule)} (${words.level(f.level)})`).join('; ')}`);
+	for (const item of found) out.push(`- #${item.id} ${cell(words.author(item.author))}, ${name(item)}: ${item.findings.map((f) => `${words.rule(f.rule)} (${level(f)})`).join('; ')}`);
 	if (sources?.sources.length) {
 		out.push('', `## ${words.sources}`, '', `| | | ${words.fingerprint} | |`, '|---|---|---|---|');
 		for (const source of sourcesInOrder(sources.sources)) {
@@ -676,7 +701,7 @@ export function keptMarkdown(account: ContextSummary & { items: ContextItemKept[
 		out.push(`_${notes.join(' · ')}_`);
 		for (const place of item.places ?? []) {
 			const quoted = item.text ? oneLine(stretches(item.text.slice(place.start, place.end), []).map((s) => (s.invisible ? `[${s.text}]` : s.text)).join('')).slice(0, 200) : '';
-			out.push('', `> **${words.rule(place.rule)}** (${words.level(place.level)})${place.hidden ? ` ${words.hidden(place.hidden)}` : ''}${quoted ? `: ${quoted}` : ''}`);
+			out.push('', `> **${words.rule(place.rule)}** (${level(place)})${place.hidden ? ` ${words.hidden(place.hidden)}` : ''}${quoted ? `: ${quoted}` : ''}`);
 		}
 		out.push('', item.text === undefined ? `_${words.notReadable}_` : fenced(item.text));
 	}

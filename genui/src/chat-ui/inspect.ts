@@ -26,6 +26,7 @@ import {
 	SEARCH_RULE,
 	asFindings,
 	flagged,
+	lookedOver,
 	keptMarkdown,
 	placesIn,
 	readContext,
@@ -145,8 +146,13 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextS
 			h('span', 'c-inspect-size', hit ? (hit.count > 1 ? `×${hit.count}` : '') : shortCount(item.tokens)),
 		);
 		if (level) {
-			const flag = h('span', 'c-inspect-flag', item.findings.map((f) => ruleName(f.rule)).join(' · '));
+			const flag = h('span', 'c-inspect-flag', item.findings.filter((f) => !f.looked).map((f) => ruleName(f.rule)).join(' · '));
 			flag.dataset.level = level;
+			summaryLine.append(flag);
+		} else if (item.findings.length) {
+			// All of it in sources the person looked at: told, quietly.
+			const flag = h('span', 'c-inspect-flag', `${s.inspectLooked}: ${item.findings.map((f) => ruleName(f.rule)).join(' · ')}`);
+			flag.dataset.level = 'looked';
 			summaryLine.append(flag);
 		} else if (!item.readable) summaryLine.append(icon('lock', { size: 13 }));
 		details.append(summaryLine);
@@ -183,8 +189,8 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextS
 				pre.append(mark);
 			} else if (part.finding) {
 				const mark = h('mark', '', part.text);
-				mark.dataset.level = part.finding.level;
-				mark.title = ruleName(part.finding.rule);
+				mark.dataset.level = part.finding.looked ? 'looked' : part.finding.level;
+				mark.title = part.finding.looked ? `${ruleName(part.finding.rule)} (${s.inspectLooked})` : ruleName(part.finding.rule);
 				pre.append(mark);
 			} else pre.append(part.text);
 		}
@@ -291,6 +297,7 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextS
 				noFindings: s.inspectNothingFlagged,
 				rule: ruleName,
 				level: (level) => s[`inspectLevel_${level}`],
+				looked: s.inspectKeptLooked,
 				sources: s.inspectKeptSources,
 				source: (source) => [kindName(source.kind), source.name].filter(Boolean).join(': '),
 				state: (state) => s[`inspectState_${state}`],
@@ -330,7 +337,10 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextS
 	}
 	const toLook = flagged(summary.items);
 	if (toLook.length) lists.append(h('section', 'c-inspect-flagged', h('h3', '', t(s.inspectFlagged, { n: toLook.length })), ...rows(toLook, true)));
-	else lists.append(note(s.inspectNothingFlagged));
+	// Items whose findings are all in sources the person looked at: told, folded.
+	const settled = lookedOver(summary.items);
+	if (!toLook.length) lists.append(note(settled.length ? s.inspectNothingLeft : s.inspectNothingFlagged));
+	if (settled.length) lists.append(h('details', 'c-inspect-settled', h('summary', '', icon('check', { size: 13 }), t(s.inspectLookedOver, { n: settled.length })), ...rows(settled, true)));
 	for (const author of AUTHORS) {
 		const a = summary.authors.find((x) => x.author === author);
 		if (!a) continue;

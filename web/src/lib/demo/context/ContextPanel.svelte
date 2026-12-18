@@ -28,6 +28,7 @@
 		type ContextSummary,
 		diffLines,
 		flagged,
+		lookedOver,
 		type KeptWords,
 		keptMarkdown,
 		placesIn,
@@ -55,11 +56,14 @@
 		chat,
 		onclose,
 		onsince,
+		onmarked,
 		focus = $bindable(null)
 	}: {
 		chat: Chat;
 		onclose: () => void;
 		onsince?: (sources: number) => void;
+		/** The person marked sources of this conversation (or took that back): what is flagged in it may differ now. */
+		onmarked?: () => void;
 		/** A place in the conversation the person picked there: only what came in at it is listed. */
 		focus?: ContextSeam | null;
 	} = $props();
@@ -126,6 +130,13 @@
 	const total = $derived((summary?.tokens.input ?? 0) + (summary?.tokens.answer ?? 0));
 	const mine = $derived((summary?.authors ?? []).filter((a) => spoken(a.author)).reduce((n, a) => n + a.tokens, 0));
 	const toLook = $derived(summary ? flagged(summary.items) : []);
+	// Items whose findings are all in sources the person looked at: told, further down, folded.
+	const settled = $derived(summary ? lookedOver(summary.items) : []);
+	let showSettled = $state(false);
+	/** Sources the last "mark all" left for the person to mark one by one. */
+	let markLeft = $state(0);
+	/** Whether "mark all" would mark any: it leaves out those a rule found something in. */
+	const markable = $derived(!!sources?.sources.some((source) => source.state !== 'reviewed' && !worst(source.findings)));
 	// A place picked in the conversation: what came in there, and nothing else.
 	const here = $derived(focus && summary && at === undefined ? new Set(focus.ids) : null);
 	const groups = $derived(!summary ? [] : here ? timeline(summary.items.filter((item) => here.has(item.id))) : timeline(summary.items, { only, unseen: unseen && !only }));
@@ -190,6 +201,7 @@
 		only = null;
 		query = '';
 		settles = 0;
+		markLeft = 0;
 		closeDetail();
 	});
 	// A place picked in the conversation: its items, in order.
@@ -297,10 +309,17 @@
 		if (!chat.conn || !sources || marking) return;
 		marking = true;
 		try {
-			await reviewSources(ask, session, which, { undo, at: sources.request || undefined, where });
-			const standing = await readSources(ask, session, sources.request || undefined, where);
+			const done = await reviewSources(ask, session, which, { undo, at: sources.request || undefined, where });
+			markLeft = which === 'all' && !undo ? (done?.left ?? 0) : 0;
+			// What the rules found in a source looked at is told quietly from now on: the items are read again too.
+			const [read, standing] = await Promise.all([readContext(ask, session, at, where), readSources(ask, session, sources.request || undefined, where)]);
+			summary = read;
 			sources = standing;
-			if (pickedSource) pickedSource = standing.sources.find((s) => s.key === pickedSource!.key) ?? pickedSource;
+			if (!elsewhere) onmarked?.();
+			if (pickedSource) {
+				pickedSource = standing.sources.find((s) => s.key === pickedSource!.key) ?? pickedSource;
+				if (sourceDetail && pickedSource.readable) sourceDetail = await readSource(ask, session, pickedSource.key, standing.request || undefined, where).catch(() => sourceDetail);
+			}
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -426,7 +445,7 @@
 		</span>
 		<span class="row-side">
 			<span class="num">{shortCount(item.tokens)}</span>
-			{#if level}<span class="pill {level}">{t.level[level]}</span>{:else if !item.readable}<Icon name="lock" size={12} />{/if}
+			{#if level}<span class="pill {level}">{t.level[level]}</span>{:else if item.findings.length}<span class="pill looked">{t.looked}</span>{:else if !item.readable}<Icon name="lock" size={12} />{/if}
 		</span>
 	</button>
 {/snippet}
@@ -555,7 +574,15 @@
 						{#each toLook as item (item.id)}{@render row(item, true)}{/each}
 					</section>
 				{:else if !only}
-					<p class="note small">{t.nothingFlagged}</p>
+					<p class="note small">{settled.length ? t.nothingLeft : t.nothingFlagged}</p>
+				{/if}
+				{#if settled.length && !only}
+					<section class="settled">
+						<button type="button" class="settled-head" aria-expanded={showSettled} onclick={() => (showSettled = !showSettled)}>
+							<Icon name="check" size={13} /><span>{t.lookedOver(settled.length)}</span>
+						</button>
+						{#if showSettled}{#each settled as item (item.id)}{@render row(item, true)}{/each}{/if}
+					</section>
 				{/if}
 				{#each AUTHORS as author (author)}
 					{@const a = summary.authors.find((x) => x.author === author)}
@@ -584,7 +611,8 @@
 							{:else if since}{t.sourcesSince(counts.changed, counts.new)}
 							{:else}{t.sourcesSame}{/if}
 						</p>
-						{#if summary.full && counts.total > counts.reviewed}
+						{#if markLeft}<p class="left" role="status">{t.markLeft(markLeft)}</p>{/if}
+						{#if summary.full && markable}
 							<button type="button" class="secondary" disabled={marking} onclick={() => mark('all')}>{marking ? t.marking : t.markAll}</button>
 						{:else if !summary.full && counts.total}
 							<p class="faint">{t.markOnlyThere}</p>
@@ -609,7 +637,7 @@
 							</span>
 							<span class="row-side">
 								<span class="state {source.state}">{t.sourceStates[source.state]}</span>
-								{#if level}<span class="pill {level}">{t.level[level]}</span>{:else if !source.readable}<Icon name="lock" size={12} />{/if}
+								{#if level}<span class="pill {level}">{t.level[level]}</span>{:else if source.findings.length}<span class="pill looked">{t.looked}</span>{:else if !source.readable}<Icon name="lock" size={12} />{/if}
 							</span>
 						</button>
 					{/each}
@@ -684,9 +712,10 @@
 
 				{#each detail?.findings ?? [] as finding, i (i)}
 					{@const rule = t.rules[finding.rule]}
-					<div class="finding {finding.level}">
+					<div class="finding {finding.level}" class:looked={finding.looked}>
 						<h4>{rule?.name ?? finding.rule}</h4>
 						<p>{rule?.why ?? ''}</p>
+						{#if finding.looked}<p class="looked-note"><Icon name="check" size={12} /> {t.lookedNote}</p>{/if}
 						{#if finding.hidden}<p class="spells">{t.spells}: <code>{finding.hidden}</code></p>{/if}
 						<button type="button" class="demo-link" onclick={() => jump(i)}>{t.findInText}</button>
 					</div>
@@ -706,7 +735,7 @@
 						<label><input type="checkbox" bind:checked={reveal} /> {t.reveal}</label>
 					</div>
 					<!-- Text only: nothing of an item is ever markup here. -->
-					<pre class:reveal bind:this={text}>{#each stretches(detail.text, marksOf(detail)) as part, i (i)}{#if part.invisible}<span class="inv" data-finding={part.finding ? detail.findings.indexOf(part.finding) : undefined} title={t.spells}>{part.text}</span>{:else if part.finding?.rule === SEARCH_RULE}<mark class="found">{part.text}</mark>{:else if part.finding}<mark class={part.finding.level} data-finding={detail.findings.indexOf(part.finding)}>{part.text}</mark>{:else}{part.text}{/if}{/each}</pre>
+					<pre class:reveal bind:this={text}>{#each stretches(detail.text, marksOf(detail)) as part, i (i)}{#if part.invisible}<span class="inv" data-finding={part.finding ? detail.findings.indexOf(part.finding) : undefined} title={t.spells}>{part.text}</span>{:else if part.finding?.rule === SEARCH_RULE}<mark class="found">{part.text}</mark>{:else if part.finding}<mark class={part.finding.level} class:looked={part.finding.looked} data-finding={detail.findings.indexOf(part.finding)}>{part.text}</mark>{:else}{part.text}{/if}{/each}</pre>
 					{#if detail.truncated}<p class="note small">{t.truncated}</p>{/if}
 				{/if}
 			</div>
@@ -746,9 +775,10 @@
 
 				{#each sourceDetail?.findings ?? [] as finding, i (i)}
 					{@const rule = t.rules[finding.rule]}
-					<div class="finding {finding.level}">
+					<div class="finding {finding.level}" class:looked={finding.looked}>
 						<h4>{rule?.name ?? finding.rule}</h4>
 						<p>{rule?.why ?? ''}</p>
+						{#if finding.looked}<p class="looked-note"><Icon name="check" size={12} /> {t.lookedNote}</p>{/if}
 						{#if finding.hidden}<p class="spells">{t.spells}: <code>{finding.hidden}</code></p>{/if}
 						<button type="button" class="demo-link" onclick={() => ((whole = true), jump(i))}>{t.findInText}</button>
 					</div>
@@ -781,7 +811,7 @@
 							<p class="note small">{t.wasNotKept}</p>
 						{/if}
 					{:else}
-						<pre class:reveal bind:this={text}>{#each stretches(sourceDetail.text, sourceDetail.findings) as part, i (i)}{#if part.invisible}<span class="inv" data-finding={part.finding ? sourceDetail.findings.indexOf(part.finding) : undefined} title={t.spells}>{part.text}</span>{:else if part.finding}<mark class={part.finding.level} data-finding={sourceDetail.findings.indexOf(part.finding)}>{part.text}</mark>{:else}{part.text}{/if}{/each}</pre>
+						<pre class:reveal bind:this={text}>{#each stretches(sourceDetail.text, sourceDetail.findings) as part, i (i)}{#if part.invisible}<span class="inv" data-finding={part.finding ? sourceDetail.findings.indexOf(part.finding) : undefined} title={t.spells}>{part.text}</span>{:else if part.finding}<mark class={part.finding.level} class:looked={part.finding.looked} data-finding={sourceDetail.findings.indexOf(part.finding)}>{part.text}</mark>{:else}{part.text}{/if}{/each}</pre>
 					{/if}
 				{/if}
 			</div>
@@ -790,6 +820,7 @@
 					{#if source.state === 'reviewed'}
 						<button type="button" class="secondary" disabled={marking} onclick={() => mark([source], true)}>{t.unmark}</button>
 					{:else}
+						{#if worst(source.findings)}<p class="settles">{t.markSettles}</p>{/if}
 						<button type="button" class="secondary primary" disabled={marking} onclick={() => mark([source])}>{marking ? t.marking : t.mark}</button>
 					{/if}
 				{/if}
@@ -941,9 +972,13 @@
 	.pill { font-size: 11px; line-height: 17px; padding: 0 6px; border-radius: 999px; font-weight: 600; white-space: nowrap; }
 	.pill.danger { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
 	.pill.review { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+	.pill.looked { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); font-weight: 500; }
 	.body { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px 24px; }
 	.flagged { margin: 8px 2px; padding: 8px 4px 4px; border: 1px solid var(--line); border-radius: 10px; }
 	.flagged h3 { padding: 0 8px 4px; }
+	.settled { margin: 8px 2px; }
+	.settled-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+	.settled-head:hover { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
 	.group { margin-top: 4px; }
 	.group-head, .row { all: unset; cursor: pointer; box-sizing: border-box; width: 100%; border-radius: 8px; }
 	.group-head { display: flex; align-items: center; gap: 9px; padding: 9px 10px; }
@@ -983,6 +1018,9 @@
 	.who { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 	.finding { border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 8px; padding: 9px 12px; margin-bottom: 10px; font-size: 13px; }
 	.finding.danger { border-left-color: var(--bad); }
+	.finding.looked { border-left-color: var(--line); }
+	.finding.looked h4 { color: var(--muted); }
+	.finding .looked-note { display: flex; align-items: center; gap: 5px; margin-top: 5px; }
 	.finding h4 { margin: 0 0 3px; font-size: 13px; }
 	.finding p { margin: 0; color: var(--muted); line-height: 1.5; }
 	.finding .spells { margin-top: 5px; color: var(--text); }
@@ -1001,10 +1039,11 @@
 	}
 	pre mark { color: inherit; border-radius: 2px; background: color-mix(in srgb, var(--warn) 34%, transparent); border-bottom: 1.5px solid var(--warn); }
 	pre mark.danger { background: rgb(255 107 107 / 0.28); border-bottom-color: #ff6b6b; }
+	pre mark.looked { background: color-mix(in srgb, var(--muted) 16%, transparent); border-bottom: 1.5px dotted var(--muted); }
 	/* Hidden by default as on any screen; shown, they are set apart from the text they sit in. */
 	pre .inv { display: none; }
 	pre.reveal .inv { display: inline; padding: 0 3px; border-radius: 3px; font-weight: 600; background: #ff6b6b; color: #14161b; }
-	.detail-foot { display: flex; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); }
+	.detail-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); }
 	.detail-foot:empty { display: none; }
 	.search { display: flex; align-items: center; gap: 8px; margin: 10px 14px 0; padding: 0 10px; height: 32px; border: 1px solid var(--line); border-radius: 9px; color: var(--muted); font-size: 12px; transition: border-color 0.15s ease; }
 	.search:focus-within { border-color: var(--accent); }
@@ -1028,6 +1067,8 @@
 	.standing.since { border-color: var(--warn); }
 	.standing p { margin: 0 0 8px; }
 	.standing p:last-child { margin: 0; }
+	.standing .left { color: var(--warn); }
+	.settles { flex: 1 1 100%; margin: 0 0 8px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 	.state { font-size: 11px; white-space: nowrap; color: var(--faint); }
 	.state.reviewed { color: var(--ok); }
 	.state.changed, .state.new { color: var(--warn); font-weight: 600; }

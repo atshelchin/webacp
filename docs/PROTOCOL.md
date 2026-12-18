@@ -1191,6 +1191,8 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 
 这个人和模型自己说的话不扫；agent 和设备自己的提示只找看不见的字符；后两条只用在给模型下指示的内容上（`installed`、`app`、`unknown`）。规则只认得已知的形状：命中了值得看一眼，没命中**不等于**没问题。
 
+**看过的发现**（`looked: true`）。一处发现整个落在某个常驻来源里（见下），而这个人看过那个来源、之后它一个字没变，这处发现就带 `looked: true`：照样列出来，但不再是"需要看"的理由。列表里每条规则只出现一次，它的每一处都看过时才带 `looked`，否则 `level` 取还没看过的那些里最重的。`authors` 里的 `review`、`danger`，接缝里的 `flagged`、`worst`、`firstFlagged`，都只数还有没看过的发现的项。来源的文字一变，状态成了 `changed`，里面的发现重新算数。应用的页面也收到 `looked`，但它标不了（见 `_webacp/context/review`）。
+
 **读一项的原文：**
 
 ```json
@@ -1225,7 +1227,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 
 `_webacp/context/source {sessionId, request?, key}` 读一个来源的原文：字段同上，加 `text`、带位置的 `findings`、`request`；`state` 是 `changed` 时还有 `was`，是这个人上次看过的原文（超过 20 万个字符的当时没有保存，这时是 `null`）。能不能读同 `_webacp/context/item`。
 
-`_webacp/context/review {sessionId, request?, sources: [{key, fingerprint}] | all: true, undo?}` 记下"这个人看过了这些来源现在的样子"，回答 `{reviewed, forgotten, counts}`。**只有能管理这台电脑的页面可以调**，别的页面收到 `-32001`：应用的页面自己就是来源之一，不能替这个人认可。`fingerprint` 和来源现在的指纹不一样时跳过那一条，记下的一定是看过的那个版本；`all` 记下所有还不是 `reviewed` 的；`undo: true` 是撤回。记录在设备自己的设置目录里（`context-reviewed.json`，只有用户自己能读），整台电脑共用。
+`_webacp/context/review {sessionId, request?, sources: [{key, fingerprint}] | all: true, undo?}` 记下"这个人看过了这些来源现在的样子"。**只有能管理这台电脑的页面可以调**，别的页面收到 `-32001`：应用的页面自己就是来源之一，不能替这个人认可。`fingerprint` 和来源现在的指纹不一样时跳过那一条，记下的一定是看过的那个版本；`all` 记下所有还不是 `reviewed` 的，**但规则有发现的来源除外**（回答里的 `left` 是留下了几个）：标记一个来源会让它里面的发现不再提醒，所以这样的来源要一个一个标，在能看到那处发现的地方；`undo: true` 是撤回。回答是 `{reviewed, forgotten, left, counts}`。被 `all` 留下的来源仍是 `unreviewed`，不算 `new`。记录在设备自己的设置目录里（`context-reviewed.json`，只有用户自己能读），整台电脑共用。
 
 **别的应用的对话。** 能管理这台电脑的页面可以审查任何应用的对话：应用的页面可以不如实显示自己的上下文，所以要有一个它管不到的地方能看。`_webacp/context/apps` 回答 `{apps: [{app, origin, label, conversations, updated}]}`（有对话的应用，`app` 是它的目录名）；`_webacp/context/conversations {app}` 回答的和 `_webacp/conversations` 一样；上面几个方法的参数里带 `app` 就是问那个应用的对话。别的页面带 `app`，或者调这两个方法，收到 `-32001`。
 

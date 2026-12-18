@@ -53,11 +53,16 @@
 .c-inspect-name { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-inspect-flag { flex: 0 0 100%; font-size: 12px; font-weight: 600; color: var(--color-warning); }
 .c-inspect-flag[data-level='danger'] { color: var(--color-error); }
+.c-inspect-flag[data-level='looked'] { color: var(--color-muted); font-weight: 400; }
+.c-inspect-settled > summary { display: flex; align-items: center; gap: 6px; padding: 6px 2px; font-size: 13px; color: var(--color-muted); cursor: pointer; list-style: none; }
+.c-inspect-settled > summary::-webkit-details-marker { display: none; }
+.c-inspect-settled > summary:hover { color: var(--color-foreground); }
 .c-inspect-item > summary .g-icon { color: var(--color-muted); }
 .c-inspect-text { padding: 2px 6px 10px; }
 .c-inspect-text pre { margin: 0; padding: 10px 12px; max-height: 50vh; overflow: auto; border-radius: 8px; background: var(--color-hover); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .c-inspect-text mark { color: inherit; border-radius: 2px; background: color-mix(in srgb, var(--color-warning) 30%, transparent); }
 .c-inspect-text mark[data-level='danger'] { background: color-mix(in srgb, var(--color-error) 26%, transparent); }
+.c-inspect-text mark[data-level='looked'] { background: color-mix(in srgb, var(--color-muted) 16%, transparent); border-bottom: 1.5px dotted var(--color-muted); }
 .c-inspect-hidden { padding: 0 3px; border-radius: 3px; font-weight: 600; background: var(--color-error); color: var(--color-primary-foreground); }
 @media (hover: hover) {
 	.c-inspect-group > summary:hover, .c-inspect-item > summary:hover { background: var(--color-hover); }

@@ -140,6 +140,10 @@
 	let contextFocus = $state<import('../../../../clients/ts/context.ts').ContextSeam | null>(null);
 	let contextWasBusy = false;
 	let contextRead = '';
+	// The person marked sources in the inspector: what a seam flags may differ, so the seams are asked again
+	// (of a conversation that holds a session: without one there are none to ask for).
+	let contextMarks = $state(0);
+	let contextMarked = 0;
 	$effect(() => {
 		const busy = chat.busy;
 		const session = chat.conversation;
@@ -152,8 +156,10 @@
 		}
 		// Once for a conversation that is shown, then when a turn of it ends.
 		const first = ready && !busy && contextRead !== session;
-		if (ready && (first || (contextWasBusy && !busy))) {
+		const marked = contextMarks !== contextMarked && !busy;
+		if (ready && (first || marked || (contextWasBusy && !busy))) {
 			contextRead = session;
+			contextMarked = contextMarks;
 			void import('../../../../clients/ts/context.ts')
 				.then(async ({ readSeams, placeSeams, toLookAt }) => {
 					const told = await readSeams((method, params) => conn!.request(method, params), session);
@@ -512,7 +518,7 @@
 		{#await import('#lib/demo/context/ContextPanel.svelte')}
 			<aside class="panel" role="status">{t.context.loading}</aside>
 		{:then context}
-			<context.default {chat} bind:focus={contextFocus} onclose={() => ((contextOpen = false), (contextFocus = null))} onsince={(n) => (contextSince = n)} />
+			<context.default {chat} bind:focus={contextFocus} onclose={() => ((contextOpen = false), (contextFocus = null))} onsince={(n) => (contextSince = n)} onmarked={() => chat.conversation && contextMarks++} />
 		{:catch}
 			<aside class="panel" role="alert">{t.workspace.toolsError} <button type="button" onclick={() => (contextOpen = false)}>{t.workspace.close}</button></aside>
 		{/await}

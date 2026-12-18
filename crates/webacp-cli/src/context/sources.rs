@@ -50,6 +50,10 @@ pub struct Source {
     pub fingerprint: String,
     /// The items (by place in the account) it is in.
     pub items: Vec<usize>,
+    /// Where it was given: the item, and the bytes of the item's text that
+    /// are its text there (a skill is a few lines of a listing). Every time
+    /// it was given, also where it read otherwise than it does now.
+    pub at: Vec<(usize, std::ops::Range<usize>)>,
 }
 
 /// Where a source stands against what the person looked at.
@@ -71,11 +75,12 @@ pub fn fingerprint(text: &str) -> String {
     hash.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-/// A skill listing cut into its skills: `(name, the lines about it)`. A
+/// A skill listing cut into its skills: `(name, where its lines start, the
+/// lines about it)`. A
 /// listing is a line `- <name>: <description>` for each, and a description
 /// may run over several lines; `names`, where the agent gives them, say
 /// where each starts.
-fn skills<'a>(text: &'a str, names: &[String]) -> Vec<(String, &'a str)> {
+fn skills<'a>(text: &'a str, names: &[String]) -> Vec<(String, usize, &'a str)> {
     let mut starts: Vec<(usize, String)> = Vec::new();
     if names.is_empty() {
         // No names given: each line that opens `- name:` starts one.
@@ -113,7 +118,7 @@ fn skills<'a>(text: &'a str, names: &[String]) -> Vec<(String, &'a str)> {
     starts
         .iter()
         .zip(ends)
-        .map(|((at, name), end)| (name.clone(), text[*at..end].trim_end()))
+        .map(|((at, name), end)| (name.clone(), *at, text[*at..end].trim_end()))
         .collect()
 }
 
@@ -121,110 +126,138 @@ fn skills<'a>(text: &'a str, names: &[String]) -> Vec<(String, &'a str)> {
 /// source given more than once is as it was given last.
 pub fn of(account: &Account) -> Vec<Source> {
     let mut found: Vec<Source> = Vec::new();
-    let mut add =
-        |id: usize, item: &Item, key: String, kind: &'static str, name: &str, text: &str| {
-            if text.trim().is_empty() {
-                return;
-            }
-            match found.iter_mut().find(|source| source.key == key) {
-                Some(source) => {
-                    source.text = text.to_string();
-                    source.fingerprint = fingerprint(text);
-                    if !source.items.contains(&id) {
-                        source.items.push(id);
-                    }
+    // `text` is the item's text from byte `start` on.
+    let mut put = |id: usize,
+                   item: &Item,
+                   key: String,
+                   kind: &'static str,
+                   name: &str,
+                   start: usize,
+                   text: &str| {
+        if text.trim().is_empty() {
+            return;
+        }
+        let at = (id, start..start + text.len());
+        match found.iter_mut().find(|source| source.key == key) {
+            Some(source) => {
+                source.text = text.to_string();
+                source.fingerprint = fingerprint(text);
+                if !source.items.contains(&id) {
+                    source.items.push(id);
                 }
-                None => found.push(Source {
-                    key,
-                    author: item.author,
-                    kind,
-                    name: name.to_string(),
-                    // A listing's detail is how many skills it lists, and
-                    // the app's rules' is where the device quoted them:
-                    // neither says anything about the source.
-                    detail: if matches!(kind, "skill" | "app_context") {
-                        String::new()
-                    } else {
-                        item.detail.clone()
-                    },
-                    path: None,
-                    text: text.to_string(),
-                    fingerprint: fingerprint(text),
-                    items: vec![id],
-                }),
+                source.at.push(at);
             }
-        };
+            None => found.push(Source {
+                key,
+                author: item.author,
+                kind,
+                name: name.to_string(),
+                // A listing's detail is how many skills it lists, and
+                // the app's rules' is where the device quoted them:
+                // neither says anything about the source.
+                detail: if matches!(kind, "skill" | "app_context") {
+                    String::new()
+                } else {
+                    item.detail.clone()
+                },
+                path: None,
+                text: text.to_string(),
+                fingerprint: fingerprint(text),
+                items: vec![id],
+                at: vec![at],
+            }),
+        }
+    };
     for (id, item) in account.items.iter().enumerate() {
         let (title, text) = (item.title.as_str(), item.text.as_str());
         match (item.author, item.kind) {
             (Author::Installed, "skills") => {
-                for (name, about) in skills(text, &item.names) {
-                    add(id, item, format!("skill:{name}"), "skill", &name, about);
+                for (name, start, about) in skills(text, &item.names) {
+                    put(
+                        id,
+                        item,
+                        format!("skill:{name}"),
+                        "skill",
+                        &name,
+                        start,
+                        about,
+                    );
                 }
             }
             (Author::Installed, "skill") => {
-                add(
+                put(
                     id,
                     item,
                     format!("skill-body:{title}"),
                     "skill_body",
                     title,
+                    0,
                     text,
                 );
             }
             (Author::Installed, "instructions_file") => {
-                add(
+                put(
                     id,
                     item,
                     format!("file:{title}"),
                     "instructions_file",
                     title,
+                    0,
                     text,
                 );
             }
             // With its server's name: the agent's notice that servers left
             // has none, and is not a server's words.
             (Author::Installed, "mcp_instructions") if !title.is_empty() => {
-                add(
+                put(
                     id,
                     item,
                     format!("mcp:{title}"),
                     "mcp_instructions",
                     title,
+                    0,
                     text,
                 );
             }
             (Author::Installed, "tool") => {
                 let key = format!("mcp-tool:{}/{title}", item.detail);
-                add(id, item, key, "tool", title, text);
+                put(id, item, key, "tool", title, 0, text);
             }
             (Author::Installed, "hook") => {
-                add(
+                put(
                     id,
                     item,
                     format!("hook:{}", item.label),
                     "hook",
                     &item.label,
+                    0,
                     text,
                 );
             }
             (Author::Installed, "memory") => {
                 let name = if title.is_empty() { &item.label } else { title };
-                add(id, item, format!("memory:{name}"), "memory", name, text);
+                put(id, item, format!("memory:{name}"), "memory", name, 0, text);
             }
             (Author::Installed, "subagents") => {
-                add(id, item, "subagents".into(), "subagents", "", text);
+                put(id, item, "subagents".into(), "subagents", "", 0, text);
             }
-            (Author::App, "tool") => {
-                add(id, item, format!("app-tool:{title}"), "tool", title, text)
-            }
+            (Author::App, "tool") => put(
+                id,
+                item,
+                format!("app-tool:{title}"),
+                "tool",
+                title,
+                0,
+                text,
+            ),
             (Author::App, "mcp_instructions") => {
-                add(
+                put(
                     id,
                     item,
                     "app:instructions".into(),
                     "mcp_instructions",
                     "",
+                    0,
                     text,
                 );
             }
@@ -232,7 +265,7 @@ pub fn of(account: &Account) -> Vec<Source> {
             // adds to a prompt by itself differs from prompt to prompt: it
             // is an item, not a standing source.
             (Author::App, "app_context") if !item.detail.is_empty() => {
-                add(id, item, "app:rules".into(), "app_context", "", text);
+                put(id, item, "app:rules".into(), "app_context", "", 0, text);
             }
             _ => {}
         }
@@ -324,6 +357,12 @@ pub struct Looked {
     /// The text then, if it was short enough to keep.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Not looked at: it was there when the others were marked all at once,
+    /// and a rule had found something in it, so it waits to be looked at by
+    /// itself ([`Reviewed::leave`]). Kept so that it is not taken for one
+    /// that came later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
 }
 
 /// What the person looked at, for the whole computer: by namespace (an
@@ -376,11 +415,12 @@ impl Reviewed {
                     return (State::Unreviewed, None);
                 };
                 match known.get(&source.key) {
+                    Some(looked) if looked.waits => (State::Unreviewed, None),
                     Some(looked) if looked.fingerprint == source.fingerprint => {
                         (State::Reviewed, Some(looked.clone()))
                     }
                     Some(looked) => (State::Changed, Some(looked.clone())),
-                    None if known.is_empty() => (State::Unreviewed, None),
+                    None if known.values().all(|looked| looked.waits) => (State::Unreviewed, None),
                     None => (State::New, None),
                 }
             })
@@ -407,11 +447,33 @@ impl Reviewed {
                         at: crate::device::home::now_ms(),
                         by: by.to_string(),
                         text: (source.text.chars().count() <= KEPT).then(|| source.text.clone()),
+                        waits: false,
                     },
                 );
         }
         self.write(&book)?;
         Ok(sources.len())
+    }
+
+    /// Note that `sources` were there when others were marked, and wait to
+    /// be looked at one by one. One that was looked at before stays as it
+    /// was looked at.
+    pub fn leave(&self, sources: &[&Source], agent: &str, app: &str) -> std::io::Result<()> {
+        let _writing = WRITING.lock().unwrap();
+        let mut book = self.read();
+        for source in sources {
+            book.entry(Self::namespace(source, agent, app))
+                .or_default()
+                .entry(source.key.clone())
+                .or_insert_with(|| Looked {
+                    fingerprint: source.fingerprint.clone(),
+                    at: crate::device::home::now_ms(),
+                    by: String::new(),
+                    text: None,
+                    waits: true,
+                });
+        }
+        self.write(&book)
     }
 
     /// Take the marks of `sources` back; how many there were.
@@ -421,7 +483,7 @@ impl Reviewed {
         let mut taken = 0;
         for source in sources {
             if let Some(known) = book.get_mut(&Self::namespace(source, agent, app)) {
-                taken += usize::from(known.remove(&source.key).is_some());
+                taken += usize::from(known.remove(&source.key).is_some_and(|was| !was.waits));
             }
         }
         self.write(&book)?;

@@ -37,6 +37,11 @@ pub struct Finding {
     /// For hidden text written in tag characters: what it spells.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hidden: Option<String>,
+    /// It is in a source the person looked at by itself, and that reads the
+    /// same since ([`super::sources`]): told, and no longer a reason to look.
+    /// The rules do not know; who tells a page the findings sets it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub looked: bool,
 }
 
 /// At most this many findings of one rule in one text: a long file that
@@ -136,6 +141,7 @@ fn add(found: &mut Vec<Finding>, rule: &'static str, level: Level, start: usize,
         start,
         end,
         hidden: None,
+        looked: false,
     });
 }
 
@@ -152,6 +158,7 @@ fn hidden(text: &str, found: &mut Vec<Finding>) {
             start,
             end,
             hidden: (!spelled.is_empty()).then_some(spelled),
+            looked: false,
         });
     };
     let mut before: Option<char> = None;
