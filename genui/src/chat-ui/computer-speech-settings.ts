@@ -84,7 +84,7 @@ export function computerSpeechSettings(ctx: Ctx, scope: Scope): HTMLElement {
 				void listen(lang, select.value, play);
 			});
 			play.addEventListener('click', () => void listen(lang, select.value, play));
-			li.append(h('div', 'c-speech-controls', h('span', 'g-field g-field-select c-speech-pick', select), play));
+			li.append(h('div', 'c-speech-controls', h('span', 'g-field g-field-select c-pick c-speech-pick', select), play));
 			if (lang.recognizer) li.append(h('p', 'c-speech-note', t(s.speechRecognizer, { name: lang.recognizer })));
 			return li;
 		}

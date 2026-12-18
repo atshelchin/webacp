@@ -93,7 +93,7 @@ export function openSettings(ctx: Ctx): void {
 	browserVoice.value = 'browser';
 	voice.append(computerVoice, browserVoice);
 	voice.addEventListener('change', () => hub.setVoiceOut(voice.value as 'computer' | 'browser'));
-	const voiceRow = h('label', 'c-field', h('span', 'c-field-label', s.readAloudBy), voice);
+	const voiceRow = h('label', 'c-field', h('span', 'c-field-label', s.readAloudBy), h('span', 'g-field g-field-select c-pick', voice));
 	scope.effect(() => {
 		const engine = deviceVoice(hub.info.get());
 		voiceRow.hidden = !engine;
@@ -337,7 +337,7 @@ export function openSettings(ctx: Ctx): void {
 			ctx.toast(t(s.relayFailed, { error: e instanceof Error ? e.message : String(e) }), 'error');
 		}
 	});
-	const relayRow = h('label', 'c-field', h('span', 'c-field-label', s.relay), relay, h('span', 'c-switch-hint', s.relayHint));
+	const relayRow = h('label', 'c-field', h('span', 'c-field-label', s.relay), h('span', 'g-field g-field-select c-pick', relay), h('span', 'c-switch-hint', s.relayHint));
 	relayRow.hidden = hub.relays.length < 2;
 	const forget = gButton(s.forgetComputer, 'danger', async () => {
 		const name = hub.device.peek()?.label ?? s.yourComputer;

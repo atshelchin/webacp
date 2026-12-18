@@ -999,7 +999,9 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 .c-set-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .c-set-row .g-button { height: 34px; padding: 0 14px; border-radius: 10px; font-size: 13.5px; }
 .c-set-state { color: var(--color-foreground); font-size: 13.5px; font-weight: 560; }
-.c-set-select { height: 38px; font-size: 14px; }
+.c-set-select { width: 100%; height: 38px; font-size: 14px; }
+/* A picker's arrow, centred on the control whatever its height. */
+.c-pick::after { bottom: auto; top: 50%; margin-top: -5px; right: 13px; }
 .c-segmented { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; border-radius: 12px; background: var(--c-soft-2); }
 .c-seg { flex: none; height: 32px; padding: 0 14px; white-space: nowrap; border: 0; border-radius: 9px; background: transparent; color: var(--color-muted); font: inherit; font-size: 13.5px; font-weight: 520; cursor: pointer; }
 .c-seg[aria-checked='true'], .c-seg[aria-pressed='true'] { background: var(--c-raise); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); color: var(--color-foreground); }
@@ -1027,7 +1029,6 @@ a.g-button.c-chip-btn { text-decoration: none; }
 .c-speech-tag { padding: 1px 7px; border-radius: 999px; background: var(--c-soft); color: var(--color-muted); font-size: 11.5px; white-space: nowrap; }
 .c-speech-controls { display: flex; align-items: center; gap: 6px; }
 .c-speech-pick { flex: 0 0 172px; min-width: 0; }
-.c-speech-pick::after { bottom: auto; top: 50%; margin-top: -5px; right: 13px; }
 .c-speech-voice { width: 100%; height: 34px; font-size: 13.5px; }
 .c-speech-size { color: var(--color-muted); font-size: 12.5px; white-space: nowrap; }
 .c-speech-note { grid-column: 1 / -1; margin: 0; color: var(--color-muted); font-size: 12px; }
