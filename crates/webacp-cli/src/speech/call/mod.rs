@@ -766,12 +766,15 @@ impl Call {
             return out;
         }
         // A few words in music or another sound, or a lone "um" that answers nothing: not a turn.
+        // Unless it is a short answer and one is due (it asked, it waits for a permission): a real "可以" in a
+        // room with a sound in it is tagged as music too.
         let filler = is_filler(&text) && !self.asked();
-        if filler || heard_in_noise(&text, sound) {
+        let noise = heard_in_noise(&text, sound)
+            && !((self.asking || self.asked()) && is_short_answer(&text));
+        if filler || noise {
             tracing::debug!(sound, filler, "a call heard a sound, not a turn");
         }
-        if text.is_empty() || is_stt_noise_artifact(&text) || filler || heard_in_noise(&text, sound)
-        {
+        if text.is_empty() || is_stt_noise_artifact(&text) || filler || noise {
             self.wake_promoted = false;
             let mut out = if self.barge_paused {
                 self.resume_paused_barge()
@@ -1400,6 +1403,35 @@ fn echo_overlap(heard: &str, said: &str) -> f64 {
         .filter(|w| pairs.contains(&(w[0], w[1])))
         .count();
     hits as f64 / (h.len() - 1) as f64
+}
+
+/// A yes or a no on its own ("可以", "不行", "OK"): what a person says when asked.
+fn is_short_answer(text: &str) -> bool {
+    const ANSWERS: &[&str] = &[
+        "可以",
+        "可以的",
+        "允许",
+        "同意",
+        "没问题",
+        "继续",
+        "去吧",
+        "不行",
+        "不要",
+        "不用",
+        "不用了",
+        "算了",
+        "不可以",
+        "拒绝",
+        "不",
+        "nope",
+        "no",
+        "go ahead",
+        "do it",
+    ];
+    let trimmed = text
+        .trim_matches(|c: char| is_edge_sep(c) || matches!(c, '~' | '-' | '—' | '…'))
+        .to_lowercase();
+    is_backchannel(text) || ANSWERS.contains(&trimmed.as_str())
 }
 
 fn is_backchannel(text: &str) -> bool {
@@ -2223,6 +2255,25 @@ mod tests {
         );
         let out = c.words(&json!({ "turn": 2, "text": "嗯。", "sound": "Speech" }));
         assert!(sent(&out), "{out:?}");
+        // A short answer the recognizer took for music (a real "可以" in a room with a sound in it): an
+        // answer is due, so it is one.
+        let mut c = call();
+        let id = prompted(&mut c);
+        c.agent_said(&chunk("s1", "我需要先运行一个命令，可以吗？"));
+        c.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
+        );
+        let out = c.words(&json!({ "turn": 2, "text": "可以。", "sound": "BGM" }));
+        assert!(sent(&out), "{out:?}");
+        // What music makes of it is still nothing, asked or not.
+        let mut c = call();
+        let id = prompted(&mut c);
+        c.agent_said(&chunk("s1", "我需要先运行一个命令，可以吗？"));
+        c.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
+        );
+        let out = c.words(&json!({ "turn": 2, "text": "Ba baby你。", "sound": "BGM" }));
+        assert!(!sent(&out), "{out:?}");
     }
 
     #[test]
