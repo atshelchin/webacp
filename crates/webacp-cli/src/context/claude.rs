@@ -164,9 +164,31 @@ pub fn read_kept(file: &Path) -> std::io::Result<Arc<Session>> {
     Ok(session)
 }
 
-/// The session files of the subagents `file`'s session started
-/// (`<session>/subagents/agent-*.jsonl` beside it), by name.
-pub fn subagents(file: &Path) -> Vec<PathBuf> {
+/// A subagent a session started: a conversation of its own with the model,
+/// which reads things the conversation that started it never sees (only its
+/// report comes back, as a tool's result).
+#[derive(Debug, Clone)]
+pub struct Subagent {
+    /// Claude Code's id for it (`agent-<id>.jsonl`).
+    pub id: String,
+    pub file: PathBuf,
+    /// Its type (`Explore`, `general-purpose`, one that is installed).
+    pub kind: String,
+    /// Whether the type is Claude Code's own; `None` where it does not say.
+    pub builtin: Option<bool>,
+    /// What the model called the task when it started it.
+    pub description: String,
+    /// The tool call that started it.
+    pub call: String,
+    /// 1 for one the conversation started, 2 for one a subagent started.
+    pub depth: u64,
+    pub finished: Option<bool>,
+}
+
+/// The subagents `file`'s session started
+/// (`<session>/subagents/agent-<id>.jsonl` beside it, each with what Claude
+/// Code notes about it in `agent-<id>.meta.json`), by name.
+pub fn subagents(file: &Path) -> Vec<Subagent> {
     let dir = file.with_extension("").join("subagents");
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
@@ -177,6 +199,61 @@ pub fn subagents(file: &Path) -> Vec<PathBuf> {
         .collect();
     files.sort();
     files
+        .into_iter()
+        .filter_map(|file| {
+            let name = file.file_stem()?.to_string_lossy().into_owned();
+            let id = name.strip_prefix("agent-").unwrap_or(&name).to_string();
+            if !super::plain_id(&id) {
+                return None;
+            }
+            let about: Value = std::fs::read(file.with_extension("meta.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default();
+            let text = |key: &str| about[key].as_str().unwrap_or_default().to_string();
+            Some(Subagent {
+                id,
+                kind: text("agentType"),
+                builtin: about["isBuiltIn"].as_bool(),
+                description: text("description"),
+                call: text("toolUseId"),
+                depth: about["spawnDepth"].as_u64().unwrap_or(1),
+                finished: about["finished"].as_bool(),
+                file,
+            })
+        })
+        .collect()
+}
+
+/// What the model wrote when it made the tool call `call`, as `file`
+/// records it: the task it gave a subagent is the call's `prompt`. Read
+/// from the lines that name the call, so a long file is not parsed whole.
+pub fn call_prompt(file: &Path, call: &str) -> Option<String> {
+    if call.is_empty() {
+        return None;
+    }
+    let reader = std::io::BufReader::new(std::fs::File::open(file).ok()?);
+    for line in reader.lines().map_while(Result::ok) {
+        if !line.contains(call) {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if entry["type"] != "assistant" {
+            continue;
+        }
+        let blocks = entry["message"]["content"].as_array();
+        let prompt = blocks.into_iter().flatten().find_map(|block| {
+            (block["type"] == "tool_use" && block["id"] == call)
+                .then(|| block["input"]["prompt"].as_str().map(str::to_owned))
+                .flatten()
+        });
+        if prompt.is_some() {
+            return prompt;
+        }
+    }
+    None
 }
 
 /// Sentences Claude Code puts into a message by itself and records nowhere

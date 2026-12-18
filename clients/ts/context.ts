@@ -41,6 +41,40 @@ export interface ContextItem {
 	/** How it starts; empty when not readable. */
 	start: string;
 	findings: RuleFound[];
+	/** For the call that started a subagent, and the report that came back
+	 * from it: the subagent's id. What it read is in an account of its own. */
+	subagent?: string;
+}
+
+/** A subagent a conversation started: a conversation of its own with the
+ * model. What it reads never goes back to the one that started it, only its
+ * report does, as a tool's result. */
+export interface Subagent {
+	id: string;
+	/** Its type: `Explore`, `general-purpose`, one that is installed. */
+	type: string;
+	/** The type is the agent's own; `null` where the agent does not say. */
+	builtin: boolean | null;
+	/** What the model called the task when it started it. */
+	description: string;
+	/** 1 for one the conversation started, 2 for one a subagent started. */
+	depth: number;
+	finished: boolean | null;
+}
+
+/** A subagent as a conversation's account lists it. With `requests` 0 the
+ * agent recorded nothing of it, and nothing is counted. */
+export interface SubagentBrief extends Subagent {
+	requests: number;
+	at?: string;
+	model?: string;
+	evidence?: Evidence;
+	why?: string | null;
+	items?: number;
+	tokens?: number;
+	/** Items in it whose worst finding the person has not looked at is of this level. */
+	review?: number;
+	danger?: number;
 }
 
 /** A rule that found something in an item or a source: once, at its worst.
@@ -83,6 +117,10 @@ export interface ContextSummary {
 	sources?: SourceCounts;
 	/** The conversation was started without what is installed for the agent on the computer. */
 	bare?: boolean;
+	/** The subagents the conversation started, where the agent records them. */
+	subagents?: SubagentBrief[];
+	/** The subagent this account is of, where it is not the conversation's own. */
+	subagent?: Subagent;
 	total: number;
 	items: ContextItem[];
 }
@@ -312,16 +350,35 @@ export interface ContextSourceText extends Omit<ContextSource, 'findings'> {
 	was?: string | null;
 }
 
-/** Another app's conversation, for a page that may manage the computer. */
+/** Which account of a conversation: another app's conversation (for a page
+ * that may manage the computer), a subagent's instead of the conversation's
+ * own. */
 export interface Elsewhere {
 	app?: string;
+	subagent?: string;
 }
 
 const scoped = (sessionId: string, at?: number, where?: Elsewhere): Record<string, unknown> => ({
 	sessionId,
 	...(at ? { request: at } : {}),
 	...(where?.app ? { app: where.app } : {}),
+	...(where?.subagent ? { subagent: where.subagent } : {}),
 });
+
+/** How many items in a conversation's subagents are ones to look at, and
+ * the worst of them. */
+export function inSubagents(subagents: readonly SubagentBrief[] | undefined): { items: number; worst: Level | null } {
+	const of = (level: Level) => (subagents ?? []).reduce((sum, one) => sum + (one[level] ?? 0), 0);
+	const [review, danger] = [of('review'), of('danger')];
+	return { items: review + danger, worst: danger ? 'danger' : review ? 'review' : null };
+}
+
+/** The subagents with something to look at first, the worst first; the
+ * rest in the order they were started. */
+export function subagentsInOrder(subagents: readonly SubagentBrief[]): SubagentBrief[] {
+	const rank = (one: SubagentBrief) => (one.danger ? 0 : one.review ? 1 : 2);
+	return subagents.map((one, at) => ({ one, at })).sort((a, b) => rank(a.one) - rank(b.one) || a.at - b.at).map(({ one }) => one);
+}
 
 export function readSources(request: Request, sessionId: string, at?: number, where?: Elsewhere): Promise<ContextSources> {
 	return request('_webacp/context/sources', scoped(sessionId, at, where));
@@ -452,7 +509,8 @@ export interface ContextSeams {
 }
 
 export function readSeams(request: Request, sessionId: string, where?: Elsewhere): Promise<ContextSeams> {
-	return request('_webacp/context/seams', scoped(sessionId, undefined, where));
+	// Seams are places in the chat: they are the conversation's own.
+	return request('_webacp/context/seams', scoped(sessionId, undefined, { app: where?.app }));
 }
 
 /** Where a conversation's seams go in a page's own list of the person's messages. */
@@ -648,6 +706,11 @@ export interface KeptWords {
 	state: (state: SourceState) => string;
 	fingerprint: string;
 	inOrder: string;
+	/** `Subagent`, `Subagents`, and that what they were given is not in this copy. */
+	subagent: string;
+	subagents: string;
+	subagentsApart: string;
+	requests: string;
 	notReadable: string;
 	sealed: string;
 	truncated: string;
@@ -675,6 +738,8 @@ export function keptMarkdown(account: ContextSummary & { items: ContextItemKept[
 	const name = (item: ContextItem) => oneLine([words.kind(item), item.title, item.detail && item.detail !== item.title ? `(${item.detail})` : ''].filter(Boolean).join(' '));
 	out.push(`# ${words.title}`, '');
 	out.push(`- ${words.conversation}: ${oneLine(about.title) || account.sessionId} (\`${account.sessionId}\`)`);
+	const called = (one: Subagent) => oneLine([one.type, one.description].filter(Boolean).join(': ')) || one.id;
+	if (account.subagent) out.push(`- ${words.subagent}: ${called(account.subagent)} (\`${account.subagent.id}\`)`);
 	out.push(`- ${words.agent}: ${about.agentName}${account.version ? ` ${account.version}` : ''}${account.model ? `, ${account.model}` : ''}`);
 	out.push(`- ${words.evidence}: ${oneLine(words.evidenceOf(account.evidence, about.agentName))}${account.why && words.why(account.why) ? ` ${words.why(account.why)}` : ''}`);
 	out.push(`- ${words.size}: ${words.tokens(shortCount(account.tokens.input))}${account.requests ? `, ${words.request(account.request, account.requests)}` : ''}`);
@@ -692,6 +757,12 @@ export function keptMarkdown(account: ContextSummary & { items: ContextItemKept[
 		out.push('', `## ${words.sources}`, '', `| | | ${words.fingerprint} | |`, '|---|---|---|---|');
 		for (const source of sourcesInOrder(sources.sources)) {
 			out.push(`| ${cell(words.author(source.author))} | ${cell([words.source(source), source.path ?? ''].filter(Boolean).join(' '))} | \`${source.fingerprint}\` | ${words.state(source.state)} |`);
+		}
+	}
+	if (account.subagents?.length) {
+		out.push('', `## ${words.subagents}`, '', words.subagentsApart, '', `| | ${words.requests} | ${words.size} | ${words.findings} |`, '|---|---:|---:|---:|');
+		for (const one of account.subagents) {
+			out.push(`| ${cell(called(one))} (\`${one.id}\`) | ${one.requests} | ${one.tokens === undefined ? '' : words.tokens(shortCount(one.tokens))} | ${one.requests ? (one.review ?? 0) + (one.danger ?? 0) : ''} |`);
 		}
 	}
 	out.push('', `## ${words.inOrder}`);

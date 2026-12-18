@@ -127,10 +127,11 @@ async fn run() -> anyhow::Result<()> {
             item,
             sources,
             review,
+            subagent,
         } => match app {
-            Some(app) => {
-                commands::context::for_app(&home, app, session, request, item, sources, review)
-            }
+            Some(app) => commands::context::for_app(
+                &home, app, session, request, item, sources, review, subagent,
+            ),
             None => commands::context::context(session, request, json),
         },
         Cmd::McpStdio { .. } => unreachable!(),

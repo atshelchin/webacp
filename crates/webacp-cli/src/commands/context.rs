@@ -37,6 +37,7 @@ pub fn context(session: String, request: Option<usize>, as_json: bool) -> anyhow
 /// What a page that may read everything is answered for a conversation of
 /// the app whose folder is `app`; `sources`: its standing sources, and
 /// `review`: mark them (`all`, or a source's key) as looked at.
+#[allow(clippy::too_many_arguments)]
 pub fn for_app(
     home: &crate::device::home::Home,
     app: PathBuf,
@@ -45,6 +46,7 @@ pub fn for_app(
     item: Option<u64>,
     sources: bool,
     review: Option<String>,
+    subagent: Option<String>,
 ) -> anyhow::Result<()> {
     use crate::context::api::{self, Asker, Refused};
     let asker = Asker {
@@ -55,6 +57,9 @@ pub fn for_app(
     let mut params = json!({ "sessionId": session });
     if let Some(request) = request {
         params["request"] = json!(request);
+    }
+    if let Some(subagent) = subagent {
+        params["subagent"] = json!(subagent);
     }
     let answer = if let Some(which) = review {
         if which == "all" {
@@ -179,7 +184,11 @@ fn claude_report(file: PathBuf, request: Option<usize>, as_json: bool) -> anyhow
         return Ok(());
     }
     let mut files = vec![file.clone()];
-    files.extend(claude::subagents(&file));
+    files.extend(
+        claude::subagents(&file)
+            .into_iter()
+            .map(|started| started.file),
+    );
     let mut report = Vec::new();
     for file in &files {
         let other = if *file == session.file {

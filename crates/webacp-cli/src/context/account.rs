@@ -70,8 +70,8 @@ pub struct Item {
     /// `system_prompt`, `tool`, `mcp_instructions`, `skills`, `skill`,
     /// `instructions_file`, `memory`, `hook`, `subagents`, `reminder`,
     /// `device_context`, `handoff`, `voice_note`, `app_context`, `message`,
-    /// `attachment`, `reply`, `thinking`, `tool_call`, `tool_result`,
-    /// `compaction`, `other`.
+    /// `attachment`, `task`, `subagent_prompt`, `reply`, `thinking`,
+    /// `tool_call`, `tool_result`, `compaction`, `other`.
     pub kind: &'static str,
     /// A proper name, where there is one: the tool, the file's path, the
     /// MCP server.
@@ -96,6 +96,15 @@ pub struct Item {
     /// For a skill listing: the skills' names in order, where the agent
     /// gives them.
     pub names: Vec<String>,
+    /// For a tool call and its result: the call's id, where the agent
+    /// records one (what a subagent is known by to the call that started it).
+    pub call: String,
+    /// Not for an app's page to read, whoever wrote it: it never passed
+    /// through the page (what a subagent read and said to itself).
+    pub closed: bool,
+    /// For a subagent's report the agent hands over apart from the call
+    /// that started it: the subagent's id, as the agent names it.
+    pub subagent: String,
 }
 
 /// A conversation's context at one request.
@@ -132,6 +141,9 @@ fn item(author: Author, kind: &'static str, text: impl Into<String>) -> Item {
         sealed: false,
         answer: false,
         names: Vec::new(),
+        call: String::new(),
+        closed: false,
+        subagent: String::new(),
     }
 }
 
@@ -508,7 +520,8 @@ fn note_author(note: &Note) -> (Author, &'static str) {
             }
         }
         // A message the person queued while the agent worked is theirs;
-        // what a background task reports came from outside the prompt.
+        // what a background task, another session or a subagent reports
+        // came from outside the prompt.
         "queued_command" => match note.about["origin"]["kind"].as_str() {
             Some("human") => (Author::You, "message"),
             _ => (Author::World, "tool_result"),
@@ -565,6 +578,33 @@ fn note_items(note: &Note, text: &str, out: &mut Vec<Item>) {
                         .unwrap_or_default();
                     let made = item(Author::Installed, "mcp_instructions", "").title(server);
                     named.push((at, end - at, made));
+                }
+            }
+        }
+        // What came in is the command's own text. What Claude Code writes
+        // around it, and in a text of its own beside it (which tools a
+        // subagent used), is Claude Code's: only where the command's text is
+        // found, so that nothing is taken from whoever sent it by a guess.
+        "queued_command" => {
+            let sent = note.about["prompt"]
+                .as_str()
+                .filter(|sent| !sent.trim().is_empty());
+            if let Some(sent) = sent {
+                if let Some((at, end)) = find_quoted(text, sent) {
+                    let mut made = item(author, kind, "");
+                    made.shown = author == Author::You;
+                    let origin = &note.about["origin"];
+                    if origin["handback"] == true {
+                        made.subagent = origin["from"].as_str().unwrap_or_default().to_string();
+                    }
+                    named.push((at, end - at, made));
+                } else if note
+                    .texts
+                    .iter()
+                    .any(|other| find_quoted(other, sent).is_some())
+                {
+                    out.push(item(Author::Agent, "reminder", text).label(&note.kind));
+                    return;
                 }
             }
         }
@@ -728,12 +768,12 @@ fn said(
             let (_, short, server) = tool_owner(name);
             let input = serde_json::to_string_pretty(&block["input"]).unwrap_or_default();
             let title = if short.is_empty() { name } else { &short };
-            items.push(
-                item(Author::Model, "tool_call", input)
-                    .title(title)
-                    .detail(if server.is_empty() { about } else { server })
-                    .shown(),
-            );
+            let mut made = item(Author::Model, "tool_call", input)
+                .title(title)
+                .detail(if server.is_empty() { about } else { server })
+                .shown();
+            made.call = block["id"].as_str().unwrap_or_default().to_string();
+            items.push(made);
         }
         _ => {
             let text = serde_json::to_string_pretty(block).unwrap_or_default();
@@ -744,6 +784,89 @@ fn said(
 
 /// Request `index` (from 0) of a Claude Code session, as an account.
 pub fn of_claude(session: &claude::Session, index: usize, relayed: &Relayed) -> Option<Account> {
+    claude_account(session, index, &|text, out| {
+        from_page(text, relayed, &session.own, out);
+    })
+}
+
+/// Request `index` (from 0) of a subagent's session, as an account. Nothing
+/// in it came through this device: what it was asked is what the model
+/// wrote in the call that started it (`task`, from the record of the
+/// conversation that made the call). A text given as a message that is not
+/// that is nobody's, unless Claude Code marks it as its own.
+pub fn of_claude_subagent(
+    session: &claude::Session,
+    index: usize,
+    task: Option<&str>,
+) -> Option<Account> {
+    let nothing = Relayed::default();
+    let mut account = claude_account(session, index, &|text, out| match task {
+        Some(task) if task == text || task.trim() == text.trim() => {
+            out.push(item(Author::Model, "task", text));
+        }
+        _ => from_page(text, &nothing, &session.own, out),
+    })?;
+    // An app's page saw the call that started it, so the task; nothing the
+    // subagent then read or said went through the page.
+    for item in &mut account.items {
+        item.closed = item.kind != "task";
+    }
+    Some(account)
+}
+
+/// Says whose the system prompt of a subagent is when its type is not the
+/// agent's own but one installed on the computer (`kind`). `definition`:
+/// where the type is defined, in what scope, and its own words there, where
+/// a file was found whose words are in the prompt. Those words are what is
+/// installed (`subagent_prompt`, by the type's name, with the file's path);
+/// what the agent wrote around them stays the agent's. With no such file,
+/// nothing says which words are whose: the prompt is nobody's.
+pub fn installed_type(account: &mut Account, kind: &str, definition: Option<(&str, &str, &str)>) {
+    let prompt = |item: &Item| item.author == Author::Agent && item.kind == "system_prompt";
+    let at = definition.and_then(|(_, _, body)| {
+        account
+            .items
+            .iter()
+            .position(|item| prompt(item) && !body.is_empty() && item.text.contains(body))
+    });
+    let (Some(at), Some((path, scope, body))) = (at, definition) else {
+        for item in account.items.iter_mut().filter(|item| prompt(item)) {
+            item.author = Author::Unknown;
+        }
+        return;
+    };
+    let whole = account.items.remove(at);
+    let start = whole.text.find(body).unwrap_or(0);
+    let parts = [
+        (&whole.text[..start], false),
+        (body, true),
+        (&whole.text[start + body.len()..], false),
+    ];
+    let mut put = at;
+    for (text, installed) in parts {
+        if text.trim().is_empty() {
+            continue;
+        }
+        let mut made = whole.clone();
+        made.text = text.to_string();
+        if installed {
+            made.author = Author::Installed;
+            made.kind = "subagent_prompt";
+            made.title = kind.to_string();
+            made.detail = path.to_string();
+            made.label = scope.to_string();
+        }
+        account.items.insert(put, made);
+        put += 1;
+    }
+}
+
+/// `given`: a text given as a message, as items by who gave it.
+fn claude_account(
+    session: &claude::Session,
+    index: usize,
+    given: &dyn Fn(&str, &mut Vec<Item>),
+) -> Option<Account> {
     let request = session.request(index)?;
     let notes = Notes::new(&session.notes);
     let mut items: Vec<Item> = Vec::new();
@@ -788,11 +911,13 @@ pub fn of_claude(session: &claude::Session, index: usize, relayed: &Relayed) -> 
                         .cloned()
                         .unwrap_or_default();
                     let name = name.as_str();
+                    let call = block["tool_use_id"].as_str().unwrap_or_default();
                     let text = result_text(&block["content"]);
                     // Claude Code appends reminders of its own to a result.
                     let mut first = true;
                     notes.items(&text, &mut items, |rest, out| {
                         let mut made = result_item(name, &about, rest.to_string());
+                        made.call = call.to_string();
                         // Text after a reminder is the same result going on.
                         if !first {
                             made.shown = false;
@@ -803,9 +928,7 @@ pub fn of_claude(session: &claude::Session, index: usize, relayed: &Relayed) -> 
                 }
                 ("user", "text") => {
                     let text = block["text"].as_str().unwrap_or_default();
-                    notes.items(text, &mut items, |rest, out| {
-                        from_page(rest, relayed, &session.own, out);
-                    });
+                    notes.items(text, &mut items, |rest, out| given(rest, out));
                 }
                 // The agent's own voice between messages: its reminders, and
                 // what the notes in them name.

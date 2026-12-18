@@ -40,6 +40,13 @@ pub(super) struct Told {
     pub cwd: Option<PathBuf>,
     /// Started without what is installed for the agent.
     pub bare: bool,
+    /// The subagents the conversation started (Claude Code).
+    pub started: Vec<claude::Subagent>,
+    /// The subagent the account is of, where it is not the conversation's
+    /// own; with the agent's session file of the conversation.
+    pub subagent: Option<claude::Subagent>,
+    /// The agent's session file of the conversation.
+    pub file: Option<PathBuf>,
 }
 
 /// Why a request was not answered.
@@ -84,6 +91,12 @@ fn open_to_apps(author: Author) -> bool {
     !matches!(author, Author::Agent | Author::Installed | Author::Unknown)
 }
 
+/// Whether the page reads an item's text: all of them (`full`), or what its
+/// author leaves open to an app's page, where the item passed through it.
+fn reads(item: &Item, full: bool) -> bool {
+    full || (open_to_apps(item.author) && !item.closed)
+}
+
 /// The account of the conversation `params` name, in the app folder `dir`.
 fn account_of(dir: &Path, params: &Value) -> Result<Told, Refused> {
     let told = |account: Account, entry: &Value| Told {
@@ -94,6 +107,9 @@ fn account_of(dir: &Path, params: &Value) -> Result<Told, Refused> {
             .unwrap_or_default(),
         cwd: entry["cwd"].as_str().map(PathBuf::from),
         bare: entry["bare"] == true,
+        started: Vec::new(),
+        subagent: None,
+        file: None,
     };
     let session = params
         .get("sessionId")
@@ -111,25 +127,61 @@ fn account_of(dir: &Path, params: &Value) -> Result<Told, Refused> {
         relayed.nobody_typed();
     }
     let wanted = params.get("request").and_then(Value::as_u64);
+    // Which request of `count`: the one asked for, else the last.
+    let index_in = |count: usize| match wanted {
+        Some(number) if number >= 1 && number as usize <= count => Ok(number as usize - 1),
+        Some(_) => Err(Refused::Invalid(format!(
+            "This conversation has requests 1 to {count}"
+        ))),
+        None => Ok(count - 1),
+    };
+    let subagent = match params.get("subagent") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(id)) if agent == "claude" => Some(id.as_str()),
+        Some(Value::String(_)) => {
+            return Err(Refused::Invalid(
+                "Only Claude Code records what its subagents were given".into(),
+            ));
+        }
+        Some(_) => return Err(Refused::Invalid("`subagent` is a subagent's id".into())),
+    };
     match agent.as_str() {
         "claude" => {
-            let read = claude::locate(session).and_then(|file| claude::read_kept(&file).ok());
-            if let Some(read) = read.filter(|read| read.len() > 0) {
-                let index = match wanted {
-                    Some(number) if number >= 1 && number as usize <= read.len() => {
-                        number as usize - 1
-                    }
-                    Some(_) => {
-                        return Err(Refused::Invalid(format!(
-                            "This conversation has requests 1 to {}",
-                            read.len()
-                        )));
-                    }
-                    None => read.len() - 1,
-                };
-                if let Some(account) = account::of_claude(&read, index, &relayed) {
-                    return Ok(told(account, &entry));
-                }
+            let file = claude::locate(session);
+            let started = file.as_deref().map(claude::subagents).unwrap_or_default();
+            if let Some(id) = subagent {
+                let unknown =
+                    || Refused::Invalid(format!("This conversation started no subagent {id:?}"));
+                let file = file.ok_or_else(unknown)?;
+                let one = started
+                    .iter()
+                    .find(|one| one.id == id)
+                    .ok_or_else(unknown)?;
+                let read = claude::read_kept(&one.file)
+                    .ok()
+                    .filter(|read| read.len() > 0)
+                    .ok_or_else(|| {
+                        Refused::Invalid("Claude Code recorded no request of this subagent".into())
+                    })?;
+                let task = task_of(&file, &started, one);
+                let cwd = entry["cwd"].as_str().map(Path::new);
+                let account =
+                    subagent_account(&read, index_in(read.len())?, task.as_deref(), one, cwd)
+                        .ok_or_else(unknown)?;
+                let mut told = told(account, &entry);
+                told.subagent = Some(one.clone());
+                (told.started, told.file) = (started, Some(file));
+                return Ok(told);
+            }
+            let read = file
+                .as_deref()
+                .and_then(|file| claude::read_kept(file).ok());
+            if let Some(read) = read.filter(|read| read.len() > 0)
+                && let Some(account) = account::of_claude(&read, index_in(read.len())?, &relayed)
+            {
+                let mut told = told(account, &entry);
+                (told.started, told.file) = (started, file);
+                return Ok(told);
             }
         }
         "codex" => {
@@ -156,6 +208,196 @@ fn account_of(dir: &Path, params: &Value) -> Result<Told, Refused> {
         _ => {}
     }
     Ok(told(account::of_relayed(agent, &relayed), &entry))
+}
+
+/// What the model wrote as the task of the subagent `one`: in the record of
+/// who started it, the conversation itself or (for one a subagent started)
+/// one of the subagents a step above.
+fn task_of(file: &Path, started: &[claude::Subagent], one: &claude::Subagent) -> Option<String> {
+    let above = started
+        .iter()
+        .filter(|other| one.depth > 1 && other.depth + 1 == one.depth)
+        .map(|other| other.file.as_path());
+    let files: Vec<&Path> = if one.depth > 1 {
+        above.chain([file]).collect()
+    } else {
+        vec![file]
+    };
+    files
+        .into_iter()
+        .find_map(|file| claude::call_prompt(file, &one.call))
+}
+
+/// Request `index` of the subagent `one`, read from its session file, as an
+/// account: its task by the call that started it, and, for a type that is
+/// installed, the type's own words in its system prompt by where the type is
+/// defined on this computer.
+fn subagent_account(
+    read: &claude::Session,
+    index: usize,
+    task: Option<&str>,
+    one: &claude::Subagent,
+    cwd: Option<&Path>,
+) -> Option<Account> {
+    type Found = Option<(String, &'static str, String)>;
+    // Where a subagent's type is defined, by its file: folders are searched
+    // for it once (a subagent's system prompt is the same all its life).
+    static KEPT: std::sync::Mutex<Option<HashMap<PathBuf, Found>>> = std::sync::Mutex::new(None);
+    const MOST: usize = 256;
+    let mut account = account::of_claude_subagent(read, index, task)?;
+    if one.builtin != Some(false) {
+        return Some(account);
+    }
+    let kept = {
+        let kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        kept.as_ref().and_then(|kept| kept.get(&one.file).cloned())
+    };
+    let found = kept.unwrap_or_else(|| {
+        let fits = |body: &str| {
+            account
+                .items
+                .iter()
+                .any(|item| item.kind == "system_prompt" && item.text.contains(body))
+        };
+        let found = claude::config_dir()
+            .and_then(|config| sources::locate_claude_agent(&one.kind, cwd, &config, &fits));
+        let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let kept = kept.get_or_insert_with(HashMap::new);
+        if kept.len() >= MOST {
+            kept.clear();
+        }
+        kept.insert(one.file.clone(), found.clone());
+        found
+    });
+    let definition = found
+        .as_ref()
+        .map(|(path, scope, body)| (path.as_str(), *scope, body.as_str()));
+    account::installed_type(&mut account, &one.kind, definition);
+    Some(account)
+}
+
+/// What says which subagent this is: Claude Code's notes about it, and the
+/// model's own name for the task.
+fn subagent_about(one: &claude::Subagent) -> Value {
+    json!({
+        "id": one.id,
+        "type": one.kind,
+        "builtin": one.builtin,
+        "description": one.description,
+        "depth": one.depth,
+        "finished": one.finished,
+    })
+}
+
+/// A subagent as the conversation's summary lists it: which it is, how much
+/// it was given, and how many of its items are ones to look at. Kept while
+/// neither its file nor what the person looked at changes: a subagent that
+/// is done never changes, and a conversation may have started many.
+pub(super) fn subagent_brief(told: &Told, one: &claude::Subagent, asker: &Asker) -> Value {
+    type Stamp = (u64, Option<std::time::SystemTime>);
+    type Key = (PathBuf, Stamp, Stamp, String);
+    static KEPT: std::sync::Mutex<Option<HashMap<Key, Value>>> = std::sync::Mutex::new(None);
+    /// Briefs kept at most; past it all are let go.
+    const MOST: usize = 512;
+    let stamp = |file: &Path| -> Stamp {
+        std::fs::metadata(file).map_or((0, None), |about| (about.len(), about.modified().ok()))
+    };
+    let key: Key = (
+        one.file.clone(),
+        stamp(&one.file),
+        stamp(&asker.home.join("context-reviewed.json")),
+        told.app.clone(),
+    );
+    let kept = |key: &Key| {
+        let kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        kept.as_ref().and_then(|kept| kept.get(key).cloned())
+    };
+    if let Some(brief) = kept(&key) {
+        return brief;
+    }
+    let mut brief = subagent_about(one);
+    let account = claude::Session::read(&one.file)
+        .ok()
+        .filter(|read| read.len() > 0)
+        .and_then(|read| {
+            let task = told
+                .file
+                .as_deref()
+                .and_then(|file| task_of(file, &told.started, one));
+            subagent_account(
+                &read,
+                read.len() - 1,
+                task.as_deref(),
+                one,
+                told.cwd.as_deref(),
+            )
+        });
+    if let Some(account) = account {
+        let within = Told {
+            account,
+            app: told.app.clone(),
+            cwd: told.cwd.clone(),
+            bare: told.bare,
+            started: Vec::new(),
+            subagent: Some(one.clone()),
+            file: None,
+        };
+        let looked = looked_at(&within.account, &standing(&within, asker, false));
+        let account = &within.account;
+        let loud = |level: Level| {
+            account
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(id, item)| loudest(&found_in(*id, item, &looked)) == Some(level))
+                .count()
+        };
+        let rough: u64 = tokens(account)
+            .iter()
+            .zip(&account.items)
+            .filter(|(_, item)| !item.answer)
+            .map(|(tokens, _)| tokens)
+            .sum();
+        brief["requests"] = json!(account.requests);
+        brief["at"] = json!(account.at);
+        brief["model"] = json!(account.model);
+        brief["evidence"] = json!(account.evidence);
+        brief["why"] = json!(account.why);
+        brief["items"] = json!(account.items.len());
+        brief["tokens"] = json!(account.input_tokens.unwrap_or(rough));
+        brief["review"] = json!(loud(Level::Review));
+        brief["danger"] = json!(loud(Level::Danger));
+    } else {
+        // Nothing recorded of it (an older Claude Code, or it has not asked
+        // the model anything yet).
+        brief["requests"] = json!(0);
+    }
+    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let kept = kept.get_or_insert_with(HashMap::new);
+    if kept.len() >= MOST {
+        kept.clear();
+    }
+    kept.insert(key, brief.clone());
+    brief
+}
+
+/// Says of each listed item that is a call that started a subagent, or the
+/// report that came back from one (as the call's result, or handed over
+/// apart from it), which subagent: what it read is in an account of its own.
+pub(super) fn link_subagents(told: &Told, listed: &mut Value) {
+    let Some(id) = listed["id"].as_u64() else {
+        return;
+    };
+    let Some(item) = told.account.items.get(id as usize) else {
+        return;
+    };
+    let of = |one: &&claude::Subagent| {
+        (!item.call.is_empty() && one.call == item.call)
+            || (!item.subagent.is_empty() && one.id == item.subagent)
+    };
+    if let Some(one) = told.started.iter().find(of) {
+        listed["subagent"] = json!(one.id);
+    }
 }
 
 /// A source with where it stands against what the person looked at.
@@ -345,6 +587,20 @@ pub fn summary(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refus
     let mut answer = summarize(&told.account, params, asker.full, &looked);
     answer["sources"] = counts(&standing);
     answer["bare"] = json!(told.bare);
+    for listed in answer["items"].as_array_mut().into_iter().flatten() {
+        link_subagents(&told, listed);
+    }
+    match &told.subagent {
+        Some(one) => answer["subagent"] = subagent_about(one),
+        None if !told.started.is_empty() => {
+            answer["subagents"] = told
+                .started
+                .iter()
+                .map(|one| subagent_brief(&told, one, asker))
+                .collect();
+        }
+        None => {}
+    }
     Ok(answer)
 }
 
@@ -411,7 +667,7 @@ pub(super) fn summarize(account: &Account, params: &Value, full: bool, looked: &
     let mut items: Vec<Value> = Vec::new();
     for id in offset.min(end)..end {
         let item = &account.items[id];
-        let readable = full || open_to_apps(item.author);
+        let readable = reads(item, full);
         let mut listed = header(id, item, tokens[id], &found[id], readable);
         if texts && readable {
             let (cut, units) = cut_at(&item.text, TEXT);
@@ -464,7 +720,9 @@ pub fn item(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused>
         .ok_or_else(|| Refused::Invalid("`id` is required".into()))? as usize;
     let told = account_of(dir, params)?;
     let looked = looked_at(&told.account, &standing(&told, asker, false));
-    read(&told.account, id, asker.full, &looked)
+    let mut answer = read(&told.account, id, asker.full, &looked)?;
+    link_subagents(&told, &mut answer);
+    Ok(answer)
 }
 
 const NOT_FOR_APPS: &str = "Only a page that may manage this computer reads what the agent and this computer's own files put into the context";
@@ -640,7 +898,7 @@ pub(super) fn read(
             account.items.len().saturating_sub(1)
         ))
     })?;
-    if !(full || open_to_apps(item.author)) {
+    if !reads(item, full) {
         return Err(Refused::Denied(NOT_FOR_APPS.into()));
     }
     let found = found_in(id, item, looked);
@@ -665,6 +923,11 @@ pub(super) fn read(
 /// ([`seams`]). For a chat to say so at that place; the items themselves are
 /// read with `_webacp/context`.
 pub fn seams(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused> {
+    if params.get("subagent").is_some_and(|id| !id.is_null()) {
+        return Err(Refused::Invalid(
+            "Seams are places in the chat: a subagent has none".into(),
+        ));
+    }
     let told = account_of(dir, params)?;
     let standing = standing(&told, asker, false);
     let mut answer = seams_of(&told.account, &looked_at(&told.account, &standing));
@@ -813,7 +1076,7 @@ pub(super) fn search_in(account: &Account, query: &str, full: bool, looked: &Loo
         if item.sealed {
             continue;
         }
-        if !(full || open_to_apps(item.author)) {
+        if !reads(item, full) {
             unread += 1;
             continue;
         }

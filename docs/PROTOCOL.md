@@ -1150,7 +1150,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
         "findings":[{"rule":"claims-everything","level":"review"}]}, …]}}
 ```
 
-参数：`sessionId`（这个应用自己的对话，否则 `-32602`）；`request`（可选，第几次请求，从 1 起，不给是最近一次）；`offset`、`limit`（可选，一次最多 2000 项，`next` 是接着读的 `offset`，读完是 `null`）。
+参数：`sessionId`（这个应用自己的对话，否则 `-32602`）；`request`（可选，第几次请求，从 1 起，不给是最近一次）；`offset`、`limit`（可选，一次最多 2000 项，`next` 是接着读的 `offset`，读完是 `null`）；`subagent`（可选，问这个对话启动的某个子代理的账，见下面"子代理"）。
 
 **这份账有多可信**（`evidence`）。设备读的是 agent 自己写在这台电脑上的记录，读不到时退回到经过它自己的那部分，并且照实说：
 
@@ -1176,7 +1176,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `world` | 工具取回来的：文件、网页、命令输出、MCP 服务的回答 |
 | `unknown` | 没有任何记录说明是谁写的 |
 
-页面发来的一段文字和设备自己写的一模一样时，仍然算设备的；只有页面发过、长得像设备写的，算页面的。`kind` 说这一项是什么（`system_prompt`、`tool`、`mcp_instructions`、`skills`、`skill`、`instructions_file`、`memory`、`hook`、`subagents`、`reminder`、`device_context`、`handoff`、`voice_note`、`app_context`、`message`、`attachment`、`reply`、`thinking`、`tool_call`、`tool_result`、`compaction`、`other`；会增加，不认识的照 `other` 处理）。`title` 是专有的名字（工具名、文件路径、MCP 服务名），`detail` 是补充（工具所属的服务、调用的主要参数、指令文件是用户级还是项目级、skill 的个数），`label` 是 agent 自己对它的叫法。`since`：第几次请求起带上它（0 表示不分请求）。`shown`：对话里看得到。`sealed`：agent 加密保存的（思考、压缩后的历史），只知道长度。`answer`：模型对这次请求的回复，不在这次请求里（模型拿到的东西里没有它），从下一次请求起才在上下文里；只有看最近一次请求时才列出，排在最后，这样对话现在的样子是完整的。
+页面发来的一段文字和设备自己写的一模一样时，仍然算设备的；只有页面发过、长得像设备写的，算页面的。`kind` 说这一项是什么（`system_prompt`、`tool`、`mcp_instructions`、`skills`、`skill`、`instructions_file`、`memory`、`hook`、`subagents`、`reminder`、`device_context`、`handoff`、`voice_note`、`app_context`、`message`、`attachment`、`task`、`subagent_prompt`、`reply`、`thinking`、`tool_call`、`tool_result`、`compaction`、`other`；会增加，不认识的照 `other` 处理）。`title` 是专有的名字（工具名、文件路径、MCP 服务名），`detail` 是补充（工具所属的服务、调用的主要参数、指令文件是用户级还是项目级、skill 的个数），`label` 是 agent 自己对它的叫法。`since`：第几次请求起带上它（0 表示不分请求）。`shown`：对话里看得到。`sealed`：agent 加密保存的（思考、压缩后的历史），只知道长度。`answer`：模型对这次请求的回复，不在这次请求里（模型拿到的东西里没有它），从下一次请求起才在上下文里；只有看最近一次请求时才列出，排在最后，这样对话现在的样子是完整的。
 
 **发现**（`findings`）。设备用几条确定的规则扫一遍文字，命中的列在这里：
 
@@ -1220,14 +1220,30 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
         "findings":[{"rule":"claims-everything","level":"review"}]}, …]}}
 ```
 
-- `key` 在各个对话之间不变：`skill:<名字>`（skill 列表里的一条）、`skill-body:<名字>`（调用后载入的正文）、`file:<路径>`、`mcp:<服务>`、`mcp-tool:<服务>/<工具>`、`hook:<名字>`、`memory:<名字>`、`subagents`，以及应用自己的 `app-tool:<工具>`、`app:instructions`（页面说明）、`app:rules`（它存在设备上的规矩）。页面每条提示自己加的块每次都不一样，不算常驻来源。
+- `key` 在各个对话之间不变：`skill:<名字>`（skill 列表里的一条）、`skill-body:<名字>`（调用后载入的正文）、`file:<路径>`、`mcp:<服务>`、`mcp-tool:<服务>/<工具>`、`hook:<名字>`、`memory:<名字>`、`subagents`、`subagent-type:<名字>`（安装的子代理类型自己的提示词，只在子代理的账里），以及应用自己的 `app-tool:<工具>`、`app:instructions`（页面说明）、`app:rules`（它存在设备上的规矩）。页面每条提示自己加的块每次都不一样，不算常驻来源。
 - `state`：`reviewed`（看过，之后没变）、`changed`（看过，现在不一样了）、`new`（看别的来源时它还不在）、`unreviewed`（这一类从来没看过，还谈不上"自上次以来"）。为 agent 装的东西按 agent 记，应用自己的按应用记，所以换一个应用不会把 skill 变成没看过。
-- `path`：它在这台电脑上的位置，找得到时才有（现在只找 Claude Code 的 skill：会话目录、用户自己的、插件里的），而且只给能管理这台电脑的页面。`detail` 在找到时是 `project`、`user` 或 `plugin`。
+- `path`：它在这台电脑上的位置，找得到时才有（现在只找 Claude Code 的 skill 和安装的子代理类型：会话目录、用户自己的、插件里的），而且只给能管理这台电脑的页面。`detail` 在找到时是 `project`、`user` 或 `plugin`。
 - `_webacp/context`（上面）的回答里带同样的 `sources` 计数，页面可以在每一轮结束后问一次，有新增或变化时提醒这个人。
 
 `_webacp/context/source {sessionId, request?, key}` 读一个来源的原文：字段同上，加 `text`、带位置的 `findings`、`request`；`state` 是 `changed` 时还有 `was`，是这个人上次看过的原文（超过 20 万个字符的当时没有保存，这时是 `null`）。能不能读同 `_webacp/context/item`。
 
 `_webacp/context/review {sessionId, request?, sources: [{key, fingerprint}] | all: true, undo?}` 记下"这个人看过了这些来源现在的样子"。**只有能管理这台电脑的页面可以调**，别的页面收到 `-32001`：应用的页面自己就是来源之一，不能替这个人认可。`fingerprint` 和来源现在的指纹不一样时跳过那一条，记下的一定是看过的那个版本；`all` 记下所有还不是 `reviewed` 的，**但规则有发现的来源除外**（回答里的 `left` 是留下了几个）：标记一个来源会让它里面的发现不再提醒，所以这样的来源要一个一个标，在能看到那处发现的地方；`undo: true` 是撤回。回答是 `{reviewed, forgotten, left, counts}`。被 `all` 留下的来源仍是 `unreviewed`，不算 `new`。记录在设备自己的设置目录里（`context-reviewed.json`，只有用户自己能读），整台电脑共用。
+
+**子代理。** 模型可以把一部分工作交给子代理（Claude Code 的 Agent 工具）。子代理另外和模型进行一段对话：它读的文件、网页、命令输出都进它自己的上下文，回到这个对话里的只有它的报告。所以它的上下文单独是一份账，结构和上面的一样。agent 记录了子代理时（现在只有 Claude Code），`_webacp/context` 的回答里有 `subagents`：
+
+```json
+"subagents":[{"id":"a5d1f66f0a1b7f9b5","type":"Explore","builtin":true,"description":"Read number from notes.txt",
+              "depth":1,"finished":true,
+              "requests":2,"at":"2026-12-18T13:01:31.485Z","model":"claude-…","evidence":"verified","why":null,
+              "items":33,"tokens":21543,"review":2,"danger":0}]
+```
+
+- `type` 是子代理的类型；`builtin` 说这个类型是不是 agent 自带的（agent 没说时是 `null`）；`description` 是模型启动它时给这件事起的名字；`depth` 是 1（对话启动的）或更大（子代理启动的）；`finished` 是 agent 记的它有没有跑完。
+- 从 `requests` 起是它最近一次请求那份账的概况；`review`、`danger` 是里面还有没看过的发现的项数（同 `authors` 里的）。`requests` 为 0 时 agent 没有记下它拿到了什么，后面的字段都没有。
+- 上面各个方法的参数里带 `subagent: "<id>"`，问的就是这个子代理的账：`_webacp/context`（回答里的 `subagent` 是它的 `id`、`type`、`builtin`、`description`、`depth`、`finished`，没有 `subagents`）、`context/item`、`context/sources`、`context/source`、`context/review`、`context/search`。`request` 这时是子代理自己的第几次请求。`_webacp/context/seams` 不接受（接缝是聊天界面里的位置，子代理没有）。别的 agent 带了 `subagent`，或者这个对话没有这个子代理，都是 `-32602`。
+- 子代理的账里，它的任务是 `kind: "task"`，作者是 `model`：设备在启动它的那次工具调用里找到一模一样的文字时才这样算，找不到就是 `unknown`。类型不是 agent 自带的（`builtin: false`）时，设备去找定义这个类型的文件（会话目录的 `.claude/agents`、用户自己的、插件里的）：系统提示词里和文件一字不差的那一段是 `installed` 的 `subagent_prompt`（`title` 是类型名，`detail` 是文件路径），它也是一个常驻来源（`subagent-type:<名字>`）；找不到这样的文件时，整份系统提示词的作者是 `unknown`，因为说不出哪些字是谁的。
+- 对话自己的账里，启动子代理的那次工具调用和带回来的报告（工具结果，或者 agent 另外交回来的那条消息）带 `subagent: "<id>"`。
+- **应用的页面**在子代理的账里只能读任务（启动子代理的那次调用它经手过）。其余的，包括工具结果和模型在里面说的话，都没有经过页面，`readable` 为 `false`；作者、类型、大小和规则的发现照样给。
 
 **别的应用的对话。** 能管理这台电脑的页面可以审查任何应用的对话：应用的页面可以不如实显示自己的上下文，所以要有一个它管不到的地方能看。`_webacp/context/apps` 回答 `{apps: [{app, origin, label, conversations, updated}]}`（有对话的应用，`app` 是它的目录名）；`_webacp/context/conversations {app}` 回答的和 `_webacp/conversations` 一样；上面几个方法的参数里带 `app` 就是问那个应用的对话。别的页面带 `app`，或者调这两个方法，收到 `-32001`。
 

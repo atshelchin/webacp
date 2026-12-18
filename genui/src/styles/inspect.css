@@ -39,6 +39,15 @@
 .c-inspect-limits p { margin: 0; flex: 1 1 260px; line-height: 1.5; }
 .c-inspect-flagged { border: 1px solid var(--color-border); border-radius: 10px; padding: 10px 10px 4px; }
 .c-inspect-flagged h3 { margin: 0 0 4px; font-size: 13.5px; }
+.c-inspect-subagents > .c-inspect-note { margin-bottom: 6px; font-size: 13px; }
+.c-inspect-subagent { all: unset; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; width: 100%; margin-left: 4px; padding: 6px 6px 6px 10px; border-left: 3px solid var(--color-border); border-radius: 0 8px 8px 0; cursor: pointer; }
+.c-inspect-subagent + .c-inspect-subagent { margin-top: 2px; }
+.c-inspect-subagent:hover:not(:disabled) { background: color-mix(in srgb, var(--color-foreground) 5%, transparent); }
+.c-inspect-subagent:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.c-inspect-subagent:disabled { cursor: default; opacity: 0.6; }
+.c-inspect-under { flex: 0 0 100%; color: var(--color-muted); font-size: 12px; }
+.c-inspect-within { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--color-accent) 10%, transparent); font-size: 13.5px; line-height: 1.5; }
+.c-inspect-within p { margin: 0; flex: 1 1 280px; }
 .c-inspect-group > summary, .c-inspect-item > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; border-radius: 8px; }
 .c-inspect-group > summary::-webkit-details-marker, .c-inspect-item > summary::-webkit-details-marker { display: none; }
 .c-inspect-group > summary { padding: 8px 6px; align-items: center; }

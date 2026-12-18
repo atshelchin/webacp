@@ -33,11 +33,13 @@ pub struct Source {
     /// What names it across conversations: `skill:<name>`,
     /// `skill-body:<name>`, `file:<path>`, `mcp:<server>`,
     /// `mcp-tool:<server>/<tool>`, `hook:<label>`, `memory:<label>`,
-    /// `subagents`, `app-tool:<name>`, `app:instructions`, `app:rules`.
+    /// `subagents`, `subagent-type:<name>`, `app-tool:<name>`,
+    /// `app:instructions`, `app:rules`.
     pub key: String,
     pub author: Author,
     /// `skill`, `skill_body`, `instructions_file`, `mcp_instructions`,
-    /// `tool`, `hook`, `memory`, `subagents`, `app_context`.
+    /// `tool`, `hook`, `memory`, `subagents`, `subagent_prompt`,
+    /// `app_context`.
     pub kind: &'static str,
     pub name: String,
     /// The MCP server of a tool, the scope of an instruction file or of a
@@ -241,6 +243,19 @@ pub fn of(account: &Account) -> Vec<Source> {
             (Author::Installed, "subagents") => {
                 put(id, item, "subagents".into(), "subagents", "", 0, text);
             }
+            // An installed subagent type's own words, in a subagent's
+            // system prompt.
+            (Author::Installed, "subagent_prompt") => {
+                put(
+                    id,
+                    item,
+                    format!("subagent-type:{title}"),
+                    "subagent_prompt",
+                    title,
+                    0,
+                    text,
+                );
+            }
             (Author::App, "tool") => put(
                 id,
                 item,
@@ -269,6 +284,15 @@ pub fn of(account: &Account) -> Vec<Source> {
             }
             _ => {}
         }
+    }
+    // A subagent type's item says where it is defined, and in what scope.
+    for source in found
+        .iter_mut()
+        .filter(|source| source.kind == "subagent_prompt")
+    {
+        let item = &account.items[source.items[0]];
+        source.path = Some(item.detail.clone()).filter(|path| !path.is_empty());
+        source.detail.clone_from(&item.label);
     }
     found
 }
@@ -338,6 +362,115 @@ pub fn locate_claude_skills(sources: &mut [Source], cwd: Option<&Path>, config: 
             }
         }
     }
+}
+
+/// A definition file of a subagent type is not read past this.
+const DEFINITION: u64 = 1_000_000;
+
+/// The words of the subagent type `name` in the definition file `path`
+/// (what follows its front matter), if the file defines that type: by the
+/// `name:` of its front matter, else by the file's name.
+fn definition_of(path: &Path, name: &str) -> Option<String> {
+    if std::fs::metadata(path).ok()?.len() > DEFINITION {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let (named, body) = match text.strip_prefix("---") {
+        Some(rest) => {
+            let end = rest.find("\n---")?;
+            let after = &rest[end + 4..];
+            let named = rest[..end]
+                .lines()
+                .find_map(|line| line.strip_prefix("name:"))
+                .map(|value| value.trim().trim_matches(['"', '\'']).to_string());
+            (named, after.split_once('\n').map_or("", |(_, body)| body))
+        }
+        None => (None, text.as_str()),
+    };
+    let stem = path.file_stem()?.to_string_lossy().into_owned();
+    let body = body.trim();
+    (named.unwrap_or(stem) == name && !body.is_empty()).then(|| body.to_string())
+}
+
+/// A definition of the type `name` under `dir` whose words `fits`: files
+/// `*.md` in (`inside`) or below a folder `agents`, at most `depth` folders
+/// down, not under a folder whose name starts with a dot.
+fn agent_under(
+    dir: &Path,
+    name: &str,
+    depth: usize,
+    inside: bool,
+    looks: &mut usize,
+    fits: &dyn Fn(&str) -> bool,
+) -> Option<(PathBuf, String)> {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .map(|entry| entry.path())
+        .collect();
+    entries.sort();
+    if inside {
+        for path in entries
+            .iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+        {
+            if *looks == 0 {
+                return None;
+            }
+            *looks -= 1;
+            if let Some(body) = definition_of(path, name).filter(|body| fits(body)) {
+                return Some((path.clone(), body));
+            }
+        }
+    }
+    if depth == 0 {
+        return None;
+    }
+    for path in entries.into_iter().filter(|path| path.is_dir()) {
+        if *looks == 0 {
+            return None;
+        }
+        *looks -= 1;
+        let inside = inside || path.file_name().is_some_and(|folder| folder == "agents");
+        if let Some(found) = agent_under(&path, name, depth - 1, inside, looks, fits) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Where the subagent type `kind` is defined for Claude Code, in what scope
+/// (`project`, `user`, `plugin`), and its own words there: the session's
+/// folder, the person's own types, then plugins. Only a file whose words
+/// `fits` (they are in the subagent's system prompt) is one: a file of the
+/// same name that reads otherwise is not what the model was given.
+pub fn locate_claude_agent(
+    kind: &str,
+    cwd: Option<&Path>,
+    config: &Path,
+    fits: &dyn Fn(&str) -> bool,
+) -> Option<(String, &'static str, String)> {
+    // `plugin:type` is the type `type` of a plugin.
+    let name = kind.rsplit(':').next().unwrap_or(kind);
+    if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+        return None;
+    }
+    let places: [(Option<PathBuf>, &'static str, usize, bool); 3] = [
+        (
+            cwd.map(|cwd| cwd.join(".claude/agents")),
+            "project",
+            3,
+            true,
+        ),
+        (Some(config.join("agents")), "user", 3, true),
+        (Some(config.join("plugins")), "plugin", 8, false),
+    ];
+    let mut looks = LOOKS;
+    places.into_iter().find_map(|(dir, scope, depth, inside)| {
+        let (path, body) = agent_under(&dir?, name, depth, inside, &mut looks, fits)?;
+        Some((path.display().to_string(), scope, body))
+    })
 }
 
 // ---- what the person looked at ----------------------------------------------------

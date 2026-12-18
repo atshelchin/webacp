@@ -179,7 +179,7 @@ describe('standing sources', () => {
 	});
 });
 
-import { asFindings, type ContextItemKept, type ContextSeam, type ContextSources, type ContextSummary, type KeptWords, keptMarkdown, placeSeams, placesIn, readContextTexts, seamAuthors } from './context.ts';
+import { asFindings, type ContextItemKept, type ContextSeam, type ContextSources, type ContextSummary, inSubagents, type KeptWords, keptMarkdown, placeSeams, placesIn, readContextItem, readContextTexts, readSeams, readSources, searchContext, seamAuthors, type SubagentBrief, subagentsInOrder } from './context.ts';
 
 const seam = (turn: number, said: string, over: Partial<ContextSeam> = {}): ContextSeam => ({ turn, said, cut: false, ids: [turn], tokens: 10, bytes: 40, parts: [{ author: 'agent', kind: 'reminder', items: 1, tokens: 10 }], flagged: 0, worst: null, firstFlagged: null, ...over });
 
@@ -263,6 +263,10 @@ describe('keeping an account', () => {
 		state: (state) => state,
 		fingerprint: 'Fingerprint',
 		inOrder: 'In order',
+		subagent: 'Subagent',
+		subagents: 'Subagents',
+		subagentsApart: 'What they were given is not in this copy.',
+		requests: 'Requests',
 		notReadable: 'not readable from this page',
 		sealed: 'sealed',
 		truncated: 'cut',
@@ -330,5 +334,61 @@ describe('keeping an account', () => {
 		expect(text).toContain('_not readable from this page_');
 		expect(text).not.toContain('does not read every text');
 		expect(keptMarkdown(account(items, false), null, { title: '', agentName: 'Claude Code', when: new Date(0) }, words)).toContain('> This page does not read every text.');
+		expect(text).not.toContain('## Subagents');
+	});
+
+	test('the subagents are listed, and a subagent\'s own copy says whose it is', () => {
+		const started: SubagentBrief[] = [
+			{ id: 'a1', type: 'Explore', builtin: true, description: 'Read the\nnotes', depth: 1, finished: true, requests: 3, tokens: 12_400, review: 1, danger: 1 },
+			{ id: 'b2', type: 'reviewer', builtin: false, description: '', depth: 1, finished: null, requests: 0 },
+		];
+		const whole = keptMarkdown({ ...account([]), subagents: started }, null, { title: 't', agentName: 'Claude Code', when: new Date(0) }, words);
+		expect(whole).toContain('## Subagents\n\nWhat they were given is not in this copy.');
+		expect(whole).toContain('| Explore: Read the notes (`a1`) | 3 | 12k tokens | 2 |');
+		// Nothing recorded of it: nothing counted, not "0 findings".
+		expect(whole).toContain('| reviewer (`b2`) | 0 |  |  |');
+		const { requests: _requests, tokens: _tokens, review: _review, danger: _danger, ...one } = started[0];
+		const within = keptMarkdown({ ...account([]), subagent: one }, null, { title: 't', agentName: 'Claude Code', when: new Date(0) }, words);
+		expect(within).toContain('- Subagent: Explore: Read the notes (`a1`)');
+		expect(within).not.toContain('## Subagents');
+	});
+});
+
+describe('subagents', () => {
+	const brief = (id: string, over: Partial<SubagentBrief> = {}): SubagentBrief => ({ id, type: 'Explore', builtin: true, description: '', depth: 1, finished: true, requests: 1, review: 0, danger: 0, ...over });
+
+	test('every question about one names it, except where the chat is asked about', async () => {
+		const asked: [string, Record<string, unknown>][] = [];
+		const request = async (method: string, params: Record<string, unknown>) => {
+			asked.push([method, params]);
+			return { items: [], sources: [], counts: {} };
+		};
+		const where = { app: 'shop', subagent: 'a1' };
+		await readContext(request, 's1', 2, where);
+		await readContextItem(request, 's1', 4, undefined, where);
+		await readSources(request, 's1', undefined, where);
+		await searchContext(request, 's1', 'curl', undefined, where);
+		await readSeams(request, 's1', where);
+		await readContext(request, 's1');
+		expect(asked.map(([method, params]) => [method.replace('_webacp/context', '') || '/', params.subagent, params.app])).toEqual([
+			['/', 'a1', 'shop'],
+			['/item', 'a1', 'shop'],
+			['/sources', 'a1', 'shop'],
+			['/search', 'a1', 'shop'],
+			['/seams', undefined, 'shop'],
+			['/', undefined, undefined],
+		]);
+		expect(asked[0][1].request).toBe(2);
+	});
+
+	test('what is to look at in them is counted, and those come first', () => {
+		expect(inSubagents(undefined)).toEqual({ items: 0, worst: null });
+		// One the agent recorded nothing of counts for nothing.
+		expect(inSubagents([brief('a'), { ...brief('n'), requests: 0, review: undefined, danger: undefined }])).toEqual({ items: 0, worst: null });
+		const started = [brief('quiet'), brief('review', { review: 2 }), brief('danger', { review: 1, danger: 1 }), brief('later', { review: 1 })];
+		expect(inSubagents(started)).toEqual({ items: 5, worst: 'danger' });
+		expect(inSubagents(started.slice(0, 2))).toEqual({ items: 2, worst: 'review' });
+		expect(subagentsInOrder(started).map((one) => one.id)).toEqual(['danger', 'review', 'later', 'quiet']);
+		expect(started.map((one) => one.id)).toEqual(['quiet', 'review', 'danger', 'later']);
 	});
 });

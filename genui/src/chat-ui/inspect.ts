@@ -13,6 +13,12 @@
 // (without the texts this page may not read, and saying so), and the
 // conversation gone on with in a session where the agent starts without what
 // is installed for it on the computer.
+//
+// A subagent the conversation started is an account of its own (what it read
+// never came back to the conversation): they are listed with how much in each
+// is to look at, and each can be looked at the same way. Of a subagent's
+// account this page reads the task and nothing else: none of the rest passed
+// through it.
 import {
 	AUTHORS,
 	type Author,
@@ -24,8 +30,10 @@ import {
 	type KeptWords,
 	SEARCH_MIN,
 	SEARCH_RULE,
+	type Subagent,
 	asFindings,
 	flagged,
+	inSubagents,
 	lookedOver,
 	keptMarkdown,
 	placesIn,
@@ -38,6 +46,7 @@ import {
 	shortCount,
 	spoken,
 	stretches,
+	subagentsInOrder,
 	toLookAt,
 	worst,
 } from '../../../clients/ts/context.ts';
@@ -68,18 +77,43 @@ export function openInspector(ctx: Ctx, focus?: ContextSeam): void {
 	m.show();
 	if (!hub.info.peek()?.features?.includes('context')) return say(s.inspectUnsupported);
 	if (!session) return say(s.inspectNone);
-	say(s.inspectLoading, 'status');
-	readContext(ask, session).then(
-		(summary) => open === m && m.body.replaceChildren(...view(ctx, summary, ask, { focus, close: () => m.close() })),
-		(error) => open === m && say(t(s.inspectFailed, { why: error instanceof Error ? error.message : String(error) }), 'alert'),
-	);
+	// The conversation's own account, or (`within`) that of a subagent it started.
+	let asked = 0;
+	const load = (within?: Subagent) => {
+		const mine = ++asked;
+		say(s.inspectLoading, 'status');
+		readContext(ask, session, undefined, within && { subagent: within.id }).then(
+			(summary) => {
+				if (open !== m || mine !== asked) return;
+				m.body.replaceChildren(...view(ctx, summary, ask, { focus: within ? undefined : focus, close: () => m.close(), enter: load, back: () => load() }));
+				m.body.scrollTop = 0;
+			},
+			(error) => {
+				if (open !== m || mine !== asked) return;
+				say(t(s.inspectFailed, { why: error instanceof Error ? error.message : String(error) }), 'alert');
+				// Back from a subagent that cannot be read.
+				if (within) m.body.append(backButton(s.inspectSubagentBack, () => load()));
+			},
+		);
+	};
+	load();
+}
+
+function backButton(label: string, back: () => void): HTMLElement {
+	const button = h('button', 'c-inspect-link', label);
+	button.type = 'button';
+	button.addEventListener('click', back);
+	return button;
 }
 
 type Ask = (method: string, params: Record<string, unknown>) => Promise<any>;
 
-function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextSeam; close: () => void }): HTMLElement[] {
+function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextSeam; close: () => void; enter: (one: Subagent) => void; back: () => void }): HTMLElement[] {
 	const { s, hub } = ctx;
 	const { focus } = o;
+	/** The account looked at, where it is a subagent's: every question about it names it. */
+	const where = summary.subagent && { subagent: summary.subagent.id };
+	const subagentName = (one: Subagent) => [one.type, one.description].filter(Boolean).join(' · ') || one.id;
 	const conversation = hub.current.peek();
 	const agent = ctx.agentName();
 	/** The words looked for now ('' when none): an item opened from the results shows where they are. */
@@ -166,7 +200,7 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextS
 			if (item.sealed) return void body.append(h('p', 'c-inspect-note', s.inspectSealed));
 			if (!item.readable) return void body.append(h('p', 'c-inspect-note', s.inspectLocked));
 			body.append(h('p', 'c-inspect-note', s.inspectLoading));
-			readContextItem(ask, summary.sessionId, item.id, summary.request || undefined).then(
+			readContextItem(ask, summary.sessionId, item.id, summary.request || undefined, where).then(
 				(read) => body.replaceChildren(text(read)),
 				(error) => body.replaceChildren(h('p', 'c-inspect-note', t(s.inspectFailed, { why: error instanceof Error ? error.message : String(error) }))),
 			);
@@ -227,7 +261,7 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextS
 		if (!wanted) return void results.replaceChildren();
 		if (!results.childElementCount) results.replaceChildren(note(s.inspectSearching, 'status'));
 		timer = setTimeout(() => {
-			searchContext(ask, summary.sessionId, words, summary.request || undefined).then(
+			searchContext(ask, summary.sessionId, words, summary.request || undefined, where).then(
 				(found) => {
 					if (mine !== asked) return;
 					const said = found.hits.length ? t(found.items === 1 ? s.inspectSearchCountOne : s.inspectSearchCount, { places: found.matches, items: found.items }) : t(s.inspectSearchNone, { words });
@@ -244,7 +278,8 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextS
 	// Something installed on the computer is in this context: the conversation can go on without it.
 	const installed = summary.authors.some((a) => a.author === 'installed');
 	let bare: HTMLElement | null = null;
-	if (summary.bare) bare = h('div', 'c-inspect-bare', h('p', '', t(s.inspectBareIs, { agent })));
+	if (summary.subagent) bare = null;
+	else if (summary.bare) bare = h('div', 'c-inspect-bare', h('p', '', t(s.inspectBareIs, { agent })));
 	else if (installed && conversation.canGoBare && conversation.conversationId.peek() === summary.sessionId) {
 		const go = h('button', 'g-button c-chip-btn', s.inspectBareGo);
 		go.type = 'button';
@@ -274,8 +309,8 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextS
 		for (const button of keepButtons) button.hidden = true;
 		const request = summary.request || undefined;
 		try {
-			const account = await readContextTexts(ask, summary.sessionId, request, undefined, (read, total) => (keepSay.textContent = t(s.inspectKeepReading, { read, total })));
-			const standing = await readSources(ask, summary.sessionId, request).catch(() => null);
+			const account = await readContextTexts(ask, summary.sessionId, request, where, (read, total) => (keepSay.textContent = t(s.inspectKeepReading, { read, total })));
+			const standing = await readSources(ask, summary.sessionId, request, where).catch(() => null);
 			const when = new Date();
 			const words: KeptWords = {
 				title: s.inspectTitle,
@@ -303,6 +338,10 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextS
 				state: (state) => s[`inspectState_${state}`],
 				fingerprint: s.inspectKeptFingerprint,
 				inOrder: s.inspectKeptInOrder,
+				subagent: s.inspectSubagent,
+				subagents: s.inspectKeptSubagents,
+				subagentsApart: s.inspectKeptSubagentsApart,
+				requests: s.inspectKeptRequests,
 				notReadable: s.inspectLocked,
 				sealed: s.inspectSealed,
 				truncated: s.inspectKeptTruncated,
@@ -314,7 +353,7 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextS
 			const url = URL.createObjectURL(new Blob([body], { type: format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8' }));
 			const link = h('a', '');
 			link.href = url;
-			link.download = `context-${summary.sessionId.slice(0, 8)}-${when.toISOString().slice(0, 10)}.${format}`;
+			link.download = `context-${summary.sessionId.slice(0, 8)}${summary.subagent ? `-${summary.subagent.id.slice(0, 8)}` : ''}-${when.toISOString().slice(0, 10)}.${format}`;
 			link.click();
 			setTimeout(() => URL.revokeObjectURL(url), 10_000);
 			keepSay.textContent = s.inspectKeep;
@@ -328,6 +367,18 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextS
 
 	const out: HTMLElement[] = [evidence, sum, limits, field, results, lists];
 	if (bare) out.splice(3, 0, bare);
+	// A subagent's account: whose it is, that this page reads only its task, and the way back.
+	if (summary.subagent) {
+		const unfound = summary.subagent.builtin === false && summary.items.some((item) => item.kind === 'system_prompt' && item.author === 'unknown');
+		out.unshift(
+			h(
+				'div',
+				'c-inspect-within',
+				h('p', '', h('strong', '', t(s.inspectSubagentWithin, { name: subagentName(summary.subagent) })), summary.full ? '' : ` ${s.inspectSubagentClosed}`, unfound ? ` ${t(s.inspectSubagentTypeUnfound, { type: summary.subagent.type, agent })}` : ''),
+				backButton(s.inspectSubagentBack, o.back),
+			),
+		);
+	}
 	// The place picked in the conversation: what came in there and the chat does not show.
 	if (focus) {
 		const ids = new Set(focus.ids);
@@ -339,7 +390,34 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextS
 	if (toLook.length) lists.append(h('section', 'c-inspect-flagged', h('h3', '', t(s.inspectFlagged, { n: toLook.length })), ...rows(toLook, true)));
 	// Items whose findings are all in sources the person looked at: told, folded.
 	const settled = lookedOver(summary.items);
-	if (!toLook.length) lists.append(note(settled.length ? s.inspectNothingLeft : s.inspectNothingFlagged));
+	const started = summary.subagents ?? [];
+	const inStarted = inSubagents(started);
+	if (!toLook.length) lists.append(note(inStarted.items ? t(s.inspectSubagentsOnly, { n: inStarted.items }) : settled.length ? s.inspectNothingLeft : s.inspectNothingFlagged));
+	// The subagents the conversation started: what each was given is an account of its own.
+	if (started.length) {
+		const section = h('section', 'c-inspect-flagged c-inspect-subagents', h('h3', '', t(started.length === 1 ? s.inspectSubagentsOne : s.inspectSubagents, { n: started.length })), h('p', 'c-inspect-note', s.inspectSubagentsAbout));
+		for (const one of subagentsInOrder(started)) {
+			const button = h('button', 'c-inspect-subagent');
+			button.type = 'button';
+			button.disabled = !one.requests;
+			const about = [one.type || s.inspectSubagent, one.depth > 1 ? s.inspectSubagentNested : '', one.finished === false ? s.inspectSubagentUnfinished : ''].filter(Boolean).join(' · ');
+			button.append(
+				h('span', 'c-inspect-kind', about),
+				h('span', 'c-inspect-name', one.description || one.id),
+				h('span', 'c-inspect-size', one.tokens === undefined ? '' : shortCount(one.tokens)),
+				h('span', 'c-inspect-under', one.requests ? t(one.requests === 1 ? s.inspectSubagentRequestsOne : s.inspectSubagentRequests, { n: one.requests }) : t(s.inspectSubagentUnrecorded, { agent })),
+			);
+			const count = (one.review ?? 0) + (one.danger ?? 0);
+			if (count) {
+				const flag = h('span', 'c-inspect-flag', t(s.inspectFlagged, { n: count }));
+				flag.dataset.level = one.danger ? 'danger' : 'review';
+				button.append(flag);
+			}
+			button.addEventListener('click', () => o.enter(one));
+			section.append(button);
+		}
+		lists.append(section);
+	}
 	if (settled.length) lists.append(h('details', 'c-inspect-settled', h('summary', '', icon('check', { size: 13 }), t(s.inspectLookedOver, { n: settled.length })), ...rows(settled, true)));
 	for (const author of AUTHORS) {
 		const a = summary.authors.find((x) => x.author === author);

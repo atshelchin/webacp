@@ -170,6 +170,10 @@ pub enum Cmd {
         /// it is now
         #[arg(long)]
         review: Option<String>,
+        /// With --app: answer for a subagent the conversation started (its
+        /// id, as the conversation's answer lists it) instead
+        #[arg(long)]
+        subagent: Option<String>,
     },
     /// MCP stdio bridge to the local endpoint (started by agents, not people)
     #[command(hide = true)]

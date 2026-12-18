@@ -5,6 +5,8 @@
 	// the device's rules found in it, and the standing sources (each skill,
 	// file, MCP server) with which of them the person has looked at. A page
 	// that may manage the computer can also look at another app's conversation.
+	// A subagent the conversation started is an account of its own: what it
+	// read never came back to the conversation, so it is looked at by itself.
 	// Words can be looked for in every text, the whole account kept as a file,
 	// and the conversation gone on with in a session that starts without what
 	// is installed for the agent.
@@ -28,6 +30,7 @@
 		type ContextSummary,
 		diffLines,
 		flagged,
+		inSubagents,
 		lookedOver,
 		type KeptWords,
 		keptMarkdown,
@@ -48,6 +51,8 @@
 		shortCount,
 		spoken,
 		stretches,
+		type Subagent,
+		subagentsInOrder,
 		timeline,
 		worst
 	} from '../../../../../clients/ts/context.ts';
@@ -78,6 +83,8 @@
 	let marking = $state(false);
 	/** Another app's conversation, looked at from a page that may manage the computer. */
 	let elsewhere = $state<{ app: string; label: string; sessionId: string; title: string } | null>(null);
+	/** A subagent of the conversation, looked at instead of the conversation itself. */
+	let within = $state<Subagent | null>(null);
 	let browsing = $state(false);
 	let apps = $state<AuditedApp[] | null>(null);
 	let browsed = $state<AuditedApp | null>(null);
@@ -113,7 +120,7 @@
 		else if (!chat.items.length) known = '';
 	});
 	const session = $derived(elsewhere?.sessionId ?? (chat.conversation || (chat.items.length ? known : '')));
-	const where = $derived(elsewhere ? { app: elsewhere.app } : undefined);
+	const where = $derived(elsewhere || within ? { app: elsewhere?.app, subagent: within?.id } : undefined);
 	const supported = $derived(!!chat.info?.features?.includes('context'));
 	const online = $derived(chat.status === 'online');
 	const agentName = $derived(
@@ -124,12 +131,17 @@
 	const ask = (method: string, params: Record<string, unknown>) => chat.conn!.request(method, params);
 	// The mark on the way in follows what is read and marked here (for this conversation, not another app's).
 	$effect(() => {
-		if (sources && !elsewhere) onsince?.(since);
+		if (sources && !elsewhere && !within) onsince?.(since);
 	});
 	// With the answer to the request: where the conversation stands now.
 	const total = $derived((summary?.tokens.input ?? 0) + (summary?.tokens.answer ?? 0));
 	const mine = $derived((summary?.authors ?? []).filter((a) => spoken(a.author)).reduce((n, a) => n + a.tokens, 0));
 	const toLook = $derived(summary ? flagged(summary.items) : []);
+	// The subagents the conversation started, those with something to look at first.
+	const started = $derived(summary?.subagents ? subagentsInOrder(summary.subagents) : []);
+	const inStarted = $derived(inSubagents(summary?.subagents));
+	const toLookWorst = $derived(inStarted.worst === 'danger' ? 'danger' : (worst(toLook.flatMap((i) => i.findings)) ?? inStarted.worst));
+	const subagentName = (one: Subagent) => [one.type, one.description].filter(Boolean).join(' · ') || one.id;
 	// Items whose findings are all in sources the person looked at: told, further down, folded.
 	const settled = $derived(summary ? lookedOver(summary.items) : []);
 	let showSettled = $state(false);
@@ -138,12 +150,12 @@
 	/** Whether "mark all" would mark any: it leaves out those a rule found something in. */
 	const markable = $derived(!!sources?.sources.some((source) => source.state !== 'reviewed' && !worst(source.findings)));
 	// A place picked in the conversation: what came in there, and nothing else.
-	const here = $derived(focus && summary && at === undefined ? new Set(focus.ids) : null);
+	const here = $derived(focus && summary && at === undefined && !within ? new Set(focus.ids) : null);
 	const groups = $derived(!summary ? [] : here ? timeline(summary.items.filter((item) => here.has(item.id))) : timeline(summary.items, { only, unseen: unseen && !only }));
 	const wanted = $derived(query.trim());
 	const looking = $derived(Array.from(wanted).length >= SEARCH_MIN);
 	/** Whether this conversation can be gone on with bare (it was not started so). */
-	const canGoBare = $derived(!elsewhere && !summary?.bare && chat.lifecycle.canGoBare);
+	const canGoBare = $derived(!elsewhere && !within && !summary?.bare && chat.lifecycle.canGoBare);
 	const byAuthor = $derived.by(() => {
 		const map = new Map<Author, ContextItem[]>();
 		for (const item of summary?.items ?? []) {
@@ -186,15 +198,23 @@
 		}
 	}
 
-	// Read when the conversation, the request looked at or the connection changes.
+	// Read when the conversation, the account of it, the request looked at or
+	// the connection changes.
 	$effect(() => {
 		void session;
+		void within;
 		void at;
 		if (supported && online) void load();
 	});
-	// Another conversation: nothing of this one applies.
+	// Another conversation: its subagents are not this one's.
 	$effect(() => {
 		void session;
+		within = null;
+	});
+	// Another conversation, or another account of it: nothing of this one applies.
+	$effect(() => {
+		void session;
+		void within;
 		summary = null;
 		sources = null;
 		at = undefined;
@@ -207,6 +227,7 @@
 	// A place picked in the conversation: its items, in order.
 	$effect(() => {
 		if (!focus) return;
+		within = null;
 		tab = 'timeline';
 		query = '';
 		at = undefined;
@@ -352,6 +373,19 @@
 		browsing = false;
 		tab = 'overview';
 	}
+	/** Look at what a subagent was given, instead of the conversation. */
+	function enter(one: Subagent) {
+		within = one;
+		tab = 'overview';
+	}
+	/** The subagent an item is the call or the report of: as the account lists
+	 * it, or (in a subagent's own account, which lists none) by its id alone. */
+	function subagentOf(item: ContextItem): { one: Subagent; recorded: boolean } | null {
+		if (!item.subagent) return null;
+		const listed = summary?.subagents?.find((one) => one.id === item.subagent);
+		if (listed) return { one: listed, recorded: listed.requests > 0 };
+		return { one: { id: item.subagent, type: '', builtin: null, description: '', depth: 2, finished: null }, recorded: true };
+	}
 	/** Keep the whole account as a file: a document to read, or the data. */
 	async function keep(format: 'md' | 'json') {
 		if (!summary || keeping || !chat.conn) return;
@@ -383,7 +417,7 @@
 			const url = URL.createObjectURL(new Blob([body], { type: format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8' }));
 			const link = document.createElement('a');
 			link.href = url;
-			link.download = `context-${session.slice(0, 8)}-${when.toISOString().slice(0, 10)}.${format}`;
+			link.download = `context-${session.slice(0, 8)}${within ? `-${within.id.slice(0, 8)}` : ''}-${when.toISOString().slice(0, 10)}.${format}`;
 			link.click();
 			setTimeout(() => URL.revokeObjectURL(url), 10_000);
 		} catch (e) {
@@ -487,6 +521,15 @@
 			<button type="button" class="demo-link" onclick={() => (elsewhere = null)}>{t.backToMine}</button>
 		</p>
 	{/if}
+	{#if within}
+		<p class="elsewhere within">
+			<span>{t.subagents.within(subagentName(summary?.subagent ?? within))}</span>
+			<button type="button" class="demo-link" onclick={() => (within = null)}>{t.subagents.back}</button>
+		</p>
+		{#if summary?.subagent?.builtin === false && summary.items.some((item) => item.kind === 'system_prompt' && item.author === 'unknown')}
+			<p class="note small unfound">{t.subagents.typeUnfound(summary.subagent.type, agentName)}</p>
+		{/if}
+	{/if}
 	{#if !supported}
 		<p class="note">{chat.info ? t.unsupported : t.offline}</p>
 	{:else if !session}
@@ -558,7 +601,7 @@
 		{:else}
 		<div class="tabs" role="tablist">
 			<button type="button" role="tab" aria-selected={tab === 'overview'} class:on={tab === 'overview'} onclick={() => (tab = 'overview')}>
-				{t.tabOverview}{#if toLook.length}<span class="pill {worst(toLook.flatMap((i) => i.findings))}">{toLook.length}</span>{/if}
+				{t.tabOverview}{#if toLook.length + inStarted.items}<span class="pill {toLookWorst}">{toLook.length + inStarted.items}</span>{/if}
 			</button>
 			<button type="button" role="tab" aria-selected={tab === 'timeline'} class:on={tab === 'timeline'} onclick={() => (tab = 'timeline')}>{t.tabTimeline}</button>
 			<button type="button" role="tab" aria-selected={tab === 'sources'} class:on={tab === 'sources'} onclick={() => (tab = 'sources')}>
@@ -573,6 +616,8 @@
 						<h3>{t.flagged(toLook.length)}</h3>
 						{#each toLook as item (item.id)}{@render row(item, true)}{/each}
 					</section>
+				{:else if !only && inStarted.items}
+					<p class="note small">{t.subagents.flaggedOnly(inStarted.items)}</p>
 				{:else if !only}
 					<p class="note small">{settled.length ? t.nothingLeft : t.nothingFlagged}</p>
 				{/if}
@@ -582,6 +627,28 @@
 							<Icon name="check" size={13} /><span>{t.lookedOver(settled.length)}</span>
 						</button>
 						{#if showSettled}{#each settled as item (item.id)}{@render row(item, true)}{/each}{/if}
+					</section>
+				{/if}
+				{#if started.length && !only}
+					<section class="subagents">
+						<h3>{t.subagents.head(started.length)}{#if inStarted.items}<span class="pill {inStarted.worst}">{t.subagents.flagged(inStarted.items)}</span>{/if}</h3>
+						<p class="subagents-about">{t.subagents.about}</p>
+						{#each started as one (one.id)}
+							<button type="button" class="row" disabled={!one.requests} onclick={() => enter(one)}>
+								<span class="gutter k-subagent" aria-hidden="true"></span>
+								<span class="row-text">
+									<span class="row-kind">
+										<span>{one.type || t.subagents.one}</span>{#if one.builtin === false}<span class="then">{t.subagents.installedType}</span>{/if}{#if one.depth > 1}<span class="then faint">{t.subagents.nested}</span>{/if}{#if one.finished === false}<span class="then faint">{t.subagents.unfinished}</span>{/if}
+									</span>
+									<span class="row-title">{one.description || one.id}</span>
+									<span class="row-under">{one.requests ? t.subagents.requests(one.requests) : t.subagents.unrecorded(agentName)}</span>
+								</span>
+								<span class="row-side">
+									{#if one.tokens !== undefined}<span class="num">{shortCount(one.tokens)}</span>{/if}
+									{#if one.danger}<span class="pill danger">{one.danger}</span>{:else if one.review}<span class="pill review">{one.review}</span>{/if}
+								</span>
+							</button>
+						{/each}
 					</section>
 				{/if}
 				{#each AUTHORS as author (author)}
@@ -709,6 +776,18 @@
 					<dt>{t.size}</dt>
 					<dd class="num">{t.tokens(shortCount(item.tokens))} · {t.bytes(item.bytes.toLocaleString())}</dd>
 				</dl>
+
+				{#if subagentOf(item)}
+					{@const of = subagentOf(item)!}
+					<div class="apart">
+						<p>{item.kind === 'tool_result' ? t.subagents.reportNote : t.subagents.callNote}</p>
+						{#if of.recorded}
+							<button type="button" class="secondary" onclick={() => enter(of.one)}>{t.subagents.open}</button>
+						{:else}
+							<p class="faint">{t.subagents.unrecorded(agentName)}</p>
+						{/if}
+					</div>
+				{/if}
 
 				{#each detail?.findings ?? [] as finding, i (i)}
 					{@const rule = t.rules[finding.rule]}
@@ -1063,6 +1142,15 @@
 	.secondary:disabled { opacity: 0.5; cursor: default; }
 	.elsewhere { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin: 0 18px 8px; padding: 7px 11px; border-radius: 8px; background: var(--accent-soft); font-size: 12.5px; }
 	.elsewhere .demo-link { color: var(--accent); }
+	.unfound { margin: 0 18px 8px; }
+	.subagents { margin: 8px 2px; padding: 8px 4px 4px; border: 1px solid var(--line); border-radius: 10px; }
+	.subagents h3 { display: flex; align-items: center; gap: 8px; padding: 0 8px 2px; }
+	.subagents-about { margin: 0; padding: 0 8px 6px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+	.subagents .row:disabled { opacity: 0.6; cursor: default; }
+	.k-subagent { background: var(--line-strong); }
+	.apart { margin: 12px 0; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+	.apart p { margin: 0 0 8px; }
+	.apart p:last-child { margin-bottom: 0; }
 	.standing { margin: 8px 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; line-height: 1.5; }
 	.standing.since { border-color: var(--warn); }
 	.standing p { margin: 0 0 8px; }
