@@ -222,14 +222,14 @@
 			</div>
 			<div class="other-ways">
 				<p class="other-title">{t.otherWays}</p>
-				<button type="button" class="way" onclick={() => chat.signInWithWallet()} disabled={chat.signingIn}>
+				<button type="button" class="way" onclick={() => chat.signInWithWallet()} disabled={chat.signingIn} aria-label={chat.signingIn ? t.walletWaiting : t.walletBtn} aria-describedby="way-wallet">
 					<Icon name="key" size={18} />
-					<span class="way-text"><strong>{chat.signingIn ? t.walletWaiting : t.walletBtn}</strong><small>{t.walletRowHint}</small></span>
+					<span class="way-text"><strong>{chat.signingIn ? t.walletWaiting : t.walletBtn}</strong><small id="way-wallet">{t.walletRowHint}</small></span>
 					<Icon name="chevron-right" size={16} />
 				</button>
-				<button type="button" class="way" disabled={chat.signingIn} onclick={() => (scanning = true)}>
+				<button type="button" class="way" disabled={chat.signingIn} onclick={() => (scanning = true)} aria-label={t.scanBtn} aria-describedby="way-scan">
 					<Icon name="scan" size={18} />
-					<span class="way-text"><strong>{t.scanBtn}</strong><small>{t.scanHint}</small></span>
+					<span class="way-text"><strong>{t.scanBtn}</strong><small id="way-scan">{t.scanHint}</small></span>
 					<Icon name="chevron-right" size={16} />
 				</button>
 			</div>

@@ -190,7 +190,7 @@
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape' && actionsFor) { e.preventDefault(); actionsFor = null; } }} />
 
-<aside class="sidebar" class:resizing class:touch in:drawer|global={{ on: overlay() }} out:drawer|global={{ on: overlay(), out: true }}>
+<aside class="sidebar" class:resizing class:touch in:drawer={{ on: overlay() }} out:drawer={{ on: overlay(), out: true }}>
 	<div class="top">
 		<div class="brand-row">
 			<a class="brand" href="/"><LogoMark size={20} /><span>webacp</span></a>
