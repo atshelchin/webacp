@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { lang, ui } from '#lib/i18n.ts';
+	import Icon from './Icon.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	import type { Proposal } from '../coach/loop.ts';
 
@@ -22,9 +23,9 @@
 <!-- The parent keys this review by its text. An edit closes the previous
      review. Mount the full document only when the person wants to see it. -->
 <details class="proposal" bind:open>
-	<summary>
-		<strong>{t.prefix}: {proposal.title}</strong>
-		{#if !open && proposal.why}<span>{proposal.why}</span>{/if}
+	<summary title={proposal.why ?? ''}>
+		<span class="chev"><Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} /></span>
+		<span class="name"><span class="tag">{t.prefix}</span>{proposal.title}</span>
 	</summary>
 	{#if open}
 		<div class="body">{proposal.text || proposal.changes || proposal.evidence || proposal.why || ''}</div>
@@ -42,19 +43,50 @@
 	}
 	summary {
 		cursor: pointer;
-		padding: 4px 0;
+		list-style: none;
+		display: flex;
+		align-items: flex-start;
+		gap: 4px;
+		padding: 2px 0;
+		line-height: 1.4;
 	}
-	summary strong {
+	@media (hover: none) and (pointer: coarse) {
+		summary {
+			padding: 10px 0;
+		}
+	}
+	summary::-webkit-details-marker {
+		display: none;
+	}
+	.chev {
+		flex: none;
+		display: inline-flex;
+		height: 1.4em;
+		align-items: center;
+		color: var(--muted);
+	}
+	.name {
+		min-width: 0;
 		font-weight: 550;
 	}
-	summary span {
+	.proposal:not([open]) .name {
 		display: -webkit-box;
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
-		color: var(--muted);
-		margin-top: 3px;
+	}
+	.tag {
+		display: inline-block;
+		margin-right: 6px;
+		padding: 0 5px;
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--accent) 12%, transparent);
+		color: var(--accent);
+		font-size: 11px;
+		font-weight: 600;
+		line-height: 17px;
+		vertical-align: 1px;
 	}
 	.body {
 		white-space: pre-wrap;

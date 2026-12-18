@@ -155,6 +155,25 @@
 			return hay.includes(q);
 		});
 	});
+	/** Goals and proposals: a group at the top of the list, closed until the person opens it. */
+	let loopOpen = $state(localStorage.getItem('webacp.goalsOpen') === '1');
+	function toggleLoop() {
+		loopOpen = !loopOpen;
+		localStorage.setItem('webacp.goalsOpen', loopOpen ? '1' : '0');
+	}
+	const openProposals = $derived(chat.proposals.filter((p) => p.status === 'open'));
+	const showLoop = $derived(chat.inAppFolder && !filterQuery.trim() && !!(chat.s.loopWarning || chat.goals.length || openProposals.length));
+	/** What waits on the person: steps that are theirs, proposals to answer, a goal due a recheck. */
+	const needs = $derived(chat.goals.reduce((n, g) => n + g.waiting.length + (g.recheck?.due ? 1 : 0), 0) + openProposals.length);
+	/** A row's second line only says what sets it apart: the agent most conversations use is not news. */
+	const varies = $derived.by(() => {
+		const count = new Map<string, number>();
+		for (const h of chat.history) count.set(h.agentName ?? '', (count.get(h.agentName ?? '') ?? 0) + 1);
+		const usual = [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+		const dirs = new Set(chat.history.map((h) => (h.record ? '' : (h.cwd ?? ''))));
+		const kept = new Set(chat.history.map((h) => !!h.record));
+		return { agent: (name?: string) => !!name && name !== usual, dir: dirs.size > 1, kept: kept.size > 1 };
+	});
 	const groups = $derived.by(() => {
 		const { pinned, rest } = splitPinnedHistory(filteredHistory, pinnedIds);
 		const dated = groupHistory(rest, Date.now(), {
@@ -203,35 +222,41 @@
 		{/if}
 	</div>
 
-	{#if chat.inAppFolder && (chat.s.loopWarning || chat.goals.length || chat.proposals.some((p) => p.status === 'open'))}
-		<section class="loop" aria-label={t.goalsLabel}>
-			{#if chat.s.loopWarning}
-				<div class="warning" role="status">
-					{chat.s.loopWarning}
-					<button type="button" class="link demo-link" disabled={refreshing || chat.status !== 'online'} onclick={refresh}>{refreshing ? t.refreshing : t.refresh}</button>
-				</div>
-			{/if}
-			{#each chat.goals as goal (goal.file)}
-				<div class="goal">
-					<div class="goal-head">
-						<span class="goal-title demo-truncate" title={goal.doneWhen ?? ''}>{goal.title}</span>
-						{#if goal.steps.total}<span class="count" title={t.stepsVerified}>{goal.steps.verified}/{goal.steps.total}</span>{/if}
-					</div>
-					{#if goal.kind}<div class="line kind" title={goal.feedback ?? ''}>{goal.kind}</div>{/if}
-					{#each goal.waiting as step}<div class="line waiting">{t.yourTurn(step)}</div>{/each}
-					{#each goal.toVerify as step}<div class="line verify">{t.toCheck(step)}</div>{/each}
-					{#if goal.recheck?.due}<div class="line due">{t.recheck(goal.recheck.text.replace(/^\d{4}-\d{2}-\d{2}\s*/, ''))}</div>{/if}
-				</div>
-			{/each}
-			{#each chat.proposals.filter((p) => p.status === 'open') as proposal (proposal.file)}
-				{#key proposal.text}
-					<ProposalReview {chat} {proposal} />
-				{/key}
-			{/each}
-		</section>
-	{/if}
-
 	<nav class="history" aria-label={t.navLabel}>
+		{#if showLoop}
+			<button type="button" class="group group-toggle" aria-expanded={loopOpen} onclick={toggleLoop}>
+				<Icon name={loopOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+				<span class="group-name">{t.goalsGroup}</span>
+				{#if chat.s.loopWarning}<span class="warn-dot" title={chat.s.loopWarning}></span>{/if}
+				{#if needs}<span class="needs" title={t.needsYou(needs)}>{needs}</span>{/if}
+			</button>
+			{#if loopOpen}
+				<section class="loop" aria-label={t.goalsLabel}>
+					{#if chat.s.loopWarning}
+						<div class="warning" role="status">
+							{chat.s.loopWarning}
+							<button type="button" class="link demo-link" disabled={refreshing || chat.status !== 'online'} onclick={refresh}>{refreshing ? t.refreshing : t.refresh}</button>
+						</div>
+					{/if}
+					{#each chat.goals as goal (goal.file)}
+						<div class="goal">
+							<div class="goal-head">
+								<span class="goal-title demo-truncate" title={[goal.title, goal.kind, goal.doneWhen].filter(Boolean).join('\n')}>{goal.title}</span>
+								{#if goal.steps.total}<span class="count" title={t.stepsVerified}>{goal.steps.verified}/{goal.steps.total}</span>{/if}
+							</div>
+							{#each goal.waiting as step}<div class="line waiting" title={step}>{t.yourTurn(step)}</div>{/each}
+							{#each goal.toVerify as step}<div class="line verify" title={step}>{t.toCheck(step)}</div>{/each}
+							{#if goal.recheck?.due}<div class="line due">{t.recheck(goal.recheck.text.replace(/^\d{4}-\d{2}-\d{2}\s*/, ''))}</div>{/if}
+						</div>
+					{/each}
+					{#each openProposals as proposal (proposal.file)}
+						{#key proposal.text}
+							<ProposalReview {chat} {proposal} />
+						{/key}
+					{/each}
+				</section>
+			{/if}
+		{/if}
 		{#each groups as group (group.label)}
 			<div class="group">{group.label}</div>
 			{#each group.entries as entry (entry.sessionId)}
@@ -250,9 +275,9 @@
 							onpointerdown={(e) => pressStart(entry, e)} onpointerup={pressEnd} onpointercancel={pressEnd} onpointerleave={pressEnd} oncontextmenu={(e) => touch && e.preventDefault()} title="{fullTitle}{'\n'}{[entry.agentName, entry.record ? t.keptInAppFolder : entry.cwd].filter(Boolean).join(' · ')}"
 							><span class="entry-top"
 								>{#if live}<span class="live {live}" title={live === 'waiting' ? t.liveWaiting : live === 'busy' ? t.liveBusy : t.liveRunning}></span>{/if}<span class="entry-title demo-truncate">{fullTitle}</span></span
-							><span class="entry-sub"
-								>{#if entry.record}<span class="kept"><Icon name="data" size={11} /></span>{/if}{#if entry.agentName}<span class="agent-tag demo-truncate">{entry.agentName}</span>{/if}{#if dirName}<span class="dir-tag demo-truncate">· {dirName}</span>{/if}{#if pinned}<span class="pin-mark" aria-hidden="true"><Icon name="pin" size={10} /></span>{/if}</span
-							></button
+							>{#if (varies.agent(entry.agentName)) || (varies.dir && dirName) || (varies.kept && entry.record)}<span class="entry-sub"
+								>{#if varies.kept && entry.record}<span class="kept"><Icon name="data" size={11} /></span>{/if}{#if varies.agent(entry.agentName)}<span class="agent-tag demo-truncate">{entry.agentName}</span>{/if}{#if varies.dir && dirName}<span class="dir-tag demo-truncate">{varies.agent(entry.agentName) ? '· ' : ''}{dirName}</span>{/if}</span
+							>{/if}</button
 						>
 						{#if touch}
 							<button type="button" class="row-more" onclick={() => (actionsFor = entry)} aria-label={t.moreLabel(fullTitle)} aria-haspopup="dialog"><span aria-hidden="true">⋯</span></button>
@@ -561,24 +586,62 @@
 	.dir-tag {
 		min-width: 0;
 	}
-	.pin-mark {
-		display: inline-flex;
+	.group-toggle {
+		all: unset;
+		box-sizing: border-box;
+		width: 100%;
+		display: flex;
 		align-items: center;
-		color: var(--accent);
-		flex: none;
+		gap: 5px;
+		font-family: var(--mono);
+		font-size: 12px;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--muted);
+		padding: 8px 8px 6px;
+		font-weight: 600;
+		cursor: pointer;
+		border-radius: 6px;
+	}
+	.group-toggle:hover {
+		color: var(--text);
+	}
+	.group-toggle:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+	.group-name {
+		flex: 1;
+		min-width: 0;
+	}
+	.needs {
+		min-width: 18px;
+		height: 18px;
+		box-sizing: border-box;
+		padding: 0 5px;
+		border-radius: 9px;
+		background: var(--accent);
+		color: #fff;
+		font-size: 11px;
+		line-height: 18px;
+		text-align: center;
+		letter-spacing: 0;
+		font-variant-numeric: tabular-nums;
+	}
+	.warn-dot {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--warn);
 	}
 	.loop {
-		margin: 4px 4px 8px;
-		padding: 10px;
-		border: 1px solid var(--line);
-		border-radius: 8px;
-		background: var(--card);
+		margin: 0 4px 4px;
+		padding: 4px 4px 4px 9px;
+		border-left: 2px solid var(--line);
 		display: flex;
 		flex-direction: column;
-		gap: 10px;
+		gap: 9px;
 		font-size: 13px;
-		max-height: 40vh;
-		overflow-y: auto;
 	}
 	.goal-head {
 		display: flex;
@@ -605,8 +668,8 @@
 		font-size: 12.5px;
 		margin-top: 3px;
 		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
+		-webkit-line-clamp: 1;
+		line-clamp: 1;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}
@@ -748,6 +811,10 @@
 	.sidebar.touch .entry-title {
 		font-size: 15px;
 	}
+	.sidebar.touch .group-toggle {
+		min-height: 44px;
+		font-size: 13px;
+	}
 	.sidebar.touch .new,
 	.sidebar.touch .search-row {
 		min-height: 44px;
@@ -866,9 +933,6 @@
 		.history {
 			flex: none;
 			overflow: visible;
-		}
-		.loop {
-			max-height: none;
 		}
 	}
 	/* Asked once, quietly, under the list: a line with "Turn on" and ×. */
