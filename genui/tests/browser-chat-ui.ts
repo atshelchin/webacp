@@ -733,6 +733,49 @@ if (params.has('narrow')) {
 		});
 	}
 
+	test('settings: a download’s progress moves its bar in place; a voice picker keeps its focus meanwhile', async () => {
+		await until(() => c().status.peek() === 'online' && p.hub.info.peek(), 'online');
+		const hub = p.hub as unknown as HubImpl;
+		const info = hub.info.peek()!;
+		const before = hub.computerSpeech.peek();
+		hub.info.set({ ...info, speech: { ...(info.speech ?? {}), engine: 'webacp-speech' } } as typeof info);
+		hub.computerSpeech.set({
+			languages: [
+				{ code: 'zh', name: '普通话', installed: true, download: 0, voice: 'a:1', recognizer: 'R', own: true, voices: [{ id: 'a:1', name: 'One', model: 'A' }, { id: 'a:2', name: 'Two', model: 'A' }] },
+				{ code: 'ru', name: 'Русский', installed: false, download: 1e9, voice: '', recognizer: '', own: false, voices: [] },
+			],
+			installing: [{ lang: 'ru', done: 100, total: 1000 }],
+		});
+		const dialog = () => $<HTMLDialogElement>('dialog.c-settings[open]');
+		try {
+			$$<HTMLButtonElement>('.c-side-row').find((b) => b.textContent === s.settings)!.click();
+			const settings = (await until(dialog, 'settings opened', 3000))!;
+			const fold = $<HTMLDetailsElement>('.c-speech', settings)!;
+			assert(fold && !fold.hidden, 'the computer’s languages are listed');
+			fold.open = true;
+			const [zh, ru] = $$('.c-speech-lang', fold);
+			const bar = $<HTMLElement>('.c-speech-bar', ru)!;
+			assert(bar.style.width === '10%', `bar at ${bar.style.width}`);
+			const picker = $<HTMLSelectElement>('select', zh)!;
+			await until(() => (picker.focus(), document.activeElement === picker), 'the picker takes focus once its fold is open', 2000);
+			hub.speechProgress({ lang: 'ru', done: 600, total: 1000 });
+			await tick();
+			const [zh2, ru2] = $$('.c-speech-lang', fold);
+			assert(zh2 === zh && ru2 === ru && $('.c-speech-bar', ru2) === bar, 'the rows are kept');
+			assert((bar.style.width as string) === '60%' && ru.textContent!.includes('60%'), `bar moved to ${bar.style.width}`);
+			assert(document.activeElement === picker, 'the picker keeps its focus');
+			picker.value = 'a:2';
+			picker.dispatchEvent(new Event('change'));
+			await tick();
+			assert($$('.c-speech-lang', fold)[0] === zh && document.activeElement === picker, 'picking a voice keeps the row and its focus');
+		} finally {
+			dialog()?.close();
+			await until(() => !$('.c-settings'), 'settings closed');
+			hub.info.set(info);
+			hub.computerSpeech.set(before);
+		}
+	});
+
 	test('narrow viewport (390 px iframe): the sidebar is a drawer, closes after a pick; the "+" sheet replaces the chips', async () => {
 		let result: any = null;
 		addEventListener('message', (e) => {

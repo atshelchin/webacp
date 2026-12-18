@@ -2,7 +2,7 @@
 // with its voice (an accent, a speaker: grouped by model) and a sample to listen to, the
 // recogniser it uses; each language not installed with its download size and a Download that
 // shows the computer's progress. All of it runs on the computer; nothing comes into this browser.
-import { type ComputerSpeech, type SpeechLanguage, voicesByModel } from '../chat/computer-speech.ts';
+import { type ComputerSpeech, type SpeechInstall, type SpeechLanguage, voicesByModel } from '../chat/computer-speech.ts';
 import { t } from '../i18n/i18n.ts';
 import type { Ctx } from './context.ts';
 import { type Scope, h, icon } from './dom.ts';
@@ -21,6 +21,8 @@ const SAMPLES: Record<string, string> = {
 	ja: 'こんにちは、音声アシスタントです。今日は何を練習しましょうか？',
 	ko: '안녕하세요, 음성 도우미입니다. 오늘은 무엇을 연습할까요?',
 };
+
+const installingOf = (lang: SpeechLanguage, speech: ComputerSpeech) => speech.installing.find((i) => i.lang.split(',').includes(lang.code));
 
 const mb = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 
@@ -54,7 +56,14 @@ export function computerSpeechSettings(ctx: Ctx, scope: Scope): HTMLElement {
 		}
 	};
 
-	const row = (lang: SpeechLanguage, speech: ComputerSpeech): HTMLElement => {
+	/** A language's row; `progress` moves its download bar in place. */
+	interface Row {
+		li: HTMLElement;
+		progress?: (going: SpeechInstall) => void;
+	}
+	let rows = new Map<string, Row & { key: string }>();
+
+	const row = (lang: SpeechLanguage, speech: ComputerSpeech): Row => {
 		const name = h('div', 'c-speech-name', h('strong', '', lang.name));
 		if (lang.own) name.append(h('span', 'c-speech-tag', s.speechOwn));
 		const li = h('li', 'c-speech-lang', name);
@@ -86,18 +95,24 @@ export function computerSpeechSettings(ctx: Ctx, scope: Scope): HTMLElement {
 			play.addEventListener('click', () => void listen(lang, select.value, play));
 			li.append(h('div', 'c-speech-controls', h('span', 'g-field g-field-select c-pick c-speech-pick', select), play));
 			if (lang.recognizer) li.append(h('p', 'c-speech-note', t(s.speechRecognizer, { name: lang.recognizer })));
-			return li;
+			return { li };
 		}
-		const going = speech.installing.find((i) => i.lang.split(',').includes(lang.code));
+		const going = installingOf(lang, speech);
 		if (going) {
-			const pct = going.total ? Math.min(100, Math.round((going.done / going.total) * 100)) : 0;
-			const bar = h('div', 'c-speech-progress', h('div', 'c-speech-bar'), h('span', '', going.total ? `${pct}% · ${mb(going.done)} / ${mb(going.total)}` : s.speechStarting));
+			const fill = h('div', 'c-speech-bar');
+			const text = h('span');
+			const bar = h('div', 'c-speech-progress', fill, text);
 			bar.setAttribute('role', 'progressbar');
-			bar.setAttribute('aria-valuenow', String(pct));
 			bar.setAttribute('aria-label', t(s.speechGetting, { language: lang.name }));
-			(bar.firstElementChild as HTMLElement).style.width = `${pct}%`;
+			const progress = (now: SpeechInstall) => {
+				const pct = now.total ? Math.min(100, Math.round((now.done / now.total) * 100)) : 0;
+				text.textContent = now.total ? `${pct}% · ${mb(now.done)} / ${mb(now.total)}` : s.speechStarting;
+				bar.setAttribute('aria-valuenow', String(pct));
+				fill.style.width = `${pct}%`;
+			};
+			progress(going);
 			li.append(bar);
-			return li;
+			return { li, progress };
 		}
 		const get = h('button', 'g-button c-chip-btn', s.speechDownload);
 		get.type = 'button';
@@ -109,23 +124,38 @@ export function computerSpeechSettings(ctx: Ctx, scope: Scope): HTMLElement {
 			});
 		});
 		li.append(h('div', 'c-speech-controls', lang.download ? h('span', 'c-speech-size', mb(lang.download)) : '', get));
-		return li;
+		return { li };
 	};
 
 	scope.effect(() => {
 		const info = hub.info.get();
 		const speech = hub.computerSpeech.get();
-		hub.computerVoices.get();
 		fold.hidden = info?.speech?.engine !== 'webacp-speech';
 		if (fold.hidden) return;
 		if (!speech) {
 			count.textContent = '';
+			rows = new Map();
 			list.replaceChildren(h('li', 'c-set-text', s.speechAsking));
 			return;
 		}
 		const installed = speech.languages.filter((l) => l.installed).length;
 		count.textContent = t(s.speechInstalledCount, { n: installed });
-		list.replaceChildren(...speech.languages.map((l) => row(l, speech)));
+		// A row is made again only when what it shows changed: progress moves its bar in place, and
+		// a voice picker someone has open stays open while another language downloads (the voice picked
+		// is not part of it: the picker shows it already, and keeps its focus).
+		const next = new Map<string, Row & { key: string }>();
+		for (const l of speech.languages) {
+			const going = installingOf(l, speech);
+			const key = JSON.stringify([l, !!going]);
+			const kept = rows.get(l.code);
+			if (kept?.key === key) {
+				if (going) kept.progress?.(going);
+				next.set(l.code, kept);
+			} else next.set(l.code, { ...row(l, speech), key });
+		}
+		rows = next;
+		const order = [...next.values()].map((r) => r.li);
+		if (order.length !== list.children.length || order.some((li, i) => list.children[i] !== li)) list.replaceChildren(...order);
 	});
 	// Asked each time Settings opens (installs may have finished meanwhile).
 	void hub.loadComputerSpeech();
