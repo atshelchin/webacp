@@ -583,16 +583,31 @@ await runChatPage({
 		return `${scales.size} picture states; busy: ${busyWords}`;
 	});
 
-	await check('voice bar: a microphone with only digital silence says so after ~3 s', async () => {
+	await check('voice bar: a microphone with only digital silence says so after ~6 s (a quiet room under noise suppression is silence too)', async () => {
 		await T('T.silent(true)');
 		await press('.c-talk');
 		await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening', 8000);
-		await page.waitFor('T.text(".c-vb-status")?.startsWith("No sound from the microphone")', 'the hint', 6000);
+		await page.waitFor('T.text(".c-vb-status")?.startsWith("Nothing heard yet")', 'the hint', 9000);
 		await shot('desktop-light-voice-silent');
 		await press('.c-voice-end', 150);
 		await page.waitFor('T.visible(".c-voicebar") === 0', 'ended');
 		await T('T.silent(false)');
 		await page.waitFor('T.liveTracks() === 0', 'released', 3000);
+	});
+
+	await check('voice bar: once the microphone picked up anything, a silence later in the call is a quiet room, never "check the microphone"', async () => {
+		await press('.c-talk');
+		await page.waitFor('T.c().voice.conversation.peek()?.phase === "listening"', 'listening', 8000);
+		await new Promise((r) => setTimeout(r, 1000));
+		await T('T.silent(true)');
+		await new Promise((r) => setTimeout(r, 7500));
+		const words = await T<string>('T.text(".c-vb-status")');
+		assert(!words?.startsWith('Nothing heard yet'), words);
+		await press('.c-voice-end', 150);
+		await page.waitFor('T.visible(".c-voicebar") === 0', 'ended');
+		await T('T.silent(false)');
+		await page.waitFor('T.liveTracks() === 0', 'released', 3000);
+		return words;
 	});
 
 	await check('voice bubble: real peaks of the kept clip, play fills the bars and moves the time, pause; the button keeps its node when the transcript arrives; "not kept" is disabled', async () => {

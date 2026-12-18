@@ -228,6 +228,7 @@ export const zh: Strings = {
 	optionsBack: '返回',
 	optionsLoading: '正在加载…',
 	permissionsNoAsk: '执行前不再询问：{mode}',
+	voiceNothingHeard: '还没听到声音。如果你在说话，检查麦克风是否被静音。',
 	noMicSound: '麦克风没有声音。请检查选的是哪个麦克风，以及它是否被静音。',
 	files: '文件',
 	camera: '相机',

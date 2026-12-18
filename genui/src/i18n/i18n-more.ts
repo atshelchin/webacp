@@ -8,6 +8,7 @@ const more = {
 	discardRecording: 'Discard the recording',
 	sendRecording: 'Send the voice message',
 	preparingRecording: 'Preparing…',
+	voiceNothingHeard: 'Nothing heard yet. If you are talking, check that the microphone is not muted.',
 	noMicSound: 'No sound from the microphone. Check which one is selected and that it is not muted.',
 	voiceListening: 'Listening…',
 	voiceHeard: 'Pause to send automatically',

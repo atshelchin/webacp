@@ -12,6 +12,9 @@ import '../i18n/i18n-more.ts';
 const BARS = 48;
 /** A recording this long with nothing but digital silence: say so. */
 const SILENT_SECONDS = 3;
+/** A call says it has heard nothing only after this long, and only until the microphone has picked
+ * up anything at all: a phone's noise suppression makes a quiet room exact silence (Android). */
+const CALL_SILENT_SECONDS = 6;
 
 /** What the rows use of the composer. */
 export interface VoiceRowsCtx {
@@ -216,7 +219,8 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 		// Disabling Retry or hiding a button would drop focus on the body, losing Escape and M.
 		if (value && document.activeElement === button) (stage.hasAttribute('data-open') ? stage : voiceRow).focus({ preventScroll: true });
 		button[state] = value;
-		if (state === 'hidden' && button.parentElement?.classList.contains('c-call-ctl')) button.parentElement.hidden = value;
+		// Its place on the call screen stays, empty (the buttons beside it never move).
+		if (state === 'hidden' && button.parentElement?.classList.contains('c-call-ctl')) button.parentElement.toggleAttribute('data-empty', value);
 	}
 
 	// ---- What the agent asks while on the call (a permission): answered here, or aloud ----
@@ -262,6 +266,10 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 		raf = requestAnimationFrame(frame);
 		const live = cv.voice.live();
 		mic = mic * 0.7 + Math.min(1, live.mic * 2.2) * 0.3;
+		if (live.mic > 0.002 && !micProven) {
+			micProven = true;
+			bar.update();
+		}
 		out = out * 0.7 + live.out * 0.3;
 		const level = Math.max(mic, out).toFixed(3);
 		for (const el of [dockOrb, bigOrb]) el.style.setProperty('--l', level);
@@ -281,6 +289,8 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 
 	let timerSilent = 0;
 	let silent = false;
+	/** The microphone picked up something in this call: it works, whatever silence follows. */
+	let micProven = false;
 	/** When the agent's present piece of work (thinking, a tool) began; 0 when it is not working. */
 	let workingSince = 0;
 	const bar: VoiceBar = {
@@ -301,11 +311,11 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 			const heard = listening && !!st?.heard;
 			const partial = st?.partial ?? '';
 			const said = st?.said ?? '';
-			if (listening && !speaking && !heard && !busy && (st?.level ?? 0) < 0.001) {
+			if (listening && !micProven && !speaking && !heard && !busy && (st?.level ?? 0) < 0.001) {
 				timerSilent ||= window.setTimeout(() => {
 					silent = true;
 					bar.update();
-				}, SILENT_SECONDS * 1000);
+				}, CALL_SILENT_SECONDS * 1000);
 			} else if (timerSilent) {
 				clearTimeout(timerSilent);
 				timerSilent = 0;
@@ -356,7 +366,7 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 			} else if (cv.voice.needsChat.get()) {
 				state = s.voiceNeedsChat;
 			} else if (silent) {
-				state = s.noMicSound;
+				state = s.voiceNothingHeard;
 			}
 
 			if (look !== 'thinking') workingSince = 0;
