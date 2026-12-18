@@ -54,8 +54,30 @@ export class Connection extends ChatPart {
 	watchNetwork() {
 		const now = () => this.chat.status === 'closed' && this.chat.reconnecting && this.reconnect();
 		const { signal } = this.#events;
+		// Back on this page while WebACP's membership is missing (perhaps just bought in sub3's tab): ask the
+		// relay now, and go on with the computer once it lets the owner in.
+		let asking = false; // focus and visibilitychange come together: one question
+		const paid = async () => {
+			if (!this.chat.upgrade || asking) return;
+			asking = true;
+			try {
+				await this.chat.refreshAccount();
+				if (this.chat.upgrade && this.chat.accountState?.allowed) await this.chat.retryAfterUpgrade();
+			} finally {
+				asking = false;
+			}
+		};
 		window.addEventListener('online', now, { signal });
-		document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && now(), { signal });
+		window.addEventListener('focus', () => void paid(), { signal });
+		document.addEventListener(
+			'visibilitychange',
+			() => {
+				if (document.visibilityState !== 'visible') return;
+				now();
+				void paid();
+			},
+			{ signal }
+		);
 	}
 
 	disconnect() {

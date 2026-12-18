@@ -26,6 +26,9 @@ use crate::{device_stub, internal, json_body, json_error, now_ms};
 pub const TRIAL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// How long a membership answer from sub3 is reused.
 const ACCESS_TTL_MS: u64 = 5 * 60 * 1000;
+/// How long "not a member" is reused: short, so a membership just bought lets
+/// the owner in within moments (sub3 asks for 30–60 s, spec §2).
+const NON_MEMBER_TTL_MS: u64 = 30 * 1000;
 /// How long the sub3 signing keys are reused before asking again.
 const JWKS_TTL_MS: u64 = 10 * 60 * 1000;
 /// The least time between two downloads of the sub3 signing keys. A token
@@ -595,6 +598,7 @@ impl Account {
             .unwrap_or(ACCESS_TTL_MS);
         let now = now_ms();
         if cached.as_ref().is_some_and(|a| {
+            let ttl = if a.member { ttl } else { ttl.min(NON_MEMBER_TTL_MS) };
             now.saturating_sub(a.checked) < ttl
                 && a.until
                     .is_none_or(|until_s| until_s.saturating_mul(1000) > now)

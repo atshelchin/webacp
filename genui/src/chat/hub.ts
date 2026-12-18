@@ -320,13 +320,19 @@ export class HubImpl implements Hub {
 			}),
 		);
 		this.#stops.push(
-			env.onWindow('visible', () => this.visible.set(true)),
+			env.onWindow('visible', () => {
+				this.visible.set(true);
+				this.#checkMembership();
+			}),
 			env.onWindow('hidden', () => {
 				this.visible.set(false);
 				// The page may be going away (a reload): what is on screen is kept now, not after the debounce.
 				for (const c of this.conversations.peek()) void c.flush().catch(() => {});
 			}),
-			env.onWindow('focus', () => this.focused.set(true)),
+			env.onWindow('focus', () => {
+				this.focused.set(true);
+				this.#checkMembership();
+			}),
 			env.onWindow('blur', () => this.focused.set(false)),
 			env.onStorage((key) => {
 				if (key === this.key('notify')) this.notifyOn.set(readText(env.prefs, this.key('notify')) === 'on');
@@ -672,9 +678,16 @@ export class HubImpl implements Hub {
 		if (run !== this.#accountRun || this.#stopped) return;
 		if (answer.kind === 'ok' && (!answer.owner || answer.owner === session.address.toLowerCase())) {
 			const before = this.deviceNow()?.id;
+			const shutOut = this.accountView.peek().webacp?.allowed === false;
 			this.#owned.set(answer.devices);
 			writeJson(this.env.prefs, this.key('owned'), { relay: this.relay.peek(), devices: answer.devices.map(({ online: _o, ...d }) => d) });
 			set({ state: 'ready', reason: undefined, computers: answer.devices.length, webacp: answer.account });
+			// The person became a WebACP member (or the relay lets them in again): the connection it closed with
+			// 4005 is not retried by itself.
+			if (shutOut && answer.account?.allowed && before && this.device.peek()?.via === 'account' && this.#up && !this.#stopped) {
+				const c = this.current.peek();
+				if (c.status.peek() !== 'online' && c.status.peek() !== 'connecting') c.reconnect(true);
+			}
 			// No computer chosen before: the first owned one, online first.
 			if (!before && this.deviceNow() === undefined && answer.devices.length) {
 				const pick = answer.devices.find((d) => d.online) ?? answer.devices[0]!;
@@ -724,6 +737,12 @@ export class HubImpl implements Hub {
 
 	accountSignIn() {
 		this.options.account?.signIn();
+	}
+
+	/** Back on this page while WebACP's membership is missing (perhaps just bought in sub3's tab): asked now,
+	 * not at the next presence round. */
+	#checkMembership() {
+		if (this.accountView.peek().webacp?.allowed === false) void this.refreshAccount();
 	}
 
 	/** The relay's 4005: WebACP's free week is over and the owner is not a member. */

@@ -154,6 +154,11 @@ describe('connecting by account (no pairing code)', () => {
 		expect(a.hub.accountView.peek().webacp?.upgrade).toBe(`${world.sub3Issuer}/checkout?product=webacp/relay&item=pro&user=${a.address}`); // the released relay's SUB3_PRODUCT, its one tier, the owner
 		expect(a.c().status.peek()).toBe('closed');
 		expect(a.c().reconnecting.peek()).toBe(false);
+		// Paid in sub3's tab, then back on the page: asked again at once, and connected without a reload.
+		acct.member = true;
+		a.env.fire('focus');
+		await until(() => a.hub.accountView.peek().webacp?.allowed === true, 'member now');
+		await until(() => a.c().status.peek() === 'online', 'connected again'); // the agent starts with the next message
 	});
 
 	test('a leftover session from another sub3 than the relay trusts: never sent, one sign-in asked; pairing still possible', async () => {
