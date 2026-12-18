@@ -456,6 +456,8 @@
 		if (phase === 'error') return 'error';
 		if (phase === 'starting') return 'starting';
 		if (phase === 'muted') return 'muted';
+		// Its voice lowered because someone may be talking over it: show them they are being heard.
+		if (chat.callDucked) return 'hearing';
 		if (chat.speaking) return 'speaking';
 		if (heard) return 'hearing';
 		if (chat.busy || needsChat || permissionPending) return 'thinking';

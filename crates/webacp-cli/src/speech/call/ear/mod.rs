@@ -75,6 +75,14 @@ const SOFT_S: f64 = MAX_S - 30.0;
 const SPLIT_PAUSE_S: f64 = 0.4;
 /// Shorter pause before testing a wake-word candidate while the agent is speaking.
 const WAKE_SILENCE_MS: f64 = 480.0;
+/// Speech under the cut-in threshold while the agent talks (a person speaking softly): heard to its end (this
+/// much quiet) …
+const QUIET_END_MS: f64 = 600.0;
+/// … if it lasted this long, then judged by its words (`Heard::Quiet`) …
+const QUIET_MIN_MS: f64 = 500.0;
+/// … over this many times the echo still heard (a soft voice on a laptop's own speakers was 1.6 times it;
+/// what of its echo gets over this is told apart by its words).
+const QUIET_ECHO_MARGIN: f32 = 1.3;
 /// Early wake-word probe threshold while the speaker may still be continuing.
 const WAKE_PROBE_MS: f64 = 640.0;
 const MAX_WAKE_WINDOW_MS: f64 = 12_000.0;
@@ -378,6 +386,9 @@ pub enum Heard {
     Duck,
     /// … only a sound: back up.
     Release,
+    /// Speech too soft to cut in, heard while the agent talked, from its start to its end: the caller
+    /// hears its words, and if they are the person's (not the agent's own, not a sound) the agent stops.
+    Quiet { audio: Vec<i16> },
     /// Early utterance slice sent during ongoing speech in `BargeMode::Wake`
     /// without resetting the active recording buffer.
     WakeProbe { audio: Vec<i16> },
@@ -413,6 +424,7 @@ impl Heard {
             Heard::Release => "release",
             Heard::WakeProbe { .. } => "wake-probe",
             Heard::Candidate { .. } => "candidate",
+            Heard::Quiet { .. } => "quiet",
             Heard::Interrupt { .. } => "interrupt",
             Heard::CommitBarge => "commit-barge",
             Heard::Turn { .. } => "turn",
@@ -434,6 +446,10 @@ pub struct Ear {
     wake_last_speech: usize,
     wake_probe_sent: bool,
     wake_ducked: bool,
+    /// Soft speech over its voice under way: where it began in the take, its voiced time, its last voice
+    /// (in the take), how long it has been quiet since, and the level it must stay over (set when it began:
+    /// the echo estimate goes on learning, and would learn the soft voice itself).
+    quiet: Option<(usize, f64, usize, f64, f32)>,
     barge_pending_commit: bool,
     patience: Patience,
     /// A pause ends a turn (false: only `tap` does).
@@ -482,6 +498,7 @@ impl Ear {
             wake_last_speech: 0,
             wake_probe_sent: false,
             wake_ducked: false,
+            quiet: None,
             barge_pending_commit: false,
             patience,
             auto: true,
@@ -705,10 +722,20 @@ impl Ear {
             self.agent_at = now;
             match self.barge_mode {
                 BargeMode::Natural => match self.barge.feed(level, now, floor.playing) {
-                    Some(Verdict::Duck) => self.out.push(Heard::Duck),
-                    Some(Verdict::Release) => self.out.push(Heard::Release),
-                    Some(Verdict::Interrupt) => self.take_floor(now),
-                    None => {}
+                    Some(Verdict::Interrupt) => {
+                        self.quiet = None;
+                        self.take_floor(now)
+                    }
+                    // Lowered, then back up: a voice that only now and then got over the threshold is
+                    // still followed softly.
+                    verdict => {
+                        match verdict {
+                            Some(Verdict::Duck) => self.out.push(Heard::Duck),
+                            Some(Verdict::Release) => self.out.push(Heard::Release),
+                            _ => {}
+                        }
+                        self.hear_quietly(level, now);
+                    }
                 },
                 BargeMode::Tap => {}
                 BargeMode::Wake => self.feed_wake(level, now, floor.playing),
@@ -717,6 +744,10 @@ impl Ear {
         }
         self.reset_wake();
         self.unduck();
+        // Its voice stopped while someone spoke softly over it: what they said so far is judged now.
+        if self.quiet.is_some() {
+            self.end_quiet();
+        }
         // Its voice still rings in the room for a moment.
         if !self.person && now - self.agent_at < ECHO_TAIL_MS {
             return;
@@ -748,6 +779,46 @@ impl Ear {
             {
                 self.send();
             }
+        }
+    }
+
+    /// While the agent talks: speech over its echo but under the cut-in threshold, followed to its end.
+    fn hear_quietly(&mut self, level: f32, now: f64) {
+        // Over what comes back of its own voice, by less than the cut-in threshold asks, and without its floor.
+        let len = self.take.len();
+        let Some((from, voiced, last, silent, floor)) = self.quiet.as_mut() else {
+            let floor = VOICE_IN.max(self.barge.echo * QUIET_ECHO_MARGIN);
+            if level > floor {
+                self.quiet = Some((self.start_of(now, now), FRAME_MS, len, 0.0, floor));
+            }
+            return;
+        };
+        if level > *floor {
+            *voiced += FRAME_MS;
+            *last = len;
+            *silent = 0.0;
+        } else {
+            *silent += FRAME_MS;
+        }
+        if *silent >= QUIET_END_MS || len - *from > Self::samples(MAX_WAKE_WINDOW_MS) {
+            self.end_quiet();
+        }
+    }
+
+    /// Soft speech over its voice ended: long enough, its words go to be judged.
+    fn end_quiet(&mut self) {
+        let Some((from, voiced, last, ..)) = self.quiet.take() else {
+            return;
+        };
+        tracing::debug!(voiced, "soft speech over its voice ended");
+        if voiced < QUIET_MIN_MS {
+            return;
+        }
+        let to = (last + Self::samples(SUFFIX_S * 1000.0)).min(self.take.len());
+        if to > from {
+            self.out.push(Heard::Quiet {
+                audio: self.take[from..to].to_vec(),
+            });
         }
     }
 

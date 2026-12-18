@@ -539,3 +539,45 @@ fn between_its_sentences_the_rooms_tail_is_not_a_person_but_a_person_is() {
     let person = barge_all(&mut b, &rep(0.6, 10), false, t);
     assert!(person.contains(&Some(Verdict::Interrupt)), "{person:?}");
 }
+
+/// Someone speaking too softly to cut in, over its voice: when they stop, what they said goes to be judged by
+/// its words (`Heard::Quiet`), from just before they began; a short sound does not.
+#[test]
+fn soft_speech_over_its_voice_is_heard_to_its_end() {
+    let mut s = Script::new(1500.0);
+    s.run(0.04, 0.9, 1000.0, SPEAKING); // its echo, faint
+    s.run(0.1, 0.95, 1200.0, SPEAKING); // a person, softly: under the cut-in threshold
+    assert!(
+        !s.heard
+            .iter()
+            .any(|h| matches!(h.1, Heard::Duck | Heard::Interrupt { .. }))
+    );
+    s.run(0.04, 0.9, 800.0, SPEAKING);
+    let quiet: Vec<usize> = s
+        .heard
+        .iter()
+        .filter_map(|(_, h)| match h {
+            Heard::Quiet { audio } => Some(audio.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        quiet.len(),
+        1,
+        "{:?}",
+        s.heard.iter().map(|h| h.1.name()).collect::<Vec<_>>()
+    );
+    assert!(quiet[0] as f64 / 16_000.0 >= 1.2, "{}", quiet[0]);
+    // A short sound (a cup set down) over its voice: nothing.
+    let mut s = Script::new(1500.0);
+    s.run(0.04, 0.9, 1000.0, SPEAKING);
+    s.run(0.1, 0.95, 250.0, SPEAKING);
+    s.run(0.04, 0.9, 1000.0, SPEAKING);
+    assert!(!s.heard.iter().any(|h| matches!(h.1, Heard::Quiet { .. })));
+    // Its voice stops while they still speak softly: what they said so far is judged then.
+    let mut s = Script::new(1500.0);
+    s.run(0.04, 0.9, 1000.0, SPEAKING);
+    s.run(0.1, 0.95, 700.0, SPEAKING);
+    s.run(0.1, 0.95, 100.0, NOBODY);
+    assert!(s.heard.iter().any(|h| matches!(h.1, Heard::Quiet { .. })));
+}

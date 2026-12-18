@@ -129,6 +129,8 @@ pub struct Call {
     probes: HashSet<u64>,
     /// Turn numbers captured as `Heard::Candidate` waiting for wake-word check.
     candidates: HashSet<u64>,
+    /// Turn numbers of soft speech heard over its voice (`Heard::Quiet`), waiting for their words.
+    quiets: HashSet<u64>,
     /// Early wake probe already promoted the active utterance into a turn; the
     /// upcoming final turn should strip a bare wake prefix and drop empty wake-only text.
     wake_promoted: bool,
@@ -194,6 +196,7 @@ impl Call {
             wake_words: Vec::new(),
             probes: HashSet::new(),
             candidates: HashSet::new(),
+            quiets: HashSet::new(),
             wake_promoted: false,
             wake_interrupted_candidate: false,
             smart_barge: false,
@@ -425,6 +428,11 @@ impl Call {
                         lang: self.lang.clone(),
                     });
                 }
+                Heard::Quiet { audio } => {
+                    self.turns += 1;
+                    self.quiets.insert(self.turns);
+                    out.push(self.transcribe(&audio));
+                }
                 Heard::Candidate { audio } => {
                     self.turns += 1;
                     self.candidates.insert(self.turns);
@@ -650,6 +658,27 @@ impl Call {
             sound,
             "heard (debug only: what the person said)"
         );
+        // Soft speech over its voice: the person's words stop it and are their turn; its own, or a sound, nothing.
+        if let Some(turn) = turn_id
+            && self.quiets.remove(&turn)
+        {
+            let own = params.get("error").is_some()
+                || units(&text) < 2
+                || is_stt_noise_artifact(&text)
+                || heard_in_noise(&text, sound)
+                || is_filler(&text)
+                || is_backchannel(&text)
+                || self.echoes(&text)
+                || echo_overlap(&text, &self.tail) >= 0.6;
+            tracing::debug!(own, "soft speech over its voice");
+            if own {
+                return Vec::new();
+            }
+            let mut out = self.interrupt(false);
+            self.queue.push_back((text, lang));
+            out.extend(self.flush());
+            return out;
+        }
         if let Some(turn) = turn_id
             && let Some(out) = self.ahead(
                 turn,
@@ -2307,6 +2336,46 @@ mod tests {
                 "Sure. At three this afternoon you see the dentist."
             ) >= 0.6
         );
+    }
+
+    #[test]
+    fn soft_words_over_its_voice_stop_it_and_are_the_persons_turn() {
+        let sent = |out: &[Effect]| out.iter().any(|e| matches!(e, Effect::Prompt { .. }));
+        let stopped = |out: &[Effect]| {
+            out.iter().any(|e| {
+                matches!(e, Effect::Notify(m, p) if *m == "_webacp/voice/barge" && p["action"] == "interrupt")
+            })
+        };
+        let mut c = call();
+        let id = prompted(&mut c);
+        c.agent_said(&chunk(
+            "s1",
+            "好的，我看了一下。今天下午三点你要去看牙医，回来以后把读书清单整理一下。",
+        ));
+        c.agent_said(
+            &json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
+        );
+        // Its own words come back softly, a sound, a lone "嗯": nothing.
+        for (text, sound) in [
+            ("今天下午三点你要去看牙医", "Speech"),
+            ("Mm.", "BGM"),
+            ("嗯。", "Speech"),
+        ] {
+            c.apply(vec![Heard::Quiet {
+                audio: vec![0; 16_000],
+            }]);
+            let turn = c.turns;
+            let out = c.words(&json!({ "turn": turn, "text": text, "sound": sound }));
+            assert!(!sent(&out) && !stopped(&out), "{text:?} {out:?}");
+        }
+        // The person, softly: its voice stops, and what they said is their turn.
+        c.apply(vec![Heard::Quiet {
+            audio: vec![0; 16_000],
+        }]);
+        let turn = c.turns;
+        let out =
+            c.words(&json!({ "turn": turn, "text": "等一下，先停一下。", "sound": "Speech" }));
+        assert!(stopped(&out) && sent(&out), "{out:?}");
     }
 
     #[test]

@@ -24,6 +24,7 @@ What changed in each release of webacp (the `webacp` command, the relay and the 
 ### Fixed
 - "Become a member" (GenUI and the demo) opened sub3 saying the link names no product or item: the relay's upgrade link now names the membership tier (`pro`, `SUB3_ITEM` to change it) and the account it is for.
 - Calls: talking while the agent waits for a permission no longer cancels its turn; the words wait, as while it works with a tool. When webacp cuts a turn short, or a turn ends with permission requests still open, it answers them `cancelled` and closes their cards on every page (`_webacp/answered` with `from: null`).
+- Calls: speech too soft to cut in, heard over the agent's voice, is no longer lost: when it ends its words are heard, and if they are the person's (not the agent's own, not a sound, not a lone "嗯") the agent stops and they are the next turn.
 - Calls: a permission request that reaches webacp just after a call cut the turn (it was already on its way) is answered `cancelled` too; the turn no longer hangs on it, holding back everything said after.
 
 ## [0.11.0] - 2026-12-17
