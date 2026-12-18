@@ -6,6 +6,13 @@ import { playEarcon } from '../voice/voice.ts';
 import type { Item, PermissionOption } from './types.ts';
 import { ChatPart, nextId } from './util.ts';
 
+/** The order the person sees and numbers (keys 1–9) a request's options in, whatever the agent's: allow,
+ * then reject, a lasting "always allow" last (Claude Code lists it first: key 1 would grant it for good). */
+export function orderedOptions<T extends { kind?: string }>(options: T[] = []): T[] {
+	const rank = (o: T) => (o.kind === 'allow_always' ? 2 : (o.kind ?? '').startsWith('reject') ? 1 : 0);
+	return options.map((o, i) => [o, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([o]) => o);
+}
+
 /** Pick the safest non-destructive allow option for Turbo mode (`allow_once` first). */
 export function pickAllowOption(options: PermissionOption[] = []): PermissionOption | undefined {
 	return (

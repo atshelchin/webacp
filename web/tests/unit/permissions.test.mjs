@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { NO_REPLY } from '../../../clients/ts/rpc.ts';
-import { Permissions } from '../../src/lib/demo/chat/permissions.ts';
+import { Permissions, orderedOptions } from '../../src/lib/demo/chat/permissions.ts';
 
 import { Speech } from '../../src/lib/demo/chat/speech.ts';
 import { Mic } from '../../src/lib/demo/voice/voice.ts';
@@ -121,4 +121,18 @@ test('turbo mode auto-approves incoming and waiting permission requests safely (
 	assert.equal(chat.waitingPermissions.length, 1);
 	permissions.answer(chat.items[2], 'no');
 	assert.deepEqual(await blocked, { outcome: { outcome: 'selected', optionId: 'no' } });
+});
+
+test('options are shown and numbered allow, reject, then a lasting allow, whatever the agent sent', () => {
+	// Claude Code's order: key 1 must not grant it for good.
+	const sent = [
+		{ optionId: 'always', kind: 'allow_always', name: 'Always Allow' },
+		{ optionId: 'allow', kind: 'allow_once', name: 'Allow' },
+		{ optionId: 'reject', kind: 'reject_once', name: 'Reject' }
+	];
+	assert.deepEqual(orderedOptions(sent).map((o) => o.optionId), ['allow', 'reject', 'always']);
+	// Already in that order, or two of a kind: unchanged.
+	const two = [{ optionId: 'a', kind: 'allow_once' }, { optionId: 'b' }, { optionId: 'n', kind: 'reject_once' }, { optionId: 'nn', kind: 'reject_always' }];
+	assert.deepEqual(orderedOptions(two).map((o) => o.optionId), ['a', 'b', 'n', 'nn']);
+	assert.deepEqual(orderedOptions(undefined), []);
 });

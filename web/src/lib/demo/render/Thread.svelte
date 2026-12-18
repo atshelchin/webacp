@@ -8,6 +8,7 @@
 	import Thought from '../cards/Thought.svelte';
 	import ToolRow from '../cards/ToolRow.svelte';
 	import PermissionCard from '../cards/PermissionCard.svelte';
+	import { orderedOptions } from '../chat/permissions.ts';
 	import PlanCard from '../cards/PlanCard.svelte';
 	import FormCard from '../cards/FormCard.svelte';
 	import WidgetFrame from './WidgetFrame.svelte';
@@ -281,9 +282,10 @@
 			const m = /^Digit([1-9])$/.exec(event.code);
 			if (!m) return;
 			const n = Number(m[1]);
-			if (n <= waiting.options.length) {
+			const options = orderedOptions(waiting.options);
+			if (n <= options.length) {
 				event.preventDefault();
-				chat.answer(waiting, waiting.options[n - 1].optionId);
+				chat.answer(waiting, options[n - 1].optionId);
 			}
 			return;
 		}
@@ -292,9 +294,10 @@
 		const typing = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement ||
 			target instanceof HTMLSelectElement || target.isContentEditable;
 		const n = Number(event.key);
-		if (!typing && n >= 1 && n <= waiting.options.length) {
+		const options = orderedOptions(waiting.options);
+		if (!typing && n >= 1 && n <= options.length) {
 			event.preventDefault();
-			chat.answer(waiting, waiting.options[n - 1].optionId);
+			chat.answer(waiting, options[n - 1].optionId);
 		}
 	}
 </script>

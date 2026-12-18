@@ -5,6 +5,7 @@
 	import Icon from '../ui/Icon.svelte';
 	import type { Item } from '../chat/chat.svelte.ts';
 	import { RELOADED } from '../chat/keeping.svelte.ts';
+	import { orderedOptions } from '../chat/permissions.ts';
 	type Permission = Extract<Item, { kind: 'permission' }>;
 	let { item, agent, onanswer }: { item: Permission; agent: string; onanswer: (optionId: string | null) => void } = $props();
 	const t = $derived(ui($lang).thread);
@@ -24,7 +25,7 @@
 		<div class="head"><span><Icon name="shield" size={16} /> {t.wantsTo(agent)}</span><span class="perm-hint keys-only">{t.permKeyHint}</span></div>
 		<div class="title">{item.title}</div>
 		<div class="options">
-			{#each item.options as option, i (option.optionId)}
+			{#each orderedOptions(item.options) as option, i (option.optionId)}
 				<button class={tone(option.kind)} onclick={() => onanswer(option.optionId)}>
 					<kbd class="keys-only">{i + 1}</kbd>{permissionOptionLabel($lang, option.name, option.kind)}
 				</button>
