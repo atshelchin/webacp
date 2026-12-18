@@ -252,6 +252,31 @@ fn wrote(what: Wrote, text: &str, out: &mut Vec<Item>) {
     }
 }
 
+/// The fewest characters of a row of the agent's own for a text built around
+/// it to count as the agent's ([`wraps_own`]).
+const OWN_MIN: usize = 24;
+
+/// The agent's name for the source of a row of its own that `text` is built
+/// around, when the text is one of the agent's reminders
+/// (`<system-reminder>…</system-reminder>`) holding the whole row. Claude
+/// Code records what a background task reports as a row of its own
+/// (`rowSource: "harness"`) and gives it to the model inside a reminder with
+/// words of its own in front. Only for a text the device did not pass on: a
+/// page's block is known as the page's before this is asked.
+fn wraps_own<'a>(
+    text: &str,
+    own: &'a std::collections::HashMap<String, String>,
+) -> Option<&'a str> {
+    let inner = text
+        .trim()
+        .strip_prefix("<system-reminder>")?
+        .strip_suffix("</system-reminder>")?;
+    own.iter()
+        .filter(|(row, source)| source.as_str() == "harness" && row.trim().len() >= OWN_MIN)
+        .find(|(row, _)| inner.contains(row.trim()))
+        .map(|(_, source)| source.as_str())
+}
+
 /// A text that came to the agent as the user's, by what the device saw;
 /// then by what the agent marks as its own (`own`: text → its name for the
 /// source); else nobody's.
@@ -271,7 +296,10 @@ fn from_page(
         ) {
             (Some(source), _) => out.push(item(Author::Agent, "reminder", text).label(source)),
             (None, Some(what)) => wrote(what, text, out),
-            (None, None) => out.push(item(Author::Unknown, "other", text)),
+            (None, None) => match wraps_own(text, own) {
+                Some(source) => out.push(item(Author::Agent, "reminder", text).label(source)),
+                None => out.push(item(Author::Unknown, "other", text)),
+            },
         },
     }
 }

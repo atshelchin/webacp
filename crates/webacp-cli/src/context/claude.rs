@@ -175,6 +175,12 @@ pub fn subagents(file: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Sentences Claude Code puts into a message by itself and records nowhere
+/// but in the request: after the tool results of a search for tools, that
+/// the tools are loaded. A block that is exactly one of them is Claude
+/// Code's (a page's block of the same words is known as the page's first).
+const FILLERS: [&str; 1] = ["Tool loaded."];
+
 impl Session {
     pub fn read(file: &Path) -> std::io::Result<Session> {
         let reader = std::io::BufReader::new(std::fs::File::open(file)?);
@@ -183,7 +189,10 @@ impl Session {
             version: None,
             broken: 0,
             notes: Vec::new(),
-            own: HashMap::new(),
+            own: FILLERS
+                .iter()
+                .map(|text| (text.to_string(), "filler".to_string()))
+                .collect(),
             requests: Vec::new(),
             by_id: HashMap::new(),
             shapes: HashMap::new(),
