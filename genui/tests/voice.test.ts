@@ -1036,6 +1036,54 @@ describe('a voice call on the computer: the page only sends the microphone and p
 		expect(u.frames.size).toBe(0);
 	});
 
+	test('the microphone allowed already: the call is asked for while it opens; what is said meanwhile goes out once the call is on', async () => {
+		const u = callSetup();
+		u.c.env.micGranted = async () => true;
+		let grant!: () => void;
+		let pcm!: (s: Int16Array) => void;
+		u.c.env.openMic = (o: any) => new Promise((resolve) => ((pcm = o.pcm), (grant = () => resolve(u.mic))));
+		let answer!: () => void;
+		u.c.startCall = (settings: unknown, call: any) => {
+			u.calls.push(settings);
+			call.requested = true;
+			return new Promise<void>((resolve) => (answer = resolve));
+		};
+		const starting = u.voice.converse(true);
+		await settle();
+		expect(u.calls).toHaveLength(1); // before the microphone is open
+		grant();
+		await settle();
+		pcm(u.samples(7));
+		pcm(u.samples(8));
+		expect(u.notes).toEqual([]);
+		answer();
+		await starting;
+		expect(u.voice.conversation.peek()).toMatchObject({ phase: 'listening' });
+		pcm(u.samples(9));
+		const sent = Buffer.concat(u.notes.filter(([m]) => m === '_webacp/voice/hear').map(([, p]) => Buffer.from(p.data, 'base64')));
+		expect([sent.readInt16LE(0), sent.readInt16LE(1024), sent.readInt16LE(2048)]).toEqual([7, 8, 9]);
+	});
+
+	test('the microphone allowed already, the call hung up while it opens: the computer is told, the microphone released', async () => {
+		const u = callSetup();
+		u.c.env.micGranted = async () => true;
+		let grant!: () => void;
+		u.c.env.openMic = () => new Promise((resolve) => (grant = () => resolve(u.mic)));
+		u.c.startCall = async (settings: unknown, call: any) => {
+			u.calls.push(settings);
+			call.requested = true;
+		};
+		const starting = u.voice.converse(true);
+		await settle();
+		await u.voice.converse(false);
+		grant();
+		await starting;
+		expect(u.calls).toHaveLength(1);
+		expect(u.notes.map(([m]) => m)).toEqual(['_webacp/voice/hangup']);
+		expect(u.mic.closed && u.player.closed).toBe(true);
+		expect(u.voice.conversation.peek()).toBeNull();
+	});
+
 	test('muting drops the unsent half-frame, silences the meter and ignores stale hearing', async () => {
 		const u = await activeCall();
 		u.feed(u.samples(123));

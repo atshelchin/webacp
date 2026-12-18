@@ -51,6 +51,9 @@ const WORK: Record<string, string> = { execute: 'execute', read: 'read', edit: '
 /** Cancelling before the call request suppresses it; cancelling after it also hangs up. */
 export type CallStart = { requested: boolean; ended: boolean };
 /** A voice call on the computer: its voice's player, the microphone's samples not sent yet, whether the computer has the call. */
+/** Microphone audio kept while a call is being set up: 3 s at 16 kHz. */
+const EARLY_SAMPLES = 48_000;
+
 type DeviceCall = CallStart & { player: CallPlayer | null; pending: Int16Array[]; size: number; live: boolean; muted: boolean; unwatch?: () => void };
 
 export class VoiceController implements Voice {
@@ -293,15 +296,24 @@ export class VoiceController implements Voice {
 			if (run === this.#run) this.#end(message(error));
 		};
 		try {
-			const player = await this.#env.callPlayer!();
+			const opening = this.#env.callPlayer!();
+			// With the microphone allowed already, the computer is asked while it opens (on a phone that
+			// alone takes a second or more): what is said meanwhile is kept and goes out once the call is
+			// on, and a call that ends before it is on is hung up (`requested`). Not allowed yet: nothing
+			// is asked of the computer unless the person grants it.
+			let sent = JSON.stringify(this.#callSettings());
+			const granted = this.#env.micGranted;
+			const early = granted ? await Promise.race([granted(), new Promise<false>((r) => setTimeout(() => r(false), 300))]).catch(() => false) : false;
+			const starting = early && run === this.#run ? c.startCall(JSON.parse(sent), call) : null;
+			starting?.catch(() => {}); // awaited below
+			const player = await opening;
 			call.player = player;
 			if (run !== this.#run) return player.close();
 			const mic = await this.#env.openMic({ pcm: (samples) => this.#callSamples(call, samples), failed: fail, lost: () => void this.#micLost(run, call) });
 			if (run !== this.#run) return mic.close();
 			this.#talkMic = mic;
 			this.#keepAwake(run);
-			let sent = JSON.stringify(this.#callSettings());
-			await c.startCall(JSON.parse(sent), call);
+			await (starting ?? c.startCall(JSON.parse(sent), call));
 			if (run !== this.#run) return;
 			call.live = true;
 			this.#patch({ phase: 'listening', heard: false, speaking: false });
@@ -345,11 +357,16 @@ export class VoiceController implements Voice {
 
 	/** 32 ms of the microphone (16 kHz): sent two at a time, with the piece of the computer's voice playing meanwhile. */
 	#callSamples(call: DeviceCall, samples: Int16Array) {
-		if (!call.live || call.muted || (this.#call !== call && this.#dict !== call)) return;
+		if (call.ended || call.muted || (this.#call !== call && this.#dict !== call)) return;
 		// One of our cues is sounding: the computer hears silence, not the tone.
 		if (cueSounding()) samples = new Int16Array(samples.length);
 		call.pending.push(samples);
 		call.size += samples.length;
+		if (!call.live) {
+			// Not on yet (the computer is still answering): the last few seconds are kept for it.
+			while (call.size > EARLY_SAMPLES && call.pending.length > 1) call.size -= call.pending.shift()!.length;
+			return;
+		}
 		if (call.size < 1024) return;
 		const bytes = new Uint8Array(call.size * 2);
 		let at = 0;

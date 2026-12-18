@@ -166,6 +166,13 @@ export function browserEnv(appId: string): ChatEnv {
 		shrinkImage: (source, maxSide, quality) => browserCodec.shrink(source, maxSide, quality),
 		// The voice chunk comes with the first use of the microphone or the speaker.
 		openMic: async (options) => (await loadVoiceKit()).openBrowserMic(options),
+		micGranted: async () => {
+			try {
+				return (await navigator.permissions?.query({ name: 'microphone' as PermissionName }))?.state === 'granted';
+			} catch {
+				return false; // a browser that cannot say
+			}
+		},
 		callPlayer: async () => new (await loadVoiceKit()).PcmPlayer(tapAudio() ?? undefined),
 		audio: lazyAudio(language),
 		download(name, mime, data) {

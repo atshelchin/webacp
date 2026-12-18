@@ -1370,6 +1370,8 @@ export interface ChatEnv {
 	/** A JPEG data URL at most `maxSide` px on its longer side. */
 	shrinkImage(source: CanvasImageSource | Blob, maxSide: number, quality: number): Promise<string>;
 	openMic(options?: MicOptions): Promise<MicLike>;
+	/** Whether the microphone is allowed already (opening it asks nothing): a call is then set up on the computer while it opens. */
+	micGranted?(): Promise<boolean>;
 	audio: AudioOut;
 	/** The computer's voice in a voice call (Web Audio). */
 	callPlayer?(): Promise<CallPlayer>;
