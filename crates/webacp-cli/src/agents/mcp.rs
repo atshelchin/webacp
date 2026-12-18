@@ -423,10 +423,10 @@ async fn handle(
                 parts.push(workspace);
             }
             if has_docs {
-                parts.push("Built-in local document reader (`read_document`): extracts structured Markdown/tables from local PDF, Word (.docx/.doc), Excel (.xlsx/.xls/.xlsb/.ods), and PowerPoint (.pptx/.ppt) files with page/sheet/row pagination and zero external Python or Office dependencies.".to_string());
+                parts.push(DOCS_NOTE.to_string());
             }
             if tools {
-                parts.push("Tools provided by the web app the person is using right now; they run in that page.".to_string());
+                parts.push(TOOLS_NOTE.to_string());
             }
             if let Some(page) = page {
                 parts.push(format!("The page says:\n{page}"));
@@ -572,6 +572,13 @@ fn error_result(text: &str) -> Value {
 }
 
 const READ_DOCUMENT_NAME: &str = "read_document";
+
+/// The device's own sentences in its server's instructions, after the
+/// folder's rules and before what the page says (`crate::context::account`
+/// tells them from the app's words around them).
+pub const DOCS_NOTE: &str = "Built-in local document reader (`read_document`): extracts structured Markdown/tables from local PDF, Word (.docx/.doc), Excel (.xlsx/.xls/.xlsb/.ods), and PowerPoint (.pptx/.ppt) files with page/sheet/row pagination and zero external Python or Office dependencies.";
+pub const TOOLS_NOTE: &str =
+    "Tools provided by the web app the person is using right now; they run in that page.";
 
 fn read_document_schema() -> Value {
     json!({

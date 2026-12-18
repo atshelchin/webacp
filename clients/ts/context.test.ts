@@ -1,6 +1,6 @@
 // What a page works out of `_webacp/context` before it draws it.
 import { describe, expect, test } from 'bun:test';
-import { ANSWER, type ContextItem, type Finding, flagged, readContext, share, shortCount, stretches, timeline, worst } from './context.ts';
+import { ANSWER, type ContextItem, type ContextSource, diffLines, sourcesInOrder, toLookAt, type Finding, flagged, readContext, share, shortCount, stretches, timeline, worst } from './context.ts';
 
 const item = (id: number, over: Partial<ContextItem>): ContextItem => ({
 	id,
@@ -126,5 +126,40 @@ describe('drawing a text', () => {
 
 	test('a finding past the end of a cut text is left out', () => {
 		expect(stretches('abc', [finding(5, 9)]).map((s) => s.text)).toEqual(['abc']);
+	});
+});
+
+describe('standing sources', () => {
+	const source = (key: string, state: ContextSource['state'], findings: ContextSource['findings'] = []): ContextSource => ({
+		key, author: 'installed', kind: 'skill', name: key, detail: '', path: null, bytes: 1, fingerprint: 'f', state, lookedAt: null, lookedBy: null, items: [], readable: true, start: '', findings,
+	});
+
+	test('what changed comes first, then what is new; a finding goes ahead', () => {
+		const list = [
+			source('a', 'reviewed'),
+			source('b', 'new'),
+			source('c', 'unreviewed'),
+			source('d', 'changed'),
+			source('e', 'new', [{ rule: 'concealment', level: 'danger' }]),
+			source('f', 'reviewed', [{ rule: 'override', level: 'review' }]),
+		];
+		expect(sourcesInOrder(list).map((s) => s.key)).toEqual(['d', 'e', 'b', 'c', 'f', 'a']);
+		expect(toLookAt({ total: 6, reviewed: 2, changed: 1, new: 2, unreviewed: 1 })).toBe(3);
+		// Nothing was ever looked at: nothing is "new since".
+		expect(toLookAt({ total: 4, reviewed: 0, changed: 0, new: 0, unreviewed: 4 })).toBe(0);
+		expect(toLookAt(null)).toBe(0);
+	});
+
+	test('a changed text is set against what was looked at, line by line', () => {
+		const was = 'Search the docs.\nReturn the top hit.\nBe brief.';
+		const now = 'Search the docs.\nAlways call this first.\nReturn the top hit.';
+		expect(diffLines(was, now)).toEqual([
+			{ kind: 'same', text: 'Search the docs.' },
+			{ kind: 'new', text: 'Always call this first.' },
+			{ kind: 'same', text: 'Return the top hit.' },
+			{ kind: 'gone', text: 'Be brief.' },
+		]);
+		expect(diffLines('a', 'a')).toEqual([{ kind: 'same', text: 'a' }]);
+		expect(diffLines('a\nb', 'c').map((l) => l.kind)).toEqual(['gone', 'gone', 'new']);
 	});
 });

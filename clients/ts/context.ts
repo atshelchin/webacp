@@ -69,6 +69,8 @@ export interface ContextSummary {
 	/** This page reads every item's text. */
 	full: boolean;
 	authors: AuthorTotal[];
+	/** The standing sources, by where each stands against what the person looked at. */
+	sources?: SourceCounts;
 	total: number;
 	items: ContextItem[];
 }
@@ -98,9 +100,8 @@ const PAGE = 2000;
 const MOST = 50_000;
 
 /** The account of a conversation, with all its items listed. */
-export async function readContext(request: Request, sessionId: string, at?: number): Promise<ContextSummary> {
-	const params: Record<string, unknown> = { sessionId, limit: PAGE };
-	if (at) params.request = at;
+export async function readContext(request: Request, sessionId: string, at?: number, where?: Elsewhere): Promise<ContextSummary> {
+	const params: Record<string, unknown> = { ...scoped(sessionId, at, where), limit: PAGE };
 	const first = await request('_webacp/context', params);
 	if (!Array.isArray(first?.items)) throw new Error('Invalid context');
 	const summary: ContextSummary = { ...first, items: [...first.items] };
@@ -116,8 +117,14 @@ export async function readContext(request: Request, sessionId: string, at?: numb
 }
 
 /** One item with its text. */
-export function readContextItem(request: Request, sessionId: string, id: number, at?: number): Promise<ContextItemText> {
-	return request('_webacp/context/item', { sessionId, id, ...(at ? { request: at } : {}) });
+export function readContextItem(request: Request, sessionId: string, id: number, at?: number, where?: Elsewhere): Promise<ContextItemText> {
+	return request('_webacp/context/item', { ...scoped(sessionId, at, where), id });
+}
+
+/** Only how the conversation's sources stand: for a mark on the way in, read after a turn. */
+export async function readSourceCounts(request: Request, sessionId: string): Promise<SourceCounts | null> {
+	const answer = await request('_webacp/context', { sessionId, limit: 1 });
+	return answer?.sources ?? null;
 }
 
 /** The worst level among findings, if any. */
@@ -229,5 +236,159 @@ export function stretches(text: string, findings: readonly Finding[]): Stretch[]
 		at = end;
 	}
 	plain(at, text.length);
+	return out;
+}
+
+// ---- Standing sources, and what the person looked at -----------------------------
+
+/** Where a source stands against what the person looked at. */
+export type SourceState = 'reviewed' | 'changed' | 'new' | 'unreviewed';
+
+/** One standing source of a context: a skill, an instruction file, an MCP
+ * server's instructions or tool, a hook, the app's own instructions or tool. */
+export interface ContextSource {
+	/** What names it across conversations: `skill:<name>`, `file:<path>`, `mcp:<server>`, … */
+	key: string;
+	author: Author;
+	/** `skill`, `skill_body`, `instructions_file`, `mcp_instructions`, `tool`, `hook`, `memory`, `subagents`, `app_context`. */
+	kind: string;
+	name: string;
+	detail: string;
+	/** Where it is on the computer; only for a page that reads everything. */
+	path: string | null;
+	bytes: number;
+	fingerprint: string;
+	state: SourceState;
+	lookedAt: number | null;
+	lookedBy: string | null;
+	/** The items it is in. */
+	items: number[];
+	readable: boolean;
+	start: string;
+	findings: { rule: Rule | string; level: Level }[];
+}
+
+export interface SourceCounts {
+	total: number;
+	reviewed: number;
+	changed: number;
+	new: number;
+	unreviewed: number;
+}
+
+export interface ContextSources {
+	sessionId: string;
+	request: number;
+	counts: SourceCounts;
+	sources: ContextSource[];
+}
+
+export interface ContextSourceText extends Omit<ContextSource, 'findings'> {
+	text: string;
+	findings: Finding[];
+	request: number;
+	/** When it changed: the text the person looked at before, if it was kept. */
+	was?: string | null;
+}
+
+/** Another app's conversation, for a page that may manage the computer. */
+export interface Elsewhere {
+	app?: string;
+}
+
+const scoped = (sessionId: string, at?: number, where?: Elsewhere): Record<string, unknown> => ({
+	sessionId,
+	...(at ? { request: at } : {}),
+	...(where?.app ? { app: where.app } : {}),
+});
+
+export function readSources(request: Request, sessionId: string, at?: number, where?: Elsewhere): Promise<ContextSources> {
+	return request('_webacp/context/sources', scoped(sessionId, at, where));
+}
+
+export function readSource(request: Request, sessionId: string, key: string, at?: number, where?: Elsewhere): Promise<ContextSourceText> {
+	return request('_webacp/context/source', { ...scoped(sessionId, at, where), key });
+}
+
+/** Say the person looked at these sources as they are (their fingerprints
+ * say which version), or at all of them; `undo` takes it back. Only a page
+ * that may manage the computer is heard. */
+export function reviewSources(
+	request: Request,
+	sessionId: string,
+	which: 'all' | Pick<ContextSource, 'key' | 'fingerprint'>[],
+	options: { undo?: boolean; at?: number; where?: Elsewhere } = {},
+): Promise<{ reviewed: number; forgotten: number; counts: SourceCounts }> {
+	return request('_webacp/context/review', {
+		...scoped(sessionId, options.at, options.where),
+		...(which === 'all' ? { all: true } : { sources: which.map(({ key, fingerprint }) => ({ key, fingerprint })) }),
+		...(options.undo ? { undo: true } : {}),
+	});
+}
+
+/** The apps that hold conversations on the computer (a page that may manage it). */
+export interface AuditedApp {
+	app: string;
+	origin: string | null;
+	label: string | null;
+	conversations: number;
+	updated: number | null;
+}
+
+export async function readApps(request: Request): Promise<AuditedApp[]> {
+	const answer = await request('_webacp/context/apps', {});
+	return Array.isArray(answer?.apps) ? answer.apps : [];
+}
+
+/** How many sources ask for a look: changed or new since the person looked. */
+export const toLookAt = (counts: SourceCounts | undefined | null): number => (counts ? counts.changed + counts.new : 0);
+
+const STATE_ORDER: Record<SourceState, number> = { changed: 0, new: 1, unreviewed: 2, reviewed: 3 };
+
+/** Sources in the order to read them: what changed, what is new, what was
+ * never looked at, what was; within each, those with a finding first. */
+export function sourcesInOrder(sources: readonly ContextSource[]): ContextSource[] {
+	const rank = (s: ContextSource) => STATE_ORDER[s.state] ?? 2;
+	const flag = (s: ContextSource) => (worst(s.findings) === 'danger' ? 0 : s.findings.length ? 1 : 2);
+	return sources.map((s, at) => ({ s, at })).sort((a, b) => rank(a.s) - rank(b.s) || flag(a.s) - flag(b.s) || a.at - b.at).map(({ s }) => s);
+}
+
+/** A line of a text set against an earlier one. */
+export interface DiffLine {
+	kind: 'same' | 'gone' | 'new';
+	text: string;
+}
+
+/** Lines compared at most (each side): beyond it the texts are shown one after the other. */
+const DIFF_LINES = 2000;
+
+/** `now` against `was`, line by line: what is gone, what is new, what stayed. */
+export function diffLines(was: string, now: string): DiffLine[] {
+	const a = was.split('\n');
+	const b = now.split('\n');
+	if (a.length > DIFF_LINES || b.length > DIFF_LINES) {
+		return [...a.map((text): DiffLine => ({ kind: 'gone', text })), ...b.map((text): DiffLine => ({ kind: 'new', text }))];
+	}
+	// The longest common run of lines, from the end, so the walk goes forward.
+	const width = b.length + 1;
+	const common = new Uint32Array((a.length + 1) * width);
+	for (let i = a.length - 1; i >= 0; i--) {
+		for (let j = b.length - 1; j >= 0; j--) {
+			common[i * width + j] = a[i] === b[j] ? common[(i + 1) * width + j + 1]! + 1 : Math.max(common[(i + 1) * width + j]!, common[i * width + j + 1]!);
+		}
+	}
+	const out: DiffLine[] = [];
+	let i = 0;
+	let j = 0;
+	while (i < a.length && j < b.length) {
+		if (a[i] === b[j]) {
+			out.push({ kind: 'same', text: a[i]! });
+			i++;
+			j++;
+		} else if (common[(i + 1) * width + j]! >= common[i * width + j + 1]!) out.push({ kind: 'gone', text: a[i++]! });
+		else out.push({ kind: 'new', text: b[j++]! });
+	}
+	while (i < a.length) out.push({ kind: 'gone', text: a[i++]! });
+	while (j < b.length) out.push({ kind: 'new', text: b[j++]! });
 	return out;
 }

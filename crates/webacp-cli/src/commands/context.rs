@@ -35,24 +35,55 @@ pub fn context(session: String, request: Option<usize>, as_json: bool) -> anyhow
 }
 
 /// What a page that may read everything is answered for a conversation of
-/// the app whose folder is `app`.
+/// the app whose folder is `app`; `sources`: its standing sources, and
+/// `review`: mark them (`all`, or a source's key) as looked at.
 pub fn for_app(
+    home: &crate::device::home::Home,
     app: PathBuf,
     session: String,
     request: Option<usize>,
     item: Option<u64>,
+    sources: bool,
+    review: Option<String>,
 ) -> anyhow::Result<()> {
-    use crate::context::api::{self, Refused};
+    use crate::context::api::{self, Asker, Refused};
+    let asker = Asker {
+        full: true,
+        home: home.dir(),
+        by: "cli",
+    };
     let mut params = json!({ "sessionId": session });
     if let Some(request) = request {
         params["request"] = json!(request);
     }
-    let answer = match item {
-        Some(id) => {
-            params["id"] = json!(id);
-            api::item(&app, &params, true)
+    let answer = if let Some(which) = review {
+        if which == "all" {
+            params["all"] = json!(true);
+        } else {
+            // As it is now: the command reads it and marks it in one go.
+            let now = api::source(
+                &app,
+                &{
+                    let mut asks = params.clone();
+                    asks["key"] = json!(which);
+                    asks
+                },
+                &asker,
+            );
+            let fingerprint = match now {
+                Ok(now) => now["fingerprint"].clone(),
+                Err(Refused::Invalid(why) | Refused::Denied(why)) => anyhow::bail!("{why}"),
+            };
+            params["sources"] = json!([{ "key": which, "fingerprint": fingerprint }]);
         }
-        None => api::summary(&app, &params, true),
+        api::review(&app, &params, &asker)
+    } else if sources {
+        api::sources(&app, &params, &asker)
+    } else if let Some(id) = item {
+        params["id"] = json!(id);
+        api::item(&app, &params, &asker)
+    } else {
+        api::summary(&app, &params, &asker)
     };
     match answer {
         Ok(answer) => println!("{}", serde_json::to_string_pretty(&answer)?),

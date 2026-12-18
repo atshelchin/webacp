@@ -91,6 +91,9 @@ pub struct Item {
     /// The model's answer to this request: not in the request itself (the
     /// model was not given it), in the context from the next one on.
     pub answer: bool,
+    /// For a skill listing: the skills' names in order, where the agent
+    /// gives them.
+    pub names: Vec<String>,
 }
 
 /// A conversation's context at one request.
@@ -125,6 +128,7 @@ fn item(author: Author, kind: &'static str, text: impl Into<String>) -> Item {
         shown: false,
         sealed: false,
         answer: false,
+        names: Vec::new(),
     }
 }
 
@@ -149,24 +153,70 @@ impl Item {
 
 // ---- what the device wrote -----------------------------------------------------
 
-/// Where the app's words start inside a text of the device's: the device
-/// says so in these words before it quotes the app.
-const APP_STARTS: [&str; 2] = ["The app's own rules for this folder:\n", "The page says:\n"];
+/// How the device opens the app's own rules, and the page's instructions,
+/// inside a text of its own.
+const RULES_START: &str = "The app's own rules for this folder:\n";
+const PAGE_START: &str = "The page says:\n";
 
-/// A text of the device's as items: the device's part, then the app's from
-/// the first place it quotes the app on. (After that place the device says
-/// little more, and counting it as the app's errs on the careful side.)
+/// A text of the device's as items: its own words, the app's rules where it
+/// quotes them, the page's instructions where it quotes those.
+///
+/// Only what the device certainly wrote counts as its own: the text up to
+/// where it first quotes the app, and after that only its own fixed
+/// sentences, word for word. Anything else from there on is the app's, so
+/// an app cannot have its words pass as the device's by imitating them.
 fn device_text(kind: &'static str, text: &str, out: &mut Vec<Item>) {
-    let cut = APP_STARTS
-        .iter()
-        .filter_map(|start| text.find(start).map(|at| at + start.len()))
-        .min();
-    match cut {
-        Some(cut) if !text[cut..].trim().is_empty() => {
-            out.push(item(Author::Webacp, kind, &text[..cut]));
-            out.push(item(Author::App, "app_context", &text[cut..]).detail(kind));
+    let own = |from: usize, to: usize, out: &mut Vec<Item>| {
+        if !text[from..to].trim().is_empty() {
+            out.push(item(Author::Webacp, kind, &text[from..to]));
         }
-        _ => out.push(item(Author::Webacp, kind, text)),
+    };
+    let page_from = |from: usize| text[from..].find(PAGE_START).map(|at| from + at);
+    let rules = text.find(RULES_START).map(|at| at + RULES_START.len());
+    // The page's part comes last; rules, if any, before it.
+    let (rules, page) = match (rules, page_from(0)) {
+        (Some(rules), Some(page)) if page < rules => (None, Some(page)),
+        (Some(rules), _) => (Some(rules), page_from(rules)),
+        (None, page) => (None, page),
+    };
+    let mut done = 0;
+    if let Some(rules) = rules {
+        own(0, rules, out);
+        let mut end = page.unwrap_or(text.len());
+        let region_end = end;
+        // After the rules the device says a few fixed things: its own.
+        loop {
+            let trimmed = text[rules..end].trim_end();
+            let cut = [
+                "</webacp-context>",
+                crate::agents::mcp::DOCS_NOTE,
+                crate::agents::mcp::TOOLS_NOTE,
+            ]
+            .iter()
+            .find_map(|said| trimmed.strip_suffix(said));
+            match cut {
+                Some(rest) => end = rules + rest.len(),
+                None => {
+                    end = rules + trimmed.len();
+                    break;
+                }
+            }
+        }
+        if end > rules {
+            out.push(item(Author::App, "app_context", &text[rules..end]).detail(kind));
+        }
+        own(end, region_end, out);
+        done = region_end;
+    }
+    match page {
+        Some(page) => {
+            let said = page + PAGE_START.len();
+            own(done, said, out);
+            if !text[said..].trim().is_empty() {
+                out.push(item(Author::App, "mcp_instructions", &text[said..]));
+            }
+        }
+        None => own(done, text.len(), out),
     }
 }
 
@@ -457,6 +507,13 @@ fn note_items(note: &Note, text: &str, out: &mut Vec<Item>) {
                 .as_u64()
                 .map(|n| n.to_string())
                 .unwrap_or_default();
+            made.names = note.about["names"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
         }
         out.push(made);
         return;

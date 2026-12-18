@@ -115,19 +115,65 @@ impl Channel {
             }
             // What went into a conversation's context: the agent's session
             // file can be large, so off the async worker threads.
-            "_webacp/context" | "_webacp/context/item" => {
-                use crate::context::api::{self, Refused};
-                let dir = self.workspace().ok_or((
-                    INVALID_PARAMS,
-                    "This app has no folder yet (`_webacp/workspace`)".to_string(),
-                ))?;
+            "_webacp/context"
+            | "_webacp/context/item"
+            | "_webacp/context/sources"
+            | "_webacp/context/source"
+            | "_webacp/context/review"
+            | "_webacp/context/apps"
+            | "_webacp/context/conversations" => {
+                use crate::context::api::{self, Asker, Refused};
                 let full = self.may_manage();
-                let one = method == "_webacp/context/item";
+                let apps = self.cfg.apps_dir.clone();
+                // Another app's conversations: for a page that may manage
+                // this computer only (it is how the person checks an app
+                // that would not show its own context truthfully).
+                let other = params.get("app").and_then(Value::as_str);
+                let lists = matches!(
+                    method,
+                    "_webacp/context/apps" | "_webacp/context/conversations"
+                );
+                if (other.is_some() || lists) && !full {
+                    let sites = crate::admin::manage::manager_origins(&self.cfg).join(", ");
+                    return Err((
+                        POLICY_DENIED,
+                        format!(
+                            "Only {sites} may inspect other apps' conversations on this computer"
+                        ),
+                    ));
+                }
+                if method == "_webacp/context/apps" {
+                    return tokio::task::spawn_blocking(move || api::apps(&apps))
+                        .await
+                        .map_err(|_| (INVALID_PARAMS, "context worker stopped".to_string()));
+                }
+                let dir = match other {
+                    Some(app) => api::app_dir(&apps, app)
+                        .ok_or((INVALID_PARAMS, format!("No app {app:?} on this computer")))?,
+                    None if lists => return Err((INVALID_PARAMS, "`app` is required".to_string())),
+                    None => self.workspace().ok_or((
+                        INVALID_PARAMS,
+                        "This app has no folder yet (`_webacp/workspace`)".to_string(),
+                    ))?,
+                };
+                if method == "_webacp/context/conversations" {
+                    return Ok(crate::workspace::list(&dir));
+                }
+                let home = self.cfg.home.dir().to_path_buf();
+                let by = self.info.origin.clone().unwrap_or_default();
+                let method = method.to_string();
                 tokio::task::spawn_blocking(move || {
-                    if one {
-                        api::item(&dir, &request, full)
-                    } else {
-                        api::summary(&dir, &request, full)
+                    let asker = Asker {
+                        full,
+                        home: &home,
+                        by: &by,
+                    };
+                    match method.as_str() {
+                        "_webacp/context/item" => api::item(&dir, &request, &asker),
+                        "_webacp/context/sources" => api::sources(&dir, &request, &asker),
+                        "_webacp/context/source" => api::source(&dir, &request, &asker),
+                        "_webacp/context/review" => api::review(&dir, &request, &asker),
+                        _ => api::summary(&dir, &request, &asker),
                     }
                 })
                 .await

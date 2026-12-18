@@ -162,6 +162,14 @@ pub enum Cmd {
         /// With --app: one item with its text (`_webacp/context/item`)
         #[arg(long)]
         item: Option<u64>,
+        /// With --app: the standing sources (skills, instruction files, MCP
+        /// servers, the app's own) and which you have looked at
+        #[arg(long)]
+        sources: bool,
+        /// With --app: mark a source (its key), or `all`, as looked at as
+        /// it is now
+        #[arg(long)]
+        review: Option<String>,
     },
     /// MCP stdio bridge to the local endpoint (started by agents, not people)
     #[command(hide = true)]

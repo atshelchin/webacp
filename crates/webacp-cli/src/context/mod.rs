@@ -21,6 +21,8 @@
 //!   the conversation's record, and who sent each text that passed.
 //! - [`account`]: a conversation's context as items, each with its author.
 //! - [`scan`]: signs that a text steers the model behind the person's back.
+//! - [`sources`]: the standing sources of a context (each skill, file, MCP
+//!   server), and which of them the person has looked at.
 //! - [`api`]: what a page is told (`_webacp/context`).
 
 pub mod account;
@@ -29,6 +31,7 @@ pub mod claude;
 pub mod codex;
 pub mod ledger;
 pub mod scan;
+pub mod sources;
 
 #[cfg(test)]
 mod tests;

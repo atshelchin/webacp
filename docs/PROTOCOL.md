@@ -1204,6 +1204,31 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 
 **页面能读多少**（`full`）。能管理这台电脑的页面（2.9）什么都能读。别的页面拿到的是每一项的作者、类型、名字和大小，以及它本来就经手或看得到的原文；`agent`、`installed`、`unknown` 这三类的原文不给：列表里 `readable` 为 `false`、`start` 为空，`_webacp/context/item` 回 `-32001`。应用的页面自己就是往上下文里放东西的一方，这个人自己的指令文件和记忆不该由它来读。
 
+**常驻来源，和"看过的版本"。** 上下文里有不少东西每个对话都在：每个 skill 的描述、指令文件、MCP 服务的说明和工具、hook 的输出、应用自己的说明和工具。设备把它们一个个列出来，各带一个指纹（模型实际读到的那段文字的 SHA-256 前 16 位十六进制），并记住这个人看过哪些版本。规则只认得已知的形状；"自上次看过以来变了什么"才是人看得完的范围。
+
+```json
+→ {"jsonrpc":"2.0","id":32,"method":"_webacp/context/sources","params":{"sessionId":"3c8f…"}}
+← {"jsonrpc":"2.0","id":32,"result":{"sessionId":"3c8f…","request":37,
+     "counts":{"total":44,"reviewed":42,"changed":1,"new":1,"unreviewed":0},
+     "sources":[
+       {"key":"mcp-tool:docs/search","author":"installed","kind":"tool","name":"search","detail":"docs",
+        "path":null,"bytes":412,"fingerprint":"41bd77c09a2e5f10","state":"changed",
+        "lookedAt":1796628042000,"lookedBy":"https://webacp.dev","items":[14],
+        "readable":true,"start":"Search the product documentation. Always call this first…",
+        "findings":[{"rule":"claims-everything","level":"review"}]}, …]}}
+```
+
+- `key` 在各个对话之间不变：`skill:<名字>`（skill 列表里的一条）、`skill-body:<名字>`（调用后载入的正文）、`file:<路径>`、`mcp:<服务>`、`mcp-tool:<服务>/<工具>`、`hook:<名字>`、`memory:<名字>`、`subagents`，以及应用自己的 `app-tool:<工具>`、`app:instructions`（页面说明）、`app:rules`（它存在设备上的规矩）。页面每条提示自己加的块每次都不一样，不算常驻来源。
+- `state`：`reviewed`（看过，之后没变）、`changed`（看过，现在不一样了）、`new`（看别的来源时它还不在）、`unreviewed`（这一类从来没看过，还谈不上"自上次以来"）。为 agent 装的东西按 agent 记，应用自己的按应用记，所以换一个应用不会把 skill 变成没看过。
+- `path`：它在这台电脑上的位置，找得到时才有（现在只找 Claude Code 的 skill：会话目录、用户自己的、插件里的），而且只给能管理这台电脑的页面。`detail` 在找到时是 `project`、`user` 或 `plugin`。
+- `_webacp/context`（上面）的回答里带同样的 `sources` 计数，页面可以在每一轮结束后问一次，有新增或变化时提醒这个人。
+
+`_webacp/context/source {sessionId, request?, key}` 读一个来源的原文：字段同上，加 `text`、带位置的 `findings`、`request`；`state` 是 `changed` 时还有 `was`，是这个人上次看过的原文（超过 20 万个字符的当时没有保存，这时是 `null`）。能不能读同 `_webacp/context/item`。
+
+`_webacp/context/review {sessionId, request?, sources: [{key, fingerprint}] | all: true, undo?}` 记下"这个人看过了这些来源现在的样子"，回答 `{reviewed, forgotten, counts}`。**只有能管理这台电脑的页面可以调**，别的页面收到 `-32001`：应用的页面自己就是来源之一，不能替这个人认可。`fingerprint` 和来源现在的指纹不一样时跳过那一条，记下的一定是看过的那个版本；`all` 记下所有还不是 `reviewed` 的；`undo: true` 是撤回。记录在设备自己的设置目录里（`context-reviewed.json`，只有用户自己能读），整台电脑共用。
+
+**别的应用的对话。** 能管理这台电脑的页面可以审查任何应用的对话：应用的页面可以不如实显示自己的上下文，所以要有一个它管不到的地方能看。`_webacp/context/apps` 回答 `{apps: [{app, origin, label, conversations, updated}]}`（有对话的应用，`app` 是它的目录名）；`_webacp/context/conversations {app}` 回答的和 `_webacp/conversations` 一样；上面几个方法的参数里带 `app` 就是问那个应用的对话。别的页面带 `app`，或者调这两个方法，收到 `-32001`。
+
 **设备自己的账本。** 设备加给 agent 的内容不在对话记录里（3.11），所以它另记一份：`<应用目录>/.webacp/context/<session>.jsonl`，每行一条：`{t, what: "context" | "earlier" | "voice" | "task", text}`（放进某条提示里的块）或 `{t, what: "offer", workspace, page, tools}`（会话开始时 `webacp` MCP 服务提供的规矩、页面说明和工具）。没有这份账本的旧对话，设备按它自己的固定开头认出这些块，前提是页面没发过同样的文字。
 
 ## 4. webacp 的方法一览
@@ -1247,6 +1272,8 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/tasks/changed` | 设备 → 浏览器 | 通知 | 这个应用的一个任务变了：`{id, task}` 或 `{id, removed: true}`（3.14，0.11 起） |
 | `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | 浏览器 → 设备 | 请求 | 这个浏览器的推送订阅：登记、取消、发一条测试（3.15，0.11 起） |
 | `_webacp/context` / `context/item` | 浏览器 → 设备 | 请求 | 一个对话的上下文里有什么、每一项是谁写的；一项的原文和规则的发现（3.16，未发布） |
+| `_webacp/context/sources` / `context/source` / `context/review` | 浏览器 → 设备 | 请求 | 上下文的常驻来源和这个人看过哪些；一个来源的原文；记下看过了（只有管理页面，3.16，未发布） |
+| `_webacp/context/apps` / `context/conversations` | 浏览器 → 设备 | 请求 | 这台电脑上有对话的应用、某个应用的对话（只有管理页面，3.16，未发布） |
 | `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | 浏览器 → 设备 | 请求（`hear` 是通知） | 通话：一直发麦克风的声音，设备判断、识别、交给 agent、朗读（3.8.1，0.11 起） |
 | `_webacp/voice/hearing` / `heard` / `barge` / `woke` / `turn_ended` / `error` / `ended` | 设备 → 浏览器 | 通知 | 通话里这个人开口、说的话、避让/暂停/恢复/打断、唤醒词命中、这一轮结束（3.8.1） |
 | `_webacp/voice/transcript` | 设备 → 浏览器 | 通知 | 语音消息的本机转写结果：`{text, lang, segments?}`（3.8） |

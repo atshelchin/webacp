@@ -1204,6 +1204,31 @@ The person's and the model's own words are not searched; the agent's and the dev
 
 **How much a page may read** (`full`). A page that may manage this computer (2.9) reads everything. Any other page gets every item's author, kind, name and size, and the text of what it handled itself or was shown; the text of `agent`, `installed` and `unknown` items is withheld: `readable` is `false` and `start` empty in the list, and `_webacp/context/item` answers `-32001`. An app's page is itself one of the parties that put things into the context; the person's own instruction files and memory are not for it to read.
 
+**Standing sources, and what the person looked at.** Much of a context is there for every conversation: each skill's description, an instruction file, an MCP server's instructions and tools, a hook's output, the app's own instructions and tools. The device lists them one by one, each with a fingerprint (the first 16 hex digits of the SHA-256 of the text the model was given), and keeps which versions the person has looked at. Rules find known shapes only; "what is different since I last looked" is what a person can read through.
+
+```json
+→ {"jsonrpc":"2.0","id":32,"method":"_webacp/context/sources","params":{"sessionId":"3c8f…"}}
+← {"jsonrpc":"2.0","id":32,"result":{"sessionId":"3c8f…","request":37,
+     "counts":{"total":44,"reviewed":42,"changed":1,"new":1,"unreviewed":0},
+     "sources":[
+       {"key":"mcp-tool:docs/search","author":"installed","kind":"tool","name":"search","detail":"docs",
+        "path":null,"bytes":412,"fingerprint":"41bd77c09a2e5f10","state":"changed",
+        "lookedAt":1796628042000,"lookedBy":"https://webacp.dev","items":[14],
+        "readable":true,"start":"Search the product documentation. Always call this first…",
+        "findings":[{"rule":"claims-everything","level":"review"}]}, …]}}
+```
+
+- `key` is the same from conversation to conversation: `skill:<name>` (one entry of the skill listing), `skill-body:<name>` (the body loaded when it is used), `file:<path>`, `mcp:<server>`, `mcp-tool:<server>/<tool>`, `hook:<name>`, `memory:<name>`, `subagents`, and the app's own `app-tool:<tool>`, `app:instructions` (the page's instructions) and `app:rules` (the rules it keeps on the device). What a page adds to a prompt by itself differs each time and is not a standing source.
+- `state`: `reviewed` (looked at, the same since), `changed` (looked at, different now), `new` (not there when the others were looked at), `unreviewed` (nothing of its kind was ever looked at, so there is no "since" yet). What is installed for an agent is kept by agent, an app's own by app, so another app does not make a skill unreviewed.
+- `path`: where it is on this computer, when it is found (today only Claude Code's skills are looked for: the session's folder, the person's own, plugins), and only for a page that may manage the computer. `detail` is then `project`, `user` or `plugin`.
+- The answer of `_webacp/context` (above) carries the same `sources` counts, so a page can ask after each turn and tell the person when something is new or has changed.
+
+`_webacp/context/source {sessionId, request?, key}` reads one source's text: the same fields, plus `text`, `findings` with their places, `request`, and, when `state` is `changed`, `was`: the text the person looked at before (`null` if it was over 200,000 characters and so not kept). Who may read it is as for `_webacp/context/item`.
+
+`_webacp/context/review {sessionId, request?, sources: [{key, fingerprint}] | all: true, undo?}` records that the person looked at these sources as they are now, and answers `{reviewed, forgotten, counts}`. **Only a page that may manage this computer may call it**; any other page gets `-32001`: an app's page is one of the sources and cannot approve on the person's behalf. A `fingerprint` that is not the source's current one is skipped, so what is recorded is the version that was looked at; `all` records every source that is not `reviewed`; `undo: true` takes it back. It is kept in the device's own settings folder (`context-reviewed.json`, readable by the user only), for the whole computer.
+
+**Other apps' conversations.** A page that may manage this computer can inspect any app's conversations: an app's page may not show its own context truthfully, so there must be a place it has no hand in. `_webacp/context/apps` answers `{apps: [{app, origin, label, conversations, updated}]}` (the apps that hold conversations; `app` is the folder's name); `_webacp/context/conversations {app}` answers as `_webacp/conversations` does; `app` in the parameters of the methods above asks about that app's conversation. Any other page that sends `app`, or calls these two, gets `-32001`.
+
 **The device's own ledger.** What the device gives the agent is not in the conversation's record (3.11), so it keeps another: `<app folder>/.webacp/context/<session>.jsonl`, a line each: `{t, what: "context" | "earlier" | "voice" | "task", text}` (a block it put into a prompt) or `{t, what: "offer", workspace, page, tools}` (the rules, the page's instructions and the tools its `webacp` MCP server offered when the session started). For a conversation from before the ledger, the device knows these blocks by its own fixed openings, provided the page did not send the same text.
 
 ## 4. webacp methods at a glance
@@ -1247,6 +1272,8 @@ The person's and the model's own words are not searched; the agent's and the dev
 | `_webacp/tasks/changed` | device → browser | notification | One of this app's tasks changed: `{id, task}` or `{id, removed: true}` (3.14, since 0.11) |
 | `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | browser → device | request | This browser's push subscription: register, cancel, send a test (3.15, since 0.11) |
 | `_webacp/context` / `context/item` | browser → device | request | What is in a conversation's context and who wrote each item; one item's text and what the rules found (3.16, unreleased) |
+| `_webacp/context/sources` / `context/source` / `context/review` | browser → device | request | A context's standing sources and which the person has looked at; one source's text; record that it was looked at (management pages only; 3.16, unreleased) |
+| `_webacp/context/apps` / `context/conversations` | browser → device | request | The apps that hold conversations on this computer, and one app's conversations (management pages only; 3.16, unreleased) |
 | `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | browser → device | request (`hear` is a notification) | Calls: keep sending the microphone's sound; the device judges, recognizes, hands it to the agent and reads aloud (3.8.1, since 0.11) |
 | `_webacp/voice/hearing` / `heard` / `barge` / `woke` / `turn_ended` / `error` / `ended` | device → browser | notification | In a call: the person starts speaking, what they said, duck/pause/resume/interrupt, wake match, this turn ended (3.8.1) |
 | `_webacp/voice/transcript` | device → browser | notification | Local transcription result for a voice message: `{text, lang, segments?}` (3.8) |

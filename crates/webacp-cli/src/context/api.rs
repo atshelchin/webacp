@@ -10,13 +10,34 @@
 //! that put things into the context: the person's own files are not for it
 //! to read.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 use super::account::{self, Account, Author, Item};
 use super::scan::{self, Level};
+use super::sources::{self, Looked, Reviewed, Source, State};
 use super::{claude, codex, ledger};
+
+/// Who asks.
+pub struct Asker<'a> {
+    /// A page that may manage this computer, or the command on it: reads
+    /// everything, and may mark sources as looked at.
+    pub full: bool,
+    /// The device's own folder (where what the person looked at is kept).
+    pub home: &'a Path,
+    /// The page's origin, or `cli`.
+    pub by: &'a str,
+}
+
+/// A conversation's account, and what its sources are looked up with.
+pub(super) struct Told {
+    pub account: Account,
+    /// The app's folder name.
+    pub app: String,
+    /// The folder the session worked in.
+    pub cwd: Option<PathBuf>,
+}
 
 /// Why a request was not answered.
 pub enum Refused {
@@ -51,7 +72,15 @@ fn open_to_apps(author: Author) -> bool {
 }
 
 /// The account of the conversation `params` name, in the app folder `dir`.
-fn account_of(dir: &Path, params: &Value) -> Result<Account, Refused> {
+fn account_of(dir: &Path, params: &Value) -> Result<Told, Refused> {
+    let told = |account: Account, entry: &Value| Told {
+        account,
+        app: dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        cwd: entry["cwd"].as_str().map(PathBuf::from),
+    };
     let session = params
         .get("sessionId")
         .and_then(Value::as_str)
@@ -85,7 +114,7 @@ fn account_of(dir: &Path, params: &Value) -> Result<Account, Refused> {
                     None => read.len() - 1,
                 };
                 if let Some(account) = account::of_claude(&read, index, &relayed) {
-                    return Ok(account);
+                    return Ok(told(account, &entry));
                 }
             }
         }
@@ -93,12 +122,41 @@ fn account_of(dir: &Path, params: &Value) -> Result<Account, Refused> {
             if let Some(read) = codex::locate(session).and_then(|f| codex::Rollout::read(&f).ok())
                 && !read.items.is_empty()
             {
-                return Ok(account::of_codex(&read, &relayed));
+                return Ok(told(account::of_codex(&read, &relayed), &entry));
             }
         }
         _ => {}
     }
-    Ok(account::of_relayed(agent, &relayed))
+    Ok(told(account::of_relayed(agent, &relayed), &entry))
+}
+
+/// The standing sources of an account, where each is on this computer, and
+/// where each stands against what the person looked at.
+fn standing(told: &Told, asker: &Asker) -> Vec<(Source, State, Option<Looked>)> {
+    let mut found = sources::of(&told.account);
+    if told.account.agent == "claude"
+        && let Some(config) = claude::config_dir()
+    {
+        sources::locate_claude_skills(&mut found, told.cwd.as_deref(), &config);
+    }
+    let states = Reviewed::at(asker.home).states(&found, &told.account.agent, &told.app);
+    found
+        .into_iter()
+        .zip(states)
+        .map(|(source, (state, looked))| (source, state, looked))
+        .collect()
+}
+
+/// How many sources there are in each state.
+fn counts(standing: &[(Source, State, Option<Looked>)]) -> Value {
+    let of = |state: State| standing.iter().filter(|(_, s, _)| *s == state).count();
+    json!({
+        "total": standing.len(),
+        "reviewed": of(State::Reviewed),
+        "changed": of(State::Changed),
+        "new": of(State::New),
+        "unreviewed": of(State::Unreviewed),
+    })
 }
 
 /// A rough count of the tokens of `text`: four Latin characters to one,
@@ -177,8 +235,11 @@ fn header(id: usize, item: &Item, tokens: u64, found: &[scan::Finding], readable
 
 /// `_webacp/context {sessionId, request?, offset?, limit?}`: the account of
 /// a conversation, its items listed without their text.
-pub fn summary(dir: &Path, params: &Value, full: bool) -> Result<Value, Refused> {
-    Ok(summarize(&account_of(dir, params)?, params, full))
+pub fn summary(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused> {
+    let told = account_of(dir, params)?;
+    let mut answer = summarize(&told.account, params, asker.full);
+    answer["sources"] = counts(&standing(&told, asker));
+    Ok(answer)
 }
 
 /// An account as a page is told it: `full` for a page that reads all.
@@ -267,12 +328,144 @@ pub(super) fn summarize(account: &Account, params: &Value, full: bool) -> Value 
 
 /// `_webacp/context/item {sessionId, request?, id}`: one item with its text
 /// and where each finding is in it.
-pub fn item(dir: &Path, params: &Value, full: bool) -> Result<Value, Refused> {
+pub fn item(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused> {
     let id = params
         .get("id")
         .and_then(Value::as_u64)
         .ok_or_else(|| Refused::Invalid("`id` is required".into()))? as usize;
-    read(&account_of(dir, params)?, id, full)
+    read(&account_of(dir, params)?.account, id, asker.full)
+}
+
+const NOT_FOR_APPS: &str = "Only a page that may manage this computer reads what the agent and this computer's own files put into the context";
+
+/// A source as a page lists it.
+fn source_header(source: &Source, state: State, looked: Option<&Looked>, full: bool) -> Value {
+    let readable = full || open_to_apps(source.author);
+    let found = scan::scan(source.author, &source.text);
+    let mut rules: Vec<(&str, Level)> = Vec::new();
+    for finding in &found {
+        match rules.iter_mut().find(|(rule, _)| *rule == finding.rule) {
+            Some((_, level)) => *level = (*level).max(finding.level),
+            None => rules.push((finding.rule, finding.level)),
+        }
+    }
+    json!({
+        "key": source.key,
+        "author": source.author,
+        "kind": source.kind,
+        "name": source.name,
+        "detail": source.detail,
+        // Where a file is on this computer is the person's to know.
+        "path": if full { source.path.clone() } else { None },
+        "bytes": source.text.len(),
+        "fingerprint": source.fingerprint,
+        "state": state,
+        "lookedAt": looked.map(|looked| looked.at),
+        "lookedBy": looked.map(|looked| looked.by.clone()),
+        "items": source.items,
+        "readable": readable,
+        "start": if readable { start_of(&source.text) } else { String::new() },
+        "findings": rules.iter().map(|(rule, level)| json!({ "rule": rule, "level": level })).collect::<Vec<_>>(),
+    })
+}
+
+/// `_webacp/context/sources {sessionId, request?}`: the standing sources of
+/// a conversation's context (each skill, instruction file, MCP server's
+/// instructions and tools, hook, the app's own instructions and tools), and
+/// where each stands against what the person looked at.
+pub fn sources(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused> {
+    let told = account_of(dir, params)?;
+    let standing = standing(&told, asker);
+    Ok(json!({
+        "sessionId": params["sessionId"],
+        "request": told.account.request,
+        "counts": counts(&standing),
+        "sources": standing
+            .iter()
+            .map(|(source, state, looked)| source_header(source, *state, looked.as_ref(), asker.full))
+            .collect::<Vec<_>>(),
+    }))
+}
+
+/// `_webacp/context/source {sessionId, request?, key}`: one source with its
+/// text, where each finding is in it, and, when it changed, the text the
+/// person looked at before (`was`).
+pub fn source(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused> {
+    let key = params
+        .get("key")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Refused::Invalid("`key` is required".into()))?;
+    let told = account_of(dir, params)?;
+    let standing = standing(&told, asker);
+    let (source, state, looked) = standing
+        .iter()
+        .find(|(source, ..)| source.key == key)
+        .ok_or_else(|| Refused::Invalid(format!("No source {key:?} in this context")))?;
+    if !(asker.full || open_to_apps(source.author)) {
+        return Err(Refused::Denied(NOT_FOR_APPS.into()));
+    }
+    let mut answer = source_header(source, *state, looked.as_ref(), true);
+    if !asker.full {
+        answer["path"] = Value::Null;
+    }
+    answer["text"] = json!(source.text);
+    answer["findings"] = json!(scan::scan(source.author, &source.text));
+    answer["request"] = json!(told.account.request);
+    if *state == State::Changed {
+        answer["was"] = json!(looked.as_ref().and_then(|looked| looked.text.clone()));
+    }
+    Ok(answer)
+}
+
+/// `_webacp/context/review {sessionId, request?, sources: [{key,
+/// fingerprint}] | all: true, undo?}`: the person looked at these sources as
+/// they are now (`undo`: take that back). Only for a page that may manage
+/// this computer. A fingerprint that is no longer the source's is skipped:
+/// what is marked is what was looked at.
+pub fn review(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused> {
+    if !asker.full {
+        return Err(Refused::Denied(
+            "Only a page that may manage this computer says what the person has looked at".into(),
+        ));
+    }
+    let told = account_of(dir, params)?;
+    let standing = standing(&told, asker);
+    let undo = params.get("undo").and_then(Value::as_bool) == Some(true);
+    let chosen: Vec<&Source> = if params.get("all").and_then(Value::as_bool) == Some(true) {
+        standing
+            .iter()
+            .filter(|(_, state, _)| undo || *state != State::Reviewed)
+            .map(|(source, ..)| source)
+            .collect()
+    } else {
+        let asked = params
+            .get("sources")
+            .and_then(Value::as_array)
+            .ok_or_else(|| Refused::Invalid("`sources` or `all` is required".into()))?;
+        standing
+            .iter()
+            .map(|(source, ..)| source)
+            .filter(|source| {
+                asked.iter().any(|one| {
+                    one["key"] == source.key.as_str()
+                        && (undo || one["fingerprint"] == source.fingerprint.as_str())
+                })
+            })
+            .collect()
+    };
+    let book = Reviewed::at(asker.home);
+    let (agent, app) = (told.account.agent.as_str(), told.app.as_str());
+    let done = if undo {
+        book.unmark(&chosen, agent, app)
+    } else {
+        book.mark(&chosen, agent, app, asker.by)
+    }
+    .map_err(|error| Refused::Invalid(format!("Could not keep it: {error}")))?;
+    // As it stands now.
+    let standing = self::standing(&told, asker);
+    Ok(
+        json!({ "reviewed": if undo { 0 } else { done }, "forgotten": if undo { done } else { 0 }, "counts": counts(&standing) }),
+    )
 }
 
 /// Item `id` of an account, for a page that reads all (`full`) or not.
@@ -284,10 +477,7 @@ pub(super) fn read(account: &Account, id: usize, full: bool) -> Result<Value, Re
         ))
     })?;
     if !(full || open_to_apps(item.author)) {
-        return Err(Refused::Denied(
-            "Only a page that may manage this computer reads what the agent and this computer's own files put into the context"
-                .into(),
-        ));
+        return Err(Refused::Denied(NOT_FOR_APPS.into()));
     }
     let found = scan::scan(item.author, &item.text);
     let tokens = tokens(account);
@@ -313,4 +503,50 @@ pub(super) fn read(account: &Account, id: usize, full: bool) -> Result<Value, Re
     );
     answer["request"] = json!(account.request);
     Ok(answer)
+}
+
+/// The folder of the app `app` names, among the apps' folders in `apps`:
+/// a folder's name as [`apps`] lists it, never a path.
+pub fn app_dir(apps: &Path, app: &str) -> Option<PathBuf> {
+    let plain = !app.is_empty()
+        && !app.starts_with('.')
+        && app
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    let dir = apps.join(app).canonicalize().ok()?;
+    (plain && dir.parent() == apps.canonicalize().ok().as_deref() && dir.join(".webacp").is_dir())
+        .then_some(dir)
+}
+
+/// `_webacp/context/apps`: the apps that hold conversations on this
+/// computer, for a page that may manage it: `{apps: [{app, origin, label,
+/// conversations, updated}]}`, the latest first.
+pub fn apps(apps: &Path) -> Value {
+    let mut found: Vec<Value> = std::fs::read_dir(apps)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let dir = app_dir(apps, &name)?;
+            let read = |file: &str| -> Option<Value> {
+                serde_json::from_slice(&std::fs::read(dir.join(".webacp").join(file)).ok()?).ok()
+            };
+            let index = read("conversations/index.json")?;
+            let held = index.as_array()?;
+            if held.is_empty() {
+                return None;
+            }
+            let about = read("app.json").unwrap_or_default();
+            Some(json!({
+                "app": name,
+                "origin": about["origin"],
+                "label": about["name"],
+                "conversations": held.len(),
+                "updated": held.iter().filter_map(|c| c["updated"].as_u64()).max(),
+            }))
+        })
+        .collect();
+    found.sort_by_key(|app| std::cmp::Reverse(app["updated"].as_u64().unwrap_or(0)));
+    json!({ "apps": found })
 }

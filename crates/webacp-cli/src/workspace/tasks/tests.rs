@@ -1853,12 +1853,19 @@ async fn a_task_runs_with_nobody_there_and_tells_how_it_went() {
         passed.nobody_typed();
         assert_eq!(passed.who(blocks[2]), Some(Said::App));
         let account = crate::context::account::of_relayed("fake".into(), &passed);
-        let authors: Vec<Author> = account.items.iter().take(4).map(|i| i.author).collect();
-        // The folder's rules (the device's, then the app's own in them),
-        // the device's words about the run, the app's prompt.
+        let authors: Vec<Author> = account.items.iter().take(5).map(|i| i.author).collect();
+        // The folder's rules (the device's, the app's own in them, the
+        // device's closing of its block), the device's words about the run,
+        // the app's prompt.
         assert_eq!(
             authors,
-            [Author::Webacp, Author::App, Author::Webacp, Author::App]
+            [
+                Author::Webacp,
+                Author::App,
+                Author::Webacp,
+                Author::Webacp,
+                Author::App
+            ]
         );
     }
     assert_eq!(
