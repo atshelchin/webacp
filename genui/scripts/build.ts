@@ -21,7 +21,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { renderSite } from '../site/render.ts';
-import { type LoadedApp, SUB3_DEMO_PRODUCT, configWarnings, loadApp } from '../src/app/config.ts';
+import { type LoadedApp, SUB3_DEMO_PRODUCT, configWarnings, isFileRef, loadApp } from '../src/app/config.ts';
 import { contentSecurityPolicy, hostHeaders, withCsp } from '../src/app/csp.ts';
 import { MANIFEST, MAX_PACKAGE_FILES, MAX_PACKAGE_FILE_BYTES, type PackageManifest, aboutOf, manifestText, packageIndex, packagePath, sha256Hex, withIndex } from '../src/app/package.ts';
 import { jsqrFix } from '../src/scan/jsqr-fix.ts';
@@ -288,6 +288,21 @@ export interface BuildOptions {
 	origin?: string;
 }
 
+/** The config and the instructions file it names, requested with the page (main.ts takes them
+ * over): a first visit's first screen waits for them, and the bundle would otherwise come first.
+ * Each URL carries its content's hash, so no host's cache can hand back an older one. */
+export async function configPreloads(dir: string): Promise<{ links: string; attributes: string }> {
+	const versioned = async (file: string) => `/app/${file}?v=${(await sha256Hex(readFileSync(join(dir, file), 'utf8'))).slice(0, 12)}`;
+	const raw = JSON.parse(readFileSync(join(dir, 'app.json'), 'utf8'))?.agent?.instructions;
+	const file = typeof raw === 'string' && isFileRef(raw) ? raw.replace(/^\.?\//, '') : null;
+	const urls: [string, string][] = [['app', await versioned('app.json')]];
+	if (file && existsSync(join(dir, file))) urls.push(['instructions', await versioned(file)]);
+	return {
+		links: urls.map(([, href]) => `<link rel="preload" href="${href}" as="fetch" crossorigin>`).join(''),
+		attributes: urls.map(([name, href]) => ` data-${name}="${href}"`).join(''),
+	};
+}
+
 export async function build(appDir: string, out: string, options: BuildOptions = {}): Promise<LoadedApp> {
 	const dir = resolve(appDir);
 	out = resolve(out);
@@ -308,7 +323,10 @@ export async function build(appDir: string, out: string, options: BuildOptions =
 	await Bun.write(join(appOut, 'manifest.webmanifest'), webManifest(app));
 	const pageFile = join(appOut, 'index.html');
 	const pageHtml = await Bun.file(pageFile).text();
-	await Bun.write(pageFile, pageHtml.replace(/<\/head>/i, `${MANIFEST_LINK}</head>`));
+	// After boot.js (it blocks the first paint: it keeps its place in line on an HTTP/1.1 host); their
+	// URLs also on its tag, where main.ts finds them.
+	const preloads = await configPreloads(dir);
+	await Bun.write(pageFile, pageHtml.replace('<script src="/app/boot.js"></script>', `<script src="/app/boot.js"${preloads.attributes}></script>${preloads.links}`).replace(/<\/head>/i, `${MANIFEST_LINK}</head>`));
 	const manifest = await appPackage(dir, app);
 	if (manifest) await Bun.write(join(appOut, app.agent.package!, MANIFEST), manifestText(manifest));
 	await addCsp(join(appOut, 'index.html'), contentSecurityPolicy('app', app));

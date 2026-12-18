@@ -5,11 +5,11 @@
 // boot script, for a page that was in Chinese), and the English strings only lazily loaded
 // views read stay out of the entry (src/i18n/i18n-more.ts).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { type Metafile, PRELOAD, PRELOAD_ZH, buildApp, chunkUrls } from '../scripts/build.ts';
+import { type Metafile, PRELOAD, PRELOAD_ZH, buildApp, chunkUrls, configPreloads } from '../scripts/build.ts';
 
 /** The entry script's budget (gzip): 250 KB, set by the owner (2026-12-11). Do not lower it or
  * "restore" an older value: the entry was ~150 KB when this was set, the rest is headroom. What
@@ -110,6 +110,26 @@ describe('the first load', () => {
 		for (const url of PRELOAD_ZH.flatMap((source) => chunkUrls(meta, source))) {
 			expect(boot).toContain(url);
 			expect(html).not.toContain(url);
+		}
+	});
+
+	test('the config and its instructions file: preloaded under URLs carrying their content hash (a change is a new URL)', async () => {
+		const app = mkdtempSync(join(tmpdir(), 'genui-config-preload-'));
+		try {
+			writeFileSync(join(app, 'app.json'), JSON.stringify({ agent: { instructions: './instructions.md' } }));
+			writeFileSync(join(app, 'instructions.md'), 'Be brief.');
+			const first = await configPreloads(app);
+			expect(first.links).toMatch(/^<link rel="preload" href="\/app\/app\.json\?v=[0-9a-f]{12}" as="fetch" crossorigin><link rel="preload" href="\/app\/instructions\.md\?v=[0-9a-f]{12}" as="fetch" crossorigin>$/);
+			expect(first.attributes).toMatch(/^ data-app="\/app\/app\.json\?v=[0-9a-f]{12}" data-instructions="\/app\/instructions\.md\?v=[0-9a-f]{12}"$/);
+			writeFileSync(join(app, 'instructions.md'), 'Be briefer.');
+			const second = await configPreloads(app);
+			expect(second.attributes.split('data-instructions')[0]).toBe(first.attributes.split('data-instructions')[0]);
+			expect(second.attributes).not.toBe(first.attributes);
+			// Instructions written in app.json itself: only the config.
+			writeFileSync(join(app, 'app.json'), JSON.stringify({ agent: { instructions: 'Be brief.' } }));
+			expect((await configPreloads(app)).links).not.toContain('instructions');
+		} finally {
+			rmSync(app, { recursive: true, force: true });
 		}
 	});
 

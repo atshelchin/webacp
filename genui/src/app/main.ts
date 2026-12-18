@@ -71,6 +71,18 @@ function packageSource(base: URL) {
 	return { manifest: async () => (await get('MANIFEST.json')).json() as Promise<unknown>, file: async (path: string) => (await get(path)).text() };
 }
 
+/** The config and the instructions file, as the built page preloads them (build.ts configPreloads:
+ * their URLs with the content's hash, on boot.js's tag): asking for the same URL takes that download
+ * instead of a second one. Anything else (the dev server has no such links) is asked fresh. */
+function early(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+	const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+	const tag = document.querySelector<HTMLScriptElement>('script[src="/app/boot.js"]');
+	for (const versioned of [tag?.dataset.app, tag?.dataset.instructions]) {
+		if (versioned && new URL(versioned, location.href).pathname === url.pathname) return fetch(new URL(versioned, location.href));
+	}
+	return fetch(input, init);
+}
+
 /** The app config: the copy this browser loaded last when it has one (no network before the
  * first screen), refreshed behind it; a changed config reloads the page once. Without a copy,
  * or when the server now answers with an error, it is fetched first. */
@@ -83,7 +95,7 @@ async function loadConfig(base: URL): Promise<Awaited<ReturnType<typeof loadApp>
 		// no storage
 	}
 	let unreachable = false;
-	const spy = ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init).catch((e) => ((unreachable = true), Promise.reject(e)))) as typeof fetch;
+	const spy = ((input: RequestInfo | URL, init?: RequestInit) => early(input, init).catch((e) => ((unreachable = true), Promise.reject(e)))) as typeof fetch;
 	const fresh = loadApp(base, spy).then((r) => {
 		const text = r.ok ? JSON.stringify(r.value) : null;
 		try {
