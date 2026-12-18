@@ -40,6 +40,28 @@ describe('lifecycle', () => {
 		expect(c.configOptions.peek()[0]!.options.map((o) => o.value)).toEqual(['sonnet', 'opus']); // groups flattened
 	});
 
+	test('starting the agent does not wait a round trip for the tools to be registered: initialize goes right behind', async () => {
+		const t = await setup();
+		stops.push(() => t.hub.stop());
+		const order: string[] = [];
+		const register = t.world.handlers['_webacp/tools/register']!;
+		t.world.handlers['_webacp/tools/register'] = async (...args) => {
+			order.push('register');
+			await Bun.sleep(60);
+			order.push('registered');
+			return register(...args);
+		};
+		const initialize = t.world.handlers.initialize!;
+		t.world.handlers.initialize = (...args) => {
+			order.push('initialize');
+			return initialize(...args);
+		};
+		await t.hub.start();
+		await until(() => t.hub.current.peek().phase.peek() === 'ready');
+		expect(order.slice(0, 3)).toEqual(['register', 'initialize', 'registered']);
+		expect(t.state.registered[0].tools.map((x: any) => x.name)).toContain('ui_ask');
+	});
+
 	test('the first prompt carries the person\'s words first, then the guide and the topics (the domain instructions are the device\'s here); later ones do not', async () => {
 		const { c, state } = await ready();
 		await c.send('one');

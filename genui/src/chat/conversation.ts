@@ -1595,15 +1595,24 @@ export class ConversationImpl implements Conversation {
 	 * them and the session works in the app's folder, the device tells them to the agent, and the
 	 * page leaves them out here and in the first prompt's guide. */
 	async #register(conn: WebAcpConnection, cwd: string) {
+		await (await this.#registering(conn, cwd)).reply;
+	}
+
+	/** `#register`, back once the request is out: what is sent next on the channel is handled after
+	 * it (the device takes a channel's messages in order; tools registered late still reach its run),
+	 * so starting or taking back the agent does not wait a round trip for this answer. */
+	async #registering(conn: WebAcpConnection, cwd: string): Promise<{ reply: Promise<unknown> }> {
 		const held = await this.hub.deviceRules(conn);
 		this.domainOnDevice = held && !!cwd && cwd === this.hub.info.peek()?.workspace;
-		await conn.request('_webacp/tools/register', await this.hub.registration(!this.domainOnDevice));
+		const reply = conn.request('_webacp/tools/register', await this.hub.registration(!this.domainOnDevice));
+		reply.catch(() => {}); // awaited by the caller; never unhandled meanwhile
+		return { reply };
 	}
 
 	/** Start the agent on this channel: page tools, `initialize` (§3.2, §3.3). */
 	async #initialize(agentId: string, cwd = this.cwd.peek()) {
 		const conn = this.#online();
-		await this.#register(conn, cwd);
+		const { reply: registered } = await this.#registering(conn, cwd);
 		const params = {
 			protocolVersion: 1,
 			clientCapabilities: {},
@@ -1617,6 +1626,7 @@ export class ConversationImpl implements Conversation {
 			await conn.request('_webacp/stop').catch(() => {});
 			return conn.request('initialize', params);
 		});
+		await registered;
 		const caps = isObject(init?.agentCapabilities?.promptCapabilities) ? init.agentCapabilities.promptCapabilities : {};
 		batch(() => {
 			this.agentName.set(this.hub.info.peek()?.agents.find((a) => a.id === agentId)?.name ?? (typeof init?.agentInfo?.title === 'string' ? str(init.agentInfo.title, 120) : agentId));
@@ -2627,9 +2637,10 @@ export class ConversationImpl implements Conversation {
 		const adopted = o.busy ? this.#adoptTurn() : null;
 		try {
 			const conn = this.#online();
-			await this.#register(conn, this.cwd.peek());
+			const { reply: registered } = await this.#registering(conn, this.cwd.peek());
 			// The same label as on attach: the other browsers on that agent name this one by it (§3.13).
 			const resumed = await conn.request('_webacp/resume', { run: parked.run, ...(this.#label() ? { label: this.#label() } : {}) });
+			await registered;
 			const sessions = Array.isArray(resumed?.run?.sessions) ? resumed.run.sessions.filter((s: unknown) => typeof s === 'string') : parked.sessions;
 			const caps = isObject(resumed?.initialize?.agentCapabilities?.promptCapabilities) ? resumed.initialize.agentCapabilities.promptCapabilities : {};
 			batch(() => {
