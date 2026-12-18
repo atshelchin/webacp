@@ -6,6 +6,7 @@
 //! - `pages/`: the relay, a channel per page, end-to-end encryption, Web Push.
 //! - `agents/`: the agents, their processes and their page tools.
 //! - `workspace/`: each app's folder, its memory and its scheduled tasks.
+//! - `context/`: what an agent gave the model, from the agent's own record.
 //! - `speech/`: speech, voice messages and voice calls.
 //! - `admin/`: managing the computer from a page, updates, the service.
 //! - `paths`: whether a path is inside a folder, for every place that asks.
@@ -19,6 +20,7 @@ mod commands;
 // `pub`, as `Config` was when it sat here: what is reachable through its fields
 // counts as used, the same as before.
 pub mod config;
+mod context;
 mod device;
 mod docs;
 mod pages;
@@ -117,6 +119,16 @@ async fn run() -> anyhow::Result<()> {
             max_chars,
             json,
         } => commands::doc::doc(file, pages, sheet, rows, max_chars, json),
+        Cmd::Context {
+            session,
+            request,
+            json,
+            app,
+            item,
+        } => match app {
+            Some(app) => commands::context::for_app(app, session, request, item),
+            None => commands::context::context(session, request, json),
+        },
         Cmd::McpStdio { .. } => unreachable!(),
     }
 }

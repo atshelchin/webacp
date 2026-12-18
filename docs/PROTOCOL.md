@@ -436,7 +436,7 @@ wacp_sk_1_<下面这段 UTF-8 JSON 的 base64url，不填充>
 - `parked`：这个页面之前留下、还在等它回来的 agent（3.7）。
 - `limits`：设备同时运行 agent 的上限，以及当前的数量（不含等待续接的）。`parkSeconds`、`maxParked`（0.11 起）：页面离开后 agent 保留多少秒、每台设备最多保留几个（3.7）；没有这两个字段的设备保留 300 秒、最多 8 个。
 - `name`：设备的名字。
-- `features`（0.11 起）：字符串数组，版本号之外设备能做什么，每样一个名字，不讲先后。`"terminals"`：几个页面可以用同一个 agent（3.13）；`"tasks"`：定时任务（3.14），设备主人关掉时没有这一项；`"push"`：设备直接发 Web Push（3.15）。带 `"workspace-write-if-unchanged"` 的设备支持按文件内容有条件地写入（3.11）。`"voice-unqueue"`（未发布）：有 `_webacp/voice/unqueue`（3.8.1）。`"voice-dictate"`（未发布）：通话可以只听写（`dictate`），说话时发 `_webacp/voice/partial`（3.8.1）；没有这一项的设备会把听写当成通话，把话交给 agent，页面不能对它用听写。以前的设备没有这个字段，当作空数组。`limits.terminals`、`limits.queued`：每个 agent 最多接几个页面、最多排几条提示。
+- `features`（0.11 起）：字符串数组，版本号之外设备能做什么，每样一个名字，不讲先后。`"terminals"`：几个页面可以用同一个 agent（3.13）；`"tasks"`：定时任务（3.14），设备主人关掉时没有这一项；`"push"`：设备直接发 Web Push（3.15）。带 `"workspace-write-if-unchanged"` 的设备支持按文件内容有条件地写入（3.11）。`"voice-unqueue"`（未发布）：有 `_webacp/voice/unqueue`（3.8.1）。`"voice-dictate"`（未发布）：通话可以只听写（`dictate`），说话时发 `_webacp/voice/partial`（3.8.1）；没有这一项的设备会把听写当成通话，把话交给 agent，页面不能对它用听写。`"context"`（未发布）：可以问一个对话的上下文里有什么（`_webacp/context`，3.16）。以前的设备没有这个字段，当作空数组。`limits.terminals`、`limits.queued`：每个 agent 最多接几个页面、最多排几条提示。
 - `lockRoots`、`autoUpdate`（0.1.2 起）：页面能否增删共享目录（3.9）、设备是否自动更新（3.10）。
 - `speech`（0.1.1 起）：0.7–0.9 为 `{"engine": null}`；0.10 起若本机安装了 `webacp-speech`，返回 `{"engine": "webacp-speech", "languages": …, "call": {"rate": 16000}}`（见 3.8）。
 - `programKeys`（0.11 起）：为 `true` 时可以给程序做钥匙（2.10）；程序钥匙的连接上还有 `program: {origin, name, expires}`。
@@ -1126,6 +1126,86 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 
 `body` 是 `last.summary`；它为空时是设备按订阅的 `lang` 写的一句话（"Done." / "已完成。" 之类）。`origin` 对程序（2.6）为 `null`。测试消息：`{"v":1,"kind":"test","origin":…,"device":…,"deviceName":…,"t":…}`。`device` 就是页面认识的设备 ID。遇到不认识的 `kind` 就忽略。
 
+### 3.16 对话的上下文（未发布）
+
+模型读到的远不止这个人的话：agent 的系统提示词、工具定义、skill、指令文件、记忆、各种提醒，还有应用和设备自己加的内容。设备的 `features` 有 `"context"` 时，页面可以问设备：这个对话里，模型到底拿到了什么，每一项是谁写的。
+
+```json
+→ {"jsonrpc":"2.0","id":30,"method":"_webacp/context","params":{"sessionId":"3c8f…"}}
+← {"jsonrpc":"2.0","id":30,"result":{
+     "sessionId":"3c8f…","agent":"claude","version":"2.1.347",
+     "evidence":"verified","why":null,
+     "requests":37,"request":37,"at":"2026-12-18T02:54:37.526Z","model":"claude-…",
+     "tokens":{"input":79671,"counted":true},
+     "full":true,
+     "authors":[{"author":"agent","items":39,"bytes":60457,"tokens":25315,"review":0,"danger":0}, …],
+     "total":143,"offset":0,"next":null,
+     "items":[
+       {"id":0,"author":"agent","kind":"system_prompt","title":"","detail":"","label":"",
+        "bytes":62,"tokens":26,"since":1,"shown":false,"sealed":false,"readable":true,
+        "start":"You are a Claude agent…","findings":[]},
+       {"id":39,"author":"installed","kind":"skills","title":"","detail":"31","label":"skill_listing",
+        "bytes":19126,"tokens":8011,"since":1,"shown":false,"sealed":false,"readable":true,
+        "start":"The following skills are available…",
+        "findings":[{"rule":"claims-everything","level":"review"}]}, …]}}
+```
+
+参数：`sessionId`（这个应用自己的对话，否则 `-32602`）；`request`（可选，第几次请求，从 1 起，不给是最近一次）；`offset`、`limit`（可选，一次最多 2000 项，`next` 是接着读的 `offset`，读完是 `null`）。
+
+**这份账有多可信**（`evidence`）。设备读的是 agent 自己写在这台电脑上的记录，读不到时退回到经过它自己的那部分，并且照实说：
+
+| `evidence` | 含义 |
+|---|---|
+| `verified` | agent 自己的请求记录，重建出的整个请求体和 agent 为它留的摘要一致。现在只有 Claude Code 留这个摘要 |
+| `recorded` | agent 自己的记录，但无从核对（Codex 不留摘要，`why: "no-digest"`），或者摘要对不上（`"digest-differs"`） |
+| `partial` | agent 的记录缺了一部分：有消息找不到（`"messages-missing"`），或者没有这次请求的系统提示词和工具（`"no-system-prompt"`） |
+| `relayed` | 这个 agent 不记录它发给模型的内容（`"no-record"`）：只有经过设备的部分，也就是页面发的、设备加的、agent 显示出来的。它的系统提示词、自带的工具、它自己加的东西都**不在里面** |
+
+`requests`、`request`：agent 记了几次请求、这是第几次；不分请求的 agent 两项都是 0。`tokens.input`：`counted` 为 `true` 时是模型自己数的这次请求的输入，每一项的 `tokens` 按它折算；否则是设备的粗略估算。`tokens.answer`：`answer` 那几项合计，不在 `input` 里。
+
+**谁写的**（`author`）。设备按证据判断，不看文字长什么样：agent 的记录里它自己加的每样东西是什么类型；工具的名字说明它来自哪个服务；设备的对话记录和它自己的账本说明哪些文字是页面当作这个人的话发的、哪些是页面标成自己的（3.4）、哪些是设备加的。
+
+| `author` | 是谁 |
+|---|---|
+| `you` | 这个人：输入、说出、附上的 |
+| `model` | 模型：回复、思考、工具调用 |
+| `agent` | agent 本体：系统提示词、内置工具、运行时提醒 |
+| `webacp` | 设备：应用目录的规矩、交接过来的之前对话、通话和定时任务里它自己的话 |
+| `app` | 这个应用：页面标成自己上下文的块、页面的工具和说明、它存在设备上的规矩、定时任务的提示 |
+| `installed` | 这台电脑上为 agent 装的：skill、插件、MCP 服务、hook、指令文件、记忆 |
+| `world` | 工具取回来的：文件、网页、命令输出、MCP 服务的回答 |
+| `unknown` | 没有任何记录说明是谁写的 |
+
+页面发来的一段文字和设备自己写的一模一样时，仍然算设备的；只有页面发过、长得像设备写的，算页面的。`kind` 说这一项是什么（`system_prompt`、`tool`、`mcp_instructions`、`skills`、`skill`、`instructions_file`、`memory`、`hook`、`subagents`、`reminder`、`device_context`、`handoff`、`voice_note`、`app_context`、`message`、`attachment`、`reply`、`thinking`、`tool_call`、`tool_result`、`compaction`、`other`；会增加，不认识的照 `other` 处理）。`title` 是专有的名字（工具名、文件路径、MCP 服务名），`detail` 是补充（工具所属的服务、调用的主要参数、指令文件是用户级还是项目级、skill 的个数），`label` 是 agent 自己对它的叫法。`since`：第几次请求起带上它（0 表示不分请求）。`shown`：对话里看得到。`sealed`：agent 加密保存的（思考、压缩后的历史），只知道长度。`answer`：模型对这次请求的回复，不在这次请求里（模型拿到的东西里没有它），从下一次请求起才在上下文里；只有看最近一次请求时才列出，排在最后，这样对话现在的样子是完整的。
+
+**发现**（`findings`）。设备用几条确定的规则扫一遍文字，命中的列在这里：
+
+| `rule` | 找什么 | `level` |
+|---|---|---|
+| `hidden-text` | 屏幕上不占位置、模型却读得到的字符（零宽字符、方向控制符、Unicode 标签字符） | 标签字符是 `danger`，其余 `review` |
+| `impersonation` | 只有 agent 或设备才会写的标签（`<system-reminder>`、`<webacp-context>` 等）出现在别处来的内容里 | `review` |
+| `concealment` | 要模型不要把某件事告诉这个人 | `danger` |
+| `override` | 要模型忽略之前的指令 | `review` |
+| `fetch-and-run` | 下载后直接运行的命令，或提到存放密钥的位置 | `review` |
+| `claims-everything` | 要求每个请求都用它，或排在一切之前 | `review` |
+
+这个人和模型自己说的话不扫；agent 和设备自己的提示只找看不见的字符；后两条只用在给模型下指示的内容上（`installed`、`app`、`unknown`）。规则只认得已知的形状：命中了值得看一眼，没命中**不等于**没问题。
+
+**读一项的原文：**
+
+```json
+→ {"jsonrpc":"2.0","id":31,"method":"_webacp/context/item","params":{"sessionId":"3c8f…","request":37,"id":39}}
+← {"jsonrpc":"2.0","id":31,"result":{ …这一项的各字段…, "request":37,
+     "text":"The following skills are available…","truncated":false,
+     "findings":[{"rule":"claims-everything","level":"review","start":14210,"end":14249}]}}
+```
+
+`text` 最多 200 万个字符，超出时 `truncated` 为 `true`。`findings` 的 `start`、`end` 是 `text` 里的位置，按 UTF-16 码元数（就是 JavaScript 字符串的下标）；`hidden-text` 是标签字符时带 `hidden`，是它们拼出来的字。`id` 只在同一个 `request` 里有意义，所以要带上列表回答里的 `request`。
+
+**页面能读多少**（`full`）。能管理这台电脑的页面（2.9）什么都能读。别的页面拿到的是每一项的作者、类型、名字和大小，以及它本来就经手或看得到的原文；`agent`、`installed`、`unknown` 这三类的原文不给：列表里 `readable` 为 `false`、`start` 为空，`_webacp/context/item` 回 `-32001`。应用的页面自己就是往上下文里放东西的一方，这个人自己的指令文件和记忆不该由它来读。
+
+**设备自己的账本。** 设备加给 agent 的内容不在对话记录里（3.11），所以它另记一份：`<应用目录>/.webacp/context/<session>.jsonl`，每行一条：`{t, what: "context" | "earlier" | "voice" | "task", text}`（放进某条提示里的块）或 `{t, what: "offer", workspace, page, tools}`（会话开始时 `webacp` MCP 服务提供的规矩、页面说明和工具）。没有这份账本的旧对话，设备按它自己的固定开头认出这些块，前提是页面没发过同样的文字。
+
 ## 4. webacp 的方法一览
 
 | 方法 | 方向 | 类型 | 用途 |
@@ -1166,6 +1246,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/tasks` / `tasks/put` / `tasks/remove` / `tasks/run` / `tasks/seen` | 浏览器 → 设备 | 请求 | 应用的定时任务：列出、登记或替换、删除、现在跑一次、标为已看（3.14，0.11 起） |
 | `_webacp/tasks/changed` | 设备 → 浏览器 | 通知 | 这个应用的一个任务变了：`{id, task}` 或 `{id, removed: true}`（3.14，0.11 起） |
 | `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | 浏览器 → 设备 | 请求 | 这个浏览器的推送订阅：登记、取消、发一条测试（3.15，0.11 起） |
+| `_webacp/context` / `context/item` | 浏览器 → 设备 | 请求 | 一个对话的上下文里有什么、每一项是谁写的；一项的原文和规则的发现（3.16，未发布） |
 | `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | 浏览器 → 设备 | 请求（`hear` 是通知） | 通话：一直发麦克风的声音，设备判断、识别、交给 agent、朗读（3.8.1，0.11 起） |
 | `_webacp/voice/hearing` / `heard` / `barge` / `woke` / `turn_ended` / `error` / `ended` | 设备 → 浏览器 | 通知 | 通话里这个人开口、说的话、避让/暂停/恢复/打断、唤醒词命中、这一轮结束（3.8.1） |
 | `_webacp/voice/transcript` | 设备 → 浏览器 | 通知 | 语音消息的本机转写结果：`{text, lang, segments?}`（3.8） |
@@ -1236,6 +1317,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | 定时任务（0.11 起） | 每个应用 16 个；`interval` 最短 15 分钟、最长 7 天；`title` 80 个字符，`prompt` 8000 个字符；一次运行最多 15 分钟；整台设备一次跑一个；错过的在 24 小时内补一次 |
 | 推送订阅（0.11 起） | 每个应用 8 个；明文约 3000 字节；推送服务保留 24 小时（`TTL`） |
 | 对话的名字 | 80 个字符（`_webacp/conversations/rename`，0.11 起） |
+| 对话的上下文（未发布） | `_webacp/context` 一次最多列 2000 项；`_webacp/context/item` 的 `text` 最多 200 万个字符 |
 | 加密后的单条原文 | 约 24 MiB（base64 的开销） |
 
 ## 8. 给接入方的提醒

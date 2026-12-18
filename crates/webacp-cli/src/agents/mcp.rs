@@ -88,6 +88,33 @@ pub struct SlotGuard {
     slot: u64,
 }
 
+impl SlotGuard {
+    /// What the slot's server offers an agent now, for the record of what
+    /// the device gave it (`crate::context::ledger`): the folder's rules,
+    /// the page's instructions and the tools; none when it offers nothing.
+    pub fn offered(&self) -> Option<Value> {
+        let slots = self.hub.slots.lock().unwrap();
+        let entry = slots.get(&self.slot)?;
+        if entry.tools.is_empty() && entry.workspace.is_none() && entry.instructions.is_none() {
+            return None;
+        }
+        let mut tools = entry.tools.clone();
+        if entry.doc_scope.is_some()
+            && !tools
+                .iter()
+                .any(|t| t.get("name").and_then(Value::as_str) == Some(READ_DOCUMENT_NAME))
+        {
+            tools.insert(0, read_document_schema());
+        }
+        Some(json!({
+            "what": "offer",
+            "workspace": entry.workspace,
+            "page": entry.instructions,
+            "tools": tools,
+        }))
+    }
+}
+
 impl Drop for SlotGuard {
     fn drop(&mut self) {
         self.hub.slots.lock().unwrap().remove(&self.slot);

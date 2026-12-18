@@ -24,6 +24,8 @@ fn features(tasks: bool, api: bool) -> Vec<&'static str> {
     features.push("voice-dictate");
     // Words waiting for the agent can be dropped (`_webacp/voice/unqueue`): a permission answered aloud.
     features.push("voice-unqueue");
+    // What went into a conversation's context (`_webacp/context`, §3.16).
+    features.push("context");
     // Zero-NPM Bun TypeScript app APIs (`workspace::api`).
     if api {
         features.push("app-api");
@@ -110,6 +112,30 @@ impl Channel {
                 .await
                 .map_err(|_| (INVALID_PARAMS, "workspace worker stopped".into()))?
                 .map_err(|e| (INVALID_PARAMS, e))
+            }
+            // What went into a conversation's context: the agent's session
+            // file can be large, so off the async worker threads.
+            "_webacp/context" | "_webacp/context/item" => {
+                use crate::context::api::{self, Refused};
+                let dir = self.workspace().ok_or((
+                    INVALID_PARAMS,
+                    "This app has no folder yet (`_webacp/workspace`)".to_string(),
+                ))?;
+                let full = self.may_manage();
+                let one = method == "_webacp/context/item";
+                tokio::task::spawn_blocking(move || {
+                    if one {
+                        api::item(&dir, &request, full)
+                    } else {
+                        api::summary(&dir, &request, full)
+                    }
+                })
+                .await
+                .map_err(|_| (INVALID_PARAMS, "context worker stopped".to_string()))?
+                .map_err(|refused| match refused {
+                    Refused::Invalid(why) => (INVALID_PARAMS, why),
+                    Refused::Denied(why) => (POLICY_DENIED, why),
+                })
             }
             "_webacp/conversations" => {
                 // `watch`: hear when the list changes (`_webacp/conversations/changed`).
@@ -463,6 +489,7 @@ mod tests {
                 "doc-extract",
                 "voice-dictate",
                 "voice-unqueue",
+                "context",
                 "app-api",
             ]
         );
@@ -475,6 +502,7 @@ mod tests {
                 "doc-extract",
                 "voice-dictate",
                 "voice-unqueue",
+                "context",
             ]
         );
     }

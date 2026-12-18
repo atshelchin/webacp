@@ -520,6 +520,11 @@ impl Driver {
         let id = self.next;
         let mut blocks = vec![json!({ "type": "text", "text": text })];
         if let Some(device) = device {
+            // Marked like a page's context, but the device's: written down
+            // as such (`crate::context::ledger`).
+            self.run
+                .recorder
+                .device_said(session, json!({ "what": "task", "text": device }));
             blocks.insert(
                 0,
                 json!({ "type": "text", "text": device, "_meta": { "webacp": { "context": true } } }),

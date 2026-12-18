@@ -1842,6 +1842,25 @@ async fn a_task_runs_with_nobody_there_and_tells_how_it_went() {
     let record = read.to_string();
     assert_eq!(record.matches("<webacp-task>").count(), 1);
     assert!(!record.contains("<webacp-context>"));
+    // Not in the record, but in the model's context: the device writes
+    // down what it added itself, and nobody typed the task's prompt.
+    {
+        use crate::context::account::Author;
+        use crate::context::ledger::{Said, Wrote};
+        let mut passed = crate::context::ledger::read(&dir, "fake-session-1");
+        assert_eq!(passed.who(blocks[0]), Some(Said::Device(Wrote::Context)));
+        assert_eq!(passed.who(blocks[1]), Some(Said::Device(Wrote::Task)));
+        passed.nobody_typed();
+        assert_eq!(passed.who(blocks[2]), Some(Said::App));
+        let account = crate::context::account::of_relayed("fake".into(), &passed);
+        let authors: Vec<Author> = account.items.iter().take(4).map(|i| i.author).collect();
+        // The folder's rules (the device's, then the app's own in them),
+        // the device's words about the run, the app's prompt.
+        assert_eq!(
+            authors,
+            [Author::Webacp, Author::App, Author::Webacp, Author::App]
+        );
+    }
     assert_eq!(
         entry["title"], "Daily review",
         "titled by the task, not by the device's words"

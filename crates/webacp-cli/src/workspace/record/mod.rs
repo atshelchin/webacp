@@ -571,6 +571,19 @@ impl Recorder {
         self.handoffs.remove(session)
     }
 
+    /// Write down what the device itself gave the agent in `session`: it is
+    /// in the model's context and in no message of the record
+    /// (`crate::context::ledger`).
+    pub fn device_said(&self, session: &str, line: Value) {
+        if let Some(folder) = self
+            .folder
+            .as_ref()
+            .filter(|_| self.sessions.contains(session))
+        {
+            crate::context::ledger::append(folder, session, line);
+        }
+    }
+
     fn conversation_dir(&self) -> Option<PathBuf> {
         Some(self.folder.as_ref()?.parent()?.parent()?.to_path_buf())
     }

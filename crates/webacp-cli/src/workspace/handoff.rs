@@ -338,7 +338,7 @@ pub fn codex_native(session: &str) -> Option<Vec<Vec<Step>>> {
 
 /// The first file under `dir` (at most `depth` levels down) whose name
 /// ends with `suffix`.
-fn find_file(dir: &Path, suffix: &str, depth: usize) -> Option<PathBuf> {
+pub(crate) fn find_file(dir: &Path, suffix: &str, depth: usize) -> Option<PathBuf> {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
         .ok()?
         .filter_map(Result::ok)

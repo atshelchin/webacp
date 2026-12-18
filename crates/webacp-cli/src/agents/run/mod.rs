@@ -373,6 +373,20 @@ impl AgentRun {
                 .and_then(Value::as_array)
                 .is_some_and(|blocks| blocks.iter().any(crate::workspace::record::is_unrecorded));
         if hidden {
+            // Kept out of the record, but said to the agent: written down
+            // as the device's.
+            if let Some(session) = message.pointer("/params/sessionId").and_then(Value::as_str) {
+                for block in prompt.and_then(Value::as_array).into_iter().flatten() {
+                    if crate::workspace::record::is_unrecorded(block)
+                        && let Some(text) = block["text"].as_str()
+                    {
+                        self.recorder.device_said(
+                            session,
+                            serde_json::json!({ "what": "voice", "text": text }),
+                        );
+                    }
+                }
+            }
             let mut recorded = message.clone();
             recorded["params"]["prompt"] =
                 crate::workspace::record::shown(prompt.unwrap_or(&Value::Null));
@@ -415,10 +429,23 @@ impl AgentRun {
                 prompt.iter_mut().for_each(crate::workspace::record::unmark);
             }
             if let Some(earlier) = earlier {
+                if let Some(session) = &session {
+                    self.recorder.device_said(
+                        session,
+                        serde_json::json!({ "what": "earlier", "text": earlier }),
+                    );
+                }
                 prompt.insert(0, serde_json::json!({ "type": "text", "text": earlier }));
             }
             if let Some(context) = context {
-                prompt.insert(0, serde_json::json!({ "type": "text", "text": format!("<webacp-context>\n{context}\n</webacp-context>") }));
+                let text = format!("<webacp-context>\n{context}\n</webacp-context>");
+                if let Some(session) = &session {
+                    self.recorder.device_said(
+                        session,
+                        serde_json::json!({ "what": "context", "text": text }),
+                    );
+                }
+                prompt.insert(0, serde_json::json!({ "type": "text", "text": text }));
             }
         }
         self.send(&message);
@@ -476,6 +503,11 @@ impl AgentRun {
                         let session = known
                             .or_else(|| message["result"]["sessionId"].as_str().map(str::to_owned));
                         if let Some(session) = session {
+                            // What this run's MCP server offers the session
+                            // it starts with, beside the record.
+                            if let Some(offer) = self._slot.offered() {
+                                self.recorder.device_said(&session, offer);
+                            }
                             if let Some(context) = context {
                                 self.context.insert(session.clone(), context);
                             }

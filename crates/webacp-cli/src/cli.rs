@@ -142,6 +142,27 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Show what an agent recorded having given the model in a conversation
+    /// (Claude Code, Codex): each request, checked against the agent's own
+    /// digest where it keeps one. Not settled yet, so not listed.
+    #[command(hide = true)]
+    Context {
+        /// The session's id, or the path of the agent's session file
+        session: String,
+        /// List the parts of this request (1 is the first)
+        #[arg(long)]
+        request: Option<usize>,
+        /// Output JSON (with --request: the whole rebuilt request)
+        #[arg(long)]
+        json: bool,
+        /// A web app's folder: answer as `_webacp/context` answers a page
+        /// that may read everything, for this conversation of the app
+        #[arg(long)]
+        app: Option<PathBuf>,
+        /// With --app: one item with its text (`_webacp/context/item`)
+        #[arg(long)]
+        item: Option<u64>,
+    },
     /// MCP stdio bridge to the local endpoint (started by agents, not people)
     #[command(hide = true)]
     McpStdio { url: String },

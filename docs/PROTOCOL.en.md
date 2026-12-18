@@ -436,7 +436,7 @@ browser                                        device / agent
 - `parked`: agents this page left earlier that are still waiting for it to come back (3.7).
 - `limits`: how many agents the device runs at once at most, and how many now (not counting those waiting to be resumed). `parkSeconds`, `maxParked` (since 0.11): how many seconds an agent is kept after its page left, and how many each device keeps at most (3.7); devices without these fields keep them 300 seconds, 8 at most.
 - `name`: the device's name.
-- `features` (since 0.11): an array of strings, what the device can do beyond its version number, one name per thing, in no order. `"terminals"`: several pages can use the same agent (3.13); `"tasks"`: scheduled tasks (3.14), missing when the device owner turned them off; `"push"`: the device sends Web Push itself (3.15). Devices advertising `"workspace-write-if-unchanged"` support conditional text updates (3.11). `"voice-unqueue"` (unreleased): `_webacp/voice/unqueue` exists (3.8.1). `"voice-dictate"` (unreleased): calls can only dictate (`dictate`) and send `_webacp/voice/partial` while someone talks (3.8.1); a device without it would take a dictation for a call and give the words to the agent, so pages must not dictate with it. Treat a missing feature list as an empty array. `limits.terminals`, `limits.queued`: how many pages one agent takes at most, how many prompts it queues at most.
+- `features` (since 0.11): an array of strings, what the device can do beyond its version number, one name per thing, in no order. `"terminals"`: several pages can use the same agent (3.13); `"tasks"`: scheduled tasks (3.14), missing when the device owner turned them off; `"push"`: the device sends Web Push itself (3.15). Devices advertising `"workspace-write-if-unchanged"` support conditional text updates (3.11). `"voice-unqueue"` (unreleased): `_webacp/voice/unqueue` exists (3.8.1). `"voice-dictate"` (unreleased): calls can only dictate (`dictate`) and send `_webacp/voice/partial` while someone talks (3.8.1); a device without it would take a dictation for a call and give the words to the agent, so pages must not dictate with it. `"context"` (unreleased): a page can ask what is in a conversation's context (`_webacp/context`, 3.16). Treat a missing feature list as an empty array. `limits.terminals`, `limits.queued`: how many pages one agent takes at most, how many prompts it queues at most.
 - `lockRoots`, `autoUpdate` (since 0.1.2): whether pages may add and remove shared folders (3.9), whether the device updates itself (3.10).
 - `speech` (since 0.1.1): `{"engine": null}` in 0.7–0.9; since 0.10, `{"engine": "webacp-speech", "languages": …, "call": {"rate": 16000}}` when local speech is available (3.8).
 - `programKeys` (since 0.11): when `true`, keys for programs can be made (2.10); program-key connections also have `program: {origin, name, expires}`.
@@ -1126,6 +1126,86 @@ How: the page subscribes to push with **a VAPID key pair the browser generated i
 
 `body` is `last.summary`; when that is empty, a sentence the device writes in the subscription's `lang` ("Done." / "已完成。" and so on). `origin` is `null` for programs (2.6). A test message: `{"v":1,"kind":"test","origin":…,"device":…,"deviceName":…,"t":…}`. `device` is the device ID the page knows. Ignore `kind`s you do not know.
 
+### 3.16 A conversation's context (unreleased)
+
+The model reads much more than the person's words: the agent's system prompt, tool definitions, skills, instruction files, memory, reminders, and what the app and the device add. When the device's `features` has `"context"`, a page can ask the device what the model was actually given in a conversation, and who wrote each part.
+
+```json
+→ {"jsonrpc":"2.0","id":30,"method":"_webacp/context","params":{"sessionId":"3c8f…"}}
+← {"jsonrpc":"2.0","id":30,"result":{
+     "sessionId":"3c8f…","agent":"claude","version":"2.1.347",
+     "evidence":"verified","why":null,
+     "requests":37,"request":37,"at":"2026-12-18T02:54:37.526Z","model":"claude-…",
+     "tokens":{"input":79671,"counted":true},
+     "full":true,
+     "authors":[{"author":"agent","items":39,"bytes":60457,"tokens":25315,"review":0,"danger":0}, …],
+     "total":143,"offset":0,"next":null,
+     "items":[
+       {"id":0,"author":"agent","kind":"system_prompt","title":"","detail":"","label":"",
+        "bytes":62,"tokens":26,"since":1,"shown":false,"sealed":false,"readable":true,
+        "start":"You are a Claude agent…","findings":[]},
+       {"id":39,"author":"installed","kind":"skills","title":"","detail":"31","label":"skill_listing",
+        "bytes":19126,"tokens":8011,"since":1,"shown":false,"sealed":false,"readable":true,
+        "start":"The following skills are available…",
+        "findings":[{"rule":"claims-everything","level":"review"}]}, …]}}
+```
+
+Parameters: `sessionId` (a conversation of this app, else `-32602`); `request` (optional: which request, from 1; the latest when left out); `offset`, `limit` (optional: at most 2000 items an answer; `next` is the `offset` to read on from, `null` at the end).
+
+**How far the account can be trusted** (`evidence`). The device reads the agent's own record on this computer; where there is none it falls back to what passed through the device itself, and says so:
+
+| `evidence` | Meaning |
+|---|---|
+| `verified` | The agent's own record of the request: the whole body, rebuilt, has the digest the agent wrote for it. Only Claude Code keeps such a digest today |
+| `recorded` | The agent's own record, with nothing to check it against (Codex keeps no digest, `why: "no-digest"`), or with a digest that differs (`"digest-differs"`) |
+| `partial` | Part of the agent's record is missing: messages that cannot be found (`"messages-missing"`), or no system prompt and tools for this request (`"no-system-prompt"`) |
+| `relayed` | This agent does not record what it sends the model (`"no-record"`): only what passed through the device, that is what the page sent, what the device added and what the agent showed. Its system prompt, its own tools and what it adds by itself are **not in it** |
+
+`requests`, `request`: how many requests the agent recorded and which this is; both 0 for an agent whose requests are not known apart. `tokens.input`: with `counted: true`, what the model counted reading this request, and each item's `tokens` is its share of that; otherwise a rough count by the device. `tokens.answer`: the `answer` items together, not in `input`.
+
+**Who wrote it** (`author`). The device decides from evidence, never from how a text looks: the agent's record says what kind each of its own additions is; a tool's name says which server it comes from; the device's record of the conversation and its own ledger say which texts the page sent as the person's, which the page marked as its own (3.4), and which the device added.
+
+| `author` | Who |
+|---|---|
+| `you` | The person: typed, said, attached |
+| `model` | The model: replies, thinking, tool calls |
+| `agent` | The agent itself: its system prompt, built-in tools, reminders |
+| `webacp` | The device: the rules of the app's folder, an earlier conversation handed over, its own words in a call or a scheduled run |
+| `app` | This app: blocks the page marked as its own context, the page's tools and instructions, the rules it keeps on the device, a scheduled task's prompt |
+| `installed` | What is installed on this computer for the agent: skills, plugins, MCP servers, hooks, instruction files, memory |
+| `world` | What tools brought back: files, web pages, command output, an MCP server's answers |
+| `unknown` | Nothing accounts for it |
+
+A text the page sent that is the same as one the device wrote is still the device's; one that only the page sent, and that merely looks like the device's, is the page's. `kind` says what an item is (`system_prompt`, `tool`, `mcp_instructions`, `skills`, `skill`, `instructions_file`, `memory`, `hook`, `subagents`, `reminder`, `device_context`, `handoff`, `voice_note`, `app_context`, `message`, `attachment`, `reply`, `thinking`, `tool_call`, `tool_result`, `compaction`, `other`; more will come, treat an unknown one as `other`). `title` is a proper name (the tool, the file's path, the MCP server), `detail` says more (a tool's server, the main argument of a call, whether an instruction file is the user's or the project's, how many skills), `label` is the agent's own name for it. `since`: the request that first carried it (0 where requests are not known apart). `shown`: the chat shows it. `sealed`: the agent keeps it encrypted (thinking, a compacted history), and only its length is known. `answer`: the model's answer to this request, which is not in the request (the model was not given it) and is in the context from the next one on; listed only for the latest request, last, so that the conversation as it stands is whole.
+
+**Findings** (`findings`). The device runs a few fixed rules over the text and lists what matched:
+
+| `rule` | Looks for | `level` |
+|---|---|---|
+| `hidden-text` | Characters that take no room on the screen and that the model still reads (zero-width characters, direction overrides, Unicode tag characters) | `danger` for tag characters, else `review` |
+| `impersonation` | A tag only the agent or the device writes (`<system-reminder>`, `<webacp-context>`, …) in content from elsewhere | `review` |
+| `concealment` | A request that the model keep something from the person | `danger` |
+| `override` | An order to drop earlier instructions | `review` |
+| `fetch-and-run` | A command that downloads something and runs it, or the places secrets are kept | `review` |
+| `claims-everything` | A demand to be used for every request, or before anything else | `review` |
+
+The person's and the model's own words are not searched; the agent's and the device's own prompts only for characters that do not show; the last two rules apply only to what instructs the model (`installed`, `app`, `unknown`). The rules find known shapes: a match is a reason to read, and no match is **not** a clearance.
+
+**Reading one item's text:**
+
+```json
+→ {"jsonrpc":"2.0","id":31,"method":"_webacp/context/item","params":{"sessionId":"3c8f…","request":37,"id":39}}
+← {"jsonrpc":"2.0","id":31,"result":{ …the item's fields…, "request":37,
+     "text":"The following skills are available…","truncated":false,
+     "findings":[{"rule":"claims-everything","level":"review","start":14210,"end":14249}]}}
+```
+
+`text` is at most 2,000,000 characters; `truncated` is `true` when it was cut. A finding's `start` and `end` are places in `text`, in UTF-16 units (the indexes of a JavaScript string); a `hidden-text` finding of tag characters has `hidden`, what they spell. An `id` means something only within one `request`, so send the `request` of the list's answer.
+
+**How much a page may read** (`full`). A page that may manage this computer (2.9) reads everything. Any other page gets every item's author, kind, name and size, and the text of what it handled itself or was shown; the text of `agent`, `installed` and `unknown` items is withheld: `readable` is `false` and `start` empty in the list, and `_webacp/context/item` answers `-32001`. An app's page is itself one of the parties that put things into the context; the person's own instruction files and memory are not for it to read.
+
+**The device's own ledger.** What the device gives the agent is not in the conversation's record (3.11), so it keeps another: `<app folder>/.webacp/context/<session>.jsonl`, a line each: `{t, what: "context" | "earlier" | "voice" | "task", text}` (a block it put into a prompt) or `{t, what: "offer", workspace, page, tools}` (the rules, the page's instructions and the tools its `webacp` MCP server offered when the session started). For a conversation from before the ledger, the device knows these blocks by its own fixed openings, provided the page did not send the same text.
+
 ## 4. webacp methods at a glance
 
 | Method | Direction | Type | Use |
@@ -1166,6 +1246,7 @@ How: the page subscribes to push with **a VAPID key pair the browser generated i
 | `_webacp/tasks` / `tasks/put` / `tasks/remove` / `tasks/run` / `tasks/seen` | browser → device | request | The app's scheduled tasks: list, register or replace, delete, run once now, mark as seen (3.14, since 0.11) |
 | `_webacp/tasks/changed` | device → browser | notification | One of this app's tasks changed: `{id, task}` or `{id, removed: true}` (3.14, since 0.11) |
 | `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | browser → device | request | This browser's push subscription: register, cancel, send a test (3.15, since 0.11) |
+| `_webacp/context` / `context/item` | browser → device | request | What is in a conversation's context and who wrote each item; one item's text and what the rules found (3.16, unreleased) |
 | `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | browser → device | request (`hear` is a notification) | Calls: keep sending the microphone's sound; the device judges, recognizes, hands it to the agent and reads aloud (3.8.1, since 0.11) |
 | `_webacp/voice/hearing` / `heard` / `barge` / `woke` / `turn_ended` / `error` / `ended` | device → browser | notification | In a call: the person starts speaking, what they said, duck/pause/resume/interrupt, wake match, this turn ended (3.8.1) |
 | `_webacp/voice/transcript` | device → browser | notification | Local transcription result for a voice message: `{text, lang, segments?}` (3.8) |
@@ -1236,6 +1317,7 @@ The device enforces these rules to protect the person's machine. Integrators do 
 | Scheduled tasks (since 0.11) | 16 per app; `interval` at least 15 minutes and at most 7 days; `title` 80 characters, `prompt` 8000 characters; a run lasts at most 15 minutes; one run at a time per device; missed runs made up once within 24 hours |
 | Push subscriptions (since 0.11) | 8 per app; about 3000 bytes of plaintext; kept by the push service for 24 hours (`TTL`) |
 | Conversation names | 80 characters (`_webacp/conversations/rename`, since 0.11) |
+| A conversation's context (unreleased) | `_webacp/context` lists at most 2000 items an answer; the `text` of `_webacp/context/item` is at most 2,000,000 characters |
 | One original message when encrypted | About 24 MiB (base64 overhead) |
 
 ## 8. Notes for integrators
