@@ -294,10 +294,20 @@ async function start() {
 		document.body.append(ui.el);
 		dropBoot();
 		void hub.start().finally(() => started.set(true));
+		// The tab says which conversation it is, and "●" while the agent waits for an answer
+		// (seen from another tab). Only this page's own title: an app embedding the chat keeps its.
+		const stopTitle = effect(() => {
+			const cv = hub.current.get();
+			const title = cv.title.get();
+			const waits = cv.waitingItem.get() !== undefined;
+			document.title = `${waits ? '● ' : ''}${title ? `${title} · ` : ''}${app.brand.name}`;
+		});
 		return {
 			scope,
 			hub,
 			close() {
+				stopTitle();
+				document.title = app.brand.name;
 				hub.stop();
 				ui?.dispose();
 				ui?.el.remove();
