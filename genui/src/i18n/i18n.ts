@@ -89,7 +89,7 @@ const en = {
 	worksInApp: 'It works in this app’s own folder on {computer}.',
 	suggestions: 'Suggestions',
 	reassure: 'Runs on your computer. It asks before it acts.',
-	parked: '{agent} is still running on {computer}: you left it {seconds} s ago.',
+	parked: '{agent} is still running on {computer}, for about {time} more.',
 	pickUp: 'Pick it up',
 	checkNotice: 'Paired with {name} (check code {code}), encrypted end to end.',
 	// ---- thread
@@ -300,7 +300,6 @@ const en = {
 	fromDevice: 'from {device}',
 	queuedShared: 'Waiting on {computer}: each runs when the turn before it ends.',
 	queuedFrom: 'from {device}',
-	parkedKeep: 'It stays ready for about {time} after you leave.',
 	thisBrowser: 'This browser',
 	usedAt: 'last used {time}',
 	revokeBrowser: 'Revoke',

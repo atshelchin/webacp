@@ -77,8 +77,9 @@ export function createEmpty(ctx: Ctx, c: Conversation): EmptyView {
 
 	scope.effect(() => {
 		const parked = c.parked.get();
-		resume.hidden = !parked;
-		if (!parked) return resume.replaceChildren();
+		// Only while the computer is there: offline, it cannot be picked up (and may be gone when it is back).
+		resume.hidden = !parked || c.status.get() !== 'online';
+		if (resume.hidden || !parked) return resume.replaceChildren();
 		const info = hub.info.get();
 		const agent = info?.agents.find((a) => a.id === parked.agent)?.name ?? parked.agent;
 		resume.replaceChildren(
@@ -86,9 +87,8 @@ export function createEmpty(ctx: Ctx, c: Conversation): EmptyView {
 				'div',
 				'c-resume-text',
 				icon('history', { size: 16 }),
-				h('span', '', t(s.parked, { agent, computer: info?.name ?? s.yourComputer, seconds: parked.parkedSeconds })),
-				// How long the device keeps it (`limits.parkSeconds`: 2 hours with the unreleased `terminals` patch, 5 minutes on released devices).
-				h('span', 'c-resume-keep', t(s.parkedKeep, { time: keepFor(info?.limits.parkSeconds ?? 300, ctx.lang) })),
+				// How long the device still keeps it (`limits.parkSeconds`: 2 hours with the unreleased `terminals` patch, 5 minutes on released devices).
+				h('span', '', t(s.parked, { agent, computer: info?.name ?? s.yourComputer, time: keepFor((info?.limits.parkSeconds ?? 300) - parked.parkedSeconds, ctx.lang) })),
 			),
 			gButton(s.pickUp, 'secondary', () => void c.resume(parked)),
 		);
@@ -97,7 +97,7 @@ export function createEmpty(ctx: Ctx, c: Conversation): EmptyView {
 	return { el, slot, dispose: () => scope.dispose() };
 }
 
-/** "about 2 hours" / "约 2 小时": the device's parking time in words. */
+/** "2 hours" / "2 小时", "5 minutes": how long the device still keeps a run, in words. */
 function keepFor(seconds: number, lang: 'en' | 'zh'): string {
 	const hours = seconds / 3600;
 	if (hours >= 1) {

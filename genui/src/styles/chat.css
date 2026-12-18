@@ -1390,7 +1390,6 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 .c-user .c-from { align-self: flex-end; }
 .c-queued-from { flex: none; color: var(--color-muted); font-size: 12.5px; }
 .c-queued-from[hidden] { display: none; }
-.c-resume-keep { display: block; color: var(--color-muted); font-size: 12.5px; }
 .c-browsers { display: flex; flex-direction: column; gap: 6px; }
 .c-browser { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 8px 0; border-bottom: 1px solid var(--c-line); }
 .c-browser-name { font-weight: 560; }

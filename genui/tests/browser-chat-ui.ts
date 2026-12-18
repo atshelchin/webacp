@@ -733,6 +733,34 @@ if (params.has('narrow')) {
 		});
 	}
 
+	test('an agent left running: offered with the time it is still kept, and only while the computer is there', async () => {
+		await until(() => c().status.peek() === 'online' && p.hub.info.peek(), 'online');
+		await p.hub.newConversation();
+		await until(() => $('.c-empty') && c().phase.peek() === 'ready', 'new chat, its session made ready');
+		await tick();
+		const hub = p.hub as unknown as HubImpl;
+		const info = hub.info.peek()!;
+		const card = () => $<HTMLElement>('.c-resume');
+		try {
+			hub.offerResume.set(true);
+			hub.info.set({ ...info, parked: [{ run: 99, agent: 'claude', sessions: ['gone'], parkedSeconds: 3000 }], limits: { ...info.limits, parkSeconds: 7200 } });
+			const cc = c() as unknown as ConversationImpl;
+			await until(() => card() && !card()!.hidden, 'offered', 3000).catch((e) => {
+				throw new Error(`${e.message}: ${JSON.stringify({ card: !!card(), phase: cc.phase.peek(), warming: cc.warming.peek(), busy: cc.busy.peek(), items: cc.items.peek().length, restored: !!cc.restored.peek(), offer: hub.offerResume.peek(), parked: cc.parked.peek() })}`);
+			});
+			assert(/for about 1 hour more/.test(card()!.textContent!), card()!.textContent!);
+			cc.status.set('offline');
+			await until(() => card()!.hidden, 'not offered while the computer is offline');
+			cc.status.set('online');
+			await until(() => !card()!.hidden, 'offered again once it is back');
+		} finally {
+			const cc = c() as unknown as ConversationImpl;
+			if (cc.status.peek() !== 'online') cc.status.set('online');
+			hub.offerResume.set(false);
+			hub.info.set(info);
+		}
+	});
+
 	test('settings: a download’s progress moves its bar in place; a voice picker keeps its focus meanwhile', async () => {
 		await until(() => c().status.peek() === 'online' && p.hub.info.peek(), 'online');
 		const hub = p.hub as unknown as HubImpl;
