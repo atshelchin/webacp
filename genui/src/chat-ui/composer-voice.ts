@@ -208,8 +208,10 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 		if (withText) button.append(h('span', '', label));
 		button.setAttribute('aria-label', label);
 		button.title = label;
+		// Under a call-screen button: one short line (a second line lifted the whole row on an iPhone).
 		const tag = button.parentElement?.querySelector('.c-call-ctl-label');
-		if (tag && tag.textContent !== label) tag.textContent = label;
+		const short = label === s.voiceStopAgent ? s.voiceStopShort : label;
+		if (tag && tag.textContent !== short) tag.textContent = short;
 	}
 	const setText = (el: HTMLElement, value: string) => {
 		if (el.textContent !== value) el.textContent = value;

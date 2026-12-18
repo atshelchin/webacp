@@ -1627,7 +1627,7 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 .c-call-controls { display: grid; grid-template-columns: repeat(3, 80px); justify-content: center; column-gap: clamp(12px, 7vw, 36px); padding: 12px 16px max(22px, calc(env(safe-area-inset-bottom) + 8px)); }
 .c-call-ctl { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .c-call-ctl[data-empty] { visibility: hidden; }
-.c-call-ctl-label { color: var(--color-muted); font-size: 12.5px; }
+.c-call-ctl-label { color: var(--color-muted); font-size: 12.5px; white-space: nowrap; }
 .c-call-btn { display: grid; place-items: center; width: 68px; height: 68px; border: 0; border-radius: 50%; background: var(--c-soft-2); color: var(--color-foreground); cursor: pointer; transition: transform 120ms var(--ease), background-color var(--duration); -webkit-tap-highlight-color: transparent; }
 .c-call-btn:active:not(:disabled) { transform: scale(0.94); }
 .c-call-btn:disabled { opacity: 0.45; cursor: default; }

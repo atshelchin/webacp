@@ -263,6 +263,7 @@ export const zh: Strings = {
 	voiceWorkShow: '正在把内容放到屏幕上…',
 	voiceInterrupt: '打断',
 	voiceSendNow: '立即发送',
+	voiceStopShort: '停下',
 	voiceStopAgent: '让 agent 停下',
 	voicePlay: '播放语音消息（{time}）',
 	voiceSeek: '语音消息播放进度',

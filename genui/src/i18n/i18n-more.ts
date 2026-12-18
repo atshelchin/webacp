@@ -41,6 +41,7 @@ const more = {
 	voiceWorkShow: 'Putting it on the screen…',
 	voiceInterrupt: 'Interrupt',
 	voiceSendNow: 'Send now',
+	voiceStopShort: 'Stop',
 	voiceStopAgent: 'Stop the agent',
 	voiceFor: 'Voice for {language}',
 	decline: 'Decline',
