@@ -203,7 +203,7 @@ const more = {
 	tierEnhanced: 'Enhanced',
 	tierStandard: 'Standard',
 	tierBasic: 'Basic',
-	voiceHintMac: 'For a more natural voice: System Settings → Accessibility → Spoken Content → System Voice → Manage Voices…, download a Premium or Enhanced voice for {language}, then reload this page.',
+	voiceHintMac: 'For a more natural voice: in System Settings → Accessibility → Spoken Content, download a Premium voice for {language}, then reload this page.',
 	voiceHintWindows: 'For natural voices on Windows, open this page in Microsoft Edge.',
 	voiceHintOnline: 'The most natural voices (“Google …”, “… Online (Natural)”) need a network connection.',
 	notifyText: 'Get told when a conversation needs you while you are elsewhere.',
