@@ -685,6 +685,8 @@ pub struct SetupNote {
     pub load: bool,
     pub continues: Option<String>,
     pub cwd: Option<String>,
+    /// Started without what is installed for the agent (`_meta.webacp.bare`).
+    pub bare: bool,
 }
 
 /// A conversation of an app changed (`_webacp/conversations/changed`).
@@ -1384,6 +1386,9 @@ impl Live {
                                 note.continues,
                                 note.cwd,
                             );
+                            if note.bare {
+                                run.recorder.bare(id);
+                            }
                         }
                         if let Some(rules) = note.rules {
                             run.setup_context.insert(id_key(id), rules);

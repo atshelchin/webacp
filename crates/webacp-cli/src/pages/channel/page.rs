@@ -375,12 +375,41 @@ impl Channel {
                             .map(str::to_owned),
                         _ => None,
                     };
+                    let webacp = self.page_meta(&method, params);
                     // `_meta.webacp.continues`: the recorded session this one goes on from (§11.4).
-                    let continues = self
-                        .page_meta(&method, params)
+                    let continues = webacp
+                        .as_ref()
                         .and_then(|webacp| webacp["continues"].as_str().map(str::to_owned));
+                    // `_meta.webacp.bare`: without what is installed for the
+                    // agent on this computer (DESIGN.md §20.6). A session
+                    // started so is reopened so.
+                    let was_bare = || {
+                        let session = params.get("sessionId").and_then(Value::as_str)?;
+                        let folder = self.workspace()?.join(".webacp/conversations");
+                        crate::workspace::record::entry(&folder, session)
+                            .filter(|entry| entry["bare"] == true)
+                    };
+                    let bare = match method.as_str() {
+                        "session/new" => webacp.as_ref().is_some_and(|w| w["bare"] == true),
+                        _ => was_bare().is_some(),
+                    };
                     let checked = self
-                        .with_run(|run| self.session_setup(run, params))
+                        .with_run(|run| {
+                            let set = self.session_setup(run, params)?;
+                            if bare {
+                                let Some(meta) = &run.spec.bare_meta else {
+                                    return Err((
+                                        INVALID_PARAMS,
+                                        format!(
+                                            "{} has no way to start without what is installed for it (`bare`)",
+                                            run.spec.name
+                                        ),
+                                    ));
+                                };
+                                params.insert("_meta".into(), meta.clone());
+                            }
+                            Ok(set)
+                        })
                         .unwrap_or_else(|| Err(crate::agents::run::no_agent()));
                     // Noted with the id the request goes to the agent with:
                     // every session of an app is recorded in its folder,
@@ -395,6 +424,7 @@ impl Channel {
                             load: method == "session/load",
                             continues,
                             cwd: cwd.map(str::to_owned),
+                            bare,
                         })
                     })
                 }

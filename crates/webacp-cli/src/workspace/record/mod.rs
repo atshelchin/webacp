@@ -457,6 +457,8 @@ struct Setup {
     continues: Option<String>,
     /// The folder it works in.
     cwd: Option<String>,
+    /// Started without what is installed for the agent.
+    bare: bool,
 }
 
 struct Pending {
@@ -517,8 +519,19 @@ impl Recorder {
                 known: session,
                 continues,
                 cwd,
+                bare: false,
             },
         );
+    }
+
+    /// The setup request `id` starts its session bare: without what is
+    /// installed for the agent on this computer (`_meta.webacp.bare`). The
+    /// conversation's entry says so (`bare`), and the session is reopened
+    /// the same way.
+    pub fn bare(&mut self, id: &Value) {
+        if let Some(setup) = self.setups.get_mut(&id_key(id)) {
+            setup.bare = true;
+        }
     }
 
     /// Whether `session` is recorded in an app folder.
@@ -646,6 +659,7 @@ impl Recorder {
                     known,
                     continues,
                     cwd,
+                    bare,
                 }) = self.setups.remove(&key)
                 {
                     let session = known.or_else(|| {
@@ -670,6 +684,9 @@ impl Recorder {
                             }
                             if let Some(prev) = &continues {
                                 entry["continues"] = json!(prev);
+                            }
+                            if bare {
+                                entry["bare"] = json!(true);
                             }
                         });
                         if let Some(prev) = &continues

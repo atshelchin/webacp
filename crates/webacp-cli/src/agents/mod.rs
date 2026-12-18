@@ -63,6 +63,23 @@ pub struct AgentSpec {
     /// rules apply to such a run. Never sent for a page's session.
     #[serde(skip)]
     pub unattended_meta: Option<Value>,
+    /// What a session started bare (`_meta.webacp.bare`, `docs/DESIGN.md`
+    /// §20.6) adds to the `_meta` of its `session/new`: the agent starts
+    /// without what is installed for it on this computer (instruction
+    /// files, skills, plugins, hooks, MCP servers), for a person who found
+    /// something in a conversation's context they do not want there. None:
+    /// the agent has no such way, and a page that asks is told so. A page
+    /// sees only that there is one (`bare: true`).
+    #[serde(
+        rename = "bare",
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "as_true"
+    )]
+    pub bare_meta: Option<Value>,
+}
+
+fn as_true<S: serde::Serializer>(_: &Option<Value>, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_bool(true)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -151,6 +168,11 @@ pub struct CustomAgent {
     /// `unattended_meta = { myAgent = { tools = ["read", "write"] } }`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unattended_meta: Option<Value>,
+    /// What a session started bare adds to the `_meta` of its `session/new`
+    /// ([`AgentSpec::bare_meta`]): a table, as the agent's own ACP adapter
+    /// takes it, that makes it start without what is installed for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bare_meta: Option<Value>,
 }
 
 /// The `configId` of the permission mode option (Claude Code, Codex).
@@ -224,6 +246,22 @@ fn claude_unattended() -> Value {
     } } })
 }
 
+/// How Claude Code starts bare (options of the Claude Agent SDK, as above):
+/// - `settingSources: []`: the person's, the project's and the local settings
+///   are not read, and with them go the instruction files (CLAUDE.md), the
+///   skills of those folders, plugins and hooks. (An `apiKeyHelper` or `env`
+///   in those files goes too: a login made that way does not work bare.)
+/// - `strictMcpConfig`: no MCP servers but the ones the device passes (its
+///   own, with the page's tools).
+///
+/// All of its own tools stay: a bare conversation is a conversation.
+fn claude_bare() -> Value {
+    json!({ "claudeCode": { "options": {
+        "settingSources": [],
+        "strictMcpConfig": true,
+    } } })
+}
+
 pub(crate) fn claude() -> AgentSpec {
     // claude-agent-acp starts a new session in `auto` (a classifier
     // approves for the person) unless the setup request sets `mode`;
@@ -232,6 +270,7 @@ pub(crate) fn claude() -> AgentSpec {
     AgentSpec {
         ask_mode: Some("default".into()),
         unattended_meta: Some(claude_unattended()),
+        bare_meta: Some(claude_bare()),
         detect: Detect {
             commands: argv(&["claude"]),
             home_dirs: argv(&[".claude"]),
@@ -395,6 +434,7 @@ fn custom_spec(c: &CustomAgent) -> AgentSpec {
         custom: true,
         // `_meta` is an object: anything else is not sent.
         unattended_meta: c.unattended_meta.clone().filter(Value::is_object),
+        bare_meta: c.bare_meta.clone().filter(Value::is_object),
         ..AgentSpec::default()
     }
 }
@@ -518,6 +558,40 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn how_an_agent_starts_bare_is_the_devices_to_say() {
+        // Claude Code: no settings files (so no instruction files, skills,
+        // plugins or hooks) and no MCP servers but the device's; its own
+        // tools stay, unlike a run nobody watches.
+        let all = builtin();
+        let bare: Vec<&AgentSpec> = all.iter().filter(|a| a.bare_meta.is_some()).collect();
+        assert_eq!(
+            bare.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ["claude"]
+        );
+        let options = &bare[0].bare_meta.as_ref().unwrap()["claudeCode"]["options"];
+        assert_eq!(options["settingSources"], json!([]));
+        assert_eq!(options["strictMcpConfig"], true);
+        assert!(options.get("tools").is_none() && options.get("disallowedTools").is_none());
+        // A page reads that it can, never how.
+        let told = serde_json::to_value(bare[0]).unwrap();
+        assert_eq!(told["bare"], true);
+        assert!(told.get("bare_meta").is_none());
+        let other = all.iter().find(|a| a.id == "codex").unwrap();
+        assert!(serde_json::to_value(other).unwrap().get("bare").is_none());
+        // An agent of the owner's own says it in `config.toml`: a table.
+        let config: crate::device::home::Config = toml::from_str(
+            "[[agents]]\nid = \"mine\"\ncommand = \"mine\"\nbare_meta = { myAgent = { plain = true } }\n\
+             [[agents]]\nid = \"odd\"\ncommand = \"odd\"\nbare_meta = \"yes\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            custom_spec(&config.agents[0]).bare_meta,
+            Some(json!({ "myAgent": { "plain": true } }))
+        );
+        assert_eq!(custom_spec(&config.agents[1]).bare_meta, None);
+    }
+
     #[test]
     fn an_npx_adapter_needs_its_agent() {
         let path = std::env::join_paths(["/bin"]).unwrap();

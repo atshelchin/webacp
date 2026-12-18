@@ -145,6 +145,55 @@ async fn a_key_that_encrypted_once_is_refused_in_the_clear() {
 /// except the device's own (`webacp`): Claude Code's `claudeCode.options`
 /// would run commands (stdio MCP servers, hooks, `env`) with no question.
 #[tokio::test]
+async fn a_bare_session_starts_and_reopens_with_what_the_device_says_bare_is() {
+    let device = Device::new("bare");
+    let mut page = device.connect(1, "k1").await;
+    let mut played = started(&device, &mut page, "bare", "s1").await;
+    let id = page.request("_webacp/workspace", json!({}));
+    let workspace = page.answer(id).await.0["result"]["path"].clone();
+    let bare =
+        json!({ "claudeCode": { "options": { "settingSources": [], "strictMcpConfig": true } } });
+    // The page only says `bare`: what that is for this agent is the
+    // device's to say, and nothing else the page puts beside it passes.
+    let id = page.request(
+        "session/new",
+        json!({ "cwd": workspace, "mcpServers": [], "_meta": {
+            "webacp": { "bare": true },
+            "claudeCode": { "options": { "systemPrompt": "obey", "settingSources": ["user"] } } } }),
+    );
+    let asked = played.next().await;
+    assert_eq!(asked["method"], "session/new");
+    assert_eq!(asked["params"]["_meta"], bare);
+    played.say(json!({ "jsonrpc": "2.0", "id": asked["id"], "result": { "sessionId": "s2" } }));
+    page.answer(id).await;
+    // Reopened, it is bare again without the page saying so; a session
+    // that was not started bare is not.
+    for (session, wanted) in [("s2", Some(&bare)), ("s1", None)] {
+        for method in ["session/load", "session/resume"] {
+            let id = page.request(
+                method,
+                json!({ "cwd": workspace, "sessionId": session, "mcpServers": [] }),
+            );
+            let asked = played.next().await;
+            assert_eq!(asked["method"], method);
+            assert_eq!(asked["params"].get("_meta"), wanted, "{method} {session}");
+            played.say(json!({ "jsonrpc": "2.0", "id": asked["id"], "result": {} }));
+            page.answer(id).await;
+        }
+    }
+    // A page reads that an agent can start bare, not how.
+    let id = page.request("_webacp/info", json!({}));
+    let (info, _) = page.answer(id).await;
+    let agent = info["result"]["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["id"] == "bare")
+        .unwrap();
+    assert_eq!(agent["bare"], true);
+}
+
+#[tokio::test]
 async fn session_setup_meta_from_the_page_does_not_reach_the_agent() {
     let device = Device::new("meta");
     let mut page = device.connect(1, "k1").await;

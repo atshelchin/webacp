@@ -1216,6 +1216,7 @@ async fn device(name: &str, tasks: TasksConfig) -> Device {
         npm: None,
         // How this agent starts for a run nobody watches.
         unattended_meta: Some(fake_unattended()),
+        bare_meta: None,
     };
     // Built-in agents as webacp may know them: one it cannot make ask;
     // two with a mode that asks, which a new session is not in ("auto"),

@@ -826,3 +826,20 @@ fn chain_stops_at_first_repeat_and_uses_first_duplicate() {
     assert_eq!(thread_roots(&broken), [0, 0, 0]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_session_started_bare_is_recorded_as_bare() {
+    let apps = temp("bare");
+    let (dir, _) = ensure(&apps, "a.example", Some("https://a.example"), "A").unwrap();
+    let folder = dir.join(".webacp/conversations");
+    let mut rec = Recorder::new("claude", None);
+    rec.setup(&json!(1), &dir, None, false, None, None);
+    rec.agent_said(&json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "s1" } }));
+    rec.setup(&json!(2), &dir, None, false, None, None);
+    rec.bare(&json!(2));
+    rec.agent_said(&json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": "s2" } }));
+    // A request that is not a setup in flight is nobody's to mark.
+    rec.bare(&json!(9));
+    assert!(entry(&folder, "s1").unwrap().get("bare").is_none());
+    assert_eq!(entry(&folder, "s2").unwrap()["bare"], true);
+}
