@@ -990,6 +990,22 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 .c-activity-what { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-activity-detail { min-width: 0; overflow: hidden; color: var(--color-muted); text-overflow: ellipsis; white-space: nowrap; }
 .c-advanced { padding-top: 4px; border-top: 1px solid var(--c-line); }
+/* the computer's languages and voices (computer-speech-settings.ts) */
+.c-speech-langs { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.c-speech-lang { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 10px 0; border-top: 1px solid var(--c-line); }
+.c-speech-lang[data-off] .c-speech-name { color: var(--color-muted); }
+.c-speech-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; }
+.c-speech-tag { padding: 1px 7px; border-radius: 999px; background: var(--c-soft); color: var(--color-muted); font-size: 11.5px; white-space: nowrap; }
+.c-speech-controls { display: flex; align-items: center; gap: 6px; }
+.c-speech-voice { max-width: 190px; height: 34px; font-size: 13.5px; }
+.c-speech-size { color: var(--color-muted); font-size: 12.5px; white-space: nowrap; }
+.c-speech-note { grid-column: 1 / -1; margin: 0; color: var(--color-muted); font-size: 12px; }
+.c-speech-progress { position: relative; overflow: hidden; min-width: 150px; height: 26px; border-radius: 8px; background: var(--c-soft); font-size: 12px; }
+.c-speech-bar { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--color-primary) 18%, transparent); transition: width 300ms var(--ease); }
+.c-speech-progress span { position: relative; display: block; padding: 0 10px; line-height: 26px; color: var(--color-foreground); white-space: nowrap; }
+.c-speech-problem { color: var(--color-danger); }
+@media (max-width: 480px) { .c-speech-lang { grid-template-columns: 1fr; } .c-speech-voice { max-width: none; flex: 1; } }
+
 .c-advanced.c-set-fold[open] { gap: 22px; }
 /* A section that opens: its title and a short count on one line, a chevron that turns. */
 .c-set-fold > summary { display: flex; align-items: center; gap: 8px; min-height: 36px; list-style: none; cursor: pointer; }

@@ -54,6 +54,7 @@ import type {
 	ToolLogEntry,
 } from './types.ts';
 import { isObject, message, newId, num, readJson, recordFile, str, writeJson, writeText } from './util.ts';
+import { type ComputerSpeech, parseSpeechInfo, parseSpeechProgress } from './computer-speech.ts';
 import type { ReadAlong } from './read-along.ts';
 import type { Speaker } from './voice.ts';
 import { loadVoiceKit, voiceKitNow } from './voice-load.ts';
@@ -166,6 +167,10 @@ export class HubImpl implements Hub {
 	readonly voiceSend: Signal<'auto' | 'tap'>;
 	/** A silence this long (seconds) means the person is done talking in a voice conversation; one of PAUSE_CHOICES (R9). */
 	readonly voicePause: Signal<number>;
+	/** The computer's speech: its languages, their voices, what is installing (`loadComputerSpeech`; null before). */
+	readonly computerSpeech = signal<ComputerSpeech | null>(null);
+	/** The computer voice chosen per language (`{"zh": "moss-nano:Lingyu"}`), sent with every reading and call. */
+	readonly computerVoices: Signal<Record<string, string>>;
 	readonly speaking = signal(false);
 	readonly speakingId = signal(0);
 	readonly notifyOn: Signal<boolean>;
@@ -216,6 +221,7 @@ export class HubImpl implements Hub {
 		this.voiceOutChosen = signal(voiceOut === 'computer' || voiceOut === 'browser');
 		this.voiceSend = signal(readText(prefs, this.key('voiceSend')) === 'tap' ? 'tap' : 'auto');
 		const pause = Number(readText(prefs, this.key('voicePause')));
+		this.computerVoices = signal(readJson<Record<string, string>>(prefs, this.key('computerVoices'), {}, (v) => isObject(v) && Object.values(v).every((x) => typeof x === 'string')));
 		this.voicePause = signal((PAUSE_CHOICES as readonly number[]).includes(pause) ? pause : END_SILENCE_MS / 1000);
 		this.notifyOn = signal(readText(prefs, this.key('notify')) === 'on');
 		this.visible = signal(env.visible());
@@ -1469,6 +1475,51 @@ export class HubImpl implements Hub {
 		this.voiceOutChosen.set(true);
 		writeText(this.env.prefs, this.key('voiceOut'), choice);
 		this.current.peek().tuneSpeaker();
+	}
+
+	// ---- Speech on the computer: its languages and voices; installing one ----------------------
+	/** Asks the computer which languages and voices it has (nothing when it has no speech or is offline). */
+	async loadComputerSpeech(): Promise<ComputerSpeech | null> {
+		const c = this.current.peek();
+		const conn = c.connection;
+		if (!conn || c.status.peek() !== 'online' || !this.info.peek()?.speech?.engine) return this.computerSpeech.peek();
+		try {
+			const parsed = parseSpeechInfo(await conn.request('_webacp/speech/info'));
+			if (parsed) this.computerSpeech.set(parsed);
+			return parsed;
+		} catch {
+			return this.computerSpeech.peek();
+		}
+	}
+
+	/** Downloads a language's speech on the computer; progress comes as `speechProgress`. Then the languages again. */
+	async installSpeech(lang: string): Promise<void> {
+		const conn = this.current.peek().connection;
+		if (!conn) throw new Error(this.s.speechOffline);
+		this.speechProgress({ lang, done: 0, total: 0 });
+		try {
+			await conn.request('_webacp/speech/install', { langs: [lang] });
+		} finally {
+			const now = this.computerSpeech.peek();
+			if (now) this.computerSpeech.set({ ...now, installing: now.installing.filter((i) => i.lang !== lang) });
+			await this.loadComputerSpeech();
+			// The languages in `_webacp/info` too (calls and dictation need one installed).
+			await this.current.peek().refreshInfo?.();
+		}
+	}
+
+	/** `_webacp/speech/progress` (the computer downloading a language for this page). */
+	speechProgress(p: unknown) {
+		const step = parseSpeechProgress(p);
+		const now = this.computerSpeech.peek();
+		if (!step || !now) return;
+		this.computerSpeech.set({ ...now, installing: [...now.installing.filter((i) => i.lang !== step.lang), step] });
+	}
+
+	setComputerVoice(lang: string, voice: string) {
+		const next = { ...this.computerVoices.peek(), [lang]: voice };
+		this.computerVoices.set(next);
+		writeJson(this.env.prefs, this.key('computerVoices'), next);
 	}
 
 	setVoicePause(seconds: number) {

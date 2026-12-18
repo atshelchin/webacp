@@ -8,6 +8,7 @@ import type { Ctx, LanguagePref } from './context.ts';
 import { Scope, gButton, h, modal } from './dom.ts';
 import { tasksSection } from './tasks.ts';
 import { voiceSettings } from './voice-settings.ts';
+import { computerSpeechSettings } from './computer-speech-settings.ts';
 import { PAUSE_CHOICES } from '../chat/voice-base.ts';
 import { computerVoice as deviceVoice, readsAloudWith } from '../chat/device-voice.ts';
 import '../i18n/i18n-more.ts';
@@ -333,6 +334,7 @@ export function openSettings(ctx: Ctx): void {
 				(v) => hub.setVoicePause(Number(v)),
 			)),
 			...voiceSettings(ctx, scope, segmented),
+			computerSpeechSettings(ctx, scope),
 		),
 		section(s.notifications, notify),
 		tasksSection_,

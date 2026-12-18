@@ -39,6 +39,7 @@ export const zh: ChatStrings = {
 	pairDeviceOutdated: '那台电脑上的 webacp 比这个页面的配对校验旧：请在那里运行 `webacp update`，再重新配对。',
 	pairChanged: '配对校验期间，页面和电脑之间有人换掉了电脑的密钥。没有添加这台电脑；请重试，如果再次出现，不要再用这个 relay。',
 	needsKey: '{device} 是在页面保存电脑密钥之前配对的，而现在所有连接都要加密：请重新配对。',
+	speechOffline: '电脑没有连上。',
 	relayUnreachable: '连不上 relay（{relay}）。检查网络后再试一次。',
 	revoked: '{device} 已不再接受这个浏览器：配对在那台电脑上被移除了。重新连接即可继续。',
 	relayNotAllowed: '本应用不通过 {relay} 连接。请使用 {allowed} 的邀请，或者改用配对码。',

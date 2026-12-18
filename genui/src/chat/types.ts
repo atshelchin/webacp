@@ -1,3 +1,4 @@
+import type { ComputerSpeech } from './computer-speech.ts';
 // The chat core's public API. Views read signals (`.get()` inside an `effect`
 // re-runs on change) and call methods; nothing here touches the DOM except
 // through the seams in `ChatEnv`. Start with `createHub` (./hub.ts).
@@ -569,6 +570,8 @@ export type DeviceResponse =
 
 /** One conversation: its own connection to the device, its own agent and session. */
 export interface Conversation {
+	/** A sample sentence in one of the computer's voices (Settings' "listen"). */
+	sampleVoice(lang: string, voice: string, text: string): Promise<{ mimeType: string; data: string } | null>;
 	/** Local id (not the session id). */
 	readonly key: number;
 
@@ -872,6 +875,14 @@ export interface Hub {
 	/** How long a silence (seconds) means the person is done: one of PAUSE_CHOICES; the page only ever waits longer. */
 	readonly voicePause: ReadonlySignal<number>;
 	setVoicePause(seconds: number): void;
+	/** The computer's speech languages and voices (webacp 0.10+): null until `loadComputerSpeech` answered. */
+	readonly computerSpeech: ReadonlySignal<ComputerSpeech | null>;
+	loadComputerSpeech(): Promise<ComputerSpeech | null>;
+	/** Downloads a language's speech on the computer (progress in `computerSpeech.installing`). */
+	installSpeech(lang: string): Promise<void>;
+	/** The computer voice chosen per language, sent with every reading and call. */
+	readonly computerVoices: ReadonlySignal<Record<string, string>>;
+	setComputerVoice(lang: string, voice: string): void;
 	readonly speaking: ReadonlySignal<boolean>;
 	/** The agent item being read aloud (0: none). */
 	readonly speakingId: ReadonlySignal<number>;

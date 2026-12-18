@@ -344,6 +344,23 @@ export class ConversationImpl implements Conversation {
 		return this.#conn;
 	}
 
+	/** The computer voices the person chose, by language, as `voices` for a reading or a call. */
+	#voices(): { voices?: Record<string, string> } {
+		const chosen = this.hub.computerVoices.peek();
+		return Object.keys(chosen).length ? { voices: chosen } : {};
+	}
+
+	/** A sample sentence in one of the computer's voices (Settings' "listen"): a WAV clip, or null. */
+	async sampleVoice(lang: string, voice: string, text: string): Promise<{ mimeType: string; data: string } | null> {
+		if (!this.#conn || this.status.peek() !== 'online') return null;
+		return this.#deviceSay(this.#conn, text, lang, voice);
+	}
+
+	/** `_webacp/info` asked again (after the computer installed a speech language). */
+	async refreshInfo(): Promise<void> {
+		if (this.#conn && this.status.peek() === 'online') await this.#loadInfo(this.#conn);
+	}
+
 	#transportStatus(): TransportStatus {
 		if (!this.hub.hasDevice.get()) return 'unpaired';
 		const status = this.status.get();
@@ -997,7 +1014,7 @@ export class ConversationImpl implements Conversation {
 	 * installed there: asked again without one (its default voice says it). Failing: the speaker
 	 * says that sentence with this browser's voice.
 	 */
-	#deviceSay(conn: WebAcpConnection, text: string, lang?: string): Promise<{ mimeType: string; data: string } | null> {
+	#deviceSay(conn: WebAcpConnection, text: string, lang?: string, voice?: string): Promise<{ mimeType: string; data: string } | null> {
 		const stream = `say-${++this.#sayCount}`;
 		return new Promise((resolve, reject) => {
 			const timer = this.env.setTimeout(() => finish(null, new Error('The computer took too long to read a sentence aloud')), 30_000 + text.length * 200);
@@ -1009,7 +1026,7 @@ export class ConversationImpl implements Conversation {
 			};
 			this.#saying.set(stream, { pieces: [], rate: 24_000, done: finish });
 			const ask = (withLang: boolean): Promise<unknown> =>
-				conn.request('_webacp/speech/say', { stream, text, more: false, ...(withLang && lang ? { lang } : {}) }).catch((error: unknown): Promise<unknown> | void => {
+				conn.request('_webacp/speech/say', { stream, text, more: false, ...(withLang && lang ? { lang } : {}), ...(voice ? { voice } : this.#voices()) }).catch((error: unknown): Promise<unknown> | void => {
 					if (withLang && lang && error instanceof RpcError && error.code === -32002 && error.message !== 'The agent exited') return ask(false);
 					finish(null, error);
 				});
@@ -1399,6 +1416,8 @@ export class ConversationImpl implements Conversation {
 					if (this.#answeredAloud(params)) return this.voice.callNote(method, {});
 					if (params?.queued !== true) this.#callHeard(params);
 					return this.voice.callNote(method, params);
+				case '_webacp/speech/progress':
+					return this.hub.speechProgress(params);
 				case '_webacp/voice/turn_ended':
 					return this.#callTurnEnded(params);
 				case '_webacp/voice/hearing':
@@ -1747,7 +1766,7 @@ export class ConversationImpl implements Conversation {
 		if (!conn || !sessionId) throw new Error(this.s.notConnected);
 		if (call) call.requested = true;
 		try {
-			await conn.request('_webacp/voice/call', { sessionId, ...settings });
+			await conn.request('_webacp/voice/call', { sessionId, ...settings, ...this.#voices() });
 		} catch (error) {
 			// The agent went away under us (webacp restarted or updated on the computer): reopen the
 			// same session and call again, once (as a prompt does).
@@ -1764,7 +1783,7 @@ export class ConversationImpl implements Conversation {
 			if (call?.ended) return;
 			const again = this.sessionId.peek();
 			if (!again || !this.#conn) throw error;
-			await this.#conn.request('_webacp/voice/call', { sessionId: again, ...settings });
+			await this.#conn.request('_webacp/voice/call', { sessionId: again, ...settings, ...this.#voices() });
 		}
 		if (call?.ended || settings.dictate) return;
 		const guide = this.#guideBlocks();
