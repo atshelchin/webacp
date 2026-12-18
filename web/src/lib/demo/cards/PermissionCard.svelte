@@ -3,6 +3,7 @@
 	import '../ui/controls.css';
 	import { lang, permissionOptionLabel, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
+	import { fade, fold } from '../ui/motion.ts';
 	import type { Item } from '../chat/chat.svelte.ts';
 	import { RELOADED } from '../chat/keeping.svelte.ts';
 	import { orderedOptions } from '../chat/permissions.ts';
@@ -17,11 +18,11 @@
 		<Icon name="shield" size={13} /><span class="what demo-truncate">{item.title}</span><span class="note">{t.permReloaded}</span>
 	</div>
 {:else if item.answer}
-	<div class="answered" title={item.title}>
+	<div class="answered" title={item.title} in:fade>
 		<Icon name="shield" size={13} /><span class="what demo-truncate">{item.auto ? t.autoApproved : item.callId ? t.youChose : item.title}</span><strong>{permissionOptionLabel($lang, item.answer)}</strong>
 	</div>
 {:else}
-	<div class="card demo-request" role="group" aria-label={t.permissionRequest}>
+	<div class="card demo-request" out:fold={{ out: true }} role="group" aria-label={t.permissionRequest}>
 		<div class="head"><span><Icon name="shield" size={16} /> {t.wantsTo(agent)}</span><span class="perm-hint keys-only">{t.permKeyHint}</span></div>
 		<div class="title">{item.title}</div>
 		<div class="options">

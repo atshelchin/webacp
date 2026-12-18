@@ -467,7 +467,7 @@
 			{:else if item.kind === 'tool'}
 				<ToolRow tool={item} />
 			{:else if item.kind === 'permission'}
-				<PermissionCard {item} agent={chat.agentName || 'Agent'} onanswer={(id) => chat.answer(item, id)} />
+				<div in:rise|global={{ on: !seen.quiet }}><PermissionCard {item} agent={chat.agentName || 'Agent'} onanswer={(id) => chat.answer(item, id)} /></div>
 			{:else if item.kind === 'plan'}
 				<PlanCard entries={item.entries} />
 			{:else if item.kind === 'notice'}

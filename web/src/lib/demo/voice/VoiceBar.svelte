@@ -7,6 +7,7 @@
 	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from '../ui/Icon.svelte';
 	import PermissionCard from '../cards/PermissionCard.svelte';
+	import { rise } from '../ui/motion.ts';
 	import { message, type Chat } from '../chat/chat.svelte.ts';
 	import {
 		Mic,
@@ -579,7 +580,7 @@
 		</header>
 		{#if asking}
 			<!-- The conversation is hidden behind this screen: its question is answered here. -->
-			<div class="st-ask">
+			<div class="st-ask" in:rise>
 				<p class="st-status" aria-live="assertive">{t.permHere}<small>{t.permSayHint}</small></p>
 				<PermissionCard item={asking} agent={chat.agentName || chat.agent?.name || 'Agent'} onanswer={(id) => chat.answer(asking, id)} />
 			</div>
