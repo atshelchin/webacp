@@ -85,7 +85,7 @@ const UPDATE_COMMANDS = { unix: 'curl -fsSL https://webacp.dev/install.sh | sh',
 
 /** A conversation on screen whose agent is not attached to this page. `busy`: a turn was
  * running when this tab's page went away (kept in the tab's pointer). */
-type Restored = { sessionId: string; agent: string; cwd: string; record?: string; busy?: boolean };
+type Restored = { sessionId: string; agent: string; cwd: string; record?: string; busy?: boolean; /** Go on in a session started without what is installed for the agent (§3.16). */ bare?: boolean };
 type Message = Omit<Queued, 'id'> & { id: number };
 
 // Type-only to keep the hub's implementation out of this module. Both sides
@@ -174,6 +174,8 @@ export class ConversationImpl implements Conversation {
 	#turnWaiter: { resolve(result: unknown): void; reject(error: Error): void; lost: boolean } | null = null;
 	/** The recorded session the next one goes on from (`_meta.webacp.continues`, §3.11). */
 	#continues = '';
+	/** The next session starts without what is installed for the agent on the computer (`_meta.webacp.bare`, §3.16). */
+	#bare = false;
 	/** The session the current one went on from (its list entry moves to this one). */
 	continued = '';
 	/** The next prompt carries the guide (a new session). */
@@ -534,6 +536,7 @@ export class ConversationImpl implements Conversation {
 		const current: Restored = { sessionId, agent: this.agentId.peek(), cwd: this.cwd.peek(), record: this.hub.history.peek().find((h) => h.sessionId === sessionId)?.record };
 		if (!current.record) delete current.record;
 		if (this.busy.peek()) current.busy = true;
+		if (!this.sessionId.peek() && this.restored.peek()?.bare) current.bare = true;
 		// This tab's pointer, restored on refresh; the global key is only a
 		// fallback for a brand-new tab that has no pointer of its own.
 		writeJson(this.env.session, this.hub.key(`current.${device}`), current);
@@ -609,7 +612,7 @@ export class ConversationImpl implements Conversation {
 			if (!kept) return;
 			if (generation !== this.#generation || this.thread.list.length || this.restored.peek() || this.#retired) return releaseAudio(kept.items);
 			const agent = str(last.agent, 64);
-			const restored: Restored = { sessionId: last.sessionId, agent, cwd: str(last.cwd, 4096), ...(typeof last.record === 'string' ? { record: last.record } : {}) };
+			const restored: Restored = { sessionId: last.sessionId, agent, cwd: str(last.cwd, 4096), ...(typeof last.record === 'string' ? { record: last.record } : {}), ...(last.bare === true ? { bare: true } : {}) };
 			this.#show(kept.items, kept.documents);
 			batch(() => {
 				// Checked against the computer's agents when it answers (#loadInfo).
@@ -1650,11 +1653,12 @@ export class ConversationImpl implements Conversation {
 			const chosen = this.hub.choices(agentId);
 			const configOptions = Object.entries(chosen).map(([configId, value]) => ({ configId, value }));
 			const continues = this.#continues;
+			const bare = this.#bare;
 			const session = await this.#conn!.request('session/new', {
 				cwd,
 				mcpServers: [],
 				...(configOptions.length ? { configOptions } : {}),
-				...(continues ? { _meta: { webacp: { continues } } } : {}),
+				...(continues || bare ? { _meta: { webacp: { ...(continues ? { continues } : {}), ...(bare ? { bare: true } : {}) } } } : {}),
 			});
 			if (typeof session?.sessionId !== 'string' || !session.sessionId) throw new Error('The agent gave no session id.');
 			batch(() => {
@@ -1665,6 +1669,7 @@ export class ConversationImpl implements Conversation {
 			});
 			this.continued = continues;
 			this.#continues = '';
+			this.#bare = false;
 			this.#guideDue = true;
 			// An agent that ignores setup options: set them now.
 			for (const option of this.configOptions.peek()) {
@@ -1740,8 +1745,12 @@ export class ConversationImpl implements Conversation {
 				// A recorded conversation with another agent chosen, or that its agent
 				// cannot reopen (another computer…): a new session goes on from it,
 				// and the device hands it the conversation so far (§3.11).
-				const reopened = restored.record && restored.agent !== this.agentId.peek() ? false : await this.#reopen(restored);
-				if (!reopened && restored.record) this.#continues = restored.sessionId;
+				// (Or one to go on bare: that is a new session too.)
+				const reopened = restored.record && (restored.agent !== this.agentId.peek() || restored.bare) ? false : await this.#reopen(restored);
+				if (!reopened && restored.record) {
+					this.#continues = restored.sessionId;
+					this.#bare = !!restored.bare;
+				}
 			}
 			if (this.phase.peek() === 'idle') {
 				this.hub.makeRoom(this);
@@ -2390,6 +2399,7 @@ export class ConversationImpl implements Conversation {
 		this.#pendingRevive = null;
 		this.reviving.set(false);
 		this.#continues = '';
+		this.#bare = false;
 		const device = this.hub.deviceNow()?.id ?? '';
 		writeText(this.env.session, this.hub.key(`current.${device}`), null);
 		writeText(this.env.prefs, this.hub.key(`last.${device}`), null);
@@ -2412,6 +2422,33 @@ export class ConversationImpl implements Conversation {
 	}
 
 	// ---- Pickers ------------------------------------------------------------------------------
+	/** Whether this conversation can go on in a session started without what is installed for its agent. */
+	get canGoBare(): boolean {
+		const going = this.sessionId.peek() || this.restored.peek()?.sessionId;
+		return !!going && this.thread.list.length > 0 && !!this.hub.info.peek()?.agents.find((a) => a.id === this.agentId.peek())?.bare;
+	}
+
+	/** Go on with this conversation in a new session of the same agent, started without what is
+	 * installed for it on the computer (instruction files, skills, plugins, hooks, MCP servers;
+	 * §3.16): same screen, and the device hands the new session everything so far, with the next
+	 * message. Nothing on the computer is changed. */
+	async continueBare(): Promise<boolean> {
+		const going = this.sessionId.peek() || this.restored.peek()?.sessionId;
+		if (!going || !this.canGoBare) return false;
+		if (this.busy.peek()) this.cancel();
+		const record = this.hub.history.peek().find((h) => h.sessionId === going)?.record ?? recordFile(going);
+		const running = this.phase.peek() !== 'idle';
+		batch(() => {
+			this.restored.set({ sessionId: going, agent: this.restored.peek()?.agent ?? this.agentId.peek(), cwd: this.cwd.peek(), record, bare: true });
+			this.sessionId.set('');
+			this.modes.set(null);
+			this.phase.set('idle');
+		});
+		this.notice(fill(this.s.nowBare, { agent: this.agent.peek()?.name ?? this.agentId.peek() }), 'info');
+		if (running) await this.#exclusive(() => this.#stopAgent());
+		return true;
+	}
+
 	async setAgent(id: string) {
 		if (id === this.agentId.peek()) return;
 		const previous = this.agentId.peek();
@@ -2528,6 +2565,7 @@ export class ConversationImpl implements Conversation {
 		this.hub.speaker.stop();
 		this.#dropCards();
 		this.#continues = '';
+		this.#bare = false;
 		const info = this.hub.info.peek();
 		// A conversation from another computer may name an agent this one lacks.
 		const usable = info?.agents.some((a) => a.id === entry.agent && a.available) ?? true;

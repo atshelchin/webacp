@@ -533,6 +533,8 @@ if (params.has('narrow')) {
 		const fake = {
 			items,
 			busy,
+			// No conversation on a computer: the thread asks for no seams (chat-ui/seams.ts).
+			conversationId: signal(''),
 			waitingItem: signal(undefined),
 			phase: signal('ready'),
 			warming: signal(false),

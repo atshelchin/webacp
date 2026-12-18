@@ -348,6 +348,8 @@ export interface AgentInfo {
 	deniedModes: string[];
 	/** The launch command (fallback text for install hints). */
 	command?: string;
+	/** It can start without what is installed for it on the computer (`_meta.webacp.bare`, §3.16). */
+	bare?: boolean;
 }
 
 /** A run this page left on the device, waiting to be resumed (§3.7). */
@@ -653,6 +655,11 @@ export interface Conversation {
 	// cards
 	answerPermission(itemId: number, optionId: string | null): void;
 	answerDevice(itemId: number, response: DeviceResponse): Promise<void>;
+
+	/** Whether this conversation can go on in a session started without what is installed for its agent. */
+	readonly canGoBare: boolean;
+	/** Go on in such a session, handed the conversation so far (§3.16); false when it cannot. */
+	continueBare(): Promise<boolean>;
 
 	// pickers
 	setAgent(id: string): Promise<void>;

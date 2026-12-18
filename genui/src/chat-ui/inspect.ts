@@ -7,16 +7,32 @@
 // person has looked at: the app is itself one of the parties that put things
 // into the context, so the full account is read on webacp.dev, which the
 // computer trusts for that. This view says so, and leads there.
+//
+// Within that: words can be looked for (in the texts this page may read; the
+// computer says how many items that left out), the account kept as a file
+// (without the texts this page may not read, and saying so), and the
+// conversation gone on with in a session where the agent starts without what
+// is installed for it on the computer.
 import {
 	AUTHORS,
 	type Author,
+	type ContextHit,
 	type ContextItem,
 	type ContextSeam,
 	type ContextItemText,
 	type ContextSummary,
+	type KeptWords,
+	SEARCH_MIN,
+	SEARCH_RULE,
+	asFindings,
 	flagged,
+	keptMarkdown,
+	placesIn,
 	readContext,
 	readContextItem,
+	readContextTexts,
+	readSources,
+	searchContext,
 	share,
 	shortCount,
 	spoken,
@@ -53,16 +69,20 @@ export function openInspector(ctx: Ctx, focus?: ContextSeam): void {
 	if (!session) return say(s.inspectNone);
 	say(s.inspectLoading, 'status');
 	readContext(ask, session).then(
-		(summary) => open === m && m.body.replaceChildren(...view(ctx, summary, ask, focus)),
+		(summary) => open === m && m.body.replaceChildren(...view(ctx, summary, ask, { focus, close: () => m.close() })),
 		(error) => open === m && say(t(s.inspectFailed, { why: error instanceof Error ? error.message : String(error) }), 'alert'),
 	);
 }
 
 type Ask = (method: string, params: Record<string, unknown>) => Promise<any>;
 
-function view(ctx: Ctx, summary: ContextSummary, ask: Ask, focus?: ContextSeam): HTMLElement[] {
-	const { s } = ctx;
+function view(ctx: Ctx, summary: ContextSummary, ask: Ask, o: { focus?: ContextSeam; close: () => void }): HTMLElement[] {
+	const { s, hub } = ctx;
+	const { focus } = o;
+	const conversation = hub.current.peek();
 	const agent = ctx.agentName();
+	/** The words looked for now ('' when none): an item opened from the results shows where they are. */
+	let wanted = '';
 	const authorName = (author: Author) => (author === 'agent' ? agent : s[`inspectAuthor_${author}`]);
 	const kindName = (kind: string) => (s as unknown as Record<string, string>)[`inspectKind_${kind}`] ?? kind;
 	const ruleName = (rule: string) => (s as unknown as Record<string, string>)[`inspectRule_${rule}`] ?? rule;
@@ -108,17 +128,21 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, focus?: ContextSeam):
 	);
 
 	const rows = (items: readonly ContextItem[], withAuthor: boolean) => items.map((item) => row(item, withAuthor));
-	function row(item: ContextItem, withAuthor: boolean): HTMLElement {
+	/** `hit`: found by a search; the row shows the first place with what is around it. Text nodes only. */
+	function row(item: ContextItem, withAuthor: boolean, hit?: ContextHit): HTMLElement {
 		const level = worst(item.findings);
 		const details = h('details', 'c-inspect-item');
 		details.dataset.author = item.author;
 		const name = item.kind === 'skills' && item.detail ? t(s.inspectSkills, { n: item.detail }) : item.title || item.start || kindName(item.kind);
+		const around = hit?.around;
 		const summaryLine = h(
 			'summary',
 			'',
-			h('span', 'c-inspect-kind', [kindName(item.kind), withAuthor ? authorName(item.author) : '', item.shown ? '' : s.inspectUnseen].filter(Boolean).join(' · ')),
-			h('span', 'c-inspect-name', name),
-			h('span', 'c-inspect-size', shortCount(item.tokens)),
+			h('span', 'c-inspect-kind', [kindName(item.kind), withAuthor ? authorName(item.author) : '', hit ? item.title : '', item.shown ? '' : s.inspectUnseen].filter(Boolean).join(' · ')),
+			around
+				? h('span', 'c-inspect-around', `${around.before ? '…' : ''}${around.text.slice(0, around.start)}`, h('mark', '', around.text.slice(around.start, around.end)), `${around.text.slice(around.end)}${around.after ? '…' : ''}`)
+				: h('span', 'c-inspect-name', name),
+			h('span', 'c-inspect-size', hit ? (hit.count > 1 ? `×${hit.count}` : '') : shortCount(item.tokens)),
 		);
 		if (level) {
 			const flag = h('span', 'c-inspect-flag', item.findings.map((f) => ruleName(f.rule)).join(' · '));
@@ -143,14 +167,20 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, focus?: ContextSeam):
 		});
 		return details;
 	}
-	/** An item's text: findings marked, characters that do not show made visible. Text nodes only. */
+	/** An item's text: findings marked, the words looked for marked, characters that do not show made visible. Text nodes only. */
 	function text(read: ContextItemText): HTMLElement {
 		const pre = h('pre', '');
-		for (const part of stretches(read.text, read.findings)) {
+		const marks = wanted ? [...read.findings, ...asFindings(placesIn(read.text, wanted))] : read.findings;
+		let first: HTMLElement | undefined;
+		for (const part of stretches(read.text, marks)) {
 			if (part.invisible) {
 				const hidden = h('span', 'c-inspect-hidden', part.text);
 				hidden.title = s.inspectHidden;
 				pre.append(hidden);
+			} else if (part.finding?.rule === SEARCH_RULE) {
+				const mark = h('mark', 'c-inspect-found', part.text);
+				first ??= mark;
+				pre.append(mark);
 			} else if (part.finding) {
 				const mark = h('mark', '', part.text);
 				mark.dataset.level = part.finding.level;
@@ -158,20 +188,149 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, focus?: ContextSeam):
 				pre.append(mark);
 			} else pre.append(part.text);
 		}
+		// The first place comes into view inside the text, once it is on the page.
+		if (first) queueMicrotask(() => first!.isConnected && pre.scrollTo({ top: Math.max(0, first!.offsetTop - pre.offsetTop - 40) }));
 		return pre;
 	}
 
-	const out: HTMLElement[] = [evidence, sum, limits];
+	const note = (words: string, role?: string) => {
+		const p = h('p', 'c-inspect-note', words);
+		if (role) p.setAttribute('role', role);
+		return p;
+	};
+
+	// Words looked for in every text this page may read (the computer looks; a moment after the last key).
+	const field = h('input', 'g-input c-inspect-search');
+	field.type = 'search';
+	field.placeholder = s.inspectSearch;
+	field.setAttribute('aria-label', s.inspectSearch);
+	field.autocomplete = 'off';
+	field.spellcheck = false;
+	const results = h('div', 'c-inspect-lists');
+	results.hidden = true;
+	const lists = h('div', 'c-inspect-lists');
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let asked = 0;
+	field.addEventListener('input', () => {
+		clearTimeout(timer);
+		const mine = ++asked;
+		const words = field.value.trim();
+		wanted = Array.from(words).length >= SEARCH_MIN ? words : '';
+		lists.hidden = !!wanted;
+		results.hidden = !wanted;
+		if (!wanted) return void results.replaceChildren();
+		if (!results.childElementCount) results.replaceChildren(note(s.inspectSearching, 'status'));
+		timer = setTimeout(() => {
+			searchContext(ask, summary.sessionId, words, summary.request || undefined).then(
+				(found) => {
+					if (mine !== asked) return;
+					const said = found.hits.length ? t(found.items === 1 ? s.inspectSearchCountOne : s.inspectSearchCount, { places: found.matches, items: found.items }) : t(s.inspectSearchNone, { words });
+					const parts: HTMLElement[] = [note(said, 'status'), ...found.hits.map((hit) => row(hit, true, hit))];
+					if (found.items > found.hits.length) parts.push(note(t(s.inspectSearchMore, { n: found.items - found.hits.length })));
+					if (found.unread) parts.push(note(t(s.inspectSearchUnread, { n: found.unread })));
+					results.replaceChildren(...parts);
+				},
+				(error) => mine === asked && results.replaceChildren(note(t(s.inspectFailed, { why: error instanceof Error ? error.message : String(error) }), 'alert')),
+			);
+		}, 250);
+	});
+
+	// Something installed on the computer is in this context: the conversation can go on without it.
+	const installed = summary.authors.some((a) => a.author === 'installed');
+	let bare: HTMLElement | null = null;
+	if (summary.bare) bare = h('div', 'c-inspect-bare', h('p', '', t(s.inspectBareIs, { agent })));
+	else if (installed && conversation.canGoBare && conversation.conversationId.peek() === summary.sessionId) {
+		const go = h('button', 'g-button c-chip-btn', s.inspectBareGo);
+		go.type = 'button';
+		go.addEventListener('click', () => {
+			go.disabled = true;
+			void conversation.continueBare().then((gone) => (gone ? o.close() : (go.disabled = false)));
+		});
+		bare = h('div', 'c-inspect-bare', h('p', '', t(s.inspectBareOffer, { agent })), go);
+	}
+
+	// The whole account as a file: a document to read, or the data. Without the texts this page may not read.
+	const keepSay = h('span', '', s.inspectKeep);
+	const keepButton = (label: string, title: string, format: 'md' | 'json') => {
+		const button = h('button', 'c-inspect-link', label);
+		button.type = 'button';
+		button.title = title;
+		button.addEventListener('click', () => void keep(format));
+		return button;
+	};
+	const keepButtons = [keepButton(s.inspectKeepDocument, s.inspectKeepDocumentTitle, 'md'), keepButton(s.inspectKeepData, s.inspectKeepDataTitle, 'json')];
+	const keeper = h('div', 'c-inspect-keep', icon('download', { size: 14 }), keepSay, ...keepButtons);
+	keepSay.setAttribute('role', 'status');
+	let keeping = false;
+	async function keep(format: 'md' | 'json') {
+		if (keeping) return;
+		keeping = true;
+		for (const button of keepButtons) button.hidden = true;
+		const request = summary.request || undefined;
+		try {
+			const account = await readContextTexts(ask, summary.sessionId, request, undefined, (read, total) => (keepSay.textContent = t(s.inspectKeepReading, { read, total })));
+			const standing = await readSources(ask, summary.sessionId, request).catch(() => null);
+			const when = new Date();
+			const words: KeptWords = {
+				title: s.inspectTitle,
+				conversation: s.inspectKeptConversation,
+				agent: s.inspectKeptAgent,
+				evidence: s.inspectKeptEvidence,
+				evidenceOf: (evidence, name) => `${s[`inspectEvidence_${evidence}`]} ${t(s[`inspectEvidenceText_${evidence}`], { agent: name })}`,
+				why: () => '',
+				size: s.inspectKeptSize,
+				tokens: (n) => `${n} ${s.inspectTokens}`,
+				request: (n, of) => t(s.inspectKeptRequest, { n, of }),
+				kept: s.inspectKeptWhen,
+				partial: s.inspectKeptPartial,
+				byAuthor: s.inspectKeptByAuthor,
+				author: authorName,
+				kind: (item) => kindName(item.kind),
+				items: s.inspectKeptItems,
+				findings: s.inspectKeptFindings,
+				noFindings: s.inspectNothingFlagged,
+				rule: ruleName,
+				level: (level) => s[`inspectLevel_${level}`],
+				sources: s.inspectKeptSources,
+				source: (source) => [kindName(source.kind), source.name].filter(Boolean).join(': '),
+				state: (state) => s[`inspectState_${state}`],
+				fingerprint: s.inspectKeptFingerprint,
+				inOrder: s.inspectKeptInOrder,
+				notReadable: s.inspectLocked,
+				sealed: s.inspectSealed,
+				truncated: s.inspectKeptTruncated,
+				answer: s.inspectKeptAnswer,
+				hidden: (spelled) => t(s.inspectKeptHidden, { spelled }),
+			};
+			const title = hub.history.peek().find((entry) => entry.sessionId === summary.sessionId)?.title ?? '';
+			const body = format === 'json' ? JSON.stringify({ kept: when.toISOString(), account, sources: standing }, null, '\t') : keptMarkdown(account, standing, { title, agentName: agent, when }, words);
+			const url = URL.createObjectURL(new Blob([body], { type: format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8' }));
+			const link = h('a', '');
+			link.href = url;
+			link.download = `context-${summary.sessionId.slice(0, 8)}-${when.toISOString().slice(0, 10)}.${format}`;
+			link.click();
+			setTimeout(() => URL.revokeObjectURL(url), 10_000);
+			keepSay.textContent = s.inspectKeep;
+		} catch (error) {
+			keepSay.textContent = t(s.inspectFailed, { why: error instanceof Error ? error.message : String(error) });
+		} finally {
+			keeping = false;
+			for (const button of keepButtons) button.hidden = false;
+		}
+	}
+
+	const out: HTMLElement[] = [evidence, sum, limits, field, results, lists];
+	if (bare) out.splice(3, 0, bare);
 	// The place picked in the conversation: what came in there and the chat does not show.
 	if (focus) {
 		const ids = new Set(focus.ids);
 		const there = summary.items.filter((item) => ids.has(item.id));
 		const head = focus.turn === 0 ? s.inspectHereStart : t(s.inspectHere, { said: `${focus.said}${focus.cut ? '…' : ''}` });
-		if (there.length) out.push(h('section', 'c-inspect-flagged c-inspect-here', h('h3', '', head), ...rows(there, true)));
+		if (there.length) lists.append(h('section', 'c-inspect-flagged c-inspect-here', h('h3', '', head), ...rows(there, true)));
 	}
 	const toLook = flagged(summary.items);
-	if (toLook.length) out.push(h('section', 'c-inspect-flagged', h('h3', '', t(s.inspectFlagged, { n: toLook.length })), ...rows(toLook, true)));
-	else out.push(h('p', 'c-inspect-note', s.inspectNothingFlagged));
+	if (toLook.length) lists.append(h('section', 'c-inspect-flagged', h('h3', '', t(s.inspectFlagged, { n: toLook.length })), ...rows(toLook, true)));
+	else lists.append(note(s.inspectNothingFlagged));
 	for (const author of AUTHORS) {
 		const a = summary.authors.find((x) => x.author === author);
 		if (!a) continue;
@@ -196,7 +355,8 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask, focus?: ContextSeam):
 			made = true;
 			group.append(...rows(summary.items.filter((item) => item.author === author), false));
 		});
-		out.push(group);
+		lists.append(group);
 	}
+	out.push(keeper);
 	return out;
 }

@@ -24,6 +24,7 @@ export const zh: ChatStrings = {
 	reopenShowFailed: '这段对话无法在你的电脑上重新打开。',
 	notOnDevice: '这台电脑上还没有那段对话（或者还没有同步过来）。',
 	nowWith: '现在由 {agent} 接着聊。',
+	nowBare: '从你的下一条消息起，{agent} 会重新开始，不加载这台电脑上为它安装的东西（指令文件、skill、插件、hook、MCP 服务），并拿到到目前为止的对话。',
 	pickedUp: '已接回 {agent}，从你离开的地方继续。它在此期间写的内容如下。',
 	readRecordFailed: '无法从你的电脑读取这段对话：{error}',
 	updateFailed: '无法更新 {device} 上的 webacp：{error}',

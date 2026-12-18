@@ -14,6 +14,7 @@ export function readInfo(v: unknown): DeviceInfo {
 			available: a.available === true,
 			deniedModes: stringList(a.deniedModes, 50, 64),
 			...(typeof a.command === 'string' ? { command: str(a.command, 300) } : {}),
+			...(a.bare === true ? { bare: true } : {}),
 		}));
 	const parked: Parked[] = (Array.isArray(o.parked) ? o.parked : [])
 		.filter((p: unknown) => isObject(p) && typeof p.run === 'number' && Array.isArray(p.sessions))

@@ -27,6 +27,7 @@ const en = {
 	reopenShowFailed: 'This conversation could not be reopened on your computer.',
 	notOnDevice: 'That conversation is not on this computer yet (or it has not synced).',
 	nowWith: 'Now with {agent}.',
+	nowBare: 'From your next message on, {agent} starts again without what is installed for it on your computer (instruction files, skills, plugins, hooks, MCP servers). It is given the conversation so far.',
 	pickedUp: 'Picked up {agent} where you left it. What it wrote meanwhile follows.',
 	readRecordFailed: 'Could not read this conversation from your computer: {error}',
 	updateFailed: 'Could not update webacp on {device}: {error}',
