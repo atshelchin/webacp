@@ -219,6 +219,33 @@ if (params.has('narrow')) {
 		assert(paste('short') === true, 'a short paste is the default paste');
 	});
 
+	test('files dropped on the conversation go into the message; on the sidebar they do nothing, never open in place of the app', async () => {
+		const drag = (target: Element, type: string) => {
+			const data = new DataTransfer();
+			data.items.add(new File(['dropped words'], 'notes.txt', { type: 'text/plain' }));
+			// (The cursor's dropEffect is not kept on a drag made by a script: not checked.)
+			return { sent: target.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true })) };
+		};
+		const thread = $('.c-body')!;
+		const over = drag(thread, 'dragover');
+		assert(!over.sent, 'over the thread a drop is taken');
+		assert(!$('.c-drop')!.hidden, 'the box shows where it goes');
+		thread.dispatchEvent(new DragEvent('dragleave', { bubbles: true, relatedTarget: null }));
+		assert($('.c-drop')!.hidden, 'leaving the window hides it');
+		assert(!drag(thread, 'drop').sent, 'the browser does not open it');
+		await until(() => $('.c-att-name')?.textContent === 'notes.txt', 'the file is in the message');
+		assert($('.c-drop')!.hidden, 'hidden after the drop');
+		$<HTMLButtonElement>('.c-att-x')!.click();
+		await until(() => !$('.c-att'), 'removed');
+		const side = $('.c-sidebar')!;
+		const sideOver = drag(side, 'dragover');
+		assert(!sideOver.sent, 'over the sidebar the browser does not take it either');
+		assert($('.c-drop')!.hidden, 'the box does not offer it there');
+		assert(!drag(side, 'drop').sent, 'not opened by the browser either');
+		await tick();
+		assert(!$('.c-att'), 'nothing added');
+	});
+
 	test('queue: a message while busy waits above the box with Send now and ×; Stop sends it after the turn', async () => {
 		await idle();
 		type('!slow');

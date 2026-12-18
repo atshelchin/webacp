@@ -209,6 +209,30 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 	main.append(header.el, banners, body, dock);
 	root.append(skip, sidebar.el, backdrop, main);
 
+	// Files dropped anywhere on the conversation go into the message (the box shows it while
+	// they are dragged); dropped anywhere else in the app they do nothing, never the browser
+	// opening the file in place of the app. A file field in a block takes its own drop.
+	// (Listened on the app's own element: a page that embeds it keeps its drops.)
+	const ownDrop = (e: DragEvent) => !e.dataTransfer?.types.includes('Files') || (e.target instanceof HTMLInputElement && e.target.type === 'file');
+	// Only while the message box is there to show them (not while pairing).
+	const onConversation = (e: DragEvent) => main.contains(e.target as Node) && composer.el.getClientRects().length > 0;
+	scope.on(root, 'dragover', (e: DragEvent) => {
+		if (ownDrop(e)) return;
+		e.preventDefault();
+		const here = onConversation(e);
+		e.dataTransfer!.dropEffect = here ? 'copy' : 'none';
+		composer.dropping(here);
+	});
+	scope.on(root, 'dragleave', (e: DragEvent) => {
+		if (!main.contains(e.relatedTarget as Node)) composer.dropping(false);
+	});
+	scope.on(root, 'drop', (e: DragEvent) => {
+		composer.dropping(false);
+		if (ownDrop(e)) return;
+		e.preventDefault();
+		if (onConversation(e)) void hub.current.peek().addFiles([...e.dataTransfer!.files]);
+	});
+
 	scope.effect(() => {
 		const open = sidebarOpen.get();
 		root.dataset.sidebar = open ? 'open' : 'closed';

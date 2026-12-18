@@ -36,6 +36,8 @@ import { openFolderPanel, openOptions, openOptionsPanel, showAsCode, warmOptions
 export interface ComposerView extends View {
 	fill(text: string): void;
 	focus(): void;
+	/** Files are being dragged over the conversation: show the box as where they go. */
+	dropping(on: boolean): void;
 	readonly input: HTMLTextAreaElement;
 }
 
@@ -266,21 +268,7 @@ export function createComposer(ctx: Ctx): ComposerView {
 	};
 	scope.on(picker, 'change', () => pick(picker));
 	scope.on(camera, 'change', () => pick(camera));
-	const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-	scope.on(el, 'dragover', (e: DragEvent) => {
-		if (!hasFiles(e)) return;
-		e.preventDefault();
-		drop.hidden = false;
-	});
-	scope.on(el, 'dragleave', (e: DragEvent) => {
-		if (!el.contains(e.relatedTarget as Node)) drop.hidden = true;
-	});
-	scope.on(el, 'drop', (e: DragEvent) => {
-		if (!hasFiles(e)) return;
-		e.preventDefault();
-		drop.hidden = true;
-		void c.addFiles([...e.dataTransfer!.files]);
-	});
+	// Files dragged over the conversation (the app listens, ./app.ts): this box shows where they go.
 
 	// ---- per conversation --------------------------------------------------------
 	scope.effect(() => {
@@ -622,6 +610,9 @@ export function createComposer(ctx: Ctx): ComposerView {
 			input.focus();
 		},
 		focus: () => input.focus(),
+		dropping(on: boolean) {
+			drop.hidden = !on;
+		},
 		dispose: () => scope.dispose(),
 	};
 }
