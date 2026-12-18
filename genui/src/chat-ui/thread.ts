@@ -251,12 +251,56 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 		return key === undefined ? undefined : entries.get(key)?.view.el;
 	};
 
+	// Where the model was given something this chat does not show (./seams.ts): read on the
+	// computer when the conversation is shown and after each turn, drawn under the message it
+	// came with. The module comes with the first reading; before it there are no lines.
+	let seams: { placed: import('../../../clients/ts/context.ts').PlacedSeams; views: typeof import('./seams.ts') } | null = null;
+	/** The lines on screen, by what says one seam from another. */
+	const seamLines = new Map<string, HTMLElement>();
+	let seamsFor = '';
+	let wasBusy = false;
+	scope.effect(() => {
+		const busy = c.busy.get();
+		const session = c.conversationId.get();
+		const can = !!ctx.hub.info.get()?.features?.includes('context');
+		const ended = wasBusy && !busy;
+		wasBusy = busy;
+		if (!session || !can || busy || (!ended && seamsFor === session)) return;
+		seamsFor = session;
+		void import('./seams.ts')
+			.then(async (views) => ({ views, placed: await views.readPlaced(c, session) }))
+			.then(
+				(read) => {
+					if (c.conversationId.peek() !== session) return;
+					seams = read;
+					paint();
+				},
+				// An older computer, or one that is away: the thread is the thread, without lines.
+				() => {},
+			);
+	});
+
 	let lastUser = -1;
 	/** The thread has been on screen once: from then on a new item may come in with a short rise. */
 	let shown = false;
 	function paint(earlierStart?: number) {
 		const items = c.items.peek();
 		const created: HTMLElement[] = [];
+		// Each of the person's messages by its place among them: what seams are placed by.
+		const said = new Map<number, number>();
+		if (seams) for (const item of items) if (item.kind === 'user') said.set(item.id, said.size);
+		const lines = new Set<string>();
+		const line = (seam: import('../../../clients/ts/context.ts').ContextSeam, later = false): HTMLElement => {
+			const key = seams!.views.seamKey(seam, later);
+			lines.add(key);
+			let el = seamLines.get(key);
+			if (!el) {
+				el = seams!.views.seamLine(ctx, c, seam, later);
+				seamLines.set(key, el);
+				created.push(el);
+			}
+			return el;
+		};
 		const busy = c.busy.peek();
 		const start = earlierStart ?? windowStart(items, limit, first);
 		first = items[start] && { id: items[start]!.id, at: start };
@@ -308,9 +352,18 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 				entry.place = place;
 				entry.view.update(item, place);
 			}
+			const at = seams && item.kind === 'user' ? (said.get(item.id) ?? -1) : -1;
+			if (seams?.placed.start && at === seams.placed.startAt) nodes.push(line(seams.placed.start, at > 0));
 			nodes.push(entry.view.el);
+			if (seams && at >= 0) for (const seam of seams.placed.under.get(at) ?? []) nodes.push(line(seam));
 		}
+		if (seams && !busy) for (const seam of seams.placed.loose) nodes.push(line(seam));
 		for (const [key, entry] of entries) if (!seen.has(key)) drop(key, entry);
+		for (const [key, el] of seamLines) {
+			if (lines.has(key)) continue;
+			el.remove();
+			seamLines.delete(key);
+		}
 		placeInOrder(content, nodes, footer);
 		// A message arriving as it happens rises in; a whole thread (opened, switched, older ones) does not.
 		if (shown && earlierStart === undefined && created.length <= 2 && !reduced) {

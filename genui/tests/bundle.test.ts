@@ -38,6 +38,7 @@ const LAZY: Record<string, string> = {
 	'src/chat-ui/composer-voice.ts': "the composer's recording row and voice bar",
 	'src/chat-ui/settings.ts': 'settings',
 	'src/chat-ui/inspect.ts': 'the context inspector (opened from settings)',
+	'src/chat-ui/seams.ts': "the context's seams in the thread (read after a turn)",
 	'../clients/ts/context.ts': "the context inspector's shared part",
 	'src/chat-ui/voice-settings.ts': 'voice settings',
 	'src/chat-ui/folders.ts': 'the folder picker and share tree',

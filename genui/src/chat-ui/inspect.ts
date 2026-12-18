@@ -11,6 +11,7 @@ import {
 	AUTHORS,
 	type Author,
 	type ContextItem,
+	type ContextSeam,
 	type ContextItemText,
 	type ContextSummary,
 	flagged,
@@ -33,7 +34,8 @@ const CONSOLE = 'https://webacp.dev/app';
 
 let open: ReturnType<typeof modal> | null = null;
 
-export function openInspector(ctx: Ctx): void {
+/** `focus`: a place the person picked in the conversation (./seams.ts): what came in there is listed first. */
+export function openInspector(ctx: Ctx, focus?: ContextSeam): void {
 	if (open) return;
 	const { s, hub } = ctx;
 	const conversation = hub.current.peek();
@@ -51,14 +53,14 @@ export function openInspector(ctx: Ctx): void {
 	if (!session) return say(s.inspectNone);
 	say(s.inspectLoading, 'status');
 	readContext(ask, session).then(
-		(summary) => open === m && m.body.replaceChildren(...view(ctx, summary, ask)),
+		(summary) => open === m && m.body.replaceChildren(...view(ctx, summary, ask, focus)),
 		(error) => open === m && say(t(s.inspectFailed, { why: error instanceof Error ? error.message : String(error) }), 'alert'),
 	);
 }
 
 type Ask = (method: string, params: Record<string, unknown>) => Promise<any>;
 
-function view(ctx: Ctx, summary: ContextSummary, ask: Ask): HTMLElement[] {
+function view(ctx: Ctx, summary: ContextSummary, ask: Ask, focus?: ContextSeam): HTMLElement[] {
 	const { s } = ctx;
 	const agent = ctx.agentName();
 	const authorName = (author: Author) => (author === 'agent' ? agent : s[`inspectAuthor_${author}`]);
@@ -160,6 +162,13 @@ function view(ctx: Ctx, summary: ContextSummary, ask: Ask): HTMLElement[] {
 	}
 
 	const out: HTMLElement[] = [evidence, sum, limits];
+	// The place picked in the conversation: what came in there and the chat does not show.
+	if (focus) {
+		const ids = new Set(focus.ids);
+		const there = summary.items.filter((item) => ids.has(item.id));
+		const head = focus.turn === 0 ? s.inspectHereStart : t(s.inspectHere, { said: `${focus.said}${focus.cut ? '…' : ''}` });
+		if (there.length) out.push(h('section', 'c-inspect-flagged c-inspect-here', h('h3', '', head), ...rows(there, true)));
+	}
 	const toLook = flagged(summary.items);
 	if (toLook.length) out.push(h('section', 'c-inspect-flagged', h('h3', '', t(s.inspectFlagged, { n: toLook.length })), ...rows(toLook, true)));
 	else out.push(h('p', 'c-inspect-note', s.inspectNothingFlagged));

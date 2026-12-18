@@ -1,5 +1,6 @@
-/* The context inspector (chat-ui/inspect.ts): who wrote what the model was given. */
-.c-inspect {
+/* The context inspector (chat-ui/inspect.ts): who wrote what the model was given;
+   and its lines in the thread (chat-ui/seams.ts). */
+.c-inspect, .c-seam {
 	--k-you: var(--color-foreground);
 	--k-model: var(--color-disabled);
 	--k-agent: var(--color-chart-4);
@@ -21,6 +22,11 @@
 .c-inspect-bar { display: flex; gap: 1px; height: 12px; border-radius: 6px; overflow: hidden; }
 .c-inspect-bar span { flex-basis: 0; min-width: 3px; }
 .c-inspect-bar span, .c-inspect-dot, .c-inspect-item { --k: var(--k-unknown); }
+.c-seam [data-author='agent'] { --k: var(--k-agent); }
+.c-seam [data-author='webacp'] { --k: var(--k-webacp); }
+.c-seam [data-author='app'] { --k: var(--k-app); }
+.c-seam [data-author='installed'] { --k: var(--k-installed); }
+.c-seam [data-author='world'] { --k: var(--k-world); }
 .c-inspect [data-author='you'] { --k: var(--k-you); }
 .c-inspect [data-author='model'] { --k: var(--k-model); }
 .c-inspect [data-author='agent'] { --k: var(--k-agent); }
@@ -55,4 +61,22 @@
 .c-inspect-hidden { padding: 0 3px; border-radius: 3px; font-weight: 600; background: var(--color-error); color: var(--color-primary-foreground); }
 @media (hover: hover) {
 	.c-inspect-group > summary:hover, .c-inspect-item > summary:hover { background: var(--color-hover); }
+}
+
+/* A seam: a quiet line in the thread where the model was given something the chat does not show. */
+.c-seam { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 0; color: var(--color-disabled); font-size: 12px; line-height: 1.5; text-align: center; cursor: pointer; border-radius: 8px; transition: color 150ms var(--ease); }
+.c-seam:hover, .c-seam:focus-visible { color: var(--color-muted); }
+.c-seam:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.c-seam-rule { flex: 1; min-width: 12px; height: 1px; background: var(--color-border); }
+.c-seam[data-level='review'] .c-seam-rule { background: color-mix(in srgb, var(--color-warning) 45%, var(--color-border)); }
+.c-seam[data-level='danger'] .c-seam-rule { background: color-mix(in srgb, var(--color-error) 45%, var(--color-border)); }
+.c-seam-words { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 10px; row-gap: 1px; max-width: 86%; }
+.c-seam:hover .c-seam-lead { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--color-border); }
+.c-seam-who { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.c-seam-who .c-inspect-dot { width: 8px; height: 8px; border-radius: 2.5px; }
+.c-seam-size { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.c-seam .c-inspect-flag { flex: none; }
+.c-inspect-here { border-color: var(--color-accent); }
+@media (prefers-reduced-motion: reduce) {
+	.c-seam { transition: none; }
 }
