@@ -16,6 +16,13 @@ describe('a short spoken answer to a permission', () => {
 		expect(spokenAnswer('今天天气怎么样')).toBeNull();
 		expect(spokenAnswer('')).toBeNull();
 	});
+	test('only an answer and nothing else: a greeting, a question or the agent’s own words heard back are words', () => {
+		// Heard on a real iPhone: a German lesson's "意思是早上好" and the agent's own "可以吗？" / "就先运行一个"
+		// (from "我需要先运行一个命令，可以吗？") came back through the speaker; each held a yes word.
+		for (const t of ['意思是早上好', '早上好', '你好啊。', '可以吗？', '就先运行一个。', '要先运行一个。', '这在运行已经个。', '好吧，那就这样', 'ok?']) expect(spokenAnswer(t)).toBeNull();
+		for (const t of ['那就可以吧', '好啊', '行吧', 'yes please', 'OK go ahead', 'do it']) expect(spokenAnswer(t)).toBe('yes');
+		expect(spokenAnswer("don't do it")).toBe('no');
+	});
 	test('the option picked from the card', () => {
 		const options = [
 			{ optionId: 'a', kind: 'allow_always' },
