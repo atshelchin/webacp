@@ -210,30 +210,27 @@
 				</button>
 			</div>
 		{:else}
-			<div class="dual-grid">
-				<div class="primary-card">
-					<div class="card-title">{t.walletTitle}</div>
-					<p class="hint">{t.walletHint}</p>
-					<button type="button" class="start" onclick={() => chat.signInWithWallet()} disabled={chat.signingIn}>
-						<Icon name="key" size={15} />
-						{chat.signingIn ? t.walletWaiting : t.walletBtn}
-					</button>
-				</div>
-
-				<div class="primary-card">
-					<div class="card-title">{t.cmdTitle}</div>
-					<p class="hint">{t.connectHint}</p>
-					<button type="button" class="secondary strong-btn" onclick={() => chat.beginPairing(chat.adding)} disabled={chat.signingIn}>
-						<Icon name="terminal" size={15} />
-						{chat.pairState === 'ended' ? t.connectAgain : t.connectPrimary}
-					</button>
-				</div>
+			<!-- A first visit is most often a computer without webacp: installing is the way in; a wallet only
+			     helps someone whose computer already ran `webacp login`. -->
+			<div class="primary-card">
+				<div class="card-title">{t.cmdTitle}</div>
+				<p class="hint">{t.connectHint}</p>
+				<button type="button" class="start" onclick={() => chat.beginPairing(chat.adding)} disabled={chat.signingIn}>
+					<Icon name="terminal" size={15} />
+					{chat.pairState === 'ended' ? t.connectAgain : t.connectPrimary}
+				</button>
 			</div>
-
-			<div class="qr-footer">
-				<span>{t.scanHint}</span>
-				<button type="button" class="link-btn qr-link" disabled={chat.signingIn} onclick={() => (scanning = true)}>
-					<Icon name="scan" size={14} /> {t.scanBtn}
+			<div class="other-ways">
+				<p class="other-title">{t.otherWays}</p>
+				<button type="button" class="way" onclick={() => chat.signInWithWallet()} disabled={chat.signingIn}>
+					<Icon name="key" size={18} />
+					<span class="way-text"><strong>{chat.signingIn ? t.walletWaiting : t.walletBtn}</strong><small>{t.walletRowHint}</small></span>
+					<Icon name="chevron-right" size={16} />
+				</button>
+				<button type="button" class="way" disabled={chat.signingIn} onclick={() => (scanning = true)}>
+					<Icon name="scan" size={18} />
+					<span class="way-text"><strong>{t.scanBtn}</strong><small>{t.scanHint}</small></span>
+					<Icon name="chevron-right" size={16} />
 				</button>
 			</div>
 		{/if}
@@ -339,11 +336,6 @@
 	.link-btn:hover {
 		text-decoration: underline;
 	}
-	.dual-grid {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 12px;
-	}
 	.primary-card {
 		display: flex;
 		flex-direction: column;
@@ -386,8 +378,7 @@
 		font-size: 12px;
 		color: var(--muted);
 	}
-	.start,
-	.strong-btn {
+	.start {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -427,22 +418,6 @@
 		height: 38px;
 		padding: 0 14px;
 		border-radius: 6px;
-		font-size: 13px;
-	}
-	.qr-footer {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 10px;
-		flex-wrap: wrap;
-		padding-top: 4px;
-		font-size: 13px;
-		color: var(--muted);
-	}
-	.qr-link {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
 		font-size: 13px;
 	}
 	.panel-card {
@@ -705,6 +680,11 @@
 	.way:active:not(:disabled) {
 		background: var(--hover);
 	}
+	@media (hover: hover) {
+		.way:hover:not(:disabled) {
+			background: var(--hover);
+		}
+	}
 	.way:disabled {
 		opacity: 0.55;
 		cursor: default;
@@ -733,9 +713,6 @@
 		.pair {
 			padding: 10px 0;
 			gap: 12px;
-		}
-		.dual-grid {
-			grid-template-columns: 1fr;
 		}
 		.alt-btn {
 			width: 100%;

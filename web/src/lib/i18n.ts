@@ -9,7 +9,8 @@ function initialLang(): Lang {
 	} catch {
 		// storage unavailable (SSR / restricted context)
 	}
-	return 'en';
+	// As the home page does: someone whose browser speaks Chinese read it in Chinese, and goes on in Chinese.
+	return globalThis.navigator?.language?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
 export const lang = writable<Lang>(initialLang());
@@ -160,7 +161,7 @@ const DICT = {
 			refreshingComputers: 'Checking…',
 			autoConnectHint: 'Run webacp login && webacp up on your computer to connect automatically.',
 			devRelayCmdHint: (relay: string) => `webacp login --relay ${relay} && webacp up --relay ${relay}`,
-			cmdTitle: 'Terminal command',
+			cmdTitle: 'Install and connect',
 			connectPrimary: 'Connect your computer',
 			connectAgain: 'Get a new code',
 			connectHint: 'One command to install webacp and pair.',
@@ -1152,7 +1153,7 @@ const DICT = {
 			refreshingComputers: '正在查找…',
 			autoConnectHint: '电脑运行 webacp login && webacp up 后自动连接。',
 			devRelayCmdHint: (relay: string) => `webacp login --relay ${relay} && webacp up --relay ${relay}`,
-			cmdTitle: '命令行安装或配对',
+			cmdTitle: '一条命令安装并连接',
 			connectPrimary: '生成配对命令',
 			connectAgain: '重新生成命令',
 			connectHint: '生成一行命令，自动安装并配对。',
