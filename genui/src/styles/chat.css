@@ -1026,14 +1026,16 @@ a.g-button.c-chip-btn { text-decoration: none; }
 .c-speech-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; }
 .c-speech-tag { padding: 1px 7px; border-radius: 999px; background: var(--c-soft); color: var(--color-muted); font-size: 11.5px; white-space: nowrap; }
 .c-speech-controls { display: flex; align-items: center; gap: 6px; }
-.c-speech-voice { max-width: 190px; height: 34px; font-size: 13.5px; }
+.c-speech-pick { flex: 0 0 172px; min-width: 0; }
+.c-speech-pick::after { bottom: auto; top: 50%; margin-top: -5px; right: 13px; }
+.c-speech-voice { width: 100%; height: 34px; font-size: 13.5px; }
 .c-speech-size { color: var(--color-muted); font-size: 12.5px; white-space: nowrap; }
 .c-speech-note { grid-column: 1 / -1; margin: 0; color: var(--color-muted); font-size: 12px; }
 .c-speech-progress { position: relative; overflow: hidden; min-width: 150px; height: 26px; border-radius: 8px; background: var(--c-soft); font-size: 12px; }
 .c-speech-bar { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--color-primary) 18%, transparent); transition: width 300ms var(--ease); }
 .c-speech-progress span { position: relative; display: block; padding: 0 10px; line-height: 26px; color: var(--color-foreground); white-space: nowrap; }
 .c-speech-problem { color: var(--color-danger); }
-@media (max-width: 480px) { .c-speech-lang { grid-template-columns: 1fr; } .c-speech-voice { max-width: none; flex: 1; } }
+@media (max-width: 480px) { .c-speech-lang { grid-template-columns: 1fr; } .c-speech-pick { flex: 1 1 auto; } }
 
 /* A section that opens: its title and a short count on one line, a chevron that turns. */
 .c-set-fold > summary { display: flex; align-items: center; gap: 8px; min-height: 36px; list-style: none; cursor: pointer; }
