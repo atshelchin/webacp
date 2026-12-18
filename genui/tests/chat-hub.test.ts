@@ -56,6 +56,16 @@ describe('pairing and devices', () => {
 		expect(hub.pairing.peek().note).toContain('503');
 	});
 
+	test('a relay that cannot be reached: a sentence, not the browser\'s "Load failed"', async () => {
+		const { hub } = await unpaired();
+		hub.env.fetch = async () => {
+			throw new TypeError('Load failed');
+		};
+		await hub.beginPairing();
+		expect(hub.pairing.peek().state).toBe('ended');
+		expect(hub.pairing.peek().note).toMatch(/^Could not reach the relay \(.+\)\. Check the network, then try again\.$/);
+	});
+
 	for (const action of ['cancel', 'expire'] as const) {
 		test(`an approval already in flight is ignored after ${action}`, async () => {
 			const { hub, world } = await unpaired();

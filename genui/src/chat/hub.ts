@@ -99,6 +99,17 @@ const DEFAULT_TIMING: Timing = {
 	updateTries: 240,
 };
 
+/** A request that never got an answer (offline, the relay down, a certificate refused): each browser
+ * words it its own way ("Load failed", "Failed to fetch", "NetworkError…"), none of them for people. */
+const networkFailed = (e: unknown) => e instanceof TypeError && /load failed|failed to fetch|networkerror|network connection|internet connection/i.test(e.message);
+const hostOf = (relay: string) => {
+	try {
+		return new URL(relay).host;
+	} catch {
+		return relay;
+	}
+};
+
 const IDLE_PAIRING: PairingState = { state: 'idle', code: '', commands: null, note: '', adding: false, joining: false, checkCode: '' };
 
 export function createHub(options: HubOptions): Hub {
@@ -511,7 +522,7 @@ export class HubImpl implements Hub {
 				return;
 			}
 		} catch (error) {
-			end(message(error));
+			end(networkFailed(error) ? fill(this.s.relayUnreachable, { relay: hostOf(this.relay.peek()) }) : message(error));
 		}
 	}
 
