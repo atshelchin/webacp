@@ -144,7 +144,8 @@ export class VoiceController implements Voice {
 		} catch (error) {
 			if (this.#take !== take) return opened?.close();
 			this.#closeMessageMic();
-			this.#c.notice(fill(this.#c.s.microphone, { error: message(error) }), 'error');
+			const why = this.#why(error);
+			this.#c.notice(why === message(error) ? fill(this.#c.s.microphone, { error: why }) : why, 'error');
 			return;
 		}
 		const mic = opened;
@@ -262,7 +263,7 @@ export class VoiceController implements Voice {
 			this.#loop();
 			c.voiceReady();
 		} catch (error) {
-			if (run === this.#run) this.#end(message(error));
+			if (run === this.#run) this.#end(this.#why(error));
 		}
 	}
 
@@ -293,7 +294,7 @@ export class VoiceController implements Voice {
 		const call: DeviceCall = { player: null, pending: [], size: 0, live: false, muted: false, requested: false, ended: false };
 		this.#call = call;
 		const fail = (error: unknown) => {
-			if (run === this.#run) this.#end(message(error));
+			if (run === this.#run) this.#end(this.#why(error));
 		};
 		try {
 			const opening = this.#env.callPlayer!();
@@ -408,7 +409,7 @@ export class VoiceController implements Voice {
 		this.#dict = call;
 		this.dictation.set({ phase: 'starting', partial: '', problem: '' });
 		const fail = (error: unknown) => {
-			if (this.#dict === call) this.#endDictation(message(error));
+			if (this.#dict === call) this.#endDictation(this.#why(error));
 		};
 		try {
 			const mic = await this.#env.openMic({ pcm: (samples) => this.#callSamples(call, samples), failed: fail });
@@ -570,12 +571,12 @@ export class VoiceController implements Voice {
 		}
 		if (run !== this.#run || this.#call !== call) return;
 		try {
-			const mic = await this.#env.openMic({ pcm: (samples) => this.#callSamples(call, samples), failed: (e) => run === this.#run && this.#end(message(e)), lost: () => void this.#micLost(run, call) });
+			const mic = await this.#env.openMic({ pcm: (samples) => this.#callSamples(call, samples), failed: (e) => run === this.#run && this.#end(this.#why(e)), lost: () => void this.#micLost(run, call) });
 			if (run !== this.#run || this.#call !== call) return mic.close();
 			this.#talkMic = mic;
 			this.#patch({ phase: call.muted ? 'muted' : 'listening' });
 		} catch (error) {
-			if (run === this.#run) this.#end(message(error));
+			if (run === this.#run) this.#end(this.#why(error));
 		}
 	}
 
@@ -595,7 +596,7 @@ export class VoiceController implements Voice {
 			call.live = true;
 			this.#patch({ phase: call.muted ? 'muted' : 'listening' });
 		} catch (error) {
-			if (run === this.#run) this.#end(message(error));
+			if (run === this.#run) this.#end(this.#why(error));
 		}
 	}
 
@@ -639,7 +640,7 @@ export class VoiceController implements Voice {
 			if (run === this.#run && recording.seconds >= MIN_SECONDS) await this.#c.send('', { attachments: [], recording });
 			else URL.revokeObjectURL(recording.url);
 		} catch (error) {
-			if (run === this.#run) this.#patch({ problem: message(error) });
+			if (run === this.#run) this.#patch({ problem: this.#why(error) });
 		}
 	}
 
@@ -848,6 +849,16 @@ export class VoiceController implements Voice {
 	}
 
 	/** Failures release everything like a hangup, keeping only the error and retry control. */
+	/** What went wrong, in the person's words: the browser's microphone errors said plainly, others as they are. */
+	#why(error: unknown): string {
+		const name = (error as { name?: unknown } | null)?.name;
+		const s = this.#c.s;
+		if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') return s.micBlocked;
+		if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') return s.micMissing;
+		if (name === 'NotReadableError' || name === 'TrackStartError') return s.micBusy;
+		return message(error);
+	}
+
 	#end(problem?: string) {
 		this.#run++;
 		void this.#awake?.release().catch(() => {});
@@ -875,7 +886,7 @@ export class VoiceController implements Voice {
 		this.#talk = null;
 		this.#talkMic?.close();
 		this.#talkMic = null;
-		this.conversation.set(problem === undefined ? null : { phase: 'error', level: 0, heard: false, problem });
+		this.conversation.set(problem === undefined ? null : { phase: 'error', level: 0, heard: false, problem, ...(problem === this.#c.s.micBlocked ? { blocked: true } : {}) });
 		const c = this.#c;
 		if (c.hub.voiceActive.peek() === c) {
 			if (problem === undefined) c.hub.voiceActive.set(null);

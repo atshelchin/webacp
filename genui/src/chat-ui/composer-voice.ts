@@ -333,11 +333,14 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 			let text = '';
 			let you = false;
 			let want: [IconName, string] | null = null;
+			// No call is running while it failed: no time counting up either.
+			timer.hidden = phase === 'error';
 			if (phase === 'error') {
 				look = 'error';
 				const offline = cv.status.get() !== 'online';
 				state = offline ? s.statOffline : st?.problem || s.voiceMicUnavailable;
-				text = offline ? '' : s.voiceTryAgain;
+				// How to fix it, only when it is the browser's permission (the problem says the rest).
+				text = !offline && st?.blocked ? s.micBlockedHow : '';
 				want = ['refresh-cw', s.retry];
 			} else if (phase === 'starting') {
 				look = 'starting';

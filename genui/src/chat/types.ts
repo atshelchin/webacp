@@ -518,6 +518,8 @@ export interface VoiceConversationState {
 	said?: string;
 	/** A device call: the computer lowered the reading because the person may be talking over it. */
 	ducked?: boolean;
+	/** Phase error: the browser keeps the microphone from this page (the person can allow it in the site's settings). */
+	blocked?: boolean;
 }
 
 export interface Voice {

@@ -238,7 +238,7 @@ export const zh: Strings = {
 	voiceHeardTap: '说完点立即发送',
 	voiceMuted: '麦克风已静音',
 	typeInstead: '挂断并打字',
-	voiceTryAgain: '请检查麦克风权限',
+	micBlockedHow: '在浏览器的网站设置里允许麦克风，再点重试。',
 	voiceBargeIn: '开口就能打断',
 	voiceSpeaking: '{agent} 正在说话',
 	voiceWorking: '{agent} 正在处理…',

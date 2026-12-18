@@ -112,7 +112,7 @@ function setup(mic: MicLike | ChatEnv['openMic'], mode: 'pause' | 'auto' = 'paus
 		hub,
 		thread: new Thread(Date.now),
 		busy: signal(false),
-		s: { microphone: 'Microphone: {error}', recordingFailed: 'Recording failed: {error}', deviceOffline: 'offline' },
+		s: { microphone: 'Microphone: {error}', recordingFailed: 'Recording failed: {error}', deviceOffline: 'offline', micBlocked: 'This page may not use the microphone', micMissing: 'No microphone found', micBusy: 'Another app is using the microphone' },
 		notice: (text: string) => void notices.push(text),
 		status: signal('online'),
 		voiceReady() {},
@@ -1034,6 +1034,31 @@ describe('a voice call on the computer: the page only sends the microphone and p
 		expect(u.calls).toEqual([]);
 		expect(u.mic.closed && u.player.closed).toBe(true);
 		expect(u.frames.size).toBe(0);
+	});
+
+	test('the browser’s microphone errors are said plainly; only a blocked one says how to allow it', async () => {
+		const cases: [string, string, boolean][] = [
+			['NotAllowedError', 'This page may not use the microphone', true],
+			['NotFoundError', 'No microphone found', false],
+			['NotReadableError', 'Another app is using the microphone', false],
+		];
+		for (const [name, said, blocked] of cases) {
+			const u = callSetup();
+			u.c.env.openMic = async () => {
+				throw new DOMException('raw browser words', name);
+			};
+			await u.voice.converse(true);
+			expect(u.voice.conversation.peek()).toMatchObject({ phase: 'error', problem: said });
+			expect(!!u.voice.conversation.peek()!.blocked).toBe(blocked);
+			expect(u.calls).toEqual([]);
+		}
+		const u = callSetup();
+		u.c.startCall = async () => {
+			throw new Error('The computer said no');
+		};
+		await u.voice.converse(true);
+		expect(u.voice.conversation.peek()).toMatchObject({ phase: 'error', problem: 'The computer said no' });
+		expect(u.voice.conversation.peek()!.blocked).toBeUndefined();
 	});
 
 	test('the microphone allowed already: the call is asked for while it opens; what is said meanwhile goes out once the call is on', async () => {

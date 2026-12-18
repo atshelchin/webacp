@@ -15,7 +15,7 @@ const more = {
 	voiceHeardTap: 'Tap Send now when ready',
 	voiceMuted: 'Microphone muted',
 	typeInstead: 'End & type',
-	voiceTryAgain: 'Check your microphone permissions',
+	micBlockedHow: 'Allow the microphone in the browser’s site settings, then tap Retry.',
 	voiceBargeIn: 'Speak to interrupt',
 	voiceSpeaking: '{agent} is speaking',
 	voiceWorking: '{agent} is working…',
