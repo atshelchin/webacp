@@ -251,9 +251,13 @@ export class Turns extends ChatPart {
 		const chat = this.chat;
 		const blocks: any[] = [];
 		if (recording && chat.voiceMode) {
+			// The page's own words, marked as such (docs/PROTOCOL.md §3.4): the
+			// device does not take them for the person's, and the context
+			// inspector shows them as this app's.
 			blocks.push({
 				type: 'text',
-				text: '(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask, and offer to put details in the chat instead.)'
+				text: '(Voice conversation: your reply will be read aloud. Answer in short, natural spoken sentences in the language the person speaks; no tables, code or long lists unless they ask, and offer to put details in the chat instead.)',
+				_meta: { webacp: { context: true } }
 			});
 		}
 		if (recording && heard !== undefined) {

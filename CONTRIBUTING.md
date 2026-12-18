@@ -132,6 +132,15 @@ SITE=http://127.0.0.1:5280 node web/tests/e2e/files.mjs "$PWD/target/debug/webac
 rmdir "$project"
 ```
 
+For the context inspector, keep the local relay and site running. The first command uses a fake agent and spends nothing. With `CLAUDE_ACP` set to the Claude Code adapter's command it also holds one short turn with Claude Code (a little quota) and checks the account read from Claude Code's own record.
+
+```sh
+project=$(mktemp -d)
+RELAY=ws://127.0.0.1:8787 node web/tests/e2e/context.mjs "$PWD/target/debug/webacp" "$project"
+CLAUDE_ACP=claude-agent-acp RELAY=ws://127.0.0.1:8787 node web/tests/e2e/context.mjs "$PWD/target/debug/webacp" "$project"
+rmdir "$project"
+```
+
 To test production headers, start the built site with `cd web && npx wrangler dev --local --port 5281 --ip 127.0.0.1` and use port 5281 in `DEMO_URL`.
 
 ## License

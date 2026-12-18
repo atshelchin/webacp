@@ -15,6 +15,7 @@
 //   e2e.ts        the handshake and AES-GCM frames (§2.5)
 //   connection.ts the JSON-RPC connection (§2.3–2.5, §3)
 //   sub3.ts       the sub3 wallet sign-in accounts rest on (§2.8); plans and checkout
+//   context.ts    what went into a conversation's context, and how to list it (§3.16)
 
 export * from './base64url.ts';
 export * from './keys.ts';
@@ -27,3 +28,4 @@ export * from './rpc.ts';
 export * from './e2e.ts';
 export * from './connection.ts';
 export * from './sub3.ts';
+export * from './context.ts';

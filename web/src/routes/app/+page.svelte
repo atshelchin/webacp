@@ -92,6 +92,7 @@
 			if (!wasNarrow && narrow) {
 				sidebarOpen = false;
 				toolsOpen = false;
+				contextOpen = false;
 			}
 		};
 		narrowQuery.addEventListener('change', updateNarrow);
@@ -126,6 +127,8 @@
 	const shortCwd = $derived(chat.inAppFolder ? t.workspace.thisAppFolder : chat.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join('/'));
 	let threadAttempt = $state(0);
 	let toolsOpen = $state(false);
+	// What the model was given in this conversation (`_webacp/context`); it takes the tools panel's place.
+	let contextOpen = $state(false);
 	let paletteOpen = $state(false);
 	let shortcutsOpen = $state(false);
 	let mainDropDepth = $state(0);
@@ -236,7 +239,7 @@
 {/snippet}
 
 {#key chat.s}
-<div class="app" class:with-sidebar={sidebarOpen} class:with-tools={toolsOpen && paired} style:--sidebar-w="{sidebarWidth}px" lang={$lang}>
+<div class="app" class:with-sidebar={sidebarOpen} class:with-tools={(toolsOpen || contextOpen) && paired} class:with-context={contextOpen && paired} style:--sidebar-w="{sidebarWidth}px" lang={$lang}>
 	{#if sidebarOpen}<Sidebar {chat} width={sidebarWidth} defaultWidth={DEFAULT_SIDEBAR_W} onresize={setSidebarWidth} onpick={() => narrow && (sidebarOpen = false)} onopenpalette={() => (paletteOpen = true)} />{/if}
 
 	<main
@@ -314,7 +317,8 @@
 						><Icon name="terminal" size={17} /></button>
 					{/if}
 				{/if}
-				<button type="button" class="icon-button" class:active={toolsOpen} onclick={() => (toolsOpen = !toolsOpen)} aria-label={t.header.toolsTitle} title={t.header.toolsTitle}><Icon name="panel" size={18} /></button>
+				<button type="button" class="icon-button" class:active={contextOpen} onclick={() => ((contextOpen = !contextOpen), (toolsOpen = false))} aria-label={t.context.open} title={t.context.openTitle}><Icon name="scan" size={17} /></button>
+				<button type="button" class="icon-button" class:active={toolsOpen} onclick={() => ((toolsOpen = !toolsOpen), (contextOpen = false))} aria-label={t.header.toolsTitle} title={t.header.toolsTitle}><Icon name="panel" size={18} /></button>
 				<button type="button" class="icon-button sc-help" onclick={() => (shortcutsOpen = true)} aria-label={t.shortcuts.title} title={`${t.shortcuts.title} (?)`}>?</button>
 			{:else}
 				<div class="spacer"></div>
@@ -464,8 +468,17 @@
 			<aside class="panel" role="alert">{t.workspace.toolsError} <button type="button" onclick={() => (toolsOpen = false)}>{t.workspace.close}</button></aside>
 		{/await}
 	{/if}
-	{#if narrow && (sidebarOpen || (toolsOpen && paired))}
-		<button type="button" class="backdrop" aria-label={t.workspace.close} onclick={() => ((sidebarOpen = false), (toolsOpen = false))}></button>
+	{#if contextOpen && paired}
+		{#await import('#lib/demo/context/ContextPanel.svelte')}
+			<aside class="panel" role="status">{t.context.loading}</aside>
+		{:then context}
+			<context.default {chat} onclose={() => (contextOpen = false)} />
+		{:catch}
+			<aside class="panel" role="alert">{t.workspace.toolsError} <button type="button" onclick={() => (contextOpen = false)}>{t.workspace.close}</button></aside>
+		{/await}
+	{/if}
+	{#if narrow && (sidebarOpen || ((toolsOpen || contextOpen) && paired))}
+		<button type="button" class="backdrop" aria-label={t.workspace.close} onclick={() => ((sidebarOpen = false), (toolsOpen = false), (contextOpen = false))}></button>
 	{/if}
 </div>
 {/key}
@@ -542,6 +555,13 @@
 	}
 	.app.with-sidebar.with-tools {
 		grid-template-columns: var(--sidebar-w, 276px) 1fr 320px;
+	}
+	/* The context is read, not glanced at: wider. */
+	.app.with-context {
+		grid-template-columns: 1fr minmax(360px, 30vw);
+	}
+	.app.with-sidebar.with-context {
+		grid-template-columns: var(--sidebar-w, 276px) 1fr minmax(360px, 30vw);
 	}
 	main {
 		position: relative;
@@ -1098,6 +1118,9 @@
 			inset: 0 0 0 auto;
 			width: min(340px, 90vw);
 			z-index: 10;
+		}
+		.app.with-context :global(.panel) {
+			width: min(440px, 94vw);
 		}
 		/* Only when something is wrong. */
 		.status {
