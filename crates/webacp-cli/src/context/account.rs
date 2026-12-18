@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use super::claude::{self, Check, Note};
 use super::codex;
+use super::grok;
 use super::ledger::{Relayed, Said, Step, Wrote};
 
 /// Who wrote an item.
@@ -103,7 +104,8 @@ pub struct Account {
     pub version: Option<String>,
     pub evidence: Evidence,
     /// Why the evidence is not the best: `digest-differs`,
-    /// `messages-missing`, `no-system-prompt`, `no-digest`, `no-record`.
+    /// `messages-missing`, `no-system-prompt`, `no-tools`, `no-digest`,
+    /// `no-record`.
     pub why: Option<&'static str>,
     /// How many requests the agent recorded, and which this is (from 1);
     /// both 0 where requests are not known apart.
@@ -270,6 +272,46 @@ fn from_page(
             (None, Some(what)) => wrote(what, text, out),
             (None, None) => out.push(item(Author::Unknown, "other", text)),
         },
+    }
+}
+
+/// A text an agent made of a prompt's blocks, one after the other: each
+/// block by who sent it, as far as this device saw them in that order; from
+/// the first thing it did not see, the rest is nobody's.
+fn from_page_joined(text: &str, relayed: &Relayed, out: &mut Vec<Item>) {
+    let mut rest = text.trim_start();
+    while !rest.is_empty() {
+        let Some((len, who)) = relayed.leading(rest) else {
+            // A conversation from before the ledger was kept: the device's
+            // own wrapper, which the page did not send (it would be known).
+            const WRAPPED: [(&str, Wrote); 3] = [
+                ("</webacp-context>", Wrote::Context),
+                ("</earlier-conversation>", Wrote::Earlier),
+                ("</webacp-task>", Wrote::Task),
+            ];
+            let wrapped = device_kind(rest).and_then(|what| {
+                let (close, _) = WRAPPED.iter().find(|(_, wrote)| *wrote == what)?;
+                Some((rest.find(close)? + close.len(), what))
+            });
+            match wrapped {
+                Some((end, what)) => {
+                    wrote(what, &rest[..end], out);
+                    rest = rest[end..].trim_start();
+                    continue;
+                }
+                None => {
+                    out.push(item(Author::Unknown, "other", rest.trim_end()));
+                    return;
+                }
+            }
+        };
+        let block = &rest[..len];
+        match who {
+            Said::Person => out.push(item(Author::You, "message", block).shown()),
+            Said::App => out.push(item(Author::App, "app_context", block)),
+            Said::Device(what) => wrote(what, block, out),
+        }
+        rest = rest[len..].trim_start();
     }
 }
 
@@ -905,6 +947,146 @@ pub fn of_codex(rollout: &codex::Rollout, relayed: &Relayed) -> Account {
         version: rollout.version.clone(),
         evidence: Evidence::Recorded,
         why: Some("no-digest"),
+        requests: 0,
+        request: 0,
+        at: String::new(),
+        model: String::new(),
+        input_tokens: None,
+        items,
+    }
+}
+
+// ---- Grok Build ----------------------------------------------------------------
+
+/// A reminder of Grok's as items: the instruction files it quotes by their
+/// own author, what is around them by Grok.
+fn grok_reminder(text: &str, files: &[grok::File], label: &str, out: &mut Vec<Item>) {
+    let mut named: Vec<(usize, usize, &grok::File)> = files
+        .iter()
+        .filter_map(|file| {
+            find_quoted(text, &file.content)
+                .or_else(|| find_quoted(text, file.content.trim()))
+                .map(|(at, end)| (at, end, file))
+        })
+        .collect();
+    named.sort_by_key(|(at, ..)| *at);
+    let mut done = 0;
+    for (at, end, file) in named {
+        if at < done {
+            continue;
+        }
+        if !text[done..at].trim().is_empty() {
+            out.push(item(Author::Agent, "reminder", &text[done..at]).label(label));
+        }
+        out.push(
+            item(Author::Installed, "instructions_file", &text[at..end])
+                .title(&file.path)
+                .detail(&file.scope)
+                .label(label),
+        );
+        done = end;
+    }
+    if !text[done..].trim().is_empty() {
+        out.push(item(Author::Agent, "reminder", &text[done..]).label(label));
+    }
+}
+
+/// A Grok Build session's history, as an account.
+pub fn of_grok(record: &grok::Record, relayed: &Relayed) -> Account {
+    let mut items: Vec<Item> = Vec::new();
+    let none = std::collections::HashMap::new();
+    // The tools stand after the system prompt, before the first message.
+    let mut tools = record.tools.as_deref();
+    for recorded in &record.items {
+        let text = recorded.text.as_str();
+        if recorded.role != "system"
+            && let Some(listed) = tools.take()
+        {
+            items.extend(listed.iter().map(tool_item));
+        }
+        let from = items.len();
+        match (recorded.role.as_str(), recorded.kind.as_str()) {
+            ("system", _) => items.push(item(Author::Agent, "system_prompt", text)),
+            ("user", "message") => match recorded.why.as_str() {
+                "system_reminder" => grok_reminder(text, &record.files, &recorded.why, &mut items),
+                "compaction_meta" => {
+                    items.push(item(Author::Agent, "compaction", text).label(&recorded.why));
+                }
+                // What came in as the user's (also a message the person
+                // sent while it worked): the page's or this device's. Grok
+                // puts a prompt's blocks into one text between its own
+                // tags (left out here: a few characters of Grok's).
+                _ => match text
+                    .trim()
+                    .strip_prefix("<user_query>")
+                    .and_then(|inner| inner.strip_suffix("</user_query>"))
+                {
+                    Some(inner) => from_page_joined(inner, relayed, &mut items),
+                    None => from_page(text, relayed, &none, &mut items),
+                },
+            },
+            ("user", _) => items.push(
+                item(Author::You, "attachment", text)
+                    .title(&recorded.name)
+                    .shown(),
+            ),
+            ("assistant", "message") => items.push(item(Author::Model, "reply", text).shown()),
+            ("assistant", "reasoning") => {
+                let mut made = item(Author::Model, "thinking", text);
+                made.shown = !recorded.sealed;
+                items.push(made);
+            }
+            ("assistant", "tool_call") => {
+                let (_, short, server) = tool_owner(&recorded.name);
+                let title = if short.is_empty() {
+                    recorded.name.clone()
+                } else {
+                    short
+                };
+                items.push(
+                    item(Author::Model, "tool_call", text)
+                        .title(title)
+                        .detail(if server.is_empty() {
+                            recorded.about.clone()
+                        } else {
+                            server
+                        })
+                        .shown(),
+                );
+            }
+            // A search run on xAI's side: what it asked and what came back
+            // are one record, and what came back is from outside.
+            ("assistant", "backend_tool") => items.push(
+                item(Author::World, "tool_result", text)
+                    .title(&recorded.name)
+                    .shown(),
+            ),
+            ("tool", _) => items.push(result_item(
+                &recorded.name,
+                &recorded.about,
+                text.to_string(),
+            )),
+            // What this reader does not know: nobody here vouches for it.
+            (_, kind) => items.push(item(Author::Unknown, "other", text).label(kind)),
+        }
+        for made in &mut items[from..] {
+            made.sealed |= recorded.sealed;
+        }
+    }
+    if let Some(listed) = tools.take() {
+        items.extend(listed.iter().map(tool_item));
+    }
+    Account {
+        agent: "grok".into(),
+        version: None,
+        evidence: Evidence::Recorded,
+        // No tool definitions in the folder (an older Grok Build): the
+        // account lacks them, and says so before it says nothing checks it.
+        why: Some(if record.tools.is_some() {
+            "no-digest"
+        } else {
+            "no-tools"
+        }),
         requests: 0,
         request: 0,
         at: String::new(),

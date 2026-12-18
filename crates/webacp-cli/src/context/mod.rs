@@ -10,8 +10,11 @@
 //!   the whole body, so a request can be rebuilt and checked to the byte.
 //! - [`codex`]: Codex records each item of the model's input in order, tagged
 //!   with what it is; there is nothing to check it against.
+//! - [`grok`]: Grok Build keeps the history as the model reads it, with its
+//!   system prompt, its tools and the instruction files it read; nothing to
+//!   check it against either.
 //!
-//! Both formats are the agents' own and not documented: every reader takes a
+//! The formats are the agents' own and not documented: every reader takes a
 //! line it does not know as absent, and says what it could not rebuild
 //! instead of guessing.
 //!
@@ -23,14 +26,18 @@
 //! - [`scan`]: signs that a text steers the model behind the person's back.
 //! - [`sources`]: the standing sources of a context (each skill, file, MCP
 //!   server), and which of them the person has looked at.
+//! - [`seams`]: where in the conversation the model was given something the
+//!   chat does not show.
 //! - [`api`]: what a page is told (`_webacp/context`).
 
 pub mod account;
 pub mod api;
 pub mod claude;
 pub mod codex;
+pub mod grok;
 pub mod ledger;
 pub mod scan;
+pub mod seams;
 pub mod sources;
 
 #[cfg(test)]

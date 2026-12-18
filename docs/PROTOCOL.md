@@ -1157,7 +1157,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `evidence` | 含义 |
 |---|---|
 | `verified` | agent 自己的请求记录，重建出的整个请求体和 agent 为它留的摘要一致。现在只有 Claude Code 留这个摘要 |
-| `recorded` | agent 自己的记录，但无从核对（Codex 不留摘要，`why: "no-digest"`），或者摘要对不上（`"digest-differs"`） |
+| `recorded` | agent 自己的记录，但无从核对（Codex 和 Grok Build 不留摘要，`why: "no-digest"`；Grok Build 较早的版本连工具定义也不留，`"no-tools"`），或者摘要对不上（`"digest-differs"`） |
 | `partial` | agent 的记录缺了一部分：有消息找不到（`"messages-missing"`），或者没有这次请求的系统提示词和工具（`"no-system-prompt"`） |
 | `relayed` | 这个 agent 不记录它发给模型的内容（`"no-record"`）：只有经过设备的部分，也就是页面发的、设备加的、agent 显示出来的。它的系统提示词、自带的工具、它自己加的东西都**不在里面** |
 
@@ -1229,6 +1229,41 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 
 **别的应用的对话。** 能管理这台电脑的页面可以审查任何应用的对话：应用的页面可以不如实显示自己的上下文，所以要有一个它管不到的地方能看。`_webacp/context/apps` 回答 `{apps: [{app, origin, label, conversations, updated}]}`（有对话的应用，`app` 是它的目录名）；`_webacp/context/conversations {app}` 回答的和 `_webacp/conversations` 一样；上面几个方法的参数里带 `app` 就是问那个应用的对话。别的页面带 `app`，或者调这两个方法，收到 `-32001`。
 
+**对话里的接缝。** 聊天界面显示的是这个人说的、模型答的、它调的工具。在这些之间，上下文里还有别的：第一句话之前是 agent 的系统提示词、工具、skill、指令文件；随一条消息来的有页面和设备放在它前面的块；一轮当中有 agent 的提醒、hook 的输出、载入的 skill 正文。`_webacp/context/seams {sessionId}` 回答这些东西各在对话的哪个位置进来，页面可以就在那个位置说出来：
+
+```json
+→ {"jsonrpc":"2.0","id":33,"method":"_webacp/context/seams","params":{"sessionId":"3c8f…"}}
+← {"jsonrpc":"2.0","id":33,"result":{"sessionId":"3c8f…","request":37,"evidence":"verified","counted":true,
+     "messages":2,"first":{"said":"deploy.sh 为什么会失败？","cut":false},
+     "seams":[
+       {"turn":0,"said":"","cut":false,"ids":[0,1,2,…],"tokens":17020,"bytes":70412,
+        "parts":[{"author":"agent","kind":"system_prompt","items":3,"tokens":3100},
+                 {"author":"agent","kind":"tool","items":18,"tokens":9800},
+                 {"author":"installed","kind":"skills","items":1,"tokens":2400}, …],
+        "flagged":0,"worst":null,"firstFlagged":null},
+       {"turn":2,"said":"那 staging 上呢？","cut":false,"ids":[61,62],"tokens":412,"bytes":1630,
+        "parts":[{"author":"installed","kind":"hook","items":1,"tokens":380},{"author":"agent","kind":"reminder","items":1,"tokens":32}],
+        "flagged":1,"worst":"review","firstFlagged":61}],
+     "sources":{"total":44,"reviewed":42,"changed":1,"new":1,"unreviewed":0}}}
+```
+
+- 一个接缝是对话里一个位置上进了上下文、而聊天界面不显示的那些项（`shown` 为 `false`，作者不是这个人也不是模型）。`turn` 是它随哪一条"这个人的消息"进来的：从 1 数，只数**还在上下文里**的消息；`0` 是第一条之前的全部。没有这类内容的位置不列。
+- 放在一条消息前面的东西算那条消息的：agent 分得清请求时，同一次请求第一次带上的都算；分不清时，只算页面和设备紧挨着放在它前面的。
+- 页面按消息的文字来放（`said` 是那条消息的开头，最多 200 个字符，`cut` 说明是不是截过），从最后一条往前数（`messages` 是上下文里这个人的消息数）：agent 把很长的对话压缩以后，前面的消息已经不在上下文里；换了会话接着聊（3.11），新会话的上下文也是从中间开始的。`first` 是上下文里第一条消息的开头，`turn: 0` 的接缝放在它上面。
+- `parts`：按作者和类型合计，顺序是它们第一次出现的顺序。`flagged`、`worst`、`firstFlagged`：规则有发现的项数、其中最重的级别、第一个这样的项。`ids` 就是 `_webacp/context` 里的 `id`。回答里带同样的 `sources` 计数。
+- 应用的页面也能问：它拿到的是作者、类型和大小，原文仍按上面"页面能读多少"。
+
+**找一段话。** `_webacp/context/search {sessionId, request?, query}` 在每一项的原文里找 `query`（2 到 200 个字符，不分大小写），回答 `{request, hits, items, matches, unread}`：`hits` 是有这段话的项（最多 200 个，字段同列表里的一项），各加 `count`（出现几次）、`places`（前 50 处的 `[start, end]`，UTF-16 单位）和 `around`（第一处连同前后文，压成一行：`{text, start, end, before, after}`）；`items`、`matches` 是总共多少项、多少处。不能读全部原文的页面只在它能读的项里找，`unread` 是因此没找的项数。加密的项不找。
+
+**连原文一起列出来。** `_webacp/context` 的参数里带 `texts: true` 时，每一项多出 `text`、`truncated` 和 `places`（发现的位置，同 `_webacp/context/item` 的 `findings`），页面不能读的项没有这三个字段。一页带的原文大约 40 万个字符，到了就结束，接着用 `next` 读。用来把整份账保存成文件。
+
+**不带已安装的内容接着聊（`bare`）。** 这个人在上下文里发现了不想要的东西时，不必去改 agent 的配置：页面在 `session/new` 的 `_meta.webacp` 里带 `bare: true`，设备就让这个 agent 启动时不读这台电脑上为它安装的东西。具体怎么做由设备按 agent 决定（不是页面给的参数）：Claude Code 是 `settingSources: []` 加 `strictMcpConfig`，于是没有指令文件（CLAUDE.md）、用户和项目目录里的 skill、插件、hook，也没有设备以外的 MCP 服务；它自带的工具都在。这个人自己的设置（选的模型、允许不问就做的事）也不读；用设置文件里的 `apiKeyHelper` 或 `env` 登录的，这样启动会登录不上。
+
+- 哪些 agent 可以这样启动：`_webacp/info` 的 `agents[]` 里带 `bare: true` 的（现在只有 Claude Code；设备主人自己加的 agent 可以在 `config.toml` 的 `[[agents]]` 里写 `bare_meta = { … }`，一张表，原样放进 `_meta`）。别的 agent 带了 `bare` 会收到 `-32602`，不会悄悄照常启动。
+- 和 `continues`（3.11）一起用，就是"换一个干净的会话接着聊"：设备把到目前为止的对话交给新会话。
+- 对话记录的条目里记 `bare: true`，`_webacp/context` 的回答里也有 `bare`。这样开始的会话以后用 `session/load` / `session/resume` 接回时，设备照样这样启动，页面不用再说。
+- 电脑上的东西不会被改动或删除；下一个普通的会话照常加载它们。
+
 **设备自己的账本。** 设备加给 agent 的内容不在对话记录里（3.11），所以它另记一份：`<应用目录>/.webacp/context/<session>.jsonl`，每行一条：`{t, what: "context" | "earlier" | "voice" | "task", text}`（放进某条提示里的块）或 `{t, what: "offer", workspace, page, tools}`（会话开始时 `webacp` MCP 服务提供的规矩、页面说明和工具）。没有这份账本的旧对话，设备按它自己的固定开头认出这些块，前提是页面没发过同样的文字。
 
 ## 4. webacp 的方法一览
@@ -1273,6 +1308,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 | `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | 浏览器 → 设备 | 请求 | 这个浏览器的推送订阅：登记、取消、发一条测试（3.15，0.11 起） |
 | `_webacp/context` / `context/item` | 浏览器 → 设备 | 请求 | 一个对话的上下文里有什么、每一项是谁写的；一项的原文和规则的发现（3.16，未发布） |
 | `_webacp/context/sources` / `context/source` / `context/review` | 浏览器 → 设备 | 请求 | 上下文的常驻来源和这个人看过哪些；一个来源的原文；记下看过了（只有管理页面，3.16，未发布） |
+| `_webacp/context/seams` / `context/search` | 浏览器 → 设备 | 请求 | 对话里哪些位置进了聊天界面不显示的内容；在所有原文里找一段话（3.16，未发布） |
 | `_webacp/context/apps` / `context/conversations` | 浏览器 → 设备 | 请求 | 这台电脑上有对话的应用、某个应用的对话（只有管理页面，3.16，未发布） |
 | `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | 浏览器 → 设备 | 请求（`hear` 是通知） | 通话：一直发麦克风的声音，设备判断、识别、交给 agent、朗读（3.8.1，0.11 起） |
 | `_webacp/voice/hearing` / `heard` / `barge` / `woke` / `turn_ended` / `error` / `ended` | 设备 → 浏览器 | 通知 | 通话里这个人开口、说的话、避让/暂停/恢复/打断、唤醒词命中、这一轮结束（3.8.1） |
@@ -1312,7 +1348,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
    - `cwd` 会先解析掉符号链接和 `..`，必须落在 `roots` 之内或这个应用自己的目录里（3.11），否则返回 `-32001`。
    - 给了 `additionalDirectories` 时，按 `cwd` 的规则检查：里面每个目录解析后都必须在 `roots` 之内或这个应用自己的目录里，否则返回 `-32001`。
    - 浏览器给的 `mcpServers` **全部丢弃**：一个 stdio 类型的 MCP 服务，就等于在用户机器上运行一条命令。注册过页面工具时，设备会换上自己的 `webacp` 服务。
-   - `_meta` **只有 `webacp`** 会传给 agent（设备自己的：`continues`，3.11），其余的键全部丢弃。agent 会从这里读取设置，有的会不经询问就运行命令（Claude Code 的 `_meta.claudeCode.options`：MCP 服务、hooks、`env`、额外参数），有的会打开没有共享的目录（`additionalRoots`）。`session/set_mode`、`session/set_model`、`session/set_config_option`、`authenticate` 和 `providers/set` 也一样。`_webacp/*` 方法不会把 `_meta` 传给 agent：设备自己开的会话（定时任务、记忆整理）只带设备自己的。
+   - `_meta` 里设备只认 `webacp`（它自己的：`continues`，3.11；`bare`，3.16），其余的键全部丢弃，不会传给 agent。`bare` 让设备放进它自己为这个 agent 定的那几个键，页面改不了。agent 会从这里读取设置，有的会不经询问就运行命令（Claude Code 的 `_meta.claudeCode.options`：MCP 服务、hooks、`env`、额外参数），有的会打开没有共享的目录（`additionalRoots`）。`session/set_mode`、`session/set_model`、`session/set_config_option`、`authenticate` 和 `providers/set` 也一样。`_webacp/*` 方法不会把 `_meta` 传给 agent：设备自己开的会话（定时任务、记忆整理）只带设备自己的。
    - 没有指定权限模式时，设备会设成这个 agent 会询问用户的模式（Claude Code 为 `default`，Codex 为 `read-only`，goose 为 `approve`）。
 3. **切换权限模式**：不限制。会话从会询问用户的模式开始，页面可以切换到任何模式，包括 `bypassPermissions` 这类不再询问的模式。设备的主人可以指定禁止的模式，这些模式会出现在 `_webacp/info` 的 `deniedModes` 里，切换时返回 `-32001`；内置的 agent 默认都不禁止。
 4. **同时运行的 agent 有上限**（默认 4 个，等待续接的不算），超出时 `initialize` 返回 `-32002`。设备主人可以修改这个上限（`config.toml` 的 `max_agents`），以及等待续接的 agent 保留多久、最多几个（`park_minutes`、`max_parked`，3.7）。

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::account::{self, Account, Author, Item};
 use super::scan::{self, Level};
 use super::sources::{self, Looked, Reviewed, Source, State};
-use super::{claude, codex, ledger};
+use super::{claude, codex, grok, ledger, seams};
 
 /// Who asks.
 pub struct Asker<'a> {
@@ -37,6 +37,8 @@ pub(super) struct Told {
     pub app: String,
     /// The folder the session worked in.
     pub cwd: Option<PathBuf>,
+    /// Started without what is installed for the agent.
+    pub bare: bool,
 }
 
 /// Why a request was not answered.
@@ -53,6 +55,16 @@ const PAGE: usize = 2_000;
 const TEXT: usize = 2_000_000;
 /// Characters of an item's start in a listing.
 const START: usize = 160;
+/// Characters of text one page of a listing with texts carries, about: the
+/// item that passes it is the page's last.
+const PAGE_TEXT: usize = 400_000;
+/// Characters of a message a seam is placed by.
+const SAID: usize = 200;
+/// What a search takes: characters of the words looked for, items answered
+/// with, places given in one item.
+const QUERY: std::ops::RangeInclusive<usize> = 2..=200;
+const HITS: usize = 200;
+const PLACES: usize = 50;
 
 /// The authors, in the order a page lists them.
 const AUTHORS: [Author; 8] = [
@@ -80,6 +92,7 @@ fn account_of(dir: &Path, params: &Value) -> Result<Told, Refused> {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default(),
         cwd: entry["cwd"].as_str().map(PathBuf::from),
+        bare: entry["bare"] == true,
     };
     let session = params
         .get("sessionId")
@@ -99,7 +112,7 @@ fn account_of(dir: &Path, params: &Value) -> Result<Told, Refused> {
     let wanted = params.get("request").and_then(Value::as_u64);
     match agent.as_str() {
         "claude" => {
-            let read = claude::locate(session).and_then(|file| claude::Session::read(&file).ok());
+            let read = claude::locate(session).and_then(|file| claude::read_kept(&file).ok());
             if let Some(read) = read.filter(|read| read.len() > 0) {
                 let index = match wanted {
                     Some(number) if number >= 1 && number as usize <= read.len() => {
@@ -123,6 +136,13 @@ fn account_of(dir: &Path, params: &Value) -> Result<Told, Refused> {
                 && !read.items.is_empty()
             {
                 return Ok(told(account::of_codex(&read, &relayed), &entry));
+            }
+        }
+        "grok" => {
+            if let Some(read) = grok::locate(session).and_then(|dir| grok::Record::read(&dir).ok())
+                && !read.items.is_empty()
+            {
+                return Ok(told(account::of_grok(&read, &relayed), &entry));
             }
         }
         _ => {}
@@ -239,6 +259,7 @@ pub fn summary(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refus
     let told = account_of(dir, params)?;
     let mut answer = summarize(&told.account, params, asker.full);
     answer["sources"] = counts(&standing(&told, asker));
+    answer["bare"] = json!(told.bare);
     Ok(answer)
 }
 
@@ -294,14 +315,35 @@ pub(super) fn summarize(account: &Account, params: &Value, full: bool) -> Value 
         .get("limit")
         .and_then(Value::as_u64)
         .map_or(PAGE, |limit| (limit as usize).clamp(1, PAGE));
-    let end = (offset + limit).min(account.items.len());
-    let items: Vec<Value> = (offset.min(end)..end)
-        .map(|id| {
-            let item = &account.items[id];
-            let readable = full || open_to_apps(item.author);
-            header(id, item, tokens[id], &found[id], readable)
-        })
-        .collect();
+    let mut end = (offset + limit).min(account.items.len());
+    // `texts`: each item with its text and where its findings are, for a
+    // page that keeps the whole account (an export). A page ends where it
+    // has enough text.
+    let texts = params.get("texts").and_then(Value::as_bool) == Some(true);
+    let mut carried = 0;
+    let mut items: Vec<Value> = Vec::new();
+    for id in offset.min(end)..end {
+        let item = &account.items[id];
+        let readable = full || open_to_apps(item.author);
+        let mut listed = header(id, item, tokens[id], &found[id], readable);
+        if texts && readable {
+            let (cut, units) = cut_at(&item.text, TEXT);
+            listed["text"] = json!(&item.text[..cut]);
+            listed["truncated"] = json!(cut < item.text.len());
+            listed["places"] = json!(
+                found[id]
+                    .iter()
+                    .filter(|finding| finding.end <= units)
+                    .collect::<Vec<_>>()
+            );
+            carried += cut;
+        }
+        items.push(listed);
+        if carried >= PAGE_TEXT {
+            end = id + 1;
+            break;
+        }
+    }
     json!({
         "sessionId": params["sessionId"],
         "agent": account.agent,
@@ -468,6 +510,19 @@ pub fn review(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refuse
     )
 }
 
+/// Where `text` is cut to carry at most `most` characters of it: the byte
+/// to cut at, and how many UTF-16 units come before it.
+fn cut_at(text: &str, most: usize) -> (usize, usize) {
+    let mut units = 0;
+    for (count, (at, c)) in text.char_indices().enumerate() {
+        if count == most {
+            return (at, units);
+        }
+        units += c.len_utf16();
+    }
+    (text.len(), units)
+}
+
 /// Item `id` of an account, for a page that reads all (`full`) or not.
 pub(super) fn read(account: &Account, id: usize, full: bool) -> Result<Value, Refused> {
     let item = account.items.get(id).ok_or_else(|| {
@@ -482,17 +537,8 @@ pub(super) fn read(account: &Account, id: usize, full: bool) -> Result<Value, Re
     let found = scan::scan(item.author, &item.text);
     let tokens = tokens(account);
     let mut answer = header(id, item, tokens[id], &found, true);
-    // Cut by characters, at most `TEXT` of them; the places are in UTF-16
-    // units, so a finding past the cut is left out.
-    let mut units = 0;
-    let mut cut = item.text.len();
-    for (count, (at, c)) in item.text.char_indices().enumerate() {
-        if count == TEXT {
-            cut = at;
-            break;
-        }
-        units += c.len_utf16();
-    }
+    // The places are in UTF-16 units, so a finding past the cut is left out.
+    let (cut, units) = cut_at(&item.text, TEXT);
     answer["text"] = json!(&item.text[..cut]);
     answer["truncated"] = json!(cut < item.text.len());
     answer["findings"] = json!(
@@ -503,6 +549,207 @@ pub(super) fn read(account: &Account, id: usize, full: bool) -> Result<Value, Re
     );
     answer["request"] = json!(account.request);
     Ok(answer)
+}
+
+/// `_webacp/context/seams {sessionId}`: where in the conversation the model
+/// was given something the chat does not show, and how much of what
+/// ([`seams`]). For a chat to say so at that place; the items themselves are
+/// read with `_webacp/context`.
+pub fn seams(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused> {
+    let told = account_of(dir, params)?;
+    let mut answer = seams_of(&told.account);
+    answer["sessionId"] = params["sessionId"].clone();
+    answer["sources"] = counts(&standing(&told, asker));
+    Ok(answer)
+}
+
+/// The seams of an account as a page is told them.
+pub(super) fn seams_of(account: &Account) -> Value {
+    let tokens = tokens(account);
+    let listed: Vec<Value> = seams::of(account)
+        .iter()
+        .map(|seam| {
+            // By author and kind, in the order they first come.
+            let mut parts: Vec<(Author, &str, usize, u64)> = Vec::new();
+            let mut flagged = 0;
+            let mut worst: Option<Level> = None;
+            let mut first_flagged: Option<usize> = None;
+            for id in &seam.items {
+                let item = &account.items[*id];
+                match parts
+                    .iter_mut()
+                    .find(|(author, kind, ..)| *author == item.author && *kind == item.kind)
+                {
+                    Some((_, _, items, sum)) => {
+                        *items += 1;
+                        *sum += tokens[*id];
+                    }
+                    None => parts.push((item.author, item.kind, 1, tokens[*id])),
+                }
+                if let Some(level) = scan::scan(item.author, &item.text)
+                    .iter()
+                    .map(|finding| finding.level)
+                    .max()
+                {
+                    flagged += 1;
+                    worst = worst.max(Some(level));
+                    first_flagged.get_or_insert(*id);
+                }
+            }
+            let (cut, _) = cut_at(&seam.said, SAID);
+            json!({
+                "turn": seam.turn,
+                "said": &seam.said[..cut],
+                "cut": cut < seam.said.len(),
+                "ids": seam.items,
+                "tokens": seam.items.iter().map(|id| tokens[*id]).sum::<u64>(),
+                "bytes": seam.items.iter().map(|id| account.items[*id].text.len()).sum::<usize>(),
+                "parts": parts
+                    .iter()
+                    .map(|(author, kind, items, tokens)| {
+                        json!({ "author": author, "kind": kind, "items": items, "tokens": tokens })
+                    })
+                    .collect::<Vec<_>>(),
+                "flagged": flagged,
+                "worst": worst,
+                "firstFlagged": first_flagged,
+            })
+        })
+        .collect();
+    // The person's messages still in the context: a page counts its own
+    // from the end by these, and checks the first by how it starts.
+    let said = seams::said(account);
+    let first = said.first().map(|id| {
+        let text = &account.items[*id].text;
+        let (cut, _) = cut_at(text, SAID);
+        json!({ "said": &text[..cut], "cut": cut < text.len() })
+    });
+    json!({
+        "request": account.request,
+        "evidence": account.evidence,
+        "counted": account.input_tokens.is_some(),
+        "messages": said.len(),
+        "first": first,
+        "seams": listed,
+    })
+}
+
+/// A character as a search compares it: without its case.
+fn folded(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// Where `query` (already [`folded`]) is in `text`, whatever the case: how
+/// often, the first `most` places in UTF-16 units, and the first place in
+/// characters.
+fn places_of(text: &str, query: &str, most: usize) -> (usize, Vec<(usize, usize)>, usize) {
+    // Folding keeps the number of characters, so the two walk together.
+    let plain: String = text.chars().map(folded).collect();
+    let mut walk = plain.char_indices().zip(text.chars()).peekable();
+    let (mut units, mut chars) = (0, 0);
+    let mut until = |byte: usize, units: &mut usize, chars: &mut usize| {
+        while let Some(((_, _), c)) = walk.next_if(|((at, _), _)| *at < byte) {
+            *units += c.len_utf16();
+            *chars += 1;
+        }
+    };
+    let (mut count, mut places, mut first) = (0, Vec::new(), 0);
+    for (at, found) in plain.match_indices(query) {
+        if places.len() < most {
+            until(at, &mut units, &mut chars);
+            let start = units;
+            if count == 0 {
+                first = chars;
+            }
+            until(at + found.len(), &mut units, &mut chars);
+            places.push((start, units));
+        }
+        count += 1;
+    }
+    (count, places, first)
+}
+
+/// `_webacp/context/search {sessionId, request?, query}`: the items whose
+/// text has `query` in it, whatever the case, with where. A page that does
+/// not read everything is answered from what it may read; `unread` says how
+/// many items that left out.
+pub fn search(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused> {
+    let query: String = params
+        .get("query")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .map(folded)
+        .collect();
+    let length = query.chars().count();
+    if !QUERY.contains(&length) {
+        return Err(Refused::Invalid(format!(
+            "`query` takes {} to {} characters",
+            QUERY.start(),
+            QUERY.end()
+        )));
+    }
+    let account = account_of(dir, params)?.account;
+    Ok(search_in(&account, &query, asker.full))
+}
+
+/// The answer of a search for `query` (already [`folded`]) in an account.
+pub(super) fn search_in(account: &Account, query: &str, full: bool) -> Value {
+    const BEFORE: usize = 48;
+    const AFTER: usize = 120;
+    let length = query.chars().count();
+    let tokens = tokens(account);
+    let (mut hits, mut items, mut matches, mut unread) = (Vec::new(), 0, 0, 0);
+    for (id, item) in account.items.iter().enumerate() {
+        if item.sealed {
+            continue;
+        }
+        if !(full || open_to_apps(item.author)) {
+            unread += 1;
+            continue;
+        }
+        let (count, places, first) = places_of(&item.text, query, PLACES);
+        if count == 0 {
+            continue;
+        }
+        items += 1;
+        matches += count;
+        if hits.len() >= HITS {
+            continue;
+        }
+        // The first place with what is around it, on one line.
+        let from = first.saturating_sub(BEFORE);
+        let around: Vec<char> = item
+            .text
+            .chars()
+            .skip(from)
+            .take(first - from + length + AFTER)
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let units = |chars: &[char]| chars.iter().map(|c| c.len_utf16()).sum::<usize>();
+        let start = units(&around[..first - from]);
+        let end = start + units(&around[first - from..(first - from + length).min(around.len())]);
+        let found = scan::scan(item.author, &item.text);
+        let mut hit = header(id, item, tokens[id], &found, true);
+        hit["count"] = json!(count);
+        hit["places"] = json!(places);
+        hit["around"] = json!({
+            "text": around.iter().collect::<String>(),
+            "start": start,
+            "end": end,
+            "before": from > 0,
+            "after": item.text.chars().nth(from + around.len()).is_some(),
+        });
+        hits.push(hit);
+    }
+    json!({
+        "request": account.request,
+        "hits": hits,
+        "items": items,
+        "matches": matches,
+        "unread": unread,
+    })
 }
 
 /// The folder of the app `app` names, among the apps' folders in `apps`:

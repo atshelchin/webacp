@@ -71,6 +71,8 @@ export interface ContextSummary {
 	authors: AuthorTotal[];
 	/** The standing sources, by where each stands against what the person looked at. */
 	sources?: SourceCounts;
+	/** The conversation was started without what is installed for the agent on the computer. */
+	bare?: boolean;
 	total: number;
 	items: ContextItem[];
 }
@@ -391,4 +393,292 @@ export function diffLines(was: string, now: string): DiffLine[] {
 	while (i < a.length) out.push({ kind: 'gone', text: a[i++]! });
 	while (j < b.length) out.push({ kind: 'new', text: b[j++]! });
 	return out;
+}
+
+// ---- Seams: where the chat shows nothing and the model was given something ---------
+
+/** What came in at one place of a conversation and the chat does not show. */
+export interface ContextSeam {
+	/** The person's message it came with or after (from 1, among those still
+	 * in the context); 0: before the first. */
+	turn: number;
+	/** How that message starts (all of it unless `cut`); empty for seam 0. */
+	said: string;
+	cut: boolean;
+	/** The items, as `_webacp/context` numbers them. */
+	ids: number[];
+	tokens: number;
+	bytes: number;
+	/** By author and kind, in the order they first come. */
+	parts: { author: Author; kind: string; items: number; tokens: number }[];
+	/** Items with a finding, the worst level among them, and the first such item. */
+	flagged: number;
+	worst: Level | null;
+	firstFlagged: number | null;
+}
+
+export interface ContextSeams {
+	sessionId: string;
+	request: number;
+	evidence: Evidence;
+	/** Token counts are scaled to what the model counted. */
+	counted: boolean;
+	/** The person's messages still in the context, and how the first starts. */
+	messages: number;
+	first: { said: string; cut: boolean } | null;
+	seams: ContextSeam[];
+	sources: SourceCounts;
+}
+
+export function readSeams(request: Request, sessionId: string, where?: Elsewhere): Promise<ContextSeams> {
+	return request('_webacp/context/seams', scoped(sessionId, undefined, where));
+}
+
+/** Where a conversation's seams go in a page's own list of the person's messages. */
+export interface PlacedSeams {
+	/** What the conversation started with, and the message it goes above
+	 * (an index into the page's messages; a conversation carried over from
+	 * an earlier one starts further down). */
+	start: ContextSeam | null;
+	startAt: number;
+	/** By the index of the message they go under. A seam whose message the
+	 * page does not show rides with the next one that has a place. */
+	under: Map<number, ContextSeam[]>;
+	/** Seams after the last message that has a place: for the end of the list. */
+	loose: ContextSeam[];
+}
+
+const says = (text: string, said: string, cut: boolean): boolean => (cut ? text.trim().startsWith(said.trim()) : text.trim() === said.trim());
+
+/** Seams against the texts of the person's messages as the page lists them.
+ * The context's messages are the page's last ones (an agent that sums up a
+ * long conversation drops the early ones), so places are counted from the
+ * end and checked by text; a message that does not check is looked for. */
+export function placeSeams(told: Pick<ContextSeams, 'messages' | 'first' | 'seams'>, messages: readonly string[]): PlacedSeams {
+	const placed: PlacedSeams = { start: null, startAt: 0, under: new Map(), loose: [] };
+	// Message `turn` of the context (from 1) is the page's message `turn - 1 + shift`.
+	const shift = messages.length - told.messages;
+	const where = (turn: number, said: string, cut: boolean, below: number): number => {
+		const counted = turn - 1 + shift;
+		if (counted >= 0 && counted <= below && says(messages[counted] ?? '', said, cut)) return counted;
+		for (let i = Math.min(below, messages.length - 1); i >= 0; i--) if (says(messages[i]!, said, cut)) return i;
+		return -1;
+	};
+	let below = messages.length - 1;
+	let waiting: ContextSeam[] = [];
+	for (const seam of [...told.seams].filter((s) => s.turn > 0).sort((a, b) => b.turn - a.turn)) {
+		const at = where(seam.turn, seam.said, seam.cut, below);
+		if (at < 0) {
+			waiting.unshift(seam);
+			continue;
+		}
+		// Seams after this one that found no message: nothing later took them.
+		if (waiting.length) {
+			const next = [...placed.under.keys()].filter((k) => k > at).sort((a, b) => a - b)[0];
+			if (next === undefined) placed.loose.unshift(...waiting);
+			else placed.under.set(next, [...waiting, ...placed.under.get(next)!]);
+			waiting = [];
+		}
+		placed.under.set(at, [seam]);
+		below = at - 1;
+	}
+	if (waiting.length) {
+		const next = [...placed.under.keys()].sort((a, b) => a - b)[0];
+		if (next === undefined) placed.loose.unshift(...waiting);
+		else placed.under.set(next, [...waiting, ...placed.under.get(next)!]);
+	}
+	placed.start = told.seams.find((s) => s.turn === 0) ?? null;
+	if (placed.start && told.first) {
+		const at = where(1, told.first.said, told.first.cut, messages.length - 1);
+		placed.startAt = Math.max(at, 0);
+	}
+	return placed;
+}
+
+/** A seam's parts summed by author, in the order authors are listed. */
+export function seamAuthors(seam: Pick<ContextSeam, 'parts'>): { author: Author; items: number; tokens: number }[] {
+	return AUTHORS.map((author) => {
+		const mine = seam.parts.filter((part) => part.author === author);
+		return { author, items: mine.reduce((n, p) => n + p.items, 0), tokens: mine.reduce((n, p) => n + p.tokens, 0) };
+	}).filter((total) => total.items > 0);
+}
+
+// ---- Search ------------------------------------------------------------------------
+
+export interface ContextHit extends ContextItem {
+	/** How often the words are in the item's text. */
+	count: number;
+	/** The first places, in UTF-16 units of the text. */
+	places: [number, number][];
+	/** The first place with what is around it, on one line. */
+	around: { text: string; start: number; end: number; before: boolean; after: boolean };
+}
+
+export interface ContextSearch {
+	request: number;
+	hits: ContextHit[];
+	/** Items and places found in all (`hits` lists the first items). */
+	items: number;
+	matches: number;
+	/** Items this page may not read, so they were not looked in. */
+	unread: number;
+}
+
+/** The fewest characters a search takes. */
+export const SEARCH_MIN = 2;
+
+export function searchContext(request: Request, sessionId: string, query: string, at?: number, where?: Elsewhere): Promise<ContextSearch> {
+	return request('_webacp/context/search', { ...scoped(sessionId, at, where), query });
+}
+
+/** Places of a search as findings, to draw them in a text with [`stretches`]. */
+export const SEARCH_RULE = 'search';
+export const asFindings = (places: readonly [number, number][]): Finding[] => places.map(([start, end]) => ({ rule: SEARCH_RULE, level: 'review', start, end }));
+
+/** Every place `query` is in `text`, whatever the case, in UTF-16 units:
+ * for a text the page already holds. */
+export function placesIn(text: string, query: string): [number, number][] {
+	const fold = (c: string) => Array.from(c.toLowerCase())[0] ?? c;
+	const wanted = Array.from(query.trim(), fold).join('');
+	if (!wanted) return [];
+	// Folding keeps the number of characters; their lengths in units may differ.
+	const chars = Array.from(text);
+	const plainChars = chars.map(fold);
+	const plain = plainChars.join('');
+	const places: [number, number][] = [];
+	// Characters passed, their units in the folded text, and in the text.
+	let walked = 0;
+	let seen = 0;
+	let units = 0;
+	const unitsTo = (plainUnits: number): number => {
+		while (walked < chars.length && seen < plainUnits) {
+			seen += plainChars[walked]!.length;
+			units += chars[walked]!.length;
+			walked++;
+		}
+		return units;
+	};
+	for (let at = plain.indexOf(wanted); at >= 0; at = plain.indexOf(wanted, at + wanted.length)) places.push([unitsTo(at), unitsTo(at + wanted.length)]);
+	return places;
+}
+
+// ---- The whole account, to keep ----------------------------------------------------
+
+export interface ContextItemKept extends ContextItem {
+	/** Absent when this page may not read it. */
+	text?: string;
+	truncated?: boolean;
+	places?: Finding[];
+}
+
+/** Every item of an account with its text, as far as this page reads them.
+ * `progress(read, total)` after each page. */
+export async function readContextTexts(
+	request: Request,
+	sessionId: string,
+	at?: number,
+	where?: Elsewhere,
+	progress?: (read: number, total: number) => void,
+): Promise<ContextSummary & { items: ContextItemKept[] }> {
+	const params: Record<string, unknown> = { ...scoped(sessionId, at, where), limit: PAGE, texts: true };
+	const first = await request('_webacp/context', params);
+	if (!Array.isArray(first?.items)) throw new Error('Invalid context');
+	const summary = { ...first, items: [...first.items] };
+	progress?.(summary.items.length, first.total);
+	for (let next = first.next; next !== null && next !== undefined; ) {
+		if (!Number.isSafeInteger(next) || next < summary.items.length || next > MOST) throw new Error('Invalid context page');
+		const more = await request('_webacp/context', { ...params, request: first.request || undefined, offset: next });
+		if (!Array.isArray(more?.items) || !more.items.length) break;
+		summary.items.push(...more.items);
+		progress?.(summary.items.length, first.total);
+		next = more.next;
+	}
+	return summary;
+}
+
+/** The words a kept account is written with (the page's language). */
+export interface KeptWords {
+	title: string;
+	/** `Conversation`, `Agent`, `Read`, `Evidence`, `Size`, `Request`, `Kept`. */
+	conversation: string;
+	agent: string;
+	evidence: string;
+	evidenceOf: (evidence: Evidence, agent: string) => string;
+	why: (why: string) => string;
+	size: string;
+	tokens: (n: string) => string;
+	request: (n: number, of: number) => string;
+	kept: string;
+	/** Said where the page did not read every text. */
+	partial: string;
+	byAuthor: string;
+	author: (author: Author) => string;
+	kind: (item: Pick<ContextItem, 'kind' | 'author' | 'label'>) => string;
+	items: string;
+	findings: string;
+	noFindings: string;
+	rule: (rule: string) => string;
+	level: (level: Level) => string;
+	sources: string;
+	/** A source's name with what it is: `Skill deploy`. */
+	source: (source: ContextSource) => string;
+	state: (state: SourceState) => string;
+	fingerprint: string;
+	inOrder: string;
+	notReadable: string;
+	sealed: string;
+	truncated: string;
+	answer: string;
+	hidden: (spelled: string) => string;
+}
+
+/** A fence no run of backticks in `text` closes. */
+function fenced(text: string): string {
+	const longest = Math.max(2, ...Array.from(text.matchAll(/`+/g), (m) => m[0].length));
+	const fence = '`'.repeat(longest + 1);
+	return `${fence}text\n${text}${text.endsWith('\n') ? '' : '\n'}${fence}`;
+}
+
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+const cell = (text: string): string => oneLine(text).replace(/\|/g, '\\|');
+
+/** An account as a Markdown document a person can keep, send or compare:
+ * what it is and how far to trust it, who put how much in, what the rules
+ * found, the standing sources with their fingerprints, then every item in
+ * the order the model reads them, with its text. Characters that take no
+ * room on a screen are written out where a finding names them. */
+export function keptMarkdown(account: ContextSummary & { items: ContextItemKept[] }, sources: ContextSources | null, about: { title: string; agentName: string; when: Date }, words: KeptWords): string {
+	const out: string[] = [];
+	const name = (item: ContextItem) => oneLine([words.kind(item), item.title, item.detail && item.detail !== item.title ? `(${item.detail})` : ''].filter(Boolean).join(' '));
+	out.push(`# ${words.title}`, '');
+	out.push(`- ${words.conversation}: ${oneLine(about.title) || account.sessionId} (\`${account.sessionId}\`)`);
+	out.push(`- ${words.agent}: ${about.agentName}${account.version ? ` ${account.version}` : ''}${account.model ? `, ${account.model}` : ''}`);
+	out.push(`- ${words.evidence}: ${oneLine(words.evidenceOf(account.evidence, about.agentName))}${account.why && words.why(account.why) ? ` ${words.why(account.why)}` : ''}`);
+	out.push(`- ${words.size}: ${words.tokens(shortCount(account.tokens.input))}${account.requests ? `, ${words.request(account.request, account.requests)}` : ''}`);
+	out.push(`- ${words.kept}: ${about.when.toISOString()}`);
+	if (!account.full) out.push('', `> ${words.partial}`);
+	out.push('', `## ${words.byAuthor}`, '', `| | ${words.items} | ${words.size} |`, '|---|---:|---:|');
+	for (const total of account.authors) out.push(`| ${cell(words.author(total.author))} | ${total.items} | ${words.tokens(shortCount(total.tokens))} |`);
+	const found = flagged(account.items);
+	out.push('', `## ${words.findings}`, '');
+	if (!found.length) out.push(words.noFindings);
+	for (const item of found) out.push(`- #${item.id} ${cell(words.author(item.author))}, ${name(item)}: ${item.findings.map((f) => `${words.rule(f.rule)} (${words.level(f.level)})`).join('; ')}`);
+	if (sources?.sources.length) {
+		out.push('', `## ${words.sources}`, '', `| | | ${words.fingerprint} | |`, '|---|---|---|---|');
+		for (const source of sourcesInOrder(sources.sources)) {
+			out.push(`| ${cell(words.author(source.author))} | ${cell([words.source(source), source.path ?? ''].filter(Boolean).join(' '))} | \`${source.fingerprint}\` | ${words.state(source.state)} |`);
+		}
+	}
+	out.push('', `## ${words.inOrder}`);
+	for (const item of account.items) {
+		out.push('', `### #${item.id} ${words.author(item.author)}: ${name(item)}`, '');
+		const notes = [words.tokens(shortCount(item.tokens)), item.answer ? words.answer : '', item.sealed ? words.sealed : '', item.truncated ? words.truncated : ''].filter(Boolean);
+		out.push(`_${notes.join(' · ')}_`);
+		for (const place of item.places ?? []) {
+			const quoted = item.text ? oneLine(stretches(item.text.slice(place.start, place.end), []).map((s) => (s.invisible ? `[${s.text}]` : s.text)).join('')).slice(0, 200) : '';
+			out.push('', `> **${words.rule(place.rule)}** (${words.level(place.level)})${place.hidden ? ` ${words.hidden(place.hidden)}` : ''}${quoted ? `: ${quoted}` : ''}`);
+		}
+		out.push('', item.text === undefined ? `_${words.notReadable}_` : fenced(item.text));
+	}
+	return `${out.join('\n')}\n`;
 }

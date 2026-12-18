@@ -120,6 +120,8 @@ impl Channel {
             | "_webacp/context/sources"
             | "_webacp/context/source"
             | "_webacp/context/review"
+            | "_webacp/context/seams"
+            | "_webacp/context/search"
             | "_webacp/context/apps"
             | "_webacp/context/conversations" => {
                 use crate::context::api::{self, Asker, Refused};
@@ -173,6 +175,8 @@ impl Channel {
                         "_webacp/context/sources" => api::sources(&dir, &request, &asker),
                         "_webacp/context/source" => api::source(&dir, &request, &asker),
                         "_webacp/context/review" => api::review(&dir, &request, &asker),
+                        "_webacp/context/seams" => api::seams(&dir, &request, &asker),
+                        "_webacp/context/search" => api::search(&dir, &request, &asker),
                         _ => api::summary(&dir, &request, &asker),
                     }
                 })

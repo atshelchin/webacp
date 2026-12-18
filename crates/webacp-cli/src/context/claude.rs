@@ -134,6 +134,32 @@ pub(super) fn locate_in(config: &Path, session: &str) -> Option<PathBuf> {
         .find(|file| file.is_file())
 }
 
+/// The session file `file`, read; the last few are kept while they do not
+/// change (their size and time), so the questions a page asks one after the
+/// other about one conversation read a long file once.
+pub fn read_kept(file: &Path) -> std::io::Result<Arc<Session>> {
+    type Kept = (PathBuf, u64, Option<std::time::SystemTime>, Arc<Session>);
+    static KEPT: std::sync::Mutex<Vec<Kept>> = std::sync::Mutex::new(Vec::new());
+    /// Sessions kept at once: the one looked at, and one beside it.
+    const MOST: usize = 2;
+    let about = std::fs::metadata(file)?;
+    let (len, modified) = (about.len(), about.modified().ok());
+    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(at) = kept.iter().position(|(path, ..)| path == file) {
+        let (_, was_len, was_modified, session) = &kept[at];
+        if (*was_len, *was_modified) == (len, modified) {
+            return Ok(session.clone());
+        }
+        kept.remove(at);
+    }
+    let session = Arc::new(Session::read(file)?);
+    if kept.len() >= MOST {
+        kept.remove(0);
+    }
+    kept.push((file.to_path_buf(), len, modified, session.clone()));
+    Ok(session)
+}
+
 /// The session files of the subagents `file`'s session started
 /// (`<session>/subagents/agent-*.jsonl` beside it), by name.
 pub fn subagents(file: &Path) -> Vec<PathBuf> {

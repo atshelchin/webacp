@@ -129,6 +129,28 @@ impl Relayed {
         self.said.get(text).copied()
     }
 
+    /// The text this device saw that `text` starts with, where an agent put
+    /// a prompt's blocks one after the other into one text: how long it is
+    /// and who gave it. The longest wins (the device's block before a short
+    /// message that happens to start the same), and it must end where a
+    /// block ends: at the end of `text` or before white space. Never a text
+    /// found further in: a short message is in many longer texts.
+    pub fn leading(&self, text: &str) -> Option<(usize, Said)> {
+        self.said
+            .iter()
+            .flat_map(|(known, who)| [(known.as_str(), *who), (known.trim(), *who)])
+            .filter(|(known, _)| {
+                !known.is_empty()
+                    && text.starts_with(known)
+                    && text[known.len()..]
+                        .chars()
+                        .next()
+                        .is_none_or(char::is_whitespace)
+            })
+            .max_by_key(|(known, _)| known.len())
+            .map(|(known, who)| (known.len(), who))
+    }
+
     /// Nobody was at the page (a scheduled run): what the record holds as
     /// the person's words is the prompt the app registered for the task.
     pub fn nobody_typed(&mut self) {

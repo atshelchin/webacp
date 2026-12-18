@@ -1157,7 +1157,7 @@ Parameters: `sessionId` (a conversation of this app, else `-32602`); `request` (
 | `evidence` | Meaning |
 |---|---|
 | `verified` | The agent's own record of the request: the whole body, rebuilt, has the digest the agent wrote for it. Only Claude Code keeps such a digest today |
-| `recorded` | The agent's own record, with nothing to check it against (Codex keeps no digest, `why: "no-digest"`), or with a digest that differs (`"digest-differs"`) |
+| `recorded` | The agent's own record, with nothing to check it against (Codex and Grok Build keep no digest, `why: "no-digest"`; an older Grok Build keeps no tool definitions either, `"no-tools"`), or with a digest that differs (`"digest-differs"`) |
 | `partial` | Part of the agent's record is missing: messages that cannot be found (`"messages-missing"`), or no system prompt and tools for this request (`"no-system-prompt"`) |
 | `relayed` | This agent does not record what it sends the model (`"no-record"`): only what passed through the device, that is what the page sent, what the device added and what the agent showed. Its system prompt, its own tools and what it adds by itself are **not in it** |
 
@@ -1229,6 +1229,41 @@ The person's and the model's own words are not searched; the agent's and the dev
 
 **Other apps' conversations.** A page that may manage this computer can inspect any app's conversations: an app's page may not show its own context truthfully, so there must be a place it has no hand in. `_webacp/context/apps` answers `{apps: [{app, origin, label, conversations, updated}]}` (the apps that hold conversations; `app` is the folder's name); `_webacp/context/conversations {app}` answers as `_webacp/conversations` does; `app` in the parameters of the methods above asks about that app's conversation. Any other page that sends `app`, or calls these two, gets `-32001`.
 
+**Seams in the conversation.** A chat shows what the person said, what the model answered and the tools it called. Between those the context holds more: before the first word the agent's system prompt, its tools, skills and instruction files; with a message the blocks the page and the device put in front of it; during a turn the agent's reminders, a hook's output, a skill's body. `_webacp/context/seams {sessionId}` says where in the conversation each of these came in, so a page can say so at that place:
+
+```json
+→ {"jsonrpc":"2.0","id":33,"method":"_webacp/context/seams","params":{"sessionId":"3c8f…"}}
+← {"jsonrpc":"2.0","id":33,"result":{"sessionId":"3c8f…","request":37,"evidence":"verified","counted":true,
+     "messages":2,"first":{"said":"Why does deploy.sh fail?","cut":false},
+     "seams":[
+       {"turn":0,"said":"","cut":false,"ids":[0,1,2,…],"tokens":17020,"bytes":70412,
+        "parts":[{"author":"agent","kind":"system_prompt","items":3,"tokens":3100},
+                 {"author":"agent","kind":"tool","items":18,"tokens":9800},
+                 {"author":"installed","kind":"skills","items":1,"tokens":2400}, …],
+        "flagged":0,"worst":null,"firstFlagged":null},
+       {"turn":2,"said":"And on staging?","cut":false,"ids":[61,62],"tokens":412,"bytes":1630,
+        "parts":[{"author":"installed","kind":"hook","items":1,"tokens":380},{"author":"agent","kind":"reminder","items":1,"tokens":32}],
+        "flagged":1,"worst":"review","firstFlagged":61}],
+     "sources":{"total":44,"reviewed":42,"changed":1,"new":1,"unreviewed":0}}}
+```
+
+- A seam is what entered the context at one place of the conversation and the chat does not show (items with `shown: false` whose author is neither the person nor the model). `turn` is the message of the person's it came with: counted from 1, among the messages **still in the context**; `0` is everything before the first. Places where nothing of the kind came in are not listed.
+- What stands in front of a message belongs to that message: where the agent tells requests apart, everything the same request first carried; where it does not, only what the page and the device put right in front of it.
+- A page places a seam by the message's text (`said` is how the message starts, at most 200 characters; `cut` says whether it was cut), counting from the last (`messages` is how many of the person's messages the context holds): an agent that sums up a long conversation takes the early messages out of the context, and a conversation carried on in another session (3.11) has a context that starts in the middle too. `first` is how the first message in the context starts; the seam with `turn: 0` goes above it.
+- `parts`: totals by author and kind, in the order they first come. `flagged`, `worst`, `firstFlagged`: how many items a rule found something in, the worst level among them, the first such item. `ids` are the `id`s of `_webacp/context`. The answer carries the same `sources` counts.
+- An app's page may ask too: it gets authors, kinds and sizes; texts are still as in "How much a page may read" above.
+
+**Looking for words.** `_webacp/context/search {sessionId, request?, query}` looks for `query` (2 to 200 characters, whatever the case) in every item's text and answers `{request, hits, items, matches, unread}`: `hits` are the items that have it (at most 200, with the fields of a listed item), each with `count` (how often), `places` (the first 50 as `[start, end]`, in UTF-16 units) and `around` (the first place with what is around it, on one line: `{text, start, end, before, after}`); `items` and `matches` are how many items and places there are in all. A page that does not read every text is answered from the items it may read; `unread` is how many items that left out. Encrypted items are not looked in.
+
+**Listing with the texts.** With `texts: true` in the params of `_webacp/context`, every item also carries `text`, `truncated` and `places` (where the findings are, as `findings` of `_webacp/context/item`); items the page may not read have none of the three. A page of the answer carries about 400,000 characters of text and ends there; `next` reads on. For keeping the whole account as a file.
+
+**Going on without what is installed (`bare`).** A person who found something in a context they do not want there need not edit the agent's configuration: with `bare: true` in `_meta.webacp` of `session/new`, the device starts the agent without what is installed for it on this computer. How is the device's to say for each agent (not a parameter of the page's): for Claude Code `settingSources: []` and `strictMcpConfig`, so no instruction files (CLAUDE.md), no skills of the person's and the project's folders, no plugins, no hooks, and no MCP servers but the device's own; all of its own tools stay. The person's own settings (the model chosen, what it may do unasked) are not read either, and a login made with `apiKeyHelper` or `env` in a settings file does not work this way.
+
+- Which agents can start so: those with `bare: true` in `agents[]` of `_webacp/info` (only Claude Code today; an agent the device owner added can set `bare_meta = { … }` in `[[agents]]` of `config.toml`, a table put into `_meta` as is). `bare` for any other agent is answered with `-32602`, never by starting as usual without a word.
+- Together with `continues` (3.11) it is "go on in a clean session": the device hands the new session the conversation so far.
+- The conversation's entry in the record says `bare: true`, and so does the answer of `_webacp/context`. A session started so is started so again when it is taken back with `session/load` / `session/resume`, without the page saying it.
+- Nothing on the computer is changed or removed; the next ordinary session loads all of it as usual.
+
 **The device's own ledger.** What the device gives the agent is not in the conversation's record (3.11), so it keeps another: `<app folder>/.webacp/context/<session>.jsonl`, a line each: `{t, what: "context" | "earlier" | "voice" | "task", text}` (a block it put into a prompt) or `{t, what: "offer", workspace, page, tools}` (the rules, the page's instructions and the tools its `webacp` MCP server offered when the session started). For a conversation from before the ledger, the device knows these blocks by its own fixed openings, provided the page did not send the same text.
 
 ## 4. webacp methods at a glance
@@ -1273,6 +1308,7 @@ The person's and the model's own words are not searched; the agent's and the dev
 | `_webacp/push/subscribe` / `push/unsubscribe` / `push/test` | browser → device | request | This browser's push subscription: register, cancel, send a test (3.15, since 0.11) |
 | `_webacp/context` / `context/item` | browser → device | request | What is in a conversation's context and who wrote each item; one item's text and what the rules found (3.16, unreleased) |
 | `_webacp/context/sources` / `context/source` / `context/review` | browser → device | request | A context's standing sources and which the person has looked at; one source's text; record that it was looked at (management pages only; 3.16, unreleased) |
+| `_webacp/context/seams` / `context/search` | browser → device | request | Where in a conversation something the chat does not show came in; words looked for in every text (3.16, unreleased) |
 | `_webacp/context/apps` / `context/conversations` | browser → device | request | The apps that hold conversations on this computer, and one app's conversations (management pages only; 3.16, unreleased) |
 | `_webacp/voice/call` / `hear` / `tap` / `mute` / `next` / `hangup` | browser → device | request (`hear` is a notification) | Calls: keep sending the microphone's sound; the device judges, recognizes, hands it to the agent and reads aloud (3.8.1, since 0.11) |
 | `_webacp/voice/hearing` / `heard` / `barge` / `woke` / `turn_ended` / `error` / `ended` | device → browser | notification | In a call: the person starts speaking, what they said, duck/pause/resume/interrupt, wake match, this turn ended (3.8.1) |
@@ -1312,7 +1348,7 @@ The device enforces these rules to protect the person's machine. Integrators do 
    - `cwd` is first resolved (symbolic links and `..`) and must land inside `roots` or this app's own folder (3.11); otherwise `-32001`.
    - `additionalDirectories`, if given, is checked like `cwd`: every folder in it must resolve inside `roots` or this app's own folder; otherwise `-32001`.
    - `mcpServers` from the browser are **all dropped**: a stdio MCP server amounts to running a command on the person's machine. When page tools are registered, the device puts in its own `webacp` server.
-   - `_meta` reaches the agent **only as `webacp`** (the device's own: `continues`, 3.11); every other key is dropped. Agents read settings there that run commands with no question (Claude Code's `_meta.claudeCode.options`: MCP servers, hooks, `env`, extra arguments) or open folders that are not shared (`additionalRoots`). The same goes for `session/set_mode`, `session/set_model`, `session/set_config_option`, `authenticate` and `providers/set`. `_webacp/*` methods pass no `_meta` to an agent: the sessions the device opens itself (scheduled tasks, the memory upkeep) carry only its own.
+   - Of `_meta` the device takes only `webacp` (its own: `continues`, 3.11; `bare`, 3.16); every other key is dropped and never reaches the agent. `bare` makes the device put in the keys it has set for this agent itself, which a page cannot change. Agents read settings there that run commands with no question (Claude Code's `_meta.claudeCode.options`: MCP servers, hooks, `env`, extra arguments) or open folders that are not shared (`additionalRoots`). The same goes for `session/set_mode`, `session/set_model`, `session/set_config_option`, `authenticate` and `providers/set`. `_webacp/*` methods pass no `_meta` to an agent: the sessions the device opens itself (scheduled tasks, the memory upkeep) carry only its own.
    - When no permission mode is given, the device sets the mode in which this agent asks the person (`default` for Claude Code, `read-only` for Codex, `approve` for goose).
 3. **Switching permission modes**: not limited. A session starts in a mode that asks the person, and the page can switch to any mode, including modes like `bypassPermissions` that no longer ask. The device owner can name denied modes; they appear in `deniedModes` of `_webacp/info`, and switching to them returns `-32001`; by default no mode is denied for the built-in agents.
 4. **Running agents are limited** (4 by default, not counting those waiting to be resumed); beyond that, `initialize` returns `-32002`. The device owner can change the limit (`max_agents` in `config.toml`), and how long and how many agents are kept for resuming (`park_minutes`, `max_parked`, 3.7).
