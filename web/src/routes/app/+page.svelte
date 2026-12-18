@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { lang, ui } from '#lib/i18n.ts';
 	import { Hub } from '#lib/demo/chat/hub.svelte.ts';
+	import { fade } from '#lib/demo/ui/motion.ts';
 	import Icon from '#lib/demo/ui/Icon.svelte';
 	import Composer from '#lib/demo/ui/Composer.svelte';
 	import CommandPalette from '#lib/demo/ui/CommandPalette.svelte';
@@ -478,7 +479,7 @@
 		{/await}
 	{/if}
 	{#if narrow && (sidebarOpen || ((toolsOpen || contextOpen) && paired))}
-		<button type="button" class="backdrop" aria-label={t.workspace.close} onclick={() => ((sidebarOpen = false), (toolsOpen = false), (contextOpen = false))}></button>
+		<button type="button" class="backdrop" in:fade out:fade={{ out: true }} aria-label={t.workspace.close} onclick={() => ((sidebarOpen = false), (toolsOpen = false), (contextOpen = false))}></button>
 	{/if}
 </div>
 {/key}
@@ -1051,12 +1052,6 @@
 		inset: 0;
 		z-index: 9;
 		background: rgba(0, 0, 0, 0.34);
-		animation: fade 0.15s ease-out;
-	}
-	@keyframes fade {
-		from {
-			opacity: 0;
-		}
 	}
 	.dock > :global(.composer),
 	.dock > :global(.voice-wrap) {

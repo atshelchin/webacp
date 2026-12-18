@@ -2,6 +2,7 @@
 	import '../ui/controls.css';
 	import { lang, ui } from '#lib/i18n.ts';
 	import LoadingDots from '../ui/LoadingDots.svelte';
+	import { rise } from '../ui/motion.ts';
 	import type { Snippet } from 'svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	import Icon from '../ui/Icon.svelte';
@@ -124,6 +125,17 @@
 			out.push({ kind: 'item', item: it, idx });
 		}
 		return out;
+	});
+	/** New messages rise into place; a conversation opened (many rows at once, or another conversation) just is
+	 * there. Read when a row's entrance starts, after this has looked at the change. */
+	const seen: { rows: number; in?: string; quiet: boolean } = { rows: 0, quiet: true };
+	$effect.pre(() => {
+		const n = displayRows.length;
+		const conversation = chat.conversation;
+		// A new chat getting its id with its first message is not another conversation.
+		seen.quiet = (!!seen.in && conversation !== seen.in) || n - seen.rows > 3;
+		seen.rows = n;
+		seen.in = conversation;
 	});
 	function isReloaded(answer: string | undefined) {
 		return answer === RELOADED || answer === 'No answer (the page was reloaded)';
@@ -377,7 +389,7 @@
 			{@const item = row.item}
 			{@const i = row.idx}
 			{#if item.kind === 'user'}
-				<div class="user" data-user-id={item.id} class:flash={highlightedUserId === item.id}>
+				<div class="user" data-user-id={item.id} class:flash={highlightedUserId === item.id} in:rise|global={{ on: !seen.quiet }}>
 					{#if item.attachments?.length}
 						<div class="attached">
 							{#each item.attachments as a, i (i)}
@@ -439,7 +451,7 @@
 					{/if}
 				</div>
 			{:else if item.kind === 'agent'}
-				<div class="agent">
+				<div class="agent" in:rise|global={{ on: !seen.quiet }}>
 					<RichText text={item.text} {chat} />
 					<!-- Once per reply: after its last piece (the next item is the person's). -->
 					{#if chat.items[i + 1] ? chat.items[i + 1].kind === 'user' : !chat.busy}

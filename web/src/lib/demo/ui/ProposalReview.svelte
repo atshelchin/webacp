@@ -2,6 +2,7 @@
 	import { tick } from 'svelte';
 	import { lang, ui } from '#lib/i18n.ts';
 	import Icon from './Icon.svelte';
+	import { fade, pop, sheet } from './motion.ts';
 	import Markdown from '../render/Markdown.svelte';
 	import type { Chat } from '../chat/chat.svelte.ts';
 	import type { Proposal } from '../coach/loop.ts';
@@ -47,6 +48,9 @@
 			saving = false;
 		}
 	}
+	/** On a phone a sheet from the bottom, elsewhere a dialog that settles in place. */
+	const phone = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches;
+	const enter = (node: Element, o: { out?: boolean } = {}) => (phone() ? sheet(node, o) : pop(node, o));
 	/** Out of the sidebar: on phones it is a drawer that moves, and fixed boxes inside it would move with it. */
 	const toBody = (node: HTMLElement) => {
 		document.body.appendChild(node);
@@ -61,8 +65,8 @@
 </button>
 
 {#if open}
-	<div class="backdrop" use:toBody role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
-		<div class="dialog" bind:this={dialog} tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="proposal-title">
+	<div class="backdrop" use:toBody in:fade out:fade={{ out: true }} role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
+		<div class="dialog" bind:this={dialog} in:enter out:enter={{ out: true }} tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="proposal-title">
 			<header>
 				<span class="tag">{t.prefix}</span>
 				<h3 id="proposal-title">{proposal.title}</h3>

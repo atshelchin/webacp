@@ -4,6 +4,7 @@
 	import { groupHistory } from '../../../../../clients/ts/history.ts';
 	import { lang, setLang, ui } from '#lib/i18n.ts';
 	import Icon from './Icon.svelte';
+	import { drawer, fade, fold, sheet } from './motion.ts';
 	import LogoMark from '#lib/LogoMark.svelte';
 	import ProposalReview from './ProposalReview.svelte';
 	import { permission as notifyPermission, supported as notifySupported } from '../chat/notifications.ts';
@@ -72,6 +73,8 @@
 	const startEdit = (entry: HistoryEntry) => (editing = { id: entry.sessionId, draft: entry.title });
 	/** A touch screen: no hover, no keyboard shortcuts; a conversation's actions are in a sheet. */
 	const touch = typeof window !== 'undefined' && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+	/** A phone's drawer (fixed over the page): it slides; beside the page it just is there. */
+	const overlay = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches;
 	/** The conversation whose actions sheet is open (touch). */
 	let actionsFor = $state<HistoryEntry | null>(null);
 	let pressTimer: ReturnType<typeof setTimeout> | undefined;
@@ -187,7 +190,7 @@
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape' && actionsFor) { e.preventDefault(); actionsFor = null; } }} />
 
-<aside class="sidebar" class:resizing class:touch>
+<aside class="sidebar" class:resizing class:touch in:drawer|global={{ on: overlay() }} out:drawer|global={{ on: overlay(), out: true }}>
 	<div class="top">
 		<div class="brand-row">
 			<a class="brand" href="/"><LogoMark size={20} /><span>webacp</span></a>
@@ -225,13 +228,13 @@
 	<nav class="history" aria-label={t.navLabel}>
 		{#if showLoop}
 			<button type="button" class="group group-toggle" aria-expanded={loopOpen} onclick={toggleLoop}>
-				<Icon name={loopOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+				<span class="chev" class:open={loopOpen}><Icon name="chevron-right" size={12} /></span>
 				<span class="group-name">{t.goalsGroup}</span>
 				{#if chat.s.loopWarning}<span class="warn-dot" title={chat.s.loopWarning}></span>{/if}
 				{#if needs}<span class="needs" title={t.needsYou(needs)}>{needs}</span>{/if}
 			</button>
 			{#if loopOpen}
-				<section class="loop" aria-label={t.goalsLabel}>
+				<section class="loop" aria-label={t.goalsLabel} in:fold out:fold={{ out: true }}>
 					{#if chat.s.loopWarning}
 						<div class="warning" role="status">
 							{chat.s.loopWarning}
@@ -250,9 +253,11 @@
 						</div>
 					{/each}
 					{#each openProposals as proposal (proposal.file)}
-						{#key proposal.text}
-							<ProposalReview {chat} {proposal} />
-						{/key}
+						<div out:fold={{ out: true }}>
+							{#key proposal.text}
+								<ProposalReview {chat} {proposal} />
+							{/key}
+						</div>
 					{/each}
 				</section>
 			{/if}
@@ -263,7 +268,7 @@
 				{@const live = chat.hub.liveOf(entry.sessionId)}
 				{@const ed = editing?.id === entry.sessionId ? editing : null}
 				{@const pinned = pinnedIds.includes(entry.sessionId)}
-				<div class="entry" class:current={entry.sessionId === chat.conversation} class:waiting={live === 'waiting'} class:pinned>
+				<div class="entry" class:current={entry.sessionId === chat.conversation} class:waiting={live === 'waiting'} class:pinned out:fold={{ out: true, on: pendingForget?.entry.sessionId === entry.sessionId }}>
 					{#if ed}
 						<input class="rename" bind:value={ed.draft} use:focusSelect aria-label={t.convTitleLabel} spellcheck="false"
 							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitEdit(); } else if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); } }}
@@ -346,8 +351,8 @@
 	{#if actionsFor}
 		{@const entry = actionsFor}
 		{@const pinned = pinnedIds.includes(entry.sessionId)}
-		<button type="button" class="sheet-scrim" aria-label={t.notNow} onclick={() => (actionsFor = null)}></button>
-		<div class="row-sheet" role="dialog" aria-modal="true" aria-label={t.moreLabel(plainTitle(said(entry.title)))}>
+		<button type="button" class="sheet-scrim" aria-label={t.notNow} onclick={() => (actionsFor = null)} in:fade out:fade={{ out: true }}></button>
+		<div class="row-sheet" role="dialog" in:sheet out:sheet={{ out: true }} aria-modal="true" aria-label={t.moreLabel(plainTitle(said(entry.title)))}>
 			<span class="grip" aria-hidden="true"></span>
 			<p class="sheet-title demo-truncate">{plainTitle(said(entry.title))}</p>
 			<button type="button" onclick={() => { actionsFor = null; startEdit(entry); }}><Icon name="pencil" size={18} /> {t.rename}</button>
@@ -609,6 +614,18 @@
 	.group-toggle:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: -2px;
+	}
+	.chev {
+		display: inline-flex;
+		transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	.chev.open {
+		transform: rotate(90deg);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.chev {
+			transition: none;
+		}
 	}
 	.group-name {
 		flex: 1;
@@ -886,12 +903,6 @@
 		background: var(--card);
 		border-radius: 20px 20px 0 0;
 		box-shadow: var(--shadow-lg);
-		animation: sheet-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
-	}
-	@keyframes sheet-up {
-		from {
-			transform: translateY(100%);
-		}
 	}
 	.row-sheet .grip {
 		align-self: center;

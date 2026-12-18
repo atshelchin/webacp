@@ -54,6 +54,34 @@
 	place-items: center;
 	border: none;
 }
+/* Pressed: it gives a little, and comes back. */
+.demo-round,
+.demo-icon,
+.demo-action {
+	transition:
+		transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+		background-color 120ms ease,
+		color 120ms ease;
+}
+.demo-round:active:not(:disabled) {
+	transform: scale(0.92);
+}
+.demo-icon:active:not(:disabled),
+.demo-action:active:not(:disabled) {
+	transform: scale(0.9);
+}
+@media (prefers-reduced-motion: reduce) {
+	.demo-round,
+	.demo-icon,
+	.demo-action {
+		transition: none;
+	}
+	.demo-round:active:not(:disabled),
+	.demo-icon:active:not(:disabled),
+	.demo-action:active:not(:disabled) {
+		transform: none;
+	}
+}
 
 .demo-truncate {
 	overflow: hidden;
