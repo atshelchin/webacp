@@ -400,6 +400,12 @@ export class ConversationImpl implements Conversation {
 		this.thread.push({ kind: 'notice', text, tone });
 	}
 
+	askContext(method: string, params: Record<string, unknown>): Promise<any> {
+		const conn = this.#conn;
+		if (!conn || this.status.peek() !== 'online' || !/^_webacp\/context(\/|$)/.test(method)) return Promise.reject(new Error(this.s.deviceOffline));
+		return conn.request(method, params);
+	}
+
 	textOf(itemId: number): string {
 		const item = this.thread.byId(itemId);
 		if (!item) return '';
@@ -1758,7 +1764,7 @@ export class ConversationImpl implements Conversation {
 	 * Starts (or retunes) the call in this conversation's session, made first if need be;
 	 * the guide, when due, goes with the first turn.
 	 */
-	async startCall(settings: { pause: number; endOn: 'pause' | 'tap'; dictate?: boolean }, call?: CallStart) {
+	async startCall(settings: { pause: number; endOn: 'pause' | 'tap'; dictate?: boolean; bargeIn?: 'wake' | 'tap'; wakeWord?: string }, call?: CallStart) {
 		await this.#ensureSession();
 		if (call?.ended) return;
 		const conn = this.#conn;

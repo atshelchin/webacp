@@ -625,6 +625,8 @@ export interface Conversation {
 	notice(text: string, tone?: 'info' | 'error'): void;
 	/** Copyable text of a user / agent / file item ('' otherwise). */
 	textOf(itemId: number): string;
+	/** Ask the computer about a conversation's context (`_webacp/context*`, WebACP PROTOCOL §3.16); rejects while it is offline. */
+	askContext(method: string, params: Record<string, unknown>): Promise<any>;
 
 	// composer
 	readonly draftAttachments: ReadonlySignal<Attachment[]>;
@@ -872,6 +874,15 @@ export interface Hub {
 	/** When a voice conversation sends what the person said: when they finish (judged by the page), or on their tap. */
 	readonly voiceSend: ReadonlySignal<'auto' | 'tap'>;
 	setVoiceSend(choice: 'auto' | 'tap'): void;
+	/** How the person cuts in while the agent speaks (`_webacp/voice/call` `bargeIn`). */
+	readonly callCutIn: ReadonlySignal<'natural' | 'wake' | 'tap'>;
+	setCallCutIn(mode: 'natural' | 'wake' | 'tap'): void;
+	/** The wake words for `wake` (empty: the agent's name). */
+	readonly callWakeWord: ReadonlySignal<string>;
+	setCallWakeWord(words: string): void;
+	/** Soft cue sounds in a call. */
+	readonly callCues: ReadonlySignal<boolean>;
+	setCallCues(on: boolean): void;
 	/** How long a silence (seconds) means the person is done: one of PAUSE_CHOICES; the page only ever waits longer. */
 	readonly voicePause: ReadonlySignal<number>;
 	setVoicePause(seconds: number): void;

@@ -101,6 +101,46 @@ export function openSettings(ctx: Ctx): void {
 		voice.value = readsAloudWith(hub.info.get(), hub.voiceOut.get(), hub.voiceOutChosen.get());
 	});
 
+	// cutting in while the agent speaks: by talking, by a wake word, or only by a tap; and the cue sounds
+	const bargeHint = h('p', 'c-set-text');
+	const bargeInRow = h('div', 'c-field', labelled(s.voiceCutIn, segmented<'natural' | 'wake' | 'tap'>(
+		s.voiceCutIn,
+		[
+			['natural', s.voiceBargeNatural],
+			['wake', s.voiceBargeWake],
+			['tap', s.voiceBargeTap],
+		],
+		() => hub.callCutIn.peek(),
+		(v) => hub.setCallCutIn(v),
+	)), bargeHint);
+	const wake = h('input', 'g-input c-set-input');
+	wake.type = 'text';
+	wake.maxLength = 120;
+	wake.addEventListener('input', () => hub.setCallWakeWord(wake.value));
+	const wakeRow = h('label', 'c-field', h('span', 'c-field-label', s.voiceWakeWord), wake);
+	scope.effect(() => {
+		const mode = hub.callCutIn.get();
+		bargeHint.textContent = mode === 'wake' ? s.voiceBargeWakeHint : mode === 'tap' ? s.voiceBargeTapHint : s.voiceBargeNaturalHint;
+		wakeRow.hidden = mode !== 'wake';
+		if (document.activeElement !== wake) wake.value = hub.callWakeWord.get();
+		wake.placeholder = hub.current.get().agentName.get() || s.theAgent;
+	});
+	const cues = h('input', 'g-switch');
+	cues.type = 'checkbox';
+	cues.setAttribute('role', 'switch');
+	cues.addEventListener('change', () => hub.setCallCues(cues.checked));
+	scope.effect(() => void (cues.checked = hub.callCues.get()));
+	const cuesRow = h('label', 'c-switch-row', h('span', 'c-switch-words', h('span', 'c-switch-label', s.voiceCues)), cues);
+
+	// this computer: agents, their sign-in and keys, restarting it are managed in the WebACP console
+	// (only that page may: PROTOCOL §2.9); an app's page offers the way there.
+	const console_ = h('a', 'g-button c-chip-btn', s.manageInConsole);
+	console_.href = 'https://webacp.dev/console';
+	console_.target = '_blank';
+	console_.rel = 'noopener';
+	const manageSection = section(s.manageComputer, h('div', 'c-set-row', h('span', 'c-set-text', s.manageComputerText), console_));
+	scope.effect(() => void (manageSection.hidden = !hub.device.get()));
+
 	// notifications
 	const notify = h('div', 'c-set-row');
 	let answer: string | null = null;
@@ -333,10 +373,14 @@ export function openSettings(ctx: Ctx): void {
 				() => String(hub.voicePause.peek()),
 				(v) => hub.setVoicePause(Number(v)),
 			)),
+			bargeInRow,
+			wakeRow,
+			cuesRow,
 			...voiceSettings(ctx, scope, segmented),
 			computerSpeechSettings(ctx, scope),
 		),
 		section(s.notifications, notify),
+		manageSection,
 		tasksSection_,
 		h('section', 'c-set', access),
 		browsersSection,

@@ -1,0 +1,58 @@
+/* The context inspector (chat-ui/inspect.ts): who wrote what the model was given. */
+.c-inspect {
+	--k-you: var(--color-foreground);
+	--k-model: var(--color-disabled);
+	--k-agent: var(--color-chart-4);
+	--k-webacp: var(--color-chart-1);
+	--k-app: var(--color-chart-2);
+	--k-installed: var(--color-chart-3);
+	--k-world: var(--color-chart-5);
+	--k-unknown: var(--color-warning);
+}
+.c-inspect .g-dialog-body { display: flex; flex-direction: column; gap: 12px; }
+.c-inspect-note { margin: 0; color: var(--color-muted); font-size: 13.5px; line-height: 1.5; }
+.c-inspect-evidence { display: flex; gap: 9px; padding: 10px 12px; border-radius: 10px; background: var(--color-hover); color: var(--color-muted); font-size: 13.5px; line-height: 1.5; }
+.c-inspect-evidence p { margin: 0; }
+.c-inspect-evidence strong { color: var(--color-foreground); }
+.c-inspect-evidence .g-icon { flex: none; margin-top: 3px; color: var(--color-warning); }
+.c-inspect-evidence[data-evidence='verified'] .g-icon { color: var(--color-success); }
+.c-inspect-total { margin: 0 0 8px; font-size: 13.5px; color: var(--color-muted); }
+.c-inspect-total strong { font-size: 20px; color: var(--color-foreground); font-variant-numeric: tabular-nums; }
+.c-inspect-bar { display: flex; gap: 1px; height: 12px; border-radius: 6px; overflow: hidden; }
+.c-inspect-bar span { flex-basis: 0; min-width: 3px; }
+.c-inspect-bar span, .c-inspect-dot, .c-inspect-item { --k: var(--k-unknown); }
+.c-inspect [data-author='you'] { --k: var(--k-you); }
+.c-inspect [data-author='model'] { --k: var(--k-model); }
+.c-inspect [data-author='agent'] { --k: var(--k-agent); }
+.c-inspect [data-author='webacp'] { --k: var(--k-webacp); }
+.c-inspect [data-author='app'] { --k: var(--k-app); }
+.c-inspect [data-author='installed'] { --k: var(--k-installed); }
+.c-inspect [data-author='world'] { --k: var(--k-world); }
+.c-inspect-bar span, .c-inspect-dot { background: var(--k); }
+.c-inspect-limits { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; font-size: 13.5px; color: var(--color-muted); }
+.c-inspect-limits p { margin: 0; flex: 1 1 260px; line-height: 1.5; }
+.c-inspect-flagged { border: 1px solid var(--color-border); border-radius: 10px; padding: 10px 10px 4px; }
+.c-inspect-flagged h3 { margin: 0 0 4px; font-size: 13.5px; }
+.c-inspect-group > summary, .c-inspect-item > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; border-radius: 8px; }
+.c-inspect-group > summary::-webkit-details-marker, .c-inspect-item > summary::-webkit-details-marker { display: none; }
+.c-inspect-group > summary { padding: 8px 6px; align-items: center; }
+.c-inspect-dot { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.c-inspect-who { font-weight: 600; white-space: nowrap; }
+.c-inspect-about { flex: 1; min-width: 0; color: var(--color-muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-inspect-size { margin-left: auto; color: var(--color-muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.c-inspect-item { margin-left: 4px; padding-left: 10px; border-left: 3px solid var(--k); }
+.c-inspect-item + .c-inspect-item { margin-top: 2px; }
+.c-inspect-item > summary { flex-wrap: wrap; padding: 6px; }
+.c-inspect-kind { flex: 0 0 100%; color: var(--color-muted); font-size: 12px; }
+.c-inspect-name { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-inspect-flag { flex: 0 0 100%; font-size: 12px; font-weight: 600; color: var(--color-warning); }
+.c-inspect-flag[data-level='danger'] { color: var(--color-error); }
+.c-inspect-item > summary .g-icon { color: var(--color-muted); }
+.c-inspect-text { padding: 2px 6px 10px; }
+.c-inspect-text pre { margin: 0; padding: 10px 12px; max-height: 50vh; overflow: auto; border-radius: 8px; background: var(--color-hover); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.c-inspect-text mark { color: inherit; border-radius: 2px; background: color-mix(in srgb, var(--color-warning) 30%, transparent); }
+.c-inspect-text mark[data-level='danger'] { background: color-mix(in srgb, var(--color-error) 26%, transparent); }
+.c-inspect-hidden { padding: 0 3px; border-radius: 3px; font-weight: 600; background: var(--color-error); color: var(--color-primary-foreground); }
+@media (hover: hover) {
+	.c-inspect-group > summary:hover, .c-inspect-item > summary:hover { background: var(--color-hover); }
+}

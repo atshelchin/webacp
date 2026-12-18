@@ -990,6 +990,7 @@ body:has(> .c-app), body:has(> .c-gate:not([hidden])) { background: var(--c-bg);
 .c-activity-what { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-activity-detail { min-width: 0; overflow: hidden; color: var(--color-muted); text-overflow: ellipsis; white-space: nowrap; }
 .c-advanced { padding-top: 4px; border-top: 1px solid var(--c-line); }
+a.g-button.c-chip-btn { text-decoration: none; }
 /* the computer's languages and voices (computer-speech-settings.ts) */
 .c-speech-langs { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .c-speech-lang { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 10px 0; border-top: 1px solid var(--c-line); }

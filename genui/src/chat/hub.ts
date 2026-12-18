@@ -167,6 +167,12 @@ export class HubImpl implements Hub {
 	readonly voiceSend: Signal<'auto' | 'tap'>;
 	/** A silence this long (seconds) means the person is done talking in a voice conversation; one of PAUSE_CHOICES (R9). */
 	readonly voicePause: Signal<number>;
+	/** How the person cuts in while the agent speaks: by talking (`natural`), by saying a wake word, or only by a tap. */
+	readonly callCutIn: Signal<'natural' | 'wake' | 'tap'>;
+	/** The words that cut in with `wake` (comma-separated); empty: the agent's name. */
+	readonly callWakeWord: Signal<string>;
+	/** Soft cue sounds in a call (it starts, the words went, it waits for you, it is thinking). */
+	readonly callCues: Signal<boolean>;
 	/** The computer's speech: its languages, their voices, what is installing (`loadComputerSpeech`; null before). */
 	readonly computerSpeech = signal<ComputerSpeech | null>(null);
 	/** The computer voice chosen per language (`{"zh": "moss-nano:Lingyu"}`), sent with every reading and call. */
@@ -220,6 +226,10 @@ export class HubImpl implements Hub {
 		this.voiceOut = signal(voiceOut === 'computer' ? 'computer' : 'browser');
 		this.voiceOutChosen = signal(voiceOut === 'computer' || voiceOut === 'browser');
 		this.voiceSend = signal(readText(prefs, this.key('voiceSend')) === 'tap' ? 'tap' : 'auto');
+		const barge = readText(prefs, this.key('voiceBargeIn'));
+		this.callCutIn = signal(barge === 'wake' || barge === 'tap' ? barge : 'natural');
+		this.callWakeWord = signal(readText(prefs, this.key('voiceWakeWord')) ?? '');
+		this.callCues = signal(readText(prefs, this.key('voiceCues')) !== 'off');
 		const pause = Number(readText(prefs, this.key('voicePause')));
 		this.computerVoices = signal(readJson<Record<string, string>>(prefs, this.key('computerVoices'), {}, (v) => isObject(v) && Object.values(v).every((x) => typeof x === 'string')));
 		this.voicePause = signal((PAUSE_CHOICES as readonly number[]).includes(pause) ? pause : END_SILENCE_MS / 1000);
@@ -1531,6 +1541,22 @@ export class HubImpl implements Hub {
 	setVoiceSend(choice: 'auto' | 'tap') {
 		this.voiceSend.set(choice);
 		writeText(this.env.prefs, this.key('voiceSend'), choice);
+	}
+
+	setCallCutIn(mode: 'natural' | 'wake' | 'tap') {
+		this.callCutIn.set(mode);
+		writeText(this.env.prefs, this.key('voiceBargeIn'), mode);
+	}
+
+	setCallWakeWord(words: string) {
+		const clean = words.slice(0, 120);
+		this.callWakeWord.set(clean);
+		writeText(this.env.prefs, this.key('voiceWakeWord'), clean || null);
+	}
+
+	setCallCues(on: boolean) {
+		this.callCues.set(on);
+		writeText(this.env.prefs, this.key('voiceCues'), on ? null : 'off');
 	}
 
 	stopSpeaking() {

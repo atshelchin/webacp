@@ -3,7 +3,7 @@
 // going out with every call and every reading.
 import { describe, expect, test } from 'bun:test';
 import { parseSpeechInfo, voicesByModel } from '../src/chat/computer-speech.ts';
-import { until } from './chat-kit.ts';
+import { fakeMic, until } from './chat-kit.ts';
 import { chatFixture } from './chat-fixture.ts';
 
 const { ready } = chatFixture('online');
@@ -70,5 +70,25 @@ describe('the computer’s languages and voices', () => {
 		await c.startCall({ pause: 1.5, endOn: 'pause' });
 		expect(state.voiceCalls.find((x) => x.method === 'call')?.params.voices).toEqual({ zh: 'moss-nano:Lingyu' });
 		expect(JSON.parse(hub.env.prefs.getItem(hub.key('computerVoices'))!)).toEqual({ zh: 'moss-nano:Lingyu' });
+	});
+
+	test('cutting in by a name (the agent’s unless one is set) or only by a tap goes out with the call; cue sounds can be off', async () => {
+		const { c, hub, state } = await ready({ calls: true });
+		c.env.openMic = async () => fakeMic();
+		c.env.callPlayer = async () => ({ busy: false, play() {}, playing: () => null, duck() {}, flush() {}, close() {} });
+		const sent = () => state.voiceCalls.filter((x) => x.method === 'call').at(-1)?.params;
+		hub.setCallCutIn('wake');
+		await c.voice.converse(true);
+		await until(() => sent()?.wakeWord === c.agentName.peek() && !!c.agentName.peek(), 'the call, with the agent’s name');
+		expect(sent()).toMatchObject({ bargeIn: 'wake' });
+		hub.setCallWakeWord('小助手, helper');
+		await until(() => sent()?.wakeWord === '小助手, helper', 'retuned with the name');
+		hub.setCallCutIn('tap');
+		await until(() => sent()?.bargeIn === 'tap' && sent()?.wakeWord === undefined, 'retuned to tap');
+		hub.setCallCutIn('natural');
+		await until(() => sent()?.bargeIn === undefined, 'back to the default');
+		hub.setCallCues(false);
+		expect(hub.env.prefs.getItem(hub.key('voiceCues'))).toBe('off');
+		await c.voice.converse(false);
 	});
 });

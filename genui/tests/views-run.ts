@@ -791,7 +791,7 @@ await runChatPage({
 		await page.waitFor('T.visible(".c-settings .c-activity-row") === 3', 'activity');
 		const details = await T<string[]>('T.texts(".c-activity-detail")');
 		assert(details.join() === 'newest,middle,oldest', details.join());
-		const titles = await T<string[]>('[...document.querySelectorAll(".c-switch-row")].map((r) => r.title)');
+		const titles = await T<string[]>('[...document.querySelectorAll(".c-tools .c-switch-row")].map((r) => r.title)');
 		assert(titles.length > 5 && titles.every((x) => /^[a-z_]+$/.test(x)), titles.slice(0, 3).join());
 		await key('Escape');
 		await page.waitFor('T.visible(".c-settings") === 0', 'closed');

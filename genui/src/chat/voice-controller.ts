@@ -300,19 +300,22 @@ export class VoiceController implements Voice {
 			if (run !== this.#run) return mic.close();
 			this.#talkMic = mic;
 			this.#keepAwake(run);
-			await c.startCall(this.#callSettings(), call);
+			let sent = JSON.stringify(this.#callSettings());
+			await c.startCall(JSON.parse(sent), call);
 			if (run !== this.#run) return;
 			call.live = true;
 			this.#patch({ phase: 'listening', heard: false, speaking: false });
-			// The pause chosen (or tap-to-send) during the call: the computer waits accordingly.
-			let first = true;
+			// The settings changed during the call (the pause, tap-to-send, how to cut in, or the agent's
+			// name learned once its session started): the computer is told, only when they differ.
 			call.unwatch = effect(() => {
 				const settings = this.#callSettings(true);
-				if (first) return void (first = false);
+				const now = JSON.stringify(settings);
+				if (now === sent) return;
+				sent = now;
 				c.startCall(settings, call).catch(fail);
 			});
 			this.#callMeter(run);
-			playCue('open');
+			this.#cue('open');
 			c.voiceReady();
 		} catch (error) {
 			fail(error);
@@ -324,7 +327,20 @@ export class VoiceController implements Voice {
 		const hub = this.#c.hub;
 		const pause = (track ? hub.voicePause?.get() : hub.voicePause?.peek()) ?? END_SILENCE_MS / 1000;
 		const send = track ? hub.voiceSend.get() : hub.voiceSend.peek();
-		return { pause, endOn: send === 'tap' ? ('tap' as const) : ('pause' as const) };
+		const bargeIn = (track ? hub.callCutIn?.get() : hub.callCutIn?.peek()) ?? 'natural';
+		// The agent's name is known once its session started: followed, so the call learns it then.
+		const words = ((track ? hub.callWakeWord?.get() : hub.callWakeWord?.peek()) ?? '').trim() || (track ? this.#c.agentName?.get() : this.#c.agentName?.peek()) || '';
+		return {
+			pause,
+			endOn: send === 'tap' ? ('tap' as const) : ('pause' as const),
+			...(bargeIn !== 'natural' ? { bargeIn } : {}),
+			...(bargeIn === 'wake' && words ? { wakeWord: words } : {}),
+		};
+	}
+
+	/** A cue sound, unless the person turned them off. */
+	#cue(kind: Parameters<typeof playCue>[0]) {
+		if (this.#c.hub.callCues?.peek() !== false) playCue(kind);
 	}
 
 	/** 32 ms of the microphone (16 kHz): sent two at a time, with the piece of the computer's voice playing meanwhile. */
@@ -435,7 +451,7 @@ export class VoiceController implements Voice {
 		const asked = item ? item.id : null;
 		if (asked !== this.#askedFor) {
 			this.#askedFor = asked;
-			if (asked !== null && state?.phase !== 'muted') playCue('attention');
+			if (asked !== null && state?.phase !== 'muted') this.#cue('attention');
 		}
 		if (!c.busy?.peek() || speaking || state?.heard || state?.phase !== 'listening' || asked !== null) {
 			this.#quietSince = at;
@@ -443,7 +459,7 @@ export class VoiceController implements Voice {
 		}
 		if (at - this.#quietSince > THINK_AFTER_MS && at - this.#thoughtAt > THINK_EVERY_MS) {
 			this.#thoughtAt = at;
-			playCue('thinking');
+			this.#cue('thinking');
 		}
 	}
 
@@ -475,7 +491,7 @@ export class VoiceController implements Voice {
 				if (call.muted || typeof params?.text !== 'string') return;
 				return this.#patch({ partial: params.text.trim().slice(0, 600), heard: true });
 			case '_webacp/voice/heard': {
-				if (params?.queued !== true) playCue('send');
+				if (params?.queued !== true) this.#cue('send');
 				const text = typeof params?.text === 'string' ? params.text.trim().slice(0, 600) : '';
 				return this.#patch({ heard: false, partial: '', ...(text ? { said: text } : {}) });
 			}
@@ -815,7 +831,7 @@ export class VoiceController implements Voice {
 		const call = this.#call;
 		this.#call = null;
 		if (call) {
-			if (problem === undefined && call.live) playCue('end');
+			if (problem === undefined && call.live) this.#cue('end');
 			call.ended = true;
 			if (call.live || call.requested) this.#c.callNotify('_webacp/voice/hangup');
 			call.unwatch?.();
