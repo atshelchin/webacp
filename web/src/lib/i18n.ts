@@ -731,7 +731,13 @@ const DICT = {
 			prefix: 'Proposal',
 			approve: 'Approve',
 			decline: 'Decline',
-			saving: 'Saving…'
+			saving: 'Saving…',
+			why: 'Why',
+			changes: 'Changes',
+			evidence: 'Evidence',
+			note: 'Note',
+			close: 'Close',
+			meaning: 'Approve, and the next agent working in this app makes the change and records it in business/CHANGES.md. Decline, and everything stays as it is.'
 		},
 		mermaid: {
 			failed: (problem: string) => `This diagram could not be drawn: ${problem}`,
@@ -1517,7 +1523,13 @@ const DICT = {
 			prefix: '提案',
 			approve: '批准',
 			decline: '拒绝',
-			saving: '保存中…'
+			saving: '保存中…',
+			why: '原因',
+			changes: '改动',
+			evidence: '依据',
+			note: '备注',
+			close: '关闭',
+			meaning: '批准后，下一次有 agent 在本应用里工作时会按它修改，并记到 business/CHANGES.md。拒绝则一切照旧。'
 		},
 		mermaid: {
 			failed: (problem: string) => `图表渲染失败：${problem}`,
