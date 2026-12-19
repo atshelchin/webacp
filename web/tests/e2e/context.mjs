@@ -412,6 +412,30 @@ try {
 			await banner.getByRole('button', { name: 'Back to the conversation' }).click();
 		} else await panel(claude).getByRole('button', { name: 'Back', exact: true }).click();
 		await panel(claude).getByRole('tab', { name: 'Overview' }).click();
+		// In the chat, the call that started it says so under it, and opens its account.
+		const startedLine = claude.locator('.thread button.started');
+		await startedLine.first().waitFor({ timeout: 30000 }).catch(() => {});
+		const startedSays = ((await startedLine.first().textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ');
+		check((await startedLine.count()) === 1 && /A subagent \(.+\) began here\. It was given \d+ things/.test(startedSays) && (await startedLine.first().locator('.pill').count()) === 1, 'subagent: in the chat, the call that started it says how much it was given, and that something in it is to look at', `${await startedLine.count()} lines: ${startedSays.slice(0, 200)}`);
+		const underCall = await startedLine.first().evaluate((line) => {
+			const above = line.previousElementSibling;
+			return !!above && (above.classList.contains('tool') || above.classList.contains('tool-group')) ? (above.textContent ?? '').replace(/\s+/g, ' ').slice(0, 120) : '';
+		}).catch(() => '');
+		check(!!underCall, 'subagent: the line stands right under a tool call of the chat', underCall);
+		await shot(claude, 'claude-subagent-chat');
+		if (await startedLine.count()) {
+			await startedLine.first().click();
+			await banner.waitFor({ timeout: 15000 }).catch(() => {});
+			await panel(claude).locator('.evidence', { hasText: 'Complete.' }).waitFor({ timeout: 30000 }).catch(() => {});
+			check((await banner.count()) === 1 && (await panel(claude).locator('.subagents .row').count()) === 0, 'subagent: and opens the inspector on that subagent');
+			// Closed and opened again from the line: the same place.
+			await panel(claude).getByRole('button', { name: 'Close', exact: true }).first().click().catch(() => {});
+			await startedLine.first().click();
+			await banner.waitFor({ timeout: 15000 }).catch(() => {});
+			check((await banner.count()) === 1, 'subagent: also when the inspector was closed');
+			await banner.getByRole('button', { name: 'Back to the conversation' }).click();
+			await panel(claude).locator('.subagents .row').first().waitFor({ timeout: 30000 }).catch(() => {});
+		}
 
 		// Go on without what is installed: the next session has none of it.
 		await panel(claude).getByRole('tab', { name: 'Sources' }).click();

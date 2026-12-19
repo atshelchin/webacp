@@ -179,7 +179,7 @@ describe('standing sources', () => {
 	});
 });
 
-import { asFindings, type ContextItemKept, type ContextSeam, type ContextSources, type ContextSummary, inSubagents, type KeptWords, keptMarkdown, placeSeams, placesIn, readContextItem, readContextTexts, readSeams, readSources, searchContext, seamAuthors, type SubagentBrief, subagentsInOrder } from './context.ts';
+import { asFindings, type ContextItemKept, type ContextSeam, type ContextSources, type ContextSummary, inSubagents, type KeptWords, keptMarkdown, placeSeams, placesIn, readContextItem, readContextTexts, readSeams, readSources, searchContext, seamAuthors, startedBy, type SubagentBrief, subagentsInOrder } from './context.ts';
 
 const seam = (turn: number, said: string, over: Partial<ContextSeam> = {}): ContextSeam => ({ turn, said, cut: false, ids: [turn], tokens: 10, bytes: 40, parts: [{ author: 'agent', kind: 'reminder', items: 1, tokens: 10 }], flagged: 0, worst: null, firstFlagged: null, ...over });
 
@@ -390,5 +390,13 @@ describe('subagents', () => {
 		expect(inSubagents(started.slice(0, 2))).toEqual({ items: 2, worst: 'review' });
 		expect(subagentsInOrder(started).map((one) => one.id)).toEqual(['danger', 'review', 'later', 'quiet']);
 		expect(started.map((one) => one.id)).toEqual(['quiet', 'review', 'danger', 'later']);
+	});
+
+	test('a chat finds one by the tool call that started it', () => {
+		expect(startedBy(undefined).size).toBe(0);
+		// An older device tells no call: such a subagent is in the inspector only.
+		const by = startedBy([{ ...brief('a'), call: 'toolu_1' }, brief('b'), { ...brief('c', { review: 1 }), call: 'toolu_3' }]);
+		expect([...by.keys()]).toEqual(['toolu_1', 'toolu_3']);
+		expect(by.get('toolu_3')?.review).toBe(1);
 	});
 });

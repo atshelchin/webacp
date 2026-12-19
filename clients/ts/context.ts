@@ -60,6 +60,9 @@ export interface Subagent {
 	/** 1 for one the conversation started, 2 for one a subagent started. */
 	depth: number;
 	finished: boolean | null;
+	/** The tool call that started it, by the id the agent gave the call: a
+	 * page that keeps its tool calls by id finds the one that started it. */
+	call?: string;
 }
 
 /** A subagent as a conversation's account lists it. With `requests` 0 the
@@ -373,6 +376,12 @@ export function inSubagents(subagents: readonly SubagentBrief[] | undefined): { 
 	return { items: review + danger, worst: danger ? 'danger' : review ? 'review' : null };
 }
 
+/** The subagents by the tool call that started each: for a chat to say, at
+ * that call, that a conversation the chat does not show began there. */
+export function startedBy(subagents: readonly SubagentBrief[] | undefined): Map<string, SubagentBrief> {
+	return new Map((subagents ?? []).flatMap((one) => (one.call ? [[one.call, one] as const] : [])));
+}
+
 /** The subagents with something to look at first, the worst first; the
  * rest in the order they were started. */
 export function subagentsInOrder(subagents: readonly SubagentBrief[]): SubagentBrief[] {
@@ -506,6 +515,9 @@ export interface ContextSeams {
 	first: { said: string; cut: boolean } | null;
 	seams: ContextSeam[];
 	sources: SourceCounts;
+	/** The subagents the conversation started. None of what they were given
+	 * is in a seam: it never was in this conversation's context. */
+	subagents?: SubagentBrief[];
 }
 
 export function readSeams(request: Request, sessionId: string, where?: Elsewhere): Promise<ContextSeams> {

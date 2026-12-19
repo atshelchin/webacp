@@ -841,6 +841,7 @@ const DICT = {
 				back: 'Back to the conversation',
 				typeUnfound: (type: string, agent: string) => `Its type (${type}) is not ${agent}'s own: it is installed on your computer. No definition file with the words of this system prompt was found, so nothing says which of them are ${agent}'s and which are the type's. They are listed as unaccounted for.`,
 				open: 'See what this subagent was given',
+				started: (type: string, n: number) => (n === 1 ? `A subagent (${type}) began here. It was given 1 thing this chat does not show` : `A subagent (${type}) began here. It was given ${n} things this chat does not show`),
 				callNote: 'This call started a subagent: a conversation of its own with the model. What it was given is an account of its own.',
 				reportNote: 'This is a subagent\'s report. What the subagent read to write it is not in this conversation\'s context: it is in an account of its own.'
 			},
@@ -1878,6 +1879,7 @@ const DICT = {
 				back: '回到对话',
 				typeUnfound: (type: string, agent: string) => `它的类型（${type}）不是 ${agent} 自带的，是这台电脑上安装的。没有找到内容和这份系统提示词对得上的定义文件，所以说不出哪些字是 ${agent} 的、哪些是这个类型的：都列在"无法归属"里。`,
 				open: '看这个子代理拿到了什么',
+				started: (type: string, n: number) => `这里启动了一个子代理（${type}），它另外拿到了 ${n} 项对话里看不到的内容`,
 				callNote: '这次调用启动了一个子代理：它另外和模型进行一段对话，拿到的内容单独是一份账目。',
 				reportNote: '这是一个子代理的报告。它为了写这份报告读了什么，不在这个对话的上下文里，单独是一份账目。'
 			},

@@ -286,6 +286,7 @@ fn subagent_about(one: &claude::Subagent) -> Value {
         "description": one.description,
         "depth": one.depth,
         "finished": one.finished,
+        "call": one.call,
     })
 }
 
@@ -933,6 +934,15 @@ pub fn seams(dir: &Path, params: &Value, asker: &Asker) -> Result<Value, Refused
     let mut answer = seams_of(&told.account, &looked_at(&told.account, &standing));
     answer["sessionId"] = params["sessionId"].clone();
     answer["sources"] = counts(&standing);
+    // What a subagent read is not in this conversation's context at all:
+    // a chat says so at the call that started it (`call`).
+    if !told.started.is_empty() {
+        answer["subagents"] = told
+            .started
+            .iter()
+            .map(|one| subagent_brief(&told, one, asker))
+            .collect();
+    }
     Ok(answer)
 }
 

@@ -1233,12 +1233,12 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 
 ```json
 "subagents":[{"id":"a5d1f66f0a1b7f9b5","type":"Explore","builtin":true,"description":"Read number from notes.txt",
-              "depth":1,"finished":true,
+              "depth":1,"finished":true,"call":"toolu_01Jq…",
               "requests":2,"at":"2026-12-18T13:01:31.485Z","model":"claude-…","evidence":"verified","why":null,
               "items":33,"tokens":21543,"review":2,"danger":0}]
 ```
 
-- `type` 是子代理的类型；`builtin` 说这个类型是不是 agent 自带的（agent 没说时是 `null`）；`description` 是模型启动它时给这件事起的名字；`depth` 是 1（对话启动的）或更大（子代理启动的）；`finished` 是 agent 记的它有没有跑完。
+- `type` 是子代理的类型；`builtin` 说这个类型是不是 agent 自带的（agent 没说时是 `null`）；`description` 是模型启动它时给这件事起的名字；`depth` 是 1（对话启动的）或更大（子代理启动的）；`finished` 是 agent 记的它有没有跑完。`call` 是启动它的那次工具调用，用的是 agent 给这次调用的 id，也就是页面在 ACP 的 `tool_call` 里收到的 `toolCallId`。
 - 从 `requests` 起是它最近一次请求那份账的概况；`review`、`danger` 是里面还有没看过的发现的项数（同 `authors` 里的）。`requests` 为 0 时 agent 没有记下它拿到了什么，后面的字段都没有。
 - 上面各个方法的参数里带 `subagent: "<id>"`，问的就是这个子代理的账：`_webacp/context`（回答里的 `subagent` 是它的 `id`、`type`、`builtin`、`description`、`depth`、`finished`，没有 `subagents`）、`context/item`、`context/sources`、`context/source`、`context/review`、`context/search`。`request` 这时是子代理自己的第几次请求。`_webacp/context/seams` 不接受（接缝是聊天界面里的位置，子代理没有）。别的 agent 带了 `subagent`，或者这个对话没有这个子代理，都是 `-32602`。
 - 子代理的账里，它的任务是 `kind: "task"`，作者是 `model`：设备在启动它的那次工具调用里找到一模一样的文字时才这样算，找不到就是 `unknown`。类型不是 agent 自带的（`builtin: false`）时，设备去找定义这个类型的文件（会话目录的 `.claude/agents`、用户自己的、插件里的）：系统提示词里和文件一字不差的那一段是 `installed` 的 `subagent_prompt`（`title` 是类型名，`detail` 是文件路径），它也是一个常驻来源（`subagent-type:<名字>`）；找不到这样的文件时，整份系统提示词的作者是 `unknown`，因为说不出哪些字是谁的。
@@ -1270,6 +1270,7 @@ agent 在回复里引用它电脑上的文件时，页面可以把路径变成�
 - 页面按消息的文字来放（`said` 是那条消息的开头，最多 200 个字符，`cut` 说明是不是截过），从最后一条往前数（`messages` 是上下文里这个人的消息数）：agent 把很长的对话压缩以后，前面的消息已经不在上下文里；换了会话接着聊（3.11），新会话的上下文也是从中间开始的。`first` 是上下文里第一条消息的开头，`turn: 0` 的接缝放在它上面。
 - `parts`：按作者和类型合计，顺序是它们第一次出现的顺序。`flagged`、`worst`、`firstFlagged`：规则有发现的项数、其中最重的级别、第一个这样的项。`ids` 就是 `_webacp/context` 里的 `id`。回答里带同样的 `sources` 计数。
 - 应用的页面也能问：它拿到的是作者、类型和大小，原文仍按上面"页面能读多少"。
+- 对话启动过子代理时，回答里也有 `subagents`，和 `_webacp/context` 里的一样。子代理拿到的内容不在任何一个接缝里：它从来没有进过这个对话的上下文。页面按 `call` 找到自己显示的那次工具调用，在那里说这里另外开始了一段对话、里面有多少、规则有没有发现。
 
 **找一段话。** `_webacp/context/search {sessionId, request?, query}` 在每一项的原文里找 `query`（2 到 200 个字符，不分大小写），回答 `{request, hits, items, matches, unread}`：`hits` 是有这段话的项（最多 200 个，字段同列表里的一项），各加 `count`（出现几次）、`places`（前 50 处的 `[start, end]`，UTF-16 单位）和 `around`（第一处连同前后文，压成一行：`{text, start, end, before, after}`）；`items`、`matches` 是总共多少项、多少处。不能读全部原文的页面只在它能读的项里找，`unread` 是因此没找的项数。加密的项不找。
 

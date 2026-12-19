@@ -254,7 +254,7 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 	// Where the model was given something this chat does not show (./seams.ts): read on the
 	// computer when the conversation is shown and after each turn, drawn under the message it
 	// came with. The module comes with the first reading; before it there are no lines.
-	let seams: { placed: import('../../../clients/ts/context.ts').PlacedSeams; views: typeof import('./seams.ts') } | null = null;
+	let seams: { placed: import('../../../clients/ts/context.ts').PlacedSeams; started: Map<string, import('../../../clients/ts/context.ts').SubagentBrief>; views: typeof import('./seams.ts') } | null = null;
 	/** The lines on screen, by what says one seam from another. */
 	const seamLines = new Map<string, HTMLElement>();
 	let seamsFor = '';
@@ -268,7 +268,7 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 		if (!session || !can || busy || (!ended && seamsFor === session)) return;
 		seamsFor = session;
 		void import('./seams.ts')
-			.then(async (views) => ({ views, placed: await views.readPlaced(c, session) }))
+			.then(async (views) => ({ views, ...(await views.readPlaced(c, session)) }))
 			.then(
 				(read) => {
 					if (c.conversationId.peek() !== session) return;
@@ -301,6 +301,21 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 			}
 			return el;
 		};
+		// Under a tool call that started a subagent: what that one was given, which no seam holds.
+		const startedBy = (calls: readonly Item[]): HTMLElement[] =>
+			calls.flatMap((call) => {
+				const one = seams && call.kind === 'tool' ? seams.started.get(call.callId) : undefined;
+				if (!one?.requests) return [];
+				const key = seams!.views.startedKey(one);
+				lines.add(key);
+				let el = seamLines.get(key);
+				if (!el) {
+					el = seams!.views.startedLine(ctx, one);
+					seamLines.set(key, el);
+					created.push(el);
+				}
+				return [el];
+			});
 		const busy = c.busy.peek();
 		const start = earlierStart ?? windowStart(items, limit, first);
 		first = items[start] && { id: items[start]!.id, at: start };
@@ -331,7 +346,7 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 				} else {
 					entry.view.update(row, live);
 				}
-				nodes.push(entry.view.el);
+				nodes.push(entry.view.el, ...startedBy(row.steps));
 				continue;
 			}
 			const item = row.item;
@@ -354,7 +369,7 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 			}
 			const at = seams && item.kind === 'user' ? (said.get(item.id) ?? -1) : -1;
 			if (seams?.placed.start && at === seams.placed.startAt) nodes.push(line(seams.placed.start, at > 0));
-			nodes.push(entry.view.el);
+			nodes.push(entry.view.el, ...startedBy([item]));
 			if (seams && at >= 0) for (const seam of seams.placed.under.get(at) ?? []) nodes.push(line(seam));
 		}
 		if (seams && !busy) for (const seam of seams.placed.loose) nodes.push(line(seam));

@@ -2634,6 +2634,8 @@ fn what_a_subagent_was_given_is_an_account_of_its_own() {
         brief["review"].as_u64().unwrap() + brief["danger"].as_u64().unwrap(),
         1
     );
+    // The call that started it: what a chat finds its own tool call by.
+    assert_eq!(brief["call"], "t9");
     // Asked again, it is the same (kept, the file being the same).
     assert_eq!(api::subagent_brief(&told, one, &asker), brief);
 

@@ -40,7 +40,8 @@
 	import FileCard from '../files/FileCard.svelte';
 	import FileViewer from '../files/FileViewer.svelte';
 	import Seam from '../context/ContextSeam.svelte';
-	import type { ContextSeam, PlacedSeams } from '../../../../../clients/ts/context.ts';
+	import Started from '../context/ContextStarted.svelte';
+	import type { ContextSeam, PlacedSeams, SubagentBrief } from '../../../../../clients/ts/context.ts';
 
 	let {
 		chat,
@@ -48,7 +49,9 @@
 		checkNotice,
 		onreuse,
 		seams = null,
-		onseam
+		onseam,
+		started = null,
+		onsubagent
 	}: {
 		chat: Chat;
 		starting: boolean;
@@ -57,6 +60,10 @@
 		/** Where the model was given something this chat does not show, by the person's messages. */
 		seams?: PlacedSeams | null;
 		onseam?: (seam: ContextSeam) => void;
+		/** The subagents the conversation started, by the tool call that started each: what one
+		 * was given is in no seam, so the call says it. */
+		started?: Map<string, SubagentBrief> | null;
+		onsubagent?: (one: SubagentBrief) => void;
 	} = $props();
 	// Each of the person's messages by its place among them: what seams are placed by.
 	const userPlace = $derived(new Map(chat.items.filter((item) => item.kind === 'user').map((item, at) => [item.id, at])));
@@ -404,6 +411,13 @@
 						</div>
 					{/if}
 				</div>
+				<!-- Under the group whether it is open or not: a folded call still started what it started. -->
+				{#if started && onsubagent}
+					{#each row.tools as toolItem (toolItem.id)}
+						{@const one = started.get(toolItem.callId)}
+						{#if one?.requests}<Started {one} still={seen.quiet} onopen={onsubagent} />{/if}
+					{/each}
+				{/if}
 			{:else}
 			{@const item = row.item}
 			{@const i = row.idx}
@@ -493,7 +507,9 @@
 			{:else if item.kind === 'thought'}
 				<Thought text={item.text} started={item.started} ended={item.ended} />
 			{:else if item.kind === 'tool'}
+				{@const one = onsubagent ? started?.get(item.callId) : undefined}
 				<ToolRow tool={item} />
+				{#if one?.requests && onsubagent}<Started {one} still={seen.quiet} onopen={onsubagent} />{/if}
 			{:else if item.kind === 'permission'}
 				<div in:rise|global={{ on: !seen.quiet }}><PermissionCard {item} agent={chat.agentName || 'Agent'} onanswer={(id) => chat.answer(item, id)} /></div>
 			{:else if item.kind === 'plan'}

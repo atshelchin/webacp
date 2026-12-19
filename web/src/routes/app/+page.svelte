@@ -138,6 +138,9 @@
 	let contextSeams = $state<{ session: string; told: import('../../../../clients/ts/context.ts').ContextSeams; placed: import('../../../../clients/ts/context.ts').PlacedSeams } | null>(null);
 	/** What the inspector opens on: the items of the seam the person picked. */
 	let contextFocus = $state<import('../../../../clients/ts/context.ts').ContextSeam | null>(null);
+	/** Or the subagent whose call they picked: its own account. */
+	let contextSubagent = $state<import('../../../../clients/ts/context.ts').Subagent | null>(null);
+	let contextStarted = $state<Map<string, import('../../../../clients/ts/context.ts').SubagentBrief> | null>(null);
 	let contextWasBusy = false;
 	let contextRead = '';
 	// The person marked sources in the inspector: what a seam flags may differ, so the seams are asked again
@@ -153,6 +156,8 @@
 		if (contextSeams && contextSeams.session !== session) {
 			contextSeams = null;
 			contextFocus = null;
+			contextStarted = null;
+			contextSubagent = null;
 		}
 		// Once for a conversation that is shown, then when a turn of it ends.
 		const first = ready && !busy && contextRead !== session;
@@ -161,12 +166,13 @@
 			contextRead = session;
 			contextMarked = contextMarks;
 			void import('../../../../clients/ts/context.ts')
-				.then(async ({ readSeams, placeSeams, toLookAt }) => {
+				.then(async ({ readSeams, placeSeams, startedBy, toLookAt }) => {
 					const told = await readSeams((method, params) => conn!.request(method, params), session);
 					if (chat.conversation !== session) return;
 					contextSince = toLookAt(told.sources);
 					const said = chat.items.filter((item) => item.kind === 'user').map((item) => item.text ?? '');
 					contextSeams = { session, told, placed: placeSeams(told, said) };
+					contextStarted = startedBy(told.subagents);
 				})
 				// A device that does not tell seams yet still says how its sources stand.
 				.catch(() =>
@@ -475,7 +481,7 @@
 				{#await import('#lib/demo/render/Thread.svelte')}
 					<div class="center" role="status">{t.workspace.loadingThread}</div>
 				{:then view}
-					<view.default {chat} {starting} {checkNotice} seams={contextSeams?.placed ?? null} onseam={(seam) => ((contextFocus = seam), (contextOpen = true), (toolsOpen = false))} onreuse={(text) => { if (chat.voiceMode) void chat.setVoiceMode(false); queueMicrotask(() => composer?.fill(text)); }} />
+					<view.default {chat} {starting} {checkNotice} seams={contextSeams?.placed ?? null} onseam={(seam) => ((contextSubagent = null), (contextFocus = seam), (contextOpen = true), (toolsOpen = false))} started={contextStarted} onsubagent={(one) => ((contextFocus = null), (contextSubagent = one), (contextOpen = true), (toolsOpen = false))} onreuse={(text) => { if (chat.voiceMode) void chat.setVoiceMode(false); queueMicrotask(() => composer?.fill(text)); }} />
 				{:catch}
 					<div class="center" role="alert">
 						<p>{t.workspace.loadError}</p>
@@ -518,7 +524,7 @@
 		{#await import('#lib/demo/context/ContextPanel.svelte')}
 			<aside class="panel" role="status">{t.context.loading}</aside>
 		{:then context}
-			<context.default {chat} bind:focus={contextFocus} onclose={() => ((contextOpen = false), (contextFocus = null))} onsince={(n) => (contextSince = n)} onmarked={() => chat.conversation && contextMarks++} />
+			<context.default {chat} bind:focus={contextFocus} bind:subagent={contextSubagent} onclose={() => ((contextOpen = false), (contextFocus = null), (contextSubagent = null))} onsince={(n) => (contextSince = n)} onmarked={() => chat.conversation && contextMarks++} />
 		{:catch}
 			<aside class="panel" role="alert">{t.workspace.toolsError} <button type="button" onclick={() => (contextOpen = false)}>{t.workspace.close}</button></aside>
 		{/await}

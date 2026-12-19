@@ -60,8 +60,9 @@ const CONSOLE = 'https://webacp.dev/app';
 
 let open: ReturnType<typeof modal> | null = null;
 
-/** `focus`: a place the person picked in the conversation (./seams.ts): what came in there is listed first. */
-export function openInspector(ctx: Ctx, focus?: ContextSeam): void {
+/** `focus`: a place the person picked in the conversation (./seams.ts): what came in there is listed first.
+ * `started`: a subagent they picked there, at the call that started it: its own account is shown. */
+export function openInspector(ctx: Ctx, focus?: ContextSeam, started?: Subagent): void {
 	if (open) return;
 	const { s, hub } = ctx;
 	const conversation = hub.current.peek();
@@ -96,7 +97,7 @@ export function openInspector(ctx: Ctx, focus?: ContextSeam): void {
 			},
 		);
 	};
-	load();
+	load(started);
 }
 
 function backButton(label: string, back: () => void): HTMLElement {

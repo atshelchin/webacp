@@ -4,20 +4,49 @@
 // and drawn as a quiet line under the message it came with. The line opens
 // the context summary (./inspect.ts) on what came in there.
 //
+// A subagent the conversation started is in no seam: nothing of what it was
+// given is in this conversation's context. The call that started it says so,
+// with a line of its own that opens the summary on that subagent.
+//
 // Loaded after the first turn, with the shared reading side
 // (clients/ts/context.ts): neither is part of the first load.
-import { type Author, type ContextSeam, type PlacedSeams, placeSeams, readSeams, seamAuthors, shortCount } from '../../../clients/ts/context.ts';
+import { type Author, type ContextSeam, type PlacedSeams, placeSeams, readSeams, seamAuthors, shortCount, startedBy, type SubagentBrief } from '../../../clients/ts/context.ts';
 import type { Conversation } from '../chat/types.ts';
 import { t } from '../i18n/i18n.ts';
 import type { Ctx } from './context.ts';
 import { h } from './dom.ts';
 import '../i18n/i18n-more.ts';
 
-/** The seams of `session`, placed against the person's messages as `c` lists them. */
-export async function readPlaced(c: Conversation, session: string): Promise<PlacedSeams> {
+/** The seams of `session`, placed against the person's messages as `c` lists them, and
+ * the subagents it started, by the tool call that started each. */
+export async function readPlaced(c: Conversation, session: string): Promise<{ placed: PlacedSeams; started: Map<string, SubagentBrief> }> {
 	const told = await readSeams((method, params) => c.askContext(method, params), session);
 	const said = c.items.peek().flatMap((item) => (item.kind === 'user' ? [item.text] : []));
-	return placeSeams(told, said);
+	return { placed: placeSeams(told, said), started: startedBy(told.subagents) };
+}
+
+/** What says one subagent's line from another: one read again that is the same keeps its line. */
+export const startedKey = (one: SubagentBrief): string => `s:${one.id}:${one.items ?? 0}:${one.tokens ?? 0}:${one.review ?? 0}:${one.danger ?? 0}`;
+
+/** Under the tool call that started a subagent: how much it was given that this chat does
+ * not show, and whether a rule found something in it. */
+export function startedLine(ctx: Ctx, one: SubagentBrief): HTMLElement {
+	const { s } = ctx;
+	const items = one.items ?? 0;
+	const flagged = (one.review ?? 0) + (one.danger ?? 0);
+	const words = h('span', 'c-seam-words', h('span', 'c-seam-lead', t(items === 1 ? s.seamStartedOne : s.seamStarted, { type: one.type, n: items })));
+	words.append(h('span', 'c-seam-size', `${shortCount(one.tokens ?? 0)} ${s.inspectTokens}`));
+	if (flagged) {
+		const flag = h('span', 'c-inspect-flag', t(s.inspectFlagged, { n: flagged }));
+		flag.dataset.level = one.danger ? 'danger' : 'review';
+		words.append(flag);
+	}
+	const line = h('button', 'c-seam c-seam-started', words);
+	line.type = 'button';
+	line.title = s.seamStartedOpen;
+	if (flagged) line.dataset.level = one.danger ? 'danger' : 'review';
+	line.addEventListener('click', () => void import('./inspect.ts').then((view) => view.openInspector(ctx, undefined, one)));
+	return line;
 }
 
 /** What says one seam from another: a seam read again that is the same keeps its line. */

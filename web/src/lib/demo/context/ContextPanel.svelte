@@ -62,7 +62,8 @@
 		onclose,
 		onsince,
 		onmarked,
-		focus = $bindable(null)
+		focus = $bindable(null),
+		subagent = $bindable(null)
 	}: {
 		chat: Chat;
 		onclose: () => void;
@@ -71,6 +72,9 @@
 		onmarked?: () => void;
 		/** A place in the conversation the person picked there: only what came in at it is listed. */
 		focus?: ContextSeam | null;
+		/** A subagent the person picked in the conversation, at the call that started it: its
+		 * own account is looked at. Taken once (set back to `null`). */
+		subagent?: Subagent | null;
 	} = $props();
 	const t = $derived(ui($lang).context);
 
@@ -232,6 +236,16 @@
 		query = '';
 		at = undefined;
 		closeDetail();
+	});
+	// A subagent picked in the conversation: what it was given, from the top.
+	$effect(() => {
+		if (!subagent) return;
+		const one = subagent;
+		subagent = null;
+		focus = null;
+		elsewhere = null;
+		browsing = false;
+		enter(one);
 	});
 	// Words typed: looked for on the computer, a moment after the last key.
 	let searches = 0;

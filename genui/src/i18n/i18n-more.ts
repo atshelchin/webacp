@@ -555,6 +555,9 @@ const more = {
 	inspectState_unreviewed: 'Not looked at',
 	// ---- seams in the thread (chat-ui/seams.ts)
 	seamOpen: 'See what the model was given here',
+	seamStarted: 'A subagent ({type}) began here. It was given {n} things this chat does not show',
+	seamStartedOne: 'A subagent ({type}) began here. It was given 1 thing this chat does not show',
+	seamStartedOpen: 'See what this subagent was given',
 	seamStart: 'Before your first message, the model was given {n} things this chat does not show',
 	seamStartOne: 'Before your first message, the model was given 1 thing this chat does not show',
 	seamStartLater: 'The model\'s context starts again here. Before this message it was given {n} things this chat does not show',
