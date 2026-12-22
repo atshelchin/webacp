@@ -670,7 +670,7 @@ export async function readContextTexts(
 	at?: number,
 	where?: Elsewhere,
 	progress?: (read: number, total: number) => void,
-): Promise<ContextSummary & { items: ContextItemKept[] }> {
+): Promise<Omit<ContextSummary, 'items'> & { items: ContextItemKept[] }> {
 	const params: Record<string, unknown> = { ...scoped(sessionId, at, where), limit: PAGE, texts: true };
 	const first = await request('_webacp/context', params);
 	if (!Array.isArray(first?.items)) throw new Error('Invalid context');

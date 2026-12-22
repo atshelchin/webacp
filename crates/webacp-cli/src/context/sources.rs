@@ -625,6 +625,7 @@ impl Reviewed {
 
     fn write(&self, book: &Book) -> std::io::Result<()> {
         let bytes = serde_json::to_vec_pretty(book)?;
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut options = std::fs::OpenOptions::new();
         // Its texts are the person's own files: for them only.
         #[cfg(unix)]

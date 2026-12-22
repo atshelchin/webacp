@@ -1283,6 +1283,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // The harness speaks to the device over a Unix socket.
+    #[cfg(unix)]
     #[tokio::test]
     async fn channel_uploads_extracts_docs_and_routes_protected_app_api() {
         let device = super::super::harness::Device::new("docs-and-api");
