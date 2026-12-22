@@ -398,6 +398,19 @@ describe('pickers', () => {
 	});
 });
 
+test('the computer is at the relay but not ready to answer yet (webacp just started): tried again by itself, nothing said to have failed', async () => {
+	const t = await setup({ page: { timing: { handshake: 60, backoff: () => 30 } } });
+	stops.push(() => t.hub.stop());
+	t.world.latency = 100; // every answer comes after the page has stopped waiting
+	await t.hub.start();
+	const c = t.hub.current.peek() as ConversationImpl;
+	await until(() => t.world.conns.length >= 2, 'a second try');
+	t.world.latency = 0;
+	await until(() => c.phase.peek() === 'ready', 'ready', 5000);
+	expect(c.items.peek()).toEqual([]);
+	expect(t.world.conns.every((x) => x.frames.every((f) => f.includes('_webacp/e2e')))).toBe(true);
+});
+
 describe('more pickers', () => {
 	test('the app folder: made on first use and used; the list of recorded conversations reloaded', async () => {
 		const { c, hub } = await ready();

@@ -26,7 +26,7 @@ export interface ConnectionOptions {
 	 * device refuses). */
 	e2e: { signingKey: CryptoKey; device: string; devicePub: string; account?: { grant: AccountGrant | null; label: string; send: boolean; onAccepted?(withGrant: boolean): void } };
 	socket?: WebSocketFactory;
-	/** How long the device has to answer an encryption offer. */
+	/** How long the device has to answer an encryption offer; then the connection is lost (1006), to be tried again. */
 	handshakeTimeout?: number;
 	/** `online` comes after the handshake when encrypting; `closed` with the close code and reason. */
 	onStatus(status: ConnectionStatus, detail?: { code: number; reason: string }): void;
@@ -186,6 +186,7 @@ export class WebAcpConnection {
 		this.#hold();
 		this.#session = null;
 		let timer: ReturnType<typeof setTimeout> | undefined;
+		let late = false;
 		let done = () => {};
 		const handshaking = new Promise<void>((resolve) => (done = resolve));
 		this.#handshaking = handshaking;
@@ -201,7 +202,10 @@ export class WebAcpConnection {
 					resolve(params);
 					return handshaking;
 				};
-				timer = setTimeout(() => reject(new Error('the device did not answer the encryption offer')), this.#opts.handshakeTimeout ?? 10_000);
+				timer = setTimeout(() => {
+					late = true;
+					reject(new Error('the device did not answer the encryption offer'));
+				}, this.#opts.handshakeTimeout ?? 10_000);
 			});
 			this.#sendPlain({ jsonrpc: '2.0', method: '_webacp/e2e/offer', params: offer.params });
 			const session = await finishOffer(offer, await accepted, e2e.device, e2e.devicePub);
@@ -213,7 +217,9 @@ export class WebAcpConnection {
 			account?.onAccepted?.(withGrant);
 			this.#opts.onStatus('online');
 		} catch (error) {
-			if (attempt === this.#handshakes) this.#end(CLOSE_E2E_FAILED, `End-to-end encryption failed: ${errorText(error)}`);
+			// No answer yet is no wrong answer: webacp is at the relay before it can serve (it reads the login shell's
+			// environment first, seconds on a busy computer). A lost connection then, to try again; never plaintext.
+			if (attempt === this.#handshakes) this.#end(late ? 1006 : CLOSE_E2E_FAILED, late ? errorText(error) : `End-to-end encryption failed: ${errorText(error)}`);
 		} finally {
 			clearTimeout(timer);
 			done();

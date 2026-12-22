@@ -321,11 +321,11 @@ describe('end to end (§2.5)', () => {
 		expect(log.notes).toEqual([]);
 	});
 
-	test('no answer to the offer: encryption failed, never plaintext', async () => {
+	test('no answer to the offer: a lost connection, to try again (the device may still be starting), never plaintext', async () => {
 		const { socket, log, status, online } = await open({ e2e: true, handshakeTimeout: 30, answerOffers: false });
 		await online();
 		await until(() => status() === 'closed');
-		expect(log.statuses.at(-1)![1]).toMatchObject({ code: CLOSE_E2E_FAILED, reason: 'End-to-end encryption failed: the device did not answer the encryption offer' });
+		expect(log.statuses.at(-1)![1]).toEqual({ code: 1006, reason: 'the device did not answer the encryption offer' });
 		expect(socket.frames.length).toBe(1);
 	});
 
