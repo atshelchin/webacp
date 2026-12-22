@@ -228,7 +228,7 @@
 	<nav class="history" aria-label={t.navLabel}>
 		{#if showLoop}
 			<button type="button" class="group group-toggle" aria-expanded={loopOpen} onclick={toggleLoop}>
-				<span class="chev" class:open={loopOpen}><Icon name="chevron-right" size={12} /></span>
+				<span class="chev" class:turned={loopOpen}><Icon name="chevron-right" size={12} /></span>
 				<span class="group-name">{t.goalsGroup}</span>
 				{#if chat.s.loopWarning}<span class="warn-dot" title={chat.s.loopWarning}></span>{/if}
 				{#if needs}<span class="needs" title={t.needsYou(needs)}>{needs}</span>{/if}
@@ -619,7 +619,7 @@
 		display: inline-flex;
 		transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 	}
-	.chev.open {
+	.chev.turned {
 		transform: rotate(90deg);
 	}
 	@media (prefers-reduced-motion: reduce) {

@@ -138,23 +138,24 @@ try {
 
 	// Change only the body after the person has opened the proposal. The
 	// rejected decision must not apply to the refreshed contents.
-	const review = page.locator('summary').filter({ hasText: 'Weekly plan' });
-	const panel = page.locator('details.proposal').filter({ has: review });
+	await page.getByRole('button', { name: 'Goals & proposals' }).click(); // the group is closed until the person opens it
+	const review = page.locator('button.proposal').filter({ hasText: 'Weekly plan' });
+	const panel = page.getByRole('dialog', { name: 'Weekly plan' });
 	await review.waitFor();
-	check(await panel.locator('button').count() === 0 && !(await panel.textContent()).includes('Status: unchanged'),
-		'a collapsed review mounts neither the proposal body nor the decision buttons');
+	check(await panel.count() === 0 && !(await page.locator('nav.history').textContent()).includes('Three sessions'),
+		'a proposal not opened mounts neither its body nor the decision buttons');
 	await review.press('Enter');
-	await page.getByText(/Changes: Three sessions/).first().waitFor();
+	await panel.getByText(/Three sessions/).first().waitFor();
 	const edited = original.replace('Three', 'Seven');
 	fs.writeFileSync(proposal, edited);
-	await page.getByRole('button', { name: 'Approve', exact: true }).click();
+	await panel.getByRole('button', { name: 'Approve', exact: true }).click();
 	await page.getByText(/This proposal changed/).first().waitFor();
-	await panel.locator('button').first().waitFor({ state: 'detached' });
-	check(!(await panel.evaluate((el) => el.open)), 'an edit requires reopening the proposal before answering');
+	await panel.waitFor({ state: 'detached' });
+	check(true, 'an edit requires reopening the proposal before answering');
 	check(fs.readFileSync(proposal, 'utf8') === edited, 'a stale decision leaves the new text intact and closes the old review');
 	await review.press('Enter');
-	await page.getByText(/Changes: Seven sessions/).first().waitFor();
-	await page.getByRole('button', { name: 'Decline', exact: true }).click();
+	await panel.getByText(/Seven sessions/).first().waitFor();
+	await panel.getByRole('button', { name: 'Decline', exact: true }).click();
 	await review.waitFor({ state: 'detached' });
 	const saved = fs.readFileSync(proposal, 'utf8');
 	check(saved.includes('Status: declined (') && saved.endsWith(edited.slice(edited.indexOf('Changes:'))),
