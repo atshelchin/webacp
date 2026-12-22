@@ -21,6 +21,8 @@ const LATEST = '0.3.6';
 const SELF_UPDATE = '0.1.2';
 /** Computers this page has sent its coaching to (`_webacp/workspace/setup`). */
 const coached = new Set<string>();
+/** What the running agent says and does: in order with the conversation, so held while that is being completed. */
+const OF_THE_AGENT = new Set(['session/update', '_webacp/answered', '_webacp/permission_expired', '_webacp/tools/cancel', '_webacp/turn_ended', '_webacp/agent_exited']);
 
 export class Connection extends ChatPart {
 	/** A conversation named in the address (`#c=…`), opened once the device's
@@ -184,37 +186,48 @@ export class Connection extends ChatPart {
 			},
 			onRequest: (method, params, id) => {
 				if (chat.conn !== mine) return Promise.reject(new RpcError(-32000, 'Connection closed'));
-				if (method === 'session/request_permission') return chat.permissions.request(params, id);
-				if (method === '_webacp/tools/call') return chat.pageTools.run(params.name, params.arguments, id);
-				return Promise.reject(new RpcError(-32601, `${method} is not handled by this page`));
+				const permission = method === 'session/request_permission';
+				if (!permission && method !== '_webacp/tools/call') return Promise.reject(new RpcError(-32601, `${method} is not handled by this page`));
+				return new Promise((resolve, reject) => {
+					const run = () => void (permission ? chat.permissions.request(params, id) : chat.pageTools.run(params.name, params.arguments, id)).then(resolve, reject);
+					if (!chat.lifecycle.hold(run, permission ? { permission: { id, callId: params.toolCall?.toolCallId } } : {})) run();
+				});
 			},
 			onNotification: (method, params) => {
 				if (chat.conn !== mine) return;
-				if (method === 'session/update') {
-					if (chat.phase === 'idle') return;
-					if (params?.sessionId && chat.sessionId && params.sessionId !== chat.sessionId) return;
-					chat.turns.onUpdate(params.update);
-				} else if (method === '_webacp/answered') chat.permissions.expire(params.id, params.from ? 'Answered on another page' : 'Cancelled');
-				else if (method === '_webacp/permission_expired') chat.permissions.expire(params.id);
-				else if (method === '_webacp/tools/cancel') chat.pageTools.cancelCall(params.id);
-				else if (method === '_webacp/speech/progress') chat.speechInstalls = { ...chat.speechInstalls, ...chat.speech.installsFrom([{ done: params.done ?? 0, total: params.total ?? 0, lang: params.lang ?? '' }]) };
-				else if (method.startsWith('_webacp/speech/')) chat.speech.notify(method, params);
-				else if (method.startsWith('_webacp/voice/')) chat.speech.onVoiceEvent(method, params);
-				else if (method === '_webacp/manage/terminal/output') chat.manage.onTerminalOutput(params?.term, params?.data);
-				else if (method === '_webacp/manage/terminal/exit') chat.manage.onTerminalExit(params?.term, params?.code ?? null);
-				else if (method === '_webacp/agent_exited') {
-					chat.phase = 'idle';
-					chat.busy = false;
-					chat.permissions.drop();
-					const tail = (params.stderr ?? []).slice(-3).join('\n');
-					chat.notice(`${params.agent} exited (code ${params.code ?? '?'})${tail ? `\n${tail}` : ''}`, 'error');
-				}
+				const run = () => this.#notified(method, params);
+				const held = OF_THE_AGENT.has(method) && chat.lifecycle.hold(run, method === 'session/update' ? { update: params?.update, session: params?.sessionId } : {});
+				if (!held) run();
 			}
 		});
 		chat.conn = mine;
 		// The file viewer, when it is inside this page, reads through this connection (lib/files/link.ts).
 		this.#reader = connectionReader(target.id, (method, params) => mine.request(method, params));
 		(window as any).webacpFiles = this.#reader;
+	}
+
+	#notified(method: string, params: any) {
+		const chat = this.chat;
+		if (method === 'session/update') {
+			if (chat.phase === 'idle') return;
+			if (params?.sessionId && chat.sessionId && params.sessionId !== chat.sessionId) return;
+			chat.turns.onUpdate(params.update);
+		} else if (method === '_webacp/answered') chat.permissions.expire(params.id, params.from ? 'Answered on another page' : 'Cancelled');
+		else if (method === '_webacp/permission_expired') chat.permissions.expire(params.id);
+		else if (method === '_webacp/tools/cancel') chat.pageTools.cancelCall(params.id);
+		else if (method === '_webacp/speech/progress') chat.speechInstalls = { ...chat.speechInstalls, ...chat.speech.installsFrom([{ done: params.done ?? 0, total: params.total ?? 0, lang: params.lang ?? '' }]) };
+		else if (method.startsWith('_webacp/speech/')) chat.speech.notify(method, params);
+		else if (method.startsWith('_webacp/voice/')) chat.speech.onVoiceEvent(method, params);
+		else if (method === '_webacp/manage/terminal/output') chat.manage.onTerminalOutput(params?.term, params?.data);
+		else if (method === '_webacp/manage/terminal/exit') chat.manage.onTerminalExit(params?.term, params?.code ?? null);
+		else if (method === '_webacp/turn_ended') chat.turns.turnEnded(params);
+		else if (method === '_webacp/agent_exited') {
+			chat.phase = 'idle';
+			chat.turns.joined(null); // no turn is going on
+			chat.permissions.drop();
+			const tail = (params.stderr ?? []).slice(-3).join('\n');
+			chat.notice(`${params.agent} exited (code ${params.code ?? '?'})${tail ? `\n${tail}` : ''}`, 'error');
+		}
 	}
 
 	async waitOnline() {
@@ -252,8 +265,19 @@ export class Connection extends ChatPart {
 				const lost = this.#lost;
 				this.#lost = '';
 				const parked = loaded.parked?.find((p) => p.sessions.includes(lost));
-				if (parked) chat.resume(parked, true);
-				else if (chat.items.length) chat.notice(ui(get(lang)).notices.agentEndedMeanwhile(loaded.name), 'info');
+				const ended = () => void (chat.items.length && chat.notice(ui(get(lang)).notices.agentEndedMeanwhile(loaded.name), 'info'));
+				// Joined again (0.11 on), the conversation is completed from the computer's record; an older
+				// computer gives only what the agent said after the page was gone.
+				if (loaded.features?.includes('terminals')) {
+					const { generation } = chat;
+					void chat.lifecycle.rejoin(lost, browserLabel()).then((outcome) => {
+						if (chat.generation !== generation) return;
+						if (outcome === 'gone') ended();
+						// Gone again before it was done: the next connection takes it back.
+						else if (outcome === 'dropped' && !chat.sessionId) this.#lost = lost;
+					});
+				} else if (parked) chat.resume(parked, true);
+				else ended();
 			}
 			if (!this.openTarget) {
 				await chat.keeping.restoreLast(loaded);

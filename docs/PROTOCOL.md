@@ -587,6 +587,7 @@ agent 调用你注册的工具时，设备会向浏览器发一个**请求**。�
 - 等待续接的 agent **不占**同时运行的名额（第 6 节）；每台设备默认最多保留 8 个（`max_parked`，1 到 64，`limits.maxParked`），再多就结束最早的那个。
 - 页面可以同时开几条连接、各跑一个对话（0.3.6 起）。所以一条连接 `initialize` 新 agent 时，设备**不再**结束这把密钥留下的其他 agent：它们可能属于另一个还没来得及续接的对话。不要它们了，就在 `initialize` 里带 `_meta.webacp.endParked: true`；否则它们到时（`limits.parkSeconds`）自己结束。
 - 缓存的消息里可能有对旧连接上请求的回答。所以请求 id 在多次连接之间不要重复，比如用时间戳做起点递增。认不出的 id 直接忽略即可。
+- **断线那一刻还在路上的消息不在缓存里。** 协议没有“已收到”的回执，设备只缓存它知道页面离开之后 agent 说的话，所以续接以后可能缺一段回复或一个工具的结果。0.11 起应改用 `_webacp/attach` 回来，从记录重画对话的末尾（3.13）：不缺也不重。更早的设备上，等这一轮结束后读一遍记录（`_webacp/conversations/read`，3.11）。
 - 如果 agent 已经结束（超过保留时间、进程退出、缓存满了、设备重启或更新过），换用 ACP 的标准做法：`initialize` 之后用 `session/load {sessionId, cwd, mcpServers}` 恢复会话，前提是 agent 支持 `loadSession`（Claude Code 和 Codex 都支持）。
 - 同一个应用开在多个浏览器标签页时，每个标签页是自己的连接、自己的对话。那张 `parked` 表按整把密钥共享，几个标签页看到的是同一份：**不要**按 sessionId 去认领它，否则会接走别的标签页留下的 agent（0.11 起：可以按 sessionId `_webacp/attach`：几个标签页一起用这个 agent，谁也不会被接走，3.13）。页面要从记录恢复就直接 `session/load` 或读 `_webacp/conversations`，agent 重新起；也不要发 `endParked`，那会结束这把密钥下所有标签页的 agent。这条是页面行为的建议，协议本身不变。
 

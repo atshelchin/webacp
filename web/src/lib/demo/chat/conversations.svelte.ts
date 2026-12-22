@@ -7,9 +7,10 @@
 import { get } from 'svelte/store';
 import { lang, ui } from '../../i18n.ts';
 import type { Attachment } from '../files/files.ts';
+import { catchUp } from './catch-up.ts';
 import { dropTranscript } from './transcripts.ts';
 import type { SyncState } from './history-sync.ts';
-import type { HistoryEntry, Recorded, SentAttachment } from './types.ts';
+import type { HistoryEntry, Item, Recorded, SentAttachment } from './types.ts';
 import { ChatPart, loadJson, message, nextId, recordFile, said } from './util.ts';
 
 /** Text blocks the page adds to a prompt, not written by the person. */
@@ -190,55 +191,105 @@ export class Conversations extends ChatPart {
 		try {
 			for (const { entries, first } of pages) {
 				if (first) chat.turns.startSegment();
-				for (const { from, msg } of entries) {
-					if (from === 'page' && msg?.method === 'session/prompt') {
-						const blocks: any[] = msg.params?.prompt ?? [];
-						const texts: string[] = [];
-						const files: SentAttachment[] = [];
-						for (const b of blocks) {
-							if (b?.type === 'text' && typeof b.text === 'string') {
-								const rawText = b.text as string;
-								if (PAGE_NOTE.test(rawText)) continue;
-								const savedMatch = /^\[Attached file ([^\n(]{1,300}) \(([^,\n]{1,120}), (\d+) bytes\), saved (?:on this computer )?at ([^\n\]]{1,1000})\]$/.exec(rawText);
-								if (savedMatch) {
-									files.push({ name: savedMatch[1]!, kind: 'other', mime: savedMatch[2]!, size: Number(savedMatch[3]), path: savedMatch[4]! });
-									continue;
-								}
-								const textMatch = /^Attached file ([^\n]{1,300}):\n\n([\s\S]*)$/.exec(rawText);
-								if (textMatch) {
-									files.push({ name: textMatch[1]!, kind: 'text', text: textMatch[2]! });
-									continue;
-								}
-								texts.push(rawText);
-							} else if (b?.type === 'image') {
-								const src = typeof b.data === 'string' && typeof b.mimeType === 'string' ? `data:${b.mimeType};base64,${b.data}` : undefined;
-								files.push({ name: b.type, kind: 'image', ...(src ? { src } : {}) });
-							} else if (b?.type === 'resource' && b.resource) {
-								const uri = typeof b.resource.uri === 'string' ? b.resource.uri : '';
-								let name = uri.split('/').pop() ?? 'file';
-								try { name = decodeURIComponent(name); } catch { /* ignore */ }
-								if (typeof b.resource.text === 'string') {
-									files.push({ name, kind: 'text', mime: b.resource.mimeType, text: b.resource.text });
-								} else {
-									files.push({ name, kind: 'other', mime: b.resource.mimeType });
-								}
-							} else if (b?.type) {
-								files.push({ name: b.type, kind: 'other' as Attachment['kind'] });
-							}
-						}
-						const text = texts.join('\n\n');
-						chat.turns.closeThought();
-						chat.items.push({ kind: 'user', id: nextId(), text, ...(files.length ? { attachments: files } : {}) });
-					} else if (from === 'agent' && msg?.method === 'session/update') {
-						const u = msg.params?.update ?? {};
-						if (u.sessionUpdate !== 'current_mode_update' && u.sessionUpdate !== 'config_option_update') chat.turns.onUpdate(u);
-					}
-				}
+				this.#draw(entries);
 			}
 			chat.turns.closeThought();
 		} finally {
 			chat.replay = null;
 		}
 		return true;
+	}
+
+	/** A record's entries as rows at the end of the conversation (`chat.replay` is set meanwhile). */
+	#draw(entries: any[]) {
+		const chat = this.chat;
+		for (const { from, msg } of entries) {
+			if (from === 'page' && msg?.method === 'session/prompt') {
+				const blocks: any[] = msg.params?.prompt ?? [];
+				const texts: string[] = [];
+				const files: SentAttachment[] = [];
+				for (const b of blocks) {
+					if (b?.type === 'text' && typeof b.text === 'string') {
+						const rawText = b.text as string;
+						if (PAGE_NOTE.test(rawText)) continue;
+						const savedMatch = /^\[Attached file ([^\n(]{1,300}) \(([^,\n]{1,120}), (\d+) bytes\), saved (?:on this computer )?at ([^\n\]]{1,1000})\]$/.exec(rawText);
+						if (savedMatch) {
+							files.push({ name: savedMatch[1]!, kind: 'other', mime: savedMatch[2]!, size: Number(savedMatch[3]), path: savedMatch[4]! });
+							continue;
+						}
+						const textMatch = /^Attached file ([^\n]{1,300}):\n\n([\s\S]*)$/.exec(rawText);
+						if (textMatch) {
+							files.push({ name: textMatch[1]!, kind: 'text', text: textMatch[2]! });
+							continue;
+						}
+						texts.push(rawText);
+					} else if (b?.type === 'image') {
+						const src = typeof b.data === 'string' && typeof b.mimeType === 'string' ? `data:${b.mimeType};base64,${b.data}` : undefined;
+						files.push({ name: b.type, kind: 'image', ...(src ? { src } : {}) });
+					} else if (b?.type === 'resource' && b.resource) {
+						const uri = typeof b.resource.uri === 'string' ? b.resource.uri : '';
+						let name = uri.split('/').pop() ?? 'file';
+						try { name = decodeURIComponent(name); } catch { /* ignore */ }
+						if (typeof b.resource.text === 'string') {
+							files.push({ name, kind: 'text', mime: b.resource.mimeType, text: b.resource.text });
+						} else {
+							files.push({ name, kind: 'other', mime: b.resource.mimeType });
+						}
+					} else if (b?.type) {
+						files.push({ name: b.type, kind: 'other' as Attachment['kind'] });
+					}
+				}
+				const text = texts.join('\n\n');
+				chat.turns.closeThought();
+				chat.items.push({ kind: 'user', id: nextId(), text, ...(files.length ? { attachments: files } : {}) });
+			} else if (from === 'agent' && msg?.method === 'session/update') {
+				const u = msg.params?.update ?? {};
+				if (u.sessionUpdate !== 'current_mode_update' && u.sessionUpdate !== 'config_option_update') chat.turns.onUpdate(u);
+			}
+		}
+	}
+
+	/** Bring the conversation on screen in line with the computer's record of `sessionId` (./catch-up.ts): its
+	 * first `lines` lines (all of it: Infinity), then `after`, the updates that came since. Read from the end, only
+	 * as far back as the last thing said here. False when nothing was changed: what was said is not in it. */
+	async catchUp(sessionId: string, lines: number, after: () => any[], current: () => boolean): Promise<boolean> {
+		const chat = this.chat;
+		const conn = chat.conn;
+		if (!conn) return false;
+		let entries: any[] = [];
+		for (let start = lines, step = 200; start > 0; step *= 4) {
+			const end = start;
+			start = Number.isFinite(end) ? Math.max(0, end - step) : 0;
+			const part: any[] = [];
+			for (let offset = start; offset < end; ) {
+				const page: { entries: any[]; next: number | null } = await conn.request('_webacp/conversations/read', { sessionId, offset, ...(Number.isFinite(end) ? { limit: end - offset } : {}) });
+				if (!current() || !Array.isArray(page.entries)) return false;
+				part.push(...page.entries);
+				if (page.next === null) break;
+				if (!Number.isSafeInteger(page.next) || page.next <= offset) return false;
+				offset = page.next;
+			}
+			entries = [...part, ...entries];
+			const first = start ? entries.findIndex((e) => e?.from === 'page' && e.msg?.method === 'session/prompt') : 0;
+			if (first < 0) continue;
+			// From here in one go: nothing half drawn is ever on screen.
+			const shown = chat.items;
+			let record: Item[];
+			chat.items = [];
+			chat.replay = 'join';
+			try {
+				this.#draw(entries.slice(first));
+				for (const update of after()) chat.turns.onUpdate(update);
+				record = [...chat.items];
+			} finally {
+				chat.replay = null;
+				chat.items = shown;
+			}
+			const rows = catchUp([...shown], record);
+			if (!rows) continue;
+			chat.turns.replaceRows(rows, record);
+			return true;
+		}
+		return false;
 	}
 }

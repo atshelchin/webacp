@@ -131,6 +131,12 @@ export class Turns extends ChatPart {
 			chat.speech.speakStream(true);
 			chat.busy = false;
 		}
+		await this.settled();
+	}
+
+	/** The agent is free: what waited for that. */
+	async settled() {
+		const chat = this.chat;
 		if (chat.inAppFolder) chat.loadLoop();
 		if (chat.config.hasPending && chat.phase === 'ready') await chat.config.applyPendingOptions();
 		if (chat.queued.length && chat.status === 'online') {
@@ -138,6 +144,29 @@ export class Turns extends ChatPart {
 			chat.queued = [];
 			await this.#turn(next);
 		}
+	}
+
+	/** The turn found running after a dropped connection (§3.13): its answer went with the old connection, its end
+	 * is told by `_webacp/turn_ended`. Null: the agent is free. */
+	#joined: number | null = null;
+
+	joined(turn: unknown) {
+		this.#joined = typeof turn === 'number' ? turn : null;
+		this.chat.busy = this.#joined !== null;
+		if (this.#joined === null) this.closeThought();
+	}
+
+	turnEnded(params: any) {
+		const chat = this.chat;
+		if (this.#joined === null || params?.turn !== this.#joined) return; // one of this connection's own: its answer comes
+		this.#joined = null;
+		this.closeThought();
+		chat.speech.speakStream(true);
+		chat.busy = false;
+		if (params.error) chat.notice(String(params.error.message ?? params.error), 'error');
+		else if (params.stopReason === 'cancelled') chat.notice(ui(get(lang)).notices.stopped, 'info');
+		else if (params.stopReason && params.stopReason !== 'end_turn') chat.notice(ui(get(lang)).notices.stoppedReason(params.stopReason), 'info');
+		void this.settled();
 	}
 
 	/** Send a waiting message now: stop the agent's turn; the queue follows at once. */
@@ -441,6 +470,16 @@ export class Turns extends ChatPart {
 	/** A continuation keeps the transcript and its figures, but tool ids belong to one session. */
 	startSegment() {
 		this.#index().tools.clear();
+	}
+
+	/** `rows` in place of the transcript's, in the same session (`record`: what of it was just read): the tool ids
+	 * of earlier sessions stay closed. */
+	replaceRows(rows: Item[], record: Item[]) {
+		const open = new Set(this.#index().tools.keys());
+		for (const row of record) if (row.kind === 'tool') open.add(row.callId);
+		this.chat.items = rows;
+		const { tools } = this.#index();
+		for (const id of [...tools.keys()]) if (!open.has(id)) tools.delete(id);
 	}
 
 	tool(callId: string) {

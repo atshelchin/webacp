@@ -1,13 +1,18 @@
 // A conversation's agent, from start to end: made ready before the person
 // writes, started (`initialize`, `session/new`), reopened (`session/load`),
-// taken back (`_webacp/resume`), switched to another agent or conversation,
+// taken back (`_webacp/attach`, `_webacp/resume`), switched to another agent or conversation,
 // and stopped. One change at a time.
 
 import { get } from 'svelte/store';
 import { lang, ui } from '../../i18n.ts';
-import { RpcError } from '../../../../../clients/ts/rpc.ts';
+import { RpcError, type RpcId } from '../../../../../clients/ts/rpc.ts';
 import type { HistoryEntry, Parked, Restored } from './types.ts';
-import { ChatPart, message, recordFile, saveJson } from './util.ts';
+import { ChatPart, message, recordFile, saveJson, sleep } from './util.ts';
+
+/** What a held message is, as far as completing the conversation needs to know: an update of a session, or a
+ * request for the person. */
+type Held = { update?: any; session?: string; permission?: { id: RpcId; callId?: string } };
+type Waiting = Held & { run: () => void };
 
 export class Lifecycle extends ChatPart {
 	// ---- One agent change at a time ----------------------------------------------
@@ -367,9 +372,97 @@ export class Lifecycle extends ChatPart {
 		});
 	}
 
-	/** Take back the agent this page left running (after a reload). */
-	/** Take back the agent this page left running. `quiet`: after a dropped
-	 * connection, keeping the transcript. */
+	/** What the agent sent since `rejoin` asked for it: waits until the conversation is complete up to there. */
+	#held: Waiting[] | null = null;
+
+	/** Takes `run` to do later while a conversation is being completed; false: do it now. */
+	hold(run: () => void, what: Held = {}): boolean {
+		this.#held?.push({ ...what, run });
+		return !!this.#held;
+	}
+
+	/** Back on the agent of `sessionId` after a dropped connection, on a computer that lets a page join a running
+	 * agent (§3.13), and the conversation completed from its record. (`_webacp/resume` gives only what was said
+	 * after the page left: what was on its way when the network went is missing.) `gone`: no agent holds it any
+	 * more; `dropped`: the connection went again; `failed`: said why. */
+	rejoin(sessionId: string, label: string): Promise<'joined' | 'gone' | 'dropped' | 'failed'> {
+		return this.exclusive(async () => {
+			const chat = this.chat;
+			const conn = chat.conn;
+			const generation = chat.generation;
+			const current = () => !!conn && chat.conn === conn && !conn.closed && chat.generation === generation;
+			if (!current() || chat.status !== 'online') return 'dropped';
+			if (chat.phase !== 'idle') return 'joined'; // the person went on meanwhile
+			chat.phase = 'starting';
+			const held: Waiting[] = (this.#held = []);
+			try {
+				await conn!.request('_webacp/tools/register', await chat.pageTools.registration());
+				const answer = await this.#attach(sessionId, label);
+				// What it is just saying and still asks follows the answer at once: all of it first.
+				const following = Number(answer?.following) || 0;
+				for (const end = Date.now() + 5000; current() && held.length < following && Date.now() < end; ) await sleep(5);
+				let taken = 0;
+				const updates = () => {
+					const end = held.findIndex((h) => h.update === undefined);
+					taken = end < 0 ? held.length : end;
+					return held.slice(0, taken).flatMap((h) => (!h.session || h.session === sessionId ? [h.update] : []));
+				};
+				const lines = answer?.record?.lines;
+				const complete = Number.isSafeInteger(lines) && lines > 0
+					// Not readable now: what is on screen stays, and the rest comes as it is said.
+					&& (await chat.conversations.catchUp(answer.record.sessionId ?? sessionId, lines, updates, current).catch(() => false));
+				if (!current()) return 'dropped';
+				if (complete) held.splice(0, taken);
+				else if (following) {
+					// What the agent is just saying comes whole once more: in place of the part of it that is here.
+					const said = updates().find((u) => u?.content?.type === 'text' && /^agent_(message|thought)_chunk$/.test(u.sessionUpdate));
+					const last = chat.items.at(-1);
+					if (said && last?.kind === (said.sessionUpdate === 'agent_message_chunk' ? 'agent' : 'thought') && said.content.text.startsWith(last.text)) last.text = '';
+				}
+				// A request nobody answered comes again: its card from before takes no answer any more.
+				const again = held.flatMap((h) => h.permission ?? []);
+				if (again.length) chat.items = chat.items.filter((i) => i.kind !== 'permission' || !again.some((p) => p.id === i.rpcId && p.callId === i.callId));
+				chat.sessionId = sessionId;
+				chat.agentName = chat.agent?.name ?? answer?.initialize?.agentInfo?.title ?? chat.agentName;
+				chat.promptCaps = answer?.initialize?.agentCapabilities?.promptCapabilities ?? {};
+				chat.config.takeSession(answer?.session, chat.agentId, false);
+				if (chat.info) chat.info.parked = chat.info.parked?.filter((p) => !p.sessions.includes(sessionId)) ?? [];
+				chat.offerResume = false;
+				chat.phase = 'ready';
+				chat.turns.joined(answer?.turn?.turn);
+				this.#held = null;
+				for (const { run } of held) run();
+				if (!chat.busy) void chat.turns.settled();
+				chat.keeping.scheduleSave();
+				return 'joined';
+			} catch (error) {
+				if (!current()) return 'dropped';
+				const gone = error instanceof RpcError && error.code === -32002;
+				// The agent ended, but what it had said is in the record.
+				if (gone) await chat.conversations.catchUp(sessionId, Infinity, () => [], current).catch(() => false);
+				else chat.notice(message(error), 'error');
+				if (current()) chat.phase = 'idle';
+				return gone ? 'gone' : 'failed';
+			} finally {
+				if (this.#held === held) this.#held = null;
+			}
+		});
+	}
+
+	async #attach(sessionId: string, label: string): Promise<any> {
+		for (let tries = 0; ; tries++) {
+			try {
+				return await this.chat.conn!.request('_webacp/attach', { sessionId, label });
+			} catch (error) {
+				// The session is just being loaded into the agent: a moment later.
+				if (!(error instanceof RpcError && error.code === -32001 && /load/i.test(error.message)) || tries >= 6) throw error;
+				await sleep(400);
+			}
+		}
+	}
+
+	/** Take back the agent this page left running (`_webacp/resume`). `quiet`:
+	 * after a dropped connection, keeping the transcript. */
 	resume(parked: Parked, quiet = false) {
 		return this.exclusive(() => this.#resume(parked, quiet));
 	}

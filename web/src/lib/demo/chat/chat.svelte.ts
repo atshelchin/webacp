@@ -154,8 +154,9 @@ export class Chat implements Host {
 	 * (`_meta.webacp.bare`). */
 	bare = false;
 	/** During `session/load`: hide the replay (the page has the transcript),
-	 * or show it and rebuild the figures from the tool calls. */
-	replay: 'hide' | 'show' | null = null;
+	 * or show it and rebuild the figures from the tool calls. `join`: a
+	 * record read to complete what is on screen, which has its figures. */
+	replay: 'hide' | 'show' | 'join' | null = null;
 	/** Bumped by every switch of conversation: older switches give up. */
 	generation = 0;
 	/** The figures made so far in this conversation (`fig-N`). */
