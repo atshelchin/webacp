@@ -214,7 +214,9 @@ export function createComposer(ctx: Ctx): ComposerView {
 		setDraft('');
 		c.recall.reset();
 		void c.send(text);
-		input.focus();
+		// On a touch screen the keyboard goes: it would cover the answer.
+		if (touchDevice()) input.blur();
+		else input.focus();
 	}
 
 	// ---- keys, paste, drop -------------------------------------------------------
@@ -266,7 +268,7 @@ export function createComposer(ctx: Ctx): ComposerView {
 	const pick = (target: HTMLInputElement) => {
 		if (target.files?.length) void c.addFiles([...target.files]);
 		target.value = '';
-		input.focus();
+		if (!touchDevice()) input.focus();
 	};
 	scope.on(picker, 'change', () => pick(picker));
 	scope.on(camera, 'change', () => pick(camera));

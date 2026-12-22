@@ -23,7 +23,7 @@ import { t } from '../i18n/i18n.ts';
 import { type ReadonlySignal, signal } from '../signal.ts';
 import { createComposer } from './composer.ts';
 import type { ChatInputs, Ctx } from './context.ts';
-import { Scope, type View, h, icon, permissionOrder, placeInOrder, withCode } from './dom.ts';
+import { Scope, type View, h, icon, permissionOrder, placeInOrder, touchDevice, withCode } from './dom.ts';
 import { createEmpty } from './empty.ts';
 import { createHeader } from './header.ts';
 import { lazy } from './lazy.ts';
@@ -144,7 +144,7 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 	const newChat = async () => {
 		await hub.newConversation();
 		ctx.picked();
-		composer.focus();
+		if (!touchDevice()) composer.focus();
 	};
 	const addComputer = () => {
 		ctx.picked();

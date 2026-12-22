@@ -756,8 +756,10 @@ await runChatPage({
 
 	// ---- Lumen ----------------------------------------------------------------------------------------------
 	await check('Show as a code: the dialog does not animate before Start; Start plays it; closing stops and destroys it; too large files are refused clearly', async () => {
+		const before = await T<number>('document.querySelectorAll(".c-file-card").length'); // the check above leaves one
 		await T('T.pushFile(1800)');
-		await page.waitFor('T.visible(".c-file-card") > 0', 'the file card');
+		await page.waitFor(`document.querySelectorAll(".c-file-card").length === ${before + 1}`, 'the file card');
+		await Bun.sleep(300); // the thread has followed it to the end
 		await T('T.markLast(".c-file-card")');
 		await press('[data-test-last] .c-show-code');
 		await page.waitFor('T.visible(".c-lumen-dialog .g-lumen-start") === 1', 'Start shown', 8000);
@@ -783,7 +785,7 @@ await runChatPage({
 		const rafsAfter = await T<number>('T.rafsDuring(600)');
 		assert(rafsAfter <= 2, `${rafsAfter} animation frames after close`);
 		await T('T.pushFile(1200000)');
-		await page.waitFor('document.querySelectorAll(".c-file-card").length >= 2', 'a big file');
+		await page.waitFor(`document.querySelectorAll(".c-file-card").length === ${before + 2}`, 'a big file');
 		await T('T.markLast(".c-file-card")');
 		await press('[data-test-last] .c-show-code');
 		await page.waitFor('T.visible(".c-lumen-dialog .c-lumen-big") === 1', 'refused');
@@ -917,6 +919,30 @@ await runChatPage({
 		assert(sent === prompts + 1, `prompts: ${prompts} → ${sent}`);
 		assert(now >= rows + 1 && !(await T<number>('T.visible(".c-origin")')), `rows ${rows} → ${now}`);
 		return `${spoken.length} utterance(s)`;
+	});
+
+	await check('a touch screen: after sending, the message box lets go of the focus (the keyboard would cover the answer); a mouse keeps it', async () => {
+		const send = async () => {
+			await press('#c-composer-input');
+			await page.send('Input.insertText', { text: 'Hello' });
+			await page.waitFor('T.visible(".c-send:not(.c-talk)") === 1', 'the send button');
+			assert(await T<boolean>('document.activeElement.id === "c-composer-input"'), 'focused while writing');
+			await press('.c-send:not(.c-talk)');
+			await Bun.sleep(150);
+			const kept = await T<boolean>('document.activeElement.id === "c-composer-input"');
+			await page.waitFor('T.idle()', 'idle', 10_000);
+			return kept;
+		};
+		await open('', 1180, 820);
+		assert(await send(), 'with a mouse the box keeps the focus');
+		await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+		try {
+			await open('', 390, 844);
+			assert(await T<boolean>('matchMedia("(hover: none) and (pointer: coarse)").matches'), 'a touch screen');
+			assert(!(await send()), 'on a touch screen the box still has the focus');
+		} finally {
+			await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+		}
 	});
 
 	// ---- phones and themes --------------------------------------------------------------------------------------

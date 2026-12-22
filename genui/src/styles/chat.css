@@ -1481,8 +1481,10 @@ body:has(> .c-boot) { margin: 0; background: var(--c-bg); }
 	animation: g-pop var(--duration) var(--ease);
 }
 .c-fold-sheet[open] { display: flex; flex-direction: column; max-height: 86dvh; overflow: hidden; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
-.c-fold-body { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; }
-.c-fold-view { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; }
+/* From the content's height (auto), not from 0: Safari on iOS takes the 0 of `flex: 1` at its word in a sheet as high as
+ * its content, and nothing but the title is left. */
+.c-fold-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 10px; min-height: 0; }
+.c-fold-view { display: flex; flex: 1 1 auto; flex-direction: column; gap: 10px; min-height: 0; }
 .c-fold-view[hidden], .c-fold-head[hidden] { display: none; }
 .c-fold-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 6px; padding-left: 4px; }
 .c-fold-subhead { justify-content: flex-start; padding-left: 0; }
