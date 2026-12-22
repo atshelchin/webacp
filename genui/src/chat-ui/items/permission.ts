@@ -1,6 +1,7 @@
 // A permission request inline in the thread: "<agent> wants to", what (mono),
 // optional details, one button per option (1–9 choose; see app.ts). "Always"
 // is visually secondary and never focused by default. Answered: one line.
+import { permissionOptionLabel } from '../../../../clients/ts/agent-words.ts';
 import type { PermissionItem } from '../../chat/types.ts';
 import { t } from '../../i18n/i18n.ts';
 import { Scope, clock, h, icon, permissionOrder, touchDevice } from '../dom.ts';
@@ -19,7 +20,7 @@ export const permissionView: ItemFactory<PermissionItem> = (item, _place, ctx, c
 		scope.dispose();
 		scope = new Scope();
 		if (item.answer !== undefined) {
-			const chose = item.options.some((o) => o.name === item.answer);
+			const chose = item.options.find((o) => o.name === item.answer);
 			el.dataset.state = 'answered';
 			el.replaceChildren(
 				h(
@@ -27,7 +28,7 @@ export const permissionView: ItemFactory<PermissionItem> = (item, _place, ctx, c
 					'c-perm-answered',
 					icon('shield', { size: 14 }),
 					h('span', 'c-perm-what', chose ? s.permChose : item.title),
-					h('strong', '', item.answer),
+					h('strong', '', chose ? permissionOptionLabel(ctx.lang, chose.name, chose.kind) : item.answer),
 				),
 			);
 			el.title = item.title;
@@ -51,7 +52,7 @@ export const permissionView: ItemFactory<PermissionItem> = (item, _place, ctx, c
 			b.dataset.tone = tone(o.kind);
 			// Number keys are for keyboards: a touch screen shows only the words.
 			if (i < 9 && !touchDevice()) b.append(h('kbd', '', String(i + 1)));
-			b.append(h('span', '', o.name));
+			b.append(h('span', '', permissionOptionLabel(ctx.lang, o.name, o.kind)));
 			b.addEventListener('click', () => c.answerPermission(item.id, o.optionId));
 			options.append(b);
 		});

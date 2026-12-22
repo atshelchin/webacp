@@ -127,7 +127,7 @@ export class VoiceController implements Voice {
 
 	// ---- A voice message ------------------------------------------------------------
 	async record() {
-		if (this.#take || this.message.peek()) return;
+		if (this.#take || this.message.peek() || this.#c.projectMissing()) return;
 		const take = {};
 		this.#take = take;
 		// Another conversation shown: the recording is dropped (never left running unseen).
@@ -228,6 +228,7 @@ export class VoiceController implements Voice {
 		if (this.conversing.peek() && this.conversation.peek()?.phase !== 'error') return;
 		if (this.#dict) this.#endDictation();
 		if (c.status.peek() !== 'online') return this.#patch({ problem: c.s.deviceOffline });
+		if (c.projectMissing()) return;
 		// The computer takes calls: it listens, the page only sends the microphone (webacp docs/notes/voice-call.md).
 		const onDevice = c.callsOnDevice;
 		// Each turn would wait for the agent to run a transcriber (and, unattended, allow it to): said, not started (§3.8).

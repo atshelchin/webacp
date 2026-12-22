@@ -1,0 +1,822 @@
+{
+	"version": 1,
+	"id": "six-things",
+	"revision": 1,
+	"title": "Remember six things",
+	"state": {
+		"step": 0,
+		"score": 0,
+		"r1": false,
+		"r2": false,
+		"r3": false,
+		"r4": false,
+		"r5": false,
+		"r6": false
+	},
+	"root": {
+		"id": "root",
+		"type": "column",
+		"gap": "md",
+		"children": [
+			{
+				"id": "intro",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						0
+					]
+				},
+				"children": [
+					{
+						"id": "t",
+						"type": "heading",
+						"text": "Walk through your own home",
+						"level": 3
+					},
+					{
+						"id": "how",
+						"type": "text",
+						"text": "Take your time at each stop and see it as clearly as you can. Then hide the list.",
+						"tone": "muted"
+					},
+					{
+						"id": "walk",
+						"type": "list",
+						"ordered": true,
+						"items": [
+							{
+								"title": "Front door",
+								"description": "A lemon the size of a football is stuck in it. You squeeze past and it squirts."
+							},
+							{
+								"title": "Hallway",
+								"description": "Every shoe is full to the brim with rice. You pick one up and it pours."
+							},
+							{
+								"title": "Sofa",
+								"description": "A hen sits on a heap of eggs and will not move for you."
+							},
+							{
+								"title": "Kitchen sink",
+								"description": "It is full of burning candles, like a birthday cake."
+							},
+							{
+								"title": "Bathroom mirror",
+								"description": "Someone has written your name on it in toothpaste."
+							},
+							{
+								"title": "Your bed",
+								"description": "The pillow is stuffed with batteries. It hums."
+							}
+						]
+					},
+					{
+						"id": "hide",
+						"type": "button",
+						"text": "I walked it. Hide the list",
+						"action": {
+							"type": "setState",
+							"path": "step",
+							"value": 1
+						}
+					}
+				]
+			},
+			{
+				"id": "bar",
+				"type": "progress",
+				"value": {
+					"calc": "(step-1)/n",
+					"with": {
+						"step": {
+							"bind": "step"
+						},
+						"n": 6
+					}
+				},
+				"visible": {
+					"and": [
+						{
+							"gte": [
+								{
+									"bind": "step"
+								},
+								1
+							]
+						},
+						{
+							"lte": [
+								{
+									"bind": "step"
+								},
+								6
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "q1",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						1
+					]
+				},
+				"children": [
+					{
+						"id": "q1t",
+						"type": "heading",
+						"text": "You come home. What is stuck in the front door?",
+						"level": 3
+					},
+					{
+						"id": "q1g",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "q1o0",
+								"type": "button",
+								"text": "Oranges",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q1o1",
+								"type": "button",
+								"text": "Lemons",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "score"
+									},
+									{
+										"type": "setState",
+										"path": "r1",
+										"value": true
+									},
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q1o2",
+								"type": "button",
+								"text": "Bread",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q1o3",
+								"type": "button",
+								"text": "Milk",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "q2",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						2
+					]
+				},
+				"children": [
+					{
+						"id": "q2t",
+						"type": "heading",
+						"text": "In the hallway you pick up a shoe. What pours out?",
+						"level": 3
+					},
+					{
+						"id": "q2g",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "q2o0",
+								"type": "button",
+								"text": "Rice",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "score"
+									},
+									{
+										"type": "setState",
+										"path": "r2",
+										"value": true
+									},
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q2o1",
+								"type": "button",
+								"text": "Sugar",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q2o2",
+								"type": "button",
+								"text": "Coffee",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q2o3",
+								"type": "button",
+								"text": "Flour",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "q3",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						3
+					]
+				},
+				"children": [
+					{
+						"id": "q3t",
+						"type": "heading",
+						"text": "You want to sit on the sofa. What is there already?",
+						"level": 3
+					},
+					{
+						"id": "q3g",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "q3o0",
+								"type": "button",
+								"text": "Butter",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q3o1",
+								"type": "button",
+								"text": "Apples",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q3o2",
+								"type": "button",
+								"text": "Cheese",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q3o3",
+								"type": "button",
+								"text": "Eggs",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "score"
+									},
+									{
+										"type": "setState",
+										"path": "r3",
+										"value": true
+									},
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "q4",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						4
+					]
+				},
+				"children": [
+					{
+						"id": "q4t",
+						"type": "heading",
+						"text": "You look into the kitchen sink. What is in it?",
+						"level": 3
+					},
+					{
+						"id": "q4g",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "q4o0",
+								"type": "button",
+								"text": "Matches",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q4o1",
+								"type": "button",
+								"text": "Candles",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "score"
+									},
+									{
+										"type": "setState",
+										"path": "r4",
+										"value": true
+									},
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q4o2",
+								"type": "button",
+								"text": "Soap",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q4o3",
+								"type": "button",
+								"text": "Plates",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "q5",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						5
+					]
+				},
+				"children": [
+					{
+						"id": "q5t",
+						"type": "heading",
+						"text": "Your name is on the bathroom mirror. Written with what?",
+						"level": 3
+					},
+					{
+						"id": "q5g",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "q5o0",
+								"type": "button",
+								"text": "Toothpaste",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "score"
+									},
+									{
+										"type": "setState",
+										"path": "r5",
+										"value": true
+									},
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q5o1",
+								"type": "button",
+								"text": "Shampoo",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q5o2",
+								"type": "button",
+								"text": "Ketchup",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q5o3",
+								"type": "button",
+								"text": "Soap",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "q6",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						6
+					]
+				},
+				"children": [
+					{
+						"id": "q6t",
+						"type": "heading",
+						"text": "You lie down at last. What is in the pillow?",
+						"level": 3
+					},
+					{
+						"id": "q6g",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "q6o0",
+								"type": "button",
+								"text": "Light bulbs",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q6o1",
+								"type": "button",
+								"text": "Lemons",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q6o2",
+								"type": "button",
+								"text": "Batteries",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "score"
+									},
+									{
+										"type": "setState",
+										"path": "r6",
+										"value": true
+									},
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q6o3",
+								"type": "button",
+								"text": "Rice",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "end",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						7
+					]
+				},
+				"children": [
+					{
+						"id": "score",
+						"type": "statistic",
+						"label": "Remembered",
+						"value": {
+							"text": "{score} of 6"
+						}
+					},
+					{
+						"id": "say",
+						"type": "text",
+						"text": {
+							"if": {
+								"eq": [
+									{
+										"bind": "score"
+									},
+									6
+								]
+							},
+							"then": "All six, after one walk. That is a memory palace.",
+							"else": {
+								"if": {
+									"gte": [
+										{
+											"bind": "score"
+										},
+										4
+									]
+								},
+								"then": "After one walk. For the ones you missed, make the picture stranger and go past it again.",
+								"else": "Walk it again, more slowly. Stay at each stop until you can hear it or smell it."
+							}
+						}
+					},
+					{
+						"id": "back",
+						"type": "text",
+						"text": "Now try it backwards: start in bed and walk to the front door. The list comes with you, in reverse."
+					},
+					{
+						"id": "reveal",
+						"type": "section",
+						"label": "Show the list",
+						"children": [
+							{
+								"id": "l1",
+								"type": "text",
+								"size": "sm",
+								"text": {
+									"if": {
+										"bind": "r1"
+									},
+									"then": "✓ Front door: Lemons",
+									"else": "– Front door: Lemons"
+								}
+							},
+							{
+								"id": "l2",
+								"type": "text",
+								"size": "sm",
+								"text": {
+									"if": {
+										"bind": "r2"
+									},
+									"then": "✓ Hallway: Rice",
+									"else": "– Hallway: Rice"
+								}
+							},
+							{
+								"id": "l3",
+								"type": "text",
+								"size": "sm",
+								"text": {
+									"if": {
+										"bind": "r3"
+									},
+									"then": "✓ Sofa: Eggs",
+									"else": "– Sofa: Eggs"
+								}
+							},
+							{
+								"id": "l4",
+								"type": "text",
+								"size": "sm",
+								"text": {
+									"if": {
+										"bind": "r4"
+									},
+									"then": "✓ Kitchen sink: Candles",
+									"else": "– Kitchen sink: Candles"
+								}
+							},
+							{
+								"id": "l5",
+								"type": "text",
+								"size": "sm",
+								"text": {
+									"if": {
+										"bind": "r5"
+									},
+									"then": "✓ Bathroom mirror: Toothpaste",
+									"else": "– Bathroom mirror: Toothpaste"
+								}
+							},
+							{
+								"id": "l6",
+								"type": "text",
+								"size": "sm",
+								"text": {
+									"if": {
+										"bind": "r6"
+									},
+									"then": "✓ Your bed: Batteries",
+									"else": "– Your bed: Batteries"
+								}
+							}
+						]
+					},
+					{
+						"id": "again",
+						"type": "button",
+						"text": "Walk it again",
+						"variant": "ghost",
+						"action": [
+							{
+								"type": "setState",
+								"path": "step",
+								"value": 0
+							},
+							{
+								"type": "setState",
+								"path": "score",
+								"value": 0
+							},
+							{
+								"type": "setState",
+								"path": "r1",
+								"value": false
+							},
+							{
+								"type": "setState",
+								"path": "r2",
+								"value": false
+							},
+							{
+								"type": "setState",
+								"path": "r3",
+								"value": false
+							},
+							{
+								"type": "setState",
+								"path": "r4",
+								"value": false
+							},
+							{
+								"type": "setState",
+								"path": "r5",
+								"value": false
+							},
+							{
+								"type": "setState",
+								"path": "r6",
+								"value": false
+							}
+						]
+					}
+				]
+			}
+		]
+	}
+}

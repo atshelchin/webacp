@@ -1,0 +1,322 @@
+{
+	"languages": [
+		"en",
+		"zh"
+	],
+	"look": "plain",
+	"nav": [
+		{
+			"label": {
+				"en": "What it asks",
+				"zh": "它问什么"
+			},
+			"href": "/#asks"
+		},
+		{
+			"label": {
+				"en": "One round",
+				"zh": "一轮怎么走"
+			},
+			"href": "/#round"
+		},
+		{
+			"label": {
+				"en": "Your project",
+				"zh": "你的项目"
+			},
+			"href": "/#project"
+		},
+		{
+			"label": {
+				"en": "Questions",
+				"zh": "常见问题"
+			},
+			"href": "/#faq"
+		}
+	],
+	"cta": {
+		"label": {
+			"en": "Open the app",
+			"zh": "打开应用"
+		},
+		"href": "/app/"
+	},
+	"seo": {
+		"title": {
+			"en": "Readback: do you know what you’re about to merge?",
+			"zh": "Readback：要合并的代码，你真看懂了吗？"
+		},
+		"description": {
+			"en": "Five questions about the change in your own project, asked by the coding agent on your computer, before you merge it. Try two on this page.",
+			"zh": "合并之前，由你电脑上的编程 agent 就你项目里的改动问你五个问题。先在这一页试两题。"
+		},
+		"image": {
+			"en": "./og.en.png",
+			"zh": "./og.zh.png"
+		}
+	},
+	"sections": [
+		{
+			"type": "hero",
+			"title": {
+				"en": "Do you know what you’re about to merge?",
+				"zh": "要合并的代码，你真看懂了吗？"
+			},
+			"subtitle": {
+				"en": "Your agent wrote it and the tests are green. Before you merge, the same agent reads the change in your project and asks you five questions about it.",
+				"zh": "代码是 agent 写的，测试也全绿。合并之前，让这个 agent 读一遍你项目里的改动，反过来问你五个问题。"
+			},
+			"primary": {
+				"label": {
+					"en": "Open the app",
+					"zh": "打开应用"
+				},
+				"href": "/app/"
+			},
+			"secondary": {
+				"label": {
+					"en": "What it asks",
+					"zh": "它问什么"
+				},
+				"href": "#asks"
+			},
+			"note": {
+				"en": "You need a computer with Claude Code, Codex, goose or another coding agent. Connecting it takes one command.",
+				"zh": "需要一台装有 Claude Code、Codex、goose 等编程 agent 的电脑，连上它只要一行命令。"
+			},
+			"play": {
+				"en": "./play.en.json",
+				"zh": "./play.zh.json"
+			}
+		},
+		{
+			"type": "features",
+			"id": "asks",
+			"title": {
+				"en": "What it asks",
+				"zh": "它问什么"
+			},
+			"items": [
+				{
+					"title": {
+						"en": "What happens now",
+						"zh": "现在会怎样"
+					},
+					"text": {
+						"en": "With this input, on this path, what does the code do after the change? The commit message is not always right about that.",
+						"zh": "给定一个输入、走某条路径，改完之后代码会怎么做？提交说明写的不一定对。"
+					}
+				},
+				{
+					"title": {
+						"en": "What no longer happens",
+						"zh": "什么不再发生"
+					},
+					"text": {
+						"en": "The check, the default or the log line that left with the lines that were replaced.",
+						"zh": "随着被替换的旧代码一起消失的检查、默认值或日志。"
+					}
+				},
+				{
+					"title": {
+						"en": "Who else is affected",
+						"zh": "还影响到谁"
+					},
+					"text": {
+						"en": "Callers, jobs and tests outside the diff. It looks them up in your project, which is why pasting the diff into a chat is not the same.",
+						"zh": "改动之外的调用方、定时任务和测试。这些要到你的项目里去查，所以把 diff 贴进聊天窗口，效果不一样。"
+					}
+				},
+				{
+					"title": {
+						"en": "What would catch it",
+						"zh": "谁能拦住它"
+					},
+					"text": {
+						"en": "Which test fails if this is wrong. Sometimes there is none, and then that is the answer.",
+						"zh": "如果这里错了，哪个测试会失败。有时候一个都没有，那这就是答案。"
+					}
+				}
+			]
+		},
+		{
+			"type": "steps",
+			"id": "round",
+			"title": {
+				"en": "One round",
+				"zh": "一轮怎么走"
+			},
+			"items": [
+				{
+					"title": {
+						"en": "Paste one line in your project’s folder",
+						"zh": "在项目文件夹里粘贴一行命令"
+					},
+					"text": {
+						"en": "It connects the agent on your computer to the page. You approve it in the terminal.",
+						"zh": "它把你电脑上的 agent 和这个页面连起来，由你在终端里批准。"
+					},
+					"time": {
+						"en": "once",
+						"zh": "一次"
+					}
+				},
+				{
+					"title": {
+						"en": "Say which change",
+						"zh": "说清是哪处改动"
+					},
+					"text": {
+						"en": "What you have not committed, this branch, or a commit.",
+						"zh": "还没提交的、这个分支的，或者某一个提交。"
+					}
+				},
+				{
+					"title": {
+						"en": "Answer five questions",
+						"zh": "回答五个问题"
+					},
+					"text": {
+						"en": "One at a time, with the lines each is about. A wrong answer is explained right there, with the file and the line.",
+						"zh": "一次一题，附上相关的代码。答错了当场解释，指明文件和行号。"
+					}
+				},
+				{
+					"title": {
+						"en": "Read what it found",
+						"zh": "看看它发现了什么"
+					},
+					"text": {
+						"en": "What to look at before you merge, each with a way to check it yourself.",
+						"zh": "合并前该再看一眼的地方，每条都附上你自己能验证的办法。"
+					}
+				}
+			]
+		},
+		{
+			"type": "prose",
+			"id": "project",
+			"markdown": {
+				"en": "## What it does to your project\n\nIt reads it. The app tells your agent to look at the change and the code around it, and not to edit, commit, push or install anything. That is an instruction, not a lock: what the agent may do is still up to its own permission rules, and when it has to ask, the question appears in the conversation.\n\nThe instructions are one page of plain language. [Read them](https://github.com/atshelchin/webacp/blob/main/genui/examples/readback/instructions.md), or change them for your team: which files matter, what broke last time, what every reviewer should ask.",
+				"zh": "## 它会对你的项目做什么\n\n只是读。应用告诉你的 agent：去看这次的改动和周围的代码，不要编辑、提交、推送，也不要安装任何东西。这是一条指示，不是一把锁：agent 能做什么，仍然由它自己的权限规则决定；它需要征求同意时，问题会出现在对话里。\n\n这份指示只有一页，用大白话写的。你可以[读一读](https://github.com/atshelchin/webacp/blob/main/genui/examples/readback/instructions.md)，也可以替你的团队改一改：哪些文件要紧、上次是哪里出的事、每次评审都该问什么。"
+			}
+		},
+		{
+			"type": "faq",
+			"id": "faq",
+			"title": {
+				"en": "Questions",
+				"zh": "常见问题"
+			},
+			"items": [
+				{
+					"q": {
+						"en": "How is this different from an AI code review?",
+						"zh": "这和 AI 代码评审有什么不同？"
+					},
+					"a": {
+						"en": "A review tells you what it found, and it is easy to nod along. This asks you, so you find out whether you understood the change. You still get a list of what it found, at the end.",
+						"zh": "评审告诉你它发现了什么，看的人很容易点点头就过去了。这个是反过来问你，你才知道自己到底懂没懂。它发现的问题也会列给你，放在最后。"
+					}
+				},
+				{
+					"q": {
+						"en": "Can it be wrong?",
+						"zh": "它会不会弄错？"
+					},
+					"a": {
+						"en": "Yes. It is told to ask only what it can answer by pointing at a line, so you can check. If you disagree, say so, and it reads the code again.",
+						"zh": "会。它被要求只问能指着某一行回答的问题，所以你可以自己核对。不同意就直说，它会重新读代码。"
+					}
+				},
+				{
+					"q": {
+						"en": "Does my project need git?",
+						"zh": "项目一定要用 git 吗？"
+					},
+					"a": {
+						"en": "For questions about a change, yes. Without git it can still show you around a project and question you on that.",
+						"zh": "要问“改动”，就需要。没有 git 的项目，它也可以带你转一圈，边走边问。"
+					}
+				},
+				{
+					"q": {
+						"en": "What do I need?",
+						"zh": "需要准备什么？"
+					},
+					"a": {
+						"en": "A browser, and a computer with a coding agent that already works in its terminal: Claude Code, Codex, OpenCode, goose and others. You connect that computer once, with the one-line command the app shows, or by scanning the QR code from `webacp link`. If WebACP already runs there and does not share your project’s folder yet, share it on [webacp.dev](https://webacp.dev/app).",
+						"zh": "一个浏览器，加一台电脑，上面有已经能在终端里正常使用的编程 agent：Claude Code、Codex、OpenCode、goose 等。这台电脑只连一次：运行应用给出的一行命令，或者扫描 `webacp link` 显示的二维码。如果那台电脑早就装了 WebACP，但还没共享你的项目文件夹，在 [webacp.dev](https://webacp.dev/app) 上共享它。"
+					}
+				},
+				{
+					"q": {
+						"en": "What does it cost?",
+						"zh": "要花钱吗？"
+					},
+					"a": {
+						"en": "Readback is free and open source. The work is done by your own agent, so it counts toward that agent’s plan or API usage like any other task. The connection goes through the public WebACP relay, where each computer has one free week and then needs a membership. You can also [run your own relay](https://github.com/atshelchin/webacp/blob/main/docs/SELF-HOSTING.md), which has no such limit.",
+						"zh": "Readback 免费，而且开源。干活的是你自己的 agent，所以和其他任务一样，算在它的套餐或 API 用量里。连接走公共的 WebACP 中转服务器，每台电脑有一周免费，之后需要会员。你也可以[自己架一个中转服务器](https://github.com/atshelchin/webacp/blob/main/docs/SELF-HOSTING.md)，那就没有这个限制。"
+					}
+				},
+				{
+					"q": {
+						"en": "Who can read my code?",
+						"zh": "谁能看到我的代码？"
+					},
+					"a": {
+						"en": "The page and your computer talk end-to-end encrypted, so the relay in between only passes on ciphertext. The model behind your agent reads the code, under that agent’s own terms, as it does when you use the agent in a terminal.",
+						"zh": "页面和你的电脑之间端到端加密，中间的中转服务器只经手密文。你的 agent 背后的模型会读到代码，按那个 agent 自己的条款处理，和你在终端里用它时一样。"
+					}
+				}
+			]
+		},
+		{
+			"type": "cta",
+			"title": {
+				"en": "Take the change you were going to skim.",
+				"zh": "就拿你本来只想扫一眼的那处改动试试。"
+			},
+			"text": {
+				"en": "Five questions. You will know after the second one.",
+				"zh": "五个问题，答到第二个你就有数了。"
+			},
+			"primary": {
+				"label": {
+					"en": "Open the app",
+					"zh": "打开应用"
+				},
+				"href": "/app/"
+			}
+		}
+	],
+	"footer": {
+		"text": {
+			"en": "An example app built with WebACP GenUI. MIT licence.",
+			"zh": "用 WebACP GenUI 做的示例应用，MIT 许可。"
+		},
+		"links": [
+			{
+				"label": {
+					"en": "What it asks",
+					"zh": "它问什么"
+				},
+				"href": "/#asks"
+			},
+			{
+				"label": {
+					"en": "Questions",
+					"zh": "常见问题"
+				},
+				"href": "/#faq"
+			},
+			{
+				"label": {
+					"en": "Source",
+					"zh": "源代码"
+				},
+				"href": "https://github.com/atshelchin/webacp/tree/main/genui/examples/readback"
+			}
+		]
+	}
+}

@@ -410,6 +410,57 @@ describe('more pickers', () => {
 		expect(hub.recentFolders.peek().slice(0, 2)).toEqual(['/home/u/webacp-apps/genui.test', '/home/u/projects']);
 	});
 
+	describe('an app about the person\'s project (chat.folder)', () => {
+		/** `folders`: what the shared folder holds, hidden ones only when asked for (as a device answers). */
+		const project = async (folders: string[], store: { prefs?: ReturnType<typeof memoryPrefs> } = {}) => {
+			const t = await setup({ page: { projectFolder: true, ...store } });
+			stops.push(() => t.hub.stop());
+			t.world.handlers['_webacp/folders'] = (p: any) => ({ path: p.path ?? null, parent: null, folders: folders.filter((f) => p.hidden || !f.startsWith('.')).map((name) => ({ name, path: `${p.path}/${name}` })) });
+			await t.hub.start();
+			const c = t.hub.current.peek() as ConversationImpl;
+			await until(() => t.hub.listed.peek(), 'the computer answered');
+			return { ...t, c };
+		};
+
+		test('none chosen: nothing starts, a message is not sent; once chosen it works there', async () => {
+			const { c, state, hub, env } = await project(['shop']);
+			expect([c.needsProject.peek(), c.cwd.peek(), c.phase.peek()]).toEqual([true, '', 'idle']);
+			await c.send('Question me');
+			// A toast: the empty page, with its button to choose one, stays.
+			expect([c.items.peek(), hub.toasts.peek().map((t) => t.text)]).toEqual([[], ['Choose a project first.']]);
+			let mics = 0;
+			Object.assign(env, { openMic: async () => (mics++, null) });
+			await c.voice.record();
+			await c.voice.converse(true);
+			expect([mics, c.voice.message.peek(), c.voice.conversing.peek()]).toEqual([0, null, false]);
+			expect(state.prompts).toEqual([]);
+			await c.useFolder('/home/u/projects/shop');
+			await until(() => c.phase.peek() === 'ready', 'ready in the project');
+			expect(c.needsProject.peek()).toBe(false);
+			await c.send('Question me');
+			expect(state.prompts.length).toBe(1);
+		});
+
+		test('the one shared folder is a project itself: chosen, never the app\'s own folder', async () => {
+			const { c } = await project(['.git', 'src']);
+			await until(() => c.phase.peek() === 'ready', 'ready');
+			expect([c.needsProject.peek(), c.cwd.peek(), c.inAppFolder.peek()]).toEqual([false, '/home/u/projects', false]);
+		});
+
+		test('the project chosen last time is used again', async () => {
+			const prefs = memoryPrefs();
+			const first = await project(['shop'], { prefs });
+			await first.c.useFolder('/home/u/projects/shop');
+			first.hub.stop();
+			const again = page(first.world, first.kv, { projectFolder: true, prefs });
+			stops.push(() => again.hub.stop());
+			await again.hub.start();
+			const c = again.hub.current.peek() as ConversationImpl;
+			await until(() => c.phase.peek() === 'ready', 'ready');
+			expect([c.needsProject.peek(), c.cwd.peek()]).toEqual([false, '/home/u/projects/shop']);
+		});
+	});
+
 	test('read aloud on a 0.8 device: this browser\'s voice, the device never asked, also with the computer\'s chosen before', async () => {
 		const prefs = memoryPrefs();
 		prefs.setItem('genui:test:chat.voiceOut', 'computer');
@@ -799,7 +850,7 @@ describe('config and instructions', () => {
 		expect(plain.ok && plain.value.chat).toBeUndefined();
 		const bad = validateConfig({ ...base, chat: { greeting: {}, suggestions: [{ icon: 'nope', text: 'x' }, {}], tools: { show_widget: true, device: 'yes' }, widgets: 1, extra: 1 } });
 		expect(bad.ok ? [] : bad.errors).toEqual([
-			'chat: unknown field "extra" (expected greeting, placeholder, suggestions, tools, widgets, context, programKeys)',
+			'chat: unknown field "extra" (expected greeting, placeholder, folder, suggestions, tools, widgets, context, programKeys)',
 			'chat.widgets: must be true or false',
 			'chat.greeting: must be a text, or {"en": …, "zh": …} with at least one of them',
 			expect.stringContaining('chat.suggestions[0].icon: must be one of the built-in icons'),

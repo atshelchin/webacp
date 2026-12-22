@@ -1,14 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-	<rect width="64" height="64" rx="14" fill="#7C3AED"/>
-	<g fill="#fff" fill-opacity=".28">
-		<rect x="13" y="13" width="10" height="10" rx="3"/>
-		<rect x="41" y="13" width="10" height="10" rx="3"/>
-		<rect x="27" y="27" width="10" height="10" rx="3"/>
-		<rect x="13" y="41" width="10" height="10" rx="3"/>
-	</g>
-	<rect x="27" y="13" width="10" height="10" rx="3" fill="#fff"/>
-	<rect x="13" y="27" width="10" height="10" rx="3" fill="#fff"/>
-	<rect x="41" y="27" width="10" height="10" rx="3" fill="#F9A8D4"/>
-	<rect x="27" y="41" width="10" height="10" rx="3" fill="#fff"/>
-	<rect x="41" y="41" width="10" height="10" rx="3" fill="#fff"/>
+	<rect width="64" height="64" rx="14" fill="#17603F"/>
+	<path d="M17 54V27a15 15 0 0 1 30 0v27z" fill="#fff"/>
+	<path d="M20.5 41.5c2-1 2.6-2.2 4-4.2a9.4 9.4 0 0 1 15 0c1.4 2 2 3.2 4 4.2-2 1-2.6 2.2-4 4.2a9.4 9.4 0 0 1-15 0c-1.4-2-2-3.2-4-4.2z" fill="#F2C230"/>
 </svg>

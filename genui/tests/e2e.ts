@@ -888,7 +888,8 @@ async function twoRelays(page: Page, url: string, relays: [string, string]) {
 		const csp = await page.eval<string>(`document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content ?? ''`);
 		const connect = csp.split(';').find((d) => d.trim().startsWith('connect-src')) ?? '';
 		for (const r of relays) if (!connect.includes(r)) throw new Error(`connect-src lacks ${r}: ${connect}`);
-		await page.click(await byText(page, '.c-side-row', 'Settings'));
+		// Before the first computer there is no sidebar: Settings is in the header.
+		await page.click('.c-header-settings');
 		await page.waitFor(exists('.c-settings .c-relay'), 'settings', 10_000);
 		await page.click('.c-settings .c-advanced summary');
 		// Advanced unfolds (a quarter second) before its rows are there to see.
@@ -906,6 +907,9 @@ async function twoRelays(page: Page, url: string, relays: [string, string]) {
 		noProblems(page);
 	});
 }
+
+/** The examples ask for no sign-in; an app that does is this one. */
+const ACCOUNT = { provider: 'sub3', product: 'sub3/test-item', sandbox: true, gate: 'login' };
 
 async function accountGate(page: Page, url: string, modes: string[]) {
 	await step('gate "subscription": sign-in screen first', async () => {
@@ -961,13 +965,13 @@ try {
 		const language = await site('language', PORTS.site, (c) => {
 			c.agent.relay = world.relay;
 			c.agent.sub3 = sub3.site;
-			c.account = { ...c.account, site: sub3.site };
+			c.account = { ...ACCOUNT, site: sub3.site };
 		});
 		// Connecting by account off: the sign-in stays at the product's sub3.
 		const marketing = await site('marketing', PORTS.gated, (c) => {
 			c.agent.relay = world.relay;
 			c.agent.sub3 = 'off';
-			c.account = { ...c.account, product: 'acme/coach', site: sub3Gated.site, gate: 'subscription' };
+			c.account = { ...ACCOUNT, product: 'acme/coach', site: sub3Gated.site, gate: 'subscription' };
 		});
 		// A fake microphone (a voice message on a 0.8 device), never heard.
 		chrome = await launchChrome(PORTS.chrome, work, ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--mute-audio']);
@@ -1011,7 +1015,7 @@ try {
 		(c) => {
 			c.agent.relay = world04.relay;
 			c.agent.sub3 = signIn04.site; // the sub3 the relay trusts: people sign in there
-			c.account = { ...c.account, site: product04.site }; // "sandbox": true stays, for the product
+			c.account = { ...ACCOUNT, site: product04.site }; // "sandbox": true stays, for the product
 		},
 		'language04',
 	);

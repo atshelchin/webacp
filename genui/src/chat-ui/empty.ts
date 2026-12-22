@@ -1,5 +1,6 @@
 // The empty conversation: a large greeting, the composer (placed into `slot`
-// by app.ts on wide screens), the app's suggestions as quiet rows (a click
+// by app.ts on wide screens), for an app about the person's project (`chat.folder`)
+// the project it works in, the app's suggestions as quiet rows (a click
 // fills the composer, never sends), the resume card for a parked run, and one
 // line of reassurance.
 import type { Conversation } from '../chat/types.ts';
@@ -7,7 +8,8 @@ import { localized, suggestionPrompt } from '../app/config.ts';
 import { t } from '../i18n/i18n.ts';
 import type { Ctx } from './context.ts';
 import { Scope, type View, gButton, h, icon, withCode } from './dom.ts';
-import { actsWithoutAsking } from './pickers.ts';
+import { actsWithoutAsking, reassurance } from './pickers.ts';
+import { openFolderPicker, warmFolders } from './surfaces.ts';
 
 export interface EmptyView extends View {
 	/** Where the composer goes on wide screens. */
@@ -25,16 +27,24 @@ export function createEmpty(ctx: Ctx, c: Conversation): EmptyView {
 	const resume = h('div', 'c-resume');
 	const title = h('h1', 'c-greeting');
 	const sub = h('p', 'c-greeting-sub');
+	// The project this app works in: shown and changed here, and asked for when there is none yet.
+	const inProject = ctx.app.chat?.folder === 'project';
+	const projectName = h('span', 'c-project-name');
+	const project = h('button', 'c-project', icon('folder', { size: 17 }), projectName, icon('chevron-down', { size: 15 }));
+	project.type = 'button';
+	project.setAttribute('aria-haspopup', 'dialog');
+	project.addEventListener('click', () => openFolderPicker(ctx, c, project));
+	if (inProject) warmFolders();
 	const slot = h('div', 'c-empty-slot');
 	const list = h('div', 'c-suggestions');
 	list.setAttribute('role', 'group');
 	list.setAttribute('aria-label', s.suggestions);
 	const fine = h('p', 'c-fine', s.reassure);
 	scope.effect(() => {
-		const mode = actsWithoutAsking(c);
-		fine.textContent = mode ? t(s.reassureFree, { mode }) : c.voice.conversing.get() ? s.voicePermission : s.reassure;
+		const mode = actsWithoutAsking(ctx, c);
+		fine.textContent = !mode && c.voice.conversing.get() ? s.voicePermission : reassurance(ctx, c);
 	});
-	el.append(h('div', 'c-empty-inner', resume, title, sub, slot, list, fine));
+	el.append(h('div', 'c-empty-inner', resume, title, sub, ...(inProject ? [project] : []), slot, list, fine));
 
 	scope.effect(() => {
 		const offline = c.indicator.get() === 'offline';
@@ -49,14 +59,25 @@ export function createEmpty(ctx: Ctx, c: Conversation): EmptyView {
 			const computer = hub.info.get()?.name ?? s.yourComputer;
 			const folder = c.cwd.get().split(/[\\/]/).filter(Boolean).slice(-2).join('/');
 			// "asks before it acts" only when the permission mode asks.
-			const mode = actsWithoutAsking(c);
+			const mode = actsWithoutAsking(ctx, c);
 			sub.textContent = c.inAppFolder.get()
 				? t(mode ? s.worksInAppFree : s.worksInApp, { computer, mode })
 				: folder
 					? t(mode ? s.worksInFree : s.worksIn, { folder, computer, mode })
 					: '';
 		}
+		// In a project, the button below says where.
+		if (inProject && !offline && !calling) sub.textContent = '';
 		sub.hidden = !sub.textContent;
+		if (!inProject) return;
+		const path = c.cwd.get();
+		project.hidden = offline || calling;
+		project.disabled = c.status.get() !== 'online';
+		project.toggleAttribute('data-none', !path);
+		projectName.textContent = path.split(/[\\/]/).filter(Boolean).at(-1) ?? s.folderChoose;
+		project.title = path;
+		if (path) project.setAttribute('aria-label', t(s.folderChange, { path }));
+		else project.removeAttribute('aria-label');
 	});
 
 	scope.effect(() => {

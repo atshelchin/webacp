@@ -11,6 +11,7 @@ const en = {
 	recordedTitle: 'Conversation',
 	agentWantsToAct: 'The agent wants to act',
 	notConnected: 'Not connected to your computer.',
+	chooseProjectFirst: 'Choose a project first.',
 	deviceOffline: 'Your computer is offline: run `webacp up` on it.',
 	stopped: 'Stopped.',
 	stoppedBecause: 'Stopped: {reason}',

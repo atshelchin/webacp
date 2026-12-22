@@ -1,0 +1,423 @@
+{
+	"version": 1,
+	"id": "readback-try",
+	"revision": 1,
+	"title": "关于一处改动的两个问题",
+	"state": {
+		"step": 1,
+		"pick1": "",
+		"shown1": "",
+		"pick2": "",
+		"shown2": ""
+	},
+	"root": {
+		"id": "root",
+		"type": "column",
+		"gap": "md",
+		"children": [
+			{
+				"id": "message",
+				"type": "caption",
+				"text": "提交说明写的是：“总价不再出现负数。”"
+			},
+			{
+				"id": "diff",
+				"type": "code",
+				"language": "diff",
+				"label": "cart.js",
+				"text": " function total(items, coupon) {\n   const sum = add(items);\n-  if (coupon && sum >= coupon.min)\n-    return sum - coupon.off;\n-  return sum;\n+  if (!coupon) return sum;\n+  return Math.max(0, sum - coupon.off);\n }"
+			},
+			{
+				"id": "first",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						1
+					]
+				},
+				"children": [
+					{
+						"id": "q1",
+						"type": "text",
+						"text": "优惠券满 50 减 10。有人拿它买一本 20 元的书，现在要付多少？",
+						"weight": "bold"
+					},
+					{
+						"id": "o1",
+						"type": "radio",
+						"label": "要付",
+						"bind": "pick1",
+						"options": [
+							"20 元",
+							"10 元",
+							"0 元"
+						]
+					},
+					{
+						"id": "c1",
+						"type": "button",
+						"text": "检查",
+						"disabled": {
+							"eq": [
+								{
+									"bind": "pick1"
+								},
+								""
+							]
+						},
+						"visible": {
+							"not": {
+								"and": [
+									{
+										"eq": [
+											{
+												"bind": "shown1"
+											},
+											{
+												"bind": "pick1"
+											}
+										]
+									},
+									{
+										"eq": [
+											{
+												"bind": "pick1"
+											},
+											"10 元"
+										]
+									}
+								]
+							}
+						},
+						"action": {
+							"type": "setState",
+							"path": "shown1",
+							"value": {
+								"bind": "pick1"
+							}
+						}
+					},
+					{
+						"id": "w1",
+						"type": "alert",
+						"tone": "warning",
+						"text": {
+							"if": {
+								"eq": [
+									{
+										"bind": "shown1"
+									},
+									"20 元"
+								]
+							},
+							"then": "那是改之前。拿总价和 coupon.min 比较的那一行已经没了。",
+							"else": "Math.max 只在低于零时起作用，20 − 10 等于 10。"
+						},
+						"visible": {
+							"and": [
+								{
+									"eq": [
+										{
+											"bind": "shown1"
+										},
+										{
+											"bind": "pick1"
+										}
+									]
+								},
+								{
+									"ne": [
+										{
+											"bind": "shown1"
+										},
+										""
+									]
+								},
+								{
+									"ne": [
+										{
+											"bind": "pick1"
+										},
+										"10 元"
+									]
+								}
+							]
+						}
+					},
+					{
+						"id": "g1",
+						"type": "alert",
+						"tone": "success",
+						"title": "10 元。满减门槛没了。",
+						"text": "提交说明只提了负数。检查 coupon.min 的那一句，跟着旧代码一起被删掉了。",
+						"visible": {
+							"and": [
+								{
+									"eq": [
+										{
+											"bind": "shown1"
+										},
+										{
+											"bind": "pick1"
+										}
+									]
+								},
+								{
+									"eq": [
+										{
+											"bind": "pick1"
+										},
+										"10 元"
+									]
+								}
+							]
+						}
+					},
+					{
+						"id": "next",
+						"type": "button",
+						"text": "再来一题",
+						"visible": {
+							"and": [
+								{
+									"eq": [
+										{
+											"bind": "shown1"
+										},
+										{
+											"bind": "pick1"
+										}
+									]
+								},
+								{
+									"eq": [
+										{
+											"bind": "pick1"
+										},
+										"10 元"
+									]
+								}
+							]
+						},
+						"action": {
+							"type": "setState",
+							"path": "step",
+							"value": 2
+						}
+					}
+				]
+			},
+			{
+				"id": "second",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						2
+					]
+				},
+				"children": [
+					{
+						"id": "q2",
+						"type": "text",
+						"text": "测试全部通过。下面哪个测试本来会失败？",
+						"weight": "bold"
+					},
+					{
+						"id": "o2",
+						"type": "radio",
+						"label": "测试",
+						"bind": "pick2",
+						"options": [
+							"60 元用券，付 50 元",
+							"20 元用券，付 20 元",
+							"20 元不用券，付 20 元"
+						]
+					},
+					{
+						"id": "c2",
+						"type": "button",
+						"text": "检查",
+						"disabled": {
+							"eq": [
+								{
+									"bind": "pick2"
+								},
+								""
+							]
+						},
+						"visible": {
+							"not": {
+								"and": [
+									{
+										"eq": [
+											{
+												"bind": "shown2"
+											},
+											{
+												"bind": "pick2"
+											}
+										]
+									},
+									{
+										"eq": [
+											{
+												"bind": "pick2"
+											},
+											"20 元用券，付 20 元"
+										]
+									}
+								]
+							}
+						},
+						"action": {
+							"type": "setState",
+							"path": "shown2",
+							"value": {
+								"bind": "pick2"
+							}
+						}
+					},
+					{
+						"id": "w2",
+						"type": "alert",
+						"tone": "warning",
+						"text": {
+							"if": {
+								"eq": [
+									{
+										"bind": "shown2"
+									},
+									"60 元用券，付 50 元"
+								]
+							},
+							"then": "仍然成立：60 − 10，改前改后都是 50。",
+							"else": "仍然成立。不用券的情况没有变。"
+						},
+						"visible": {
+							"and": [
+								{
+									"eq": [
+										{
+											"bind": "shown2"
+										},
+										{
+											"bind": "pick2"
+										}
+									]
+								},
+								{
+									"ne": [
+										{
+											"bind": "shown2"
+										},
+										""
+									]
+								},
+								{
+									"ne": [
+										{
+											"bind": "pick2"
+										},
+										"20 元用券，付 20 元"
+									]
+								}
+							]
+						}
+					},
+					{
+						"id": "g2",
+						"type": "alert",
+						"tone": "success",
+						"title": "就是这个，可惜没人写。",
+						"text": "所以：把门槛加回来，再补上这个测试。在应用里，问的是你自己的改动，每个答案都指明文件和行号。",
+						"visible": {
+							"and": [
+								{
+									"eq": [
+										{
+											"bind": "shown2"
+										},
+										{
+											"bind": "pick2"
+										}
+									]
+								},
+								{
+									"eq": [
+										{
+											"bind": "pick2"
+										},
+										"20 元用券，付 20 元"
+									]
+								}
+							]
+						}
+					},
+					{
+						"id": "again",
+						"type": "button",
+						"text": "重新开始",
+						"variant": "ghost",
+						"visible": {
+							"and": [
+								{
+									"eq": [
+										{
+											"bind": "shown2"
+										},
+										{
+											"bind": "pick2"
+										}
+									]
+								},
+								{
+									"eq": [
+										{
+											"bind": "pick2"
+										},
+										"20 元用券，付 20 元"
+									]
+								}
+							]
+						},
+						"action": [
+							{
+								"type": "setState",
+								"path": "step",
+								"value": 1
+							},
+							{
+								"type": "setState",
+								"path": "pick1",
+								"value": ""
+							},
+							{
+								"type": "setState",
+								"path": "shown1",
+								"value": ""
+							},
+							{
+								"type": "setState",
+								"path": "pick2",
+								"value": ""
+							},
+							{
+								"type": "setState",
+								"path": "shown2",
+								"value": ""
+							}
+						]
+					}
+				]
+			}
+		]
+	}
+}

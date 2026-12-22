@@ -15,10 +15,15 @@ export interface Chrome {
 }
 
 /** `args`: extra command-line switches, e.g. `--autoplay-policy=no-user-gesture-required`. */
+/** A computer with a mouse. A build server has none, and there Chrome lays the
+ * page out for touch: rows without their hover buttons. Tests that want a
+ * touch screen ask for one on the page. */
+const MOUSE = ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'];
+
 export async function launchChrome(port: number, tmp: string, args: string[] = []): Promise<Chrome> {
 	const profile = mkdtempSync(join(tmp, 'chrome-'));
 	const proc = Bun.spawn(
-		[CHROME, '--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--hide-scrollbars', ...args, 'about:blank'],
+		[CHROME, '--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--hide-scrollbars', ...MOUSE, ...args, 'about:blank'],
 		{ stdout: 'ignore', stderr: 'ignore' },
 	);
 	const deadline = Date.now() + 15_000;

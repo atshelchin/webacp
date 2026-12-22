@@ -1,0 +1,630 @@
+{
+	"version": 1,
+	"id": "order-a-coffee",
+	"revision": 1,
+	"title": "Order a coffee in German",
+	"state": {
+		"step": 1,
+		"a": "____",
+		"b": "____",
+		"checked": {
+			"a": "",
+			"b": ""
+		},
+		"reply": -1
+	},
+	"root": {
+		"id": "root",
+		"type": "column",
+		"gap": "md",
+		"children": [
+			{
+				"id": "order",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						1
+					]
+				},
+				"children": [
+					{
+						"id": "ask",
+						"type": "heading",
+						"text": "You are at the counter. Fill the two gaps.",
+						"level": 3
+					},
+					{
+						"id": "line",
+						"type": "text",
+						"text": {
+							"text": "Ich {a} gern {b} Kaffee, bitte."
+						},
+						"size": "lg",
+						"weight": "bold"
+					},
+					{
+						"id": "means",
+						"type": "caption",
+						"text": "I’d like a coffee, please."
+					},
+					{
+						"id": "ra",
+						"type": "radio",
+						"label": "First gap",
+						"inline": true,
+						"bind": "a",
+						"options": [
+							"will",
+							"habe",
+							"hätte"
+						]
+					},
+					{
+						"id": "rb",
+						"type": "radio",
+						"label": "Second gap",
+						"inline": true,
+						"bind": "b",
+						"options": [
+							"ein",
+							"eine",
+							"einen"
+						]
+					},
+					{
+						"id": "check",
+						"type": "button",
+						"text": "Check",
+						"disabled": {
+							"or": [
+								{
+									"eq": [
+										{
+											"bind": "a"
+										},
+										"____"
+									]
+								},
+								{
+									"eq": [
+										{
+											"bind": "b"
+										},
+										"____"
+									]
+								}
+							]
+						},
+						"visible": {
+							"not": {
+								"and": [
+									{
+										"and": [
+											{
+												"eq": [
+													{
+														"bind": "checked.a"
+													},
+													{
+														"bind": "a"
+													}
+												]
+											},
+											{
+												"eq": [
+													{
+														"bind": "checked.b"
+													},
+													{
+														"bind": "b"
+													}
+												]
+											},
+											{
+												"ne": [
+													{
+														"bind": "checked.a"
+													},
+													""
+												]
+											}
+										]
+									},
+									{
+										"and": [
+											{
+												"eq": [
+													{
+														"bind": "a"
+													},
+													"hätte"
+												]
+											},
+											{
+												"eq": [
+													{
+														"bind": "b"
+													},
+													"einen"
+												]
+											}
+										]
+									}
+								]
+							}
+						},
+						"action": [
+							{
+								"type": "setState",
+								"path": "checked.a",
+								"value": {
+									"bind": "a"
+								}
+							},
+							{
+								"type": "setState",
+								"path": "checked.b",
+								"value": {
+									"bind": "b"
+								}
+							}
+						]
+					},
+					{
+						"id": "note",
+						"type": "alert",
+						"tone": "warning",
+						"text": {
+							"if": {
+								"eq": [
+									{
+										"bind": "checked.a"
+									},
+									"will"
+								]
+							},
+							"then": "“Ich will” is “I want”, and at a counter it sounds like a demand. “Ich hätte gern” is “I’d like”.",
+							"else": {
+								"if": {
+									"eq": [
+										{
+											"bind": "checked.a"
+										},
+										"habe"
+									]
+								},
+								"then": "“Ich habe” is “I have”, and you don’t have it yet. For “I’d like”, it is “ich hätte gern”.",
+								"else": {
+									"if": {
+										"eq": [
+											{
+												"bind": "checked.b"
+											},
+											"ein"
+										]
+									},
+									"then": "Nearly. Kaffee is masculine, and it is the thing you are getting, so “ein” becomes “einen”.",
+									"else": "“Eine” goes with feminine words: eine Cola. Kaffee is masculine: einen Kaffee."
+								}
+							}
+						},
+						"visible": {
+							"and": [
+								{
+									"and": [
+										{
+											"eq": [
+												{
+													"bind": "checked.a"
+												},
+												{
+													"bind": "a"
+												}
+											]
+										},
+										{
+											"eq": [
+												{
+													"bind": "checked.b"
+												},
+												{
+													"bind": "b"
+												}
+											]
+										},
+										{
+											"ne": [
+												{
+													"bind": "checked.a"
+												},
+												""
+											]
+										}
+									]
+								},
+								{
+									"not": {
+										"and": [
+											{
+												"eq": [
+													{
+														"bind": "a"
+													},
+													"hätte"
+												]
+											},
+											{
+												"eq": [
+													{
+														"bind": "b"
+													},
+													"einen"
+												]
+											}
+										]
+									}
+								}
+							]
+						}
+					},
+					{
+						"id": "good",
+						"type": "alert",
+						"tone": "success",
+						"title": "Ich hätte gern einen Kaffee, bitte.",
+						"text": "That is what people say. Now the person behind the counter asks you something.",
+						"visible": {
+							"and": [
+								{
+									"and": [
+										{
+											"eq": [
+												{
+													"bind": "checked.a"
+												},
+												{
+													"bind": "a"
+												}
+											]
+										},
+										{
+											"eq": [
+												{
+													"bind": "checked.b"
+												},
+												{
+													"bind": "b"
+												}
+											]
+										},
+										{
+											"ne": [
+												{
+													"bind": "checked.a"
+												},
+												""
+											]
+										}
+									]
+								},
+								{
+									"and": [
+										{
+											"eq": [
+												{
+													"bind": "a"
+												},
+												"hätte"
+											]
+										},
+										{
+											"eq": [
+												{
+													"bind": "b"
+												},
+												"einen"
+											]
+										}
+									]
+								}
+							]
+						}
+					},
+					{
+						"id": "go",
+						"type": "row",
+						"gap": "sm",
+						"visible": {
+							"and": [
+								{
+									"and": [
+										{
+											"eq": [
+												{
+													"bind": "checked.a"
+												},
+												{
+													"bind": "a"
+												}
+											]
+										},
+										{
+											"eq": [
+												{
+													"bind": "checked.b"
+												},
+												{
+													"bind": "b"
+												}
+											]
+										},
+										{
+											"ne": [
+												{
+													"bind": "checked.a"
+												},
+												""
+											]
+										}
+									]
+								},
+								{
+									"and": [
+										{
+											"eq": [
+												{
+													"bind": "a"
+												},
+												"hätte"
+											]
+										},
+										{
+											"eq": [
+												{
+													"bind": "b"
+												},
+												"einen"
+											]
+										}
+									]
+								}
+							]
+						},
+						"children": [
+							{
+								"id": "next",
+								"type": "button",
+								"text": "Hear the question",
+								"action": [
+									{
+										"type": "setState",
+										"path": "step",
+										"value": 2
+									},
+									{
+										"type": "speak",
+										"text": "Gern. Zum Mitnehmen oder zum Hiertrinken?",
+										"lang": "de-DE"
+									}
+								]
+							},
+							{
+								"id": "hear",
+								"type": "button",
+								"text": "Listen",
+								"icon": "volume-2",
+								"variant": "secondary",
+								"action": {
+									"type": "speak",
+									"text": "Ich hätte gern einen Kaffee, bitte.",
+									"lang": "de-DE"
+								}
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "waiter",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						2
+					]
+				},
+				"children": [
+					{
+						"id": "who",
+						"type": "caption",
+						"text": "Behind the counter"
+					},
+					{
+						"id": "says",
+						"type": "heading",
+						"text": "„Gern. Zum Mitnehmen oder zum Hiertrinken?“",
+						"level": 3
+					},
+					{
+						"id": "again",
+						"type": "button",
+						"text": "Listen",
+						"icon": "volume-2",
+						"variant": "secondary",
+						"action": {
+							"type": "speak",
+							"text": "Gern. Zum Mitnehmen oder zum Hiertrinken?",
+							"lang": "de-DE"
+						}
+					},
+					{
+						"id": "q",
+						"type": "text",
+						"text": "What do they want to know?"
+					},
+					{
+						"id": "answers",
+						"type": "column",
+						"gap": "sm",
+						"children": [
+							{
+								"id": "r0",
+								"type": "button",
+								"text": "To take away, or to drink here?",
+								"variant": {
+									"if": {
+										"eq": [
+											{
+												"bind": "reply"
+											},
+											0
+										]
+									},
+									"then": "primary",
+									"else": "secondary"
+								},
+								"action": {
+									"type": "setState",
+									"path": "reply",
+									"value": 0
+								}
+							},
+							{
+								"id": "r1",
+								"type": "button",
+								"text": "With milk, or black?",
+								"variant": "secondary",
+								"action": {
+									"type": "setState",
+									"path": "reply",
+									"value": 1
+								},
+								"disabled": {
+									"eq": [
+										{
+											"bind": "reply"
+										},
+										0
+									]
+								}
+							},
+							{
+								"id": "r2",
+								"type": "button",
+								"text": "Cash, or card?",
+								"variant": "secondary",
+								"action": {
+									"type": "setState",
+									"path": "reply",
+									"value": 2
+								},
+								"disabled": {
+									"eq": [
+										{
+											"bind": "reply"
+										},
+										0
+									]
+								}
+							}
+						]
+					},
+					{
+						"id": "miss",
+						"type": "alert",
+						"tone": "warning",
+						"text": "Look at the verbs: “mitnehmen” is to take along, “trinken” is to drink.",
+						"visible": {
+							"and": [
+								{
+									"ne": [
+										{
+											"bind": "reply"
+										},
+										-1
+									]
+								},
+								{
+									"ne": [
+										{
+											"bind": "reply"
+										},
+										0
+									]
+								}
+							]
+						}
+					},
+					{
+						"id": "done",
+						"type": "alert",
+						"tone": "success",
+						"title": "You just ordered a coffee in German.",
+						"text": "In the app, your coach would ask for “einen” again tomorrow, then in two days, then in four.",
+						"visible": {
+							"eq": [
+								{
+									"bind": "reply"
+								},
+								0
+							]
+						}
+					},
+					{
+						"id": "restart",
+						"type": "button",
+						"text": "Start again",
+						"variant": "ghost",
+						"visible": {
+							"eq": [
+								{
+									"bind": "reply"
+								},
+								0
+							]
+						},
+						"action": [
+							{
+								"type": "setState",
+								"path": "step",
+								"value": 1
+							},
+							{
+								"type": "setState",
+								"path": "a",
+								"value": "____"
+							},
+							{
+								"type": "setState",
+								"path": "b",
+								"value": "____"
+							},
+							{
+								"type": "setState",
+								"path": "checked.a",
+								"value": ""
+							},
+							{
+								"type": "setState",
+								"path": "checked.b",
+								"value": ""
+							},
+							{
+								"type": "setState",
+								"path": "reply",
+								"value": -1
+							}
+						]
+					}
+				]
+			}
+		]
+	}
+}

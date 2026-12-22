@@ -33,6 +33,8 @@ export interface Ctx {
 	assets: Assets;
 	errors: string[];
 	css: string;
+	/** The live block's styles and script, when the hero has one (play.ts). */
+	play?: { css: string; js: string };
 	logo?: Asset;
 	favicon?: { url: string; type?: string };
 	/** The social preview image per language (seo.image, else a raster hero image). */
@@ -57,6 +59,8 @@ export interface Page {
 	body: Html;
 	/** Extra class on <body>. */
 	kind: 'landing' | 'docs' | 'error';
+	/** The page has a live block: it loads `ctx.play`. */
+	play?: boolean;
 }
 
 export const prefix = (ctx: Ctx, lang: Lang) => (lang === ctx.def ? '' : `/${lang}`);

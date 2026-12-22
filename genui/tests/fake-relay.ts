@@ -9,6 +9,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { b64url, unb64url } from '../../clients/ts/base64url.ts';
 import { checkCode, commitment, deviceIdOf } from '../../clients/ts/keys.ts';
 import { memoryBackend, type KvBackend } from '../src/storage.ts';
+import { join } from 'node:path';
 import { newPairing, type Pairing } from '../../clients/ts/pairing.ts';
 
 const enc = new TextEncoder();
@@ -1278,8 +1279,21 @@ const block = (text: string, tag: string) => {
 	return m ? JSON.parse(m[1]!) : null;
 };
 
+/** An app's sample cards by language: what the scripted agent shows for it (its landing page's `play.<lang>.json`). */
+export type DemoCards = { en?: Record<string, unknown>; zh?: Record<string, unknown> };
+/** The cards of an app directory; none for the language coach, whose lesson is scripted below. */
+export async function demoCards(appDir: string): Promise<DemoCards | undefined> {
+	const read = async (name: string) => {
+		const file = Bun.file(join(appDir, name));
+		return (await file.exists()) ? await file.json().catch(() => undefined) : undefined;
+	};
+	if ((await read('app.json'))?.id === 'language-studio') return undefined;
+	const [en, zh] = await Promise.all([read('play.en.json'), read('play.zh.json')]);
+	return en || zh ? { en, zh } : undefined;
+}
+
 /** Makes `world` answer like a tutor agent (see above); `delay` paces the streaming. */
-export function scriptAgent(world: World, delay = 120, o: { tasks?: boolean; push?: boolean } = {}) {
+export function scriptAgent(world: World, delay = 120, o: { tasks?: boolean; push?: boolean; cards?: DemoCards } = {}) {
 	const state = chatAgent(world, { delay: 2, ...o });
 	if (o.tasks) {
 		// A fake computer that "runs" a task: started (by `_webacp/tasks/run`), it ends a few seconds later with a result.
@@ -1417,6 +1431,15 @@ export function scriptAgent(world: World, delay = 120, o: { tasks?: boolean; pus
 		} else if (!event && /\bstory\b/i.test(text)) {
 			await say(STORY, delay / 2);
 			if (stopped.has(conn)) stopReason = 'cancelled';
+		} else if (o.cards && !event) {
+			// Not the language coach: the app's own card, and no pretending that anything was read.
+			const zh = /[\u4e00-\u9fff]/.test(texts.at(-1) ?? '');
+			const card = (zh ? o.cards.zh : o.cards.en) ?? o.cards.en ?? o.cards.zh;
+			if (card && !taught.has(p.sessionId)) {
+				taught.add(p.sessionId);
+				await say(zh ? '这是 `--fake-agent` 的脚本 agent，它什么都没有读。下面是这个应用的示例卡片；换成你自己的 agent，卡片会根据你说的来做。' : 'This is the scripted agent of `--fake-agent`: it has read nothing. Below is the app’s sample card. Your own agent makes one from what you ask.');
+				await pageTool('ui_render', { document: card });
+			} else await say(zh ? '脚本 agent 只有这一张卡片。' : 'The scripted agent has only that one card.');
 		} else if (!taught.has(p.sessionId)) {
 			taught.add(p.sessionId);
 			await think('The person wants to practise. I will check their notes, then start with three short sentences.');

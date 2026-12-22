@@ -6,6 +6,7 @@
 // Signed in (WebACP accounts, §2.8): "Your computers" comes first, the computers signed
 // in to WebACP with the same wallet, used without any code; pairing stays one click away
 // ("Add a computer another way"), and is all there is when the relay cannot do accounts.
+import { REPOSITORY } from '../../../clients/ts/install.ts';
 import { openScanner, scannerAvailable } from '../scan/scan.ts';
 import { t } from '../i18n/i18n.ts';
 import type { Ctx } from './context.ts';
@@ -20,6 +21,14 @@ function shareButton(command: string, label: string): HTMLElement[] {
 	b.type = 'button';
 	b.addEventListener('click', () => void navigator.share({ text: command }).catch(() => {}));
 	return [b];
+}
+
+/** The app's own logo, as large as the mark it stands in for. */
+function appMark(src: string): HTMLElement {
+	const img = h('img', 'c-pair-logo');
+	img.src = src;
+	img.alt = '';
+	return img;
 }
 
 export function createPairing(ctx: Ctx): View {
@@ -124,11 +133,14 @@ export function createPairing(ctx: Ctx): View {
 			return;
 		}
 		card.classList.remove('c-pair-quiet');
+		// The first computer: the app's own page, with its mark; another one: about the computer.
+		const app = ctx.app.brand;
 		const parts: HTMLElement[] = [
-			h('div', 'c-pair-mark', icon('laptop', { size: 24 })),
-			h('h1', 'c-pair-title', adding ? s.pairTitleAdd : s.pairTitle),
-			h('p', 'c-pair-lead', t(s.pairLead, { app: ctx.app.brand.name })),
+			!adding && app.logo ? appMark(app.logo) : h('div', 'c-pair-mark', icon('laptop', { size: 24 })),
+			h('h1', 'c-pair-title', adding ? s.pairTitleAdd : t(s.pairTitle, { app: app.name })),
 		];
+		// Once there is a line to paste, only what helps with it is said.
+		if (!(p.state === 'waiting' && (p.commands || p.checkCode))) parts.push(h('p', 'c-pair-lead', s.pairLead));
 		const view = hub.accountView.get();
 		if ((view.state === 'mismatch' || view.state === 'unsupported') && p.state === 'idle') parts.push(h('p', 'c-pair-hint', view.state === 'unsupported' ? s.accountUnsupported : (view.reason ?? '')));
 		// A leftover sign-in from another issuer: one fresh sign-in is the fix (its `needsGrant` is not
@@ -159,13 +171,18 @@ export function createPairing(ctx: Ctx): View {
 			tabs.setAttribute('aria-label', s.pairOs);
 			const panel = h('div', 'c-pair-panel');
 			panel.setAttribute('role', 'tabpanel');
+			const source = h('a', 'c-link', s.pairSource);
+			source.href = REPOSITORY;
+			source.target = '_blank';
+			source.rel = 'noopener noreferrer';
 			const show = () => {
 				const command = os === 'unix' ? commands.unix : commands.windows;
 				for (const b of tabs.children) b.setAttribute('aria-selected', String((b as HTMLElement).dataset.os === os));
 				panel.replaceChildren(
-					h('p', 'c-pair-step', s.pairPaste),
+					h('p', 'c-pair-step', ctx.app.chat?.folder === 'project' ? s.pairPasteProject : s.pairPaste),
 					h('div', 'c-cmd-row c-cmd-big', h('code', 'c-cmd-text', command), h('div', 'c-cmd-acts', copyButton(() => command, { copy: s.copy, copied: s.copied }, true, 'c-chip-btn'), ...shareButton(command, s.pairShare))),
-					h('p', 'c-pair-hint', withCode(s.pairHint)),
+					h('p', 'c-pair-hint', s.pairWhat, ' ', source),
+					h('p', 'c-pair-hint', s.pairHint),
 					h('p', 'c-pair-hint', s.pairInstalled, ' ', h('code', 'c-code c-installed', commands.installed)),
 				);
 			};
@@ -203,6 +220,7 @@ export function createPairing(ctx: Ctx): View {
 				b.addEventListener('click', () => void scan());
 				parts.push(b, h('p', 'c-pair-hint', withCode(s.pairScanHint)));
 			}
+			if (!adding) parts.push(h('p', 'c-pair-foot', s.pairFoot));
 		}
 		if (adding) {
 			const cancel = h('button', 'c-link c-pair-cancel', s.cancel);

@@ -1,0 +1,630 @@
+{
+	"version": 1,
+	"id": "order-a-coffee",
+	"revision": 1,
+	"title": "用英语点一杯咖啡",
+	"state": {
+		"step": 1,
+		"a": "____",
+		"b": "____",
+		"checked": {
+			"a": "",
+			"b": ""
+		},
+		"reply": -1
+	},
+	"root": {
+		"id": "root",
+		"type": "column",
+		"gap": "md",
+		"children": [
+			{
+				"id": "order",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						1
+					]
+				},
+				"children": [
+					{
+						"id": "ask",
+						"type": "heading",
+						"text": "轮到你点单了，把两个空补上。",
+						"level": 3
+					},
+					{
+						"id": "line",
+						"type": "text",
+						"text": {
+							"text": "{a} {b} to go, please"
+						},
+						"size": "lg",
+						"weight": "bold"
+					},
+					{
+						"id": "means",
+						"type": "caption",
+						"text": "我想要一杯咖啡，带走，谢谢。"
+					},
+					{
+						"id": "ra",
+						"type": "radio",
+						"label": "第一个空",
+						"inline": true,
+						"bind": "a",
+						"options": [
+							"I want",
+							"Give me",
+							"Can I get"
+						]
+					},
+					{
+						"id": "rb",
+						"type": "radio",
+						"label": "第二个空",
+						"inline": true,
+						"bind": "b",
+						"options": [
+							"coffee",
+							"one cup coffee",
+							"a coffee"
+						]
+					},
+					{
+						"id": "check",
+						"type": "button",
+						"text": "检查",
+						"disabled": {
+							"or": [
+								{
+									"eq": [
+										{
+											"bind": "a"
+										},
+										"____"
+									]
+								},
+								{
+									"eq": [
+										{
+											"bind": "b"
+										},
+										"____"
+									]
+								}
+							]
+						},
+						"visible": {
+							"not": {
+								"and": [
+									{
+										"and": [
+											{
+												"eq": [
+													{
+														"bind": "checked.a"
+													},
+													{
+														"bind": "a"
+													}
+												]
+											},
+											{
+												"eq": [
+													{
+														"bind": "checked.b"
+													},
+													{
+														"bind": "b"
+													}
+												]
+											},
+											{
+												"ne": [
+													{
+														"bind": "checked.a"
+													},
+													""
+												]
+											}
+										]
+									},
+									{
+										"and": [
+											{
+												"eq": [
+													{
+														"bind": "a"
+													},
+													"Can I get"
+												]
+											},
+											{
+												"eq": [
+													{
+														"bind": "b"
+													},
+													"a coffee"
+												]
+											}
+										]
+									}
+								]
+							}
+						},
+						"action": [
+							{
+								"type": "setState",
+								"path": "checked.a",
+								"value": {
+									"bind": "a"
+								}
+							},
+							{
+								"type": "setState",
+								"path": "checked.b",
+								"value": {
+									"bind": "b"
+								}
+							}
+						]
+					},
+					{
+						"id": "note",
+						"type": "alert",
+						"tone": "warning",
+						"text": {
+							"if": {
+								"eq": [
+									{
+										"bind": "checked.a"
+									},
+									"I want"
+								]
+							},
+							"then": "语法没错，但在柜台听起来像下命令。点单时说 Can I get，客气又自然。",
+							"else": {
+								"if": {
+									"eq": [
+										{
+											"bind": "checked.a"
+										},
+										"Give me"
+									]
+								},
+								"then": "这是对很熟的人才说的。对店员用 Can I get。",
+								"else": {
+									"if": {
+										"eq": [
+											{
+												"bind": "checked.b"
+											},
+											"coffee"
+										]
+									},
+									"then": "点一杯的时候要加 a。光说 coffee，说的是“咖啡”这种东西。",
+									"else": "这是照着“一杯咖啡”翻的。英语里点单直接说 a coffee，“杯”不用说出来。"
+								}
+							}
+						},
+						"visible": {
+							"and": [
+								{
+									"and": [
+										{
+											"eq": [
+												{
+													"bind": "checked.a"
+												},
+												{
+													"bind": "a"
+												}
+											]
+										},
+										{
+											"eq": [
+												{
+													"bind": "checked.b"
+												},
+												{
+													"bind": "b"
+												}
+											]
+										},
+										{
+											"ne": [
+												{
+													"bind": "checked.a"
+												},
+												""
+											]
+										}
+									]
+								},
+								{
+									"not": {
+										"and": [
+											{
+												"eq": [
+													{
+														"bind": "a"
+													},
+													"Can I get"
+												]
+											},
+											{
+												"eq": [
+													{
+														"bind": "b"
+													},
+													"a coffee"
+												]
+											}
+										]
+									}
+								}
+							]
+						}
+					},
+					{
+						"id": "good",
+						"type": "alert",
+						"tone": "success",
+						"title": "Can I get a coffee to go, please?",
+						"text": "就是这么说。接下来店员会问你一句。",
+						"visible": {
+							"and": [
+								{
+									"and": [
+										{
+											"eq": [
+												{
+													"bind": "checked.a"
+												},
+												{
+													"bind": "a"
+												}
+											]
+										},
+										{
+											"eq": [
+												{
+													"bind": "checked.b"
+												},
+												{
+													"bind": "b"
+												}
+											]
+										},
+										{
+											"ne": [
+												{
+													"bind": "checked.a"
+												},
+												""
+											]
+										}
+									]
+								},
+								{
+									"and": [
+										{
+											"eq": [
+												{
+													"bind": "a"
+												},
+												"Can I get"
+											]
+										},
+										{
+											"eq": [
+												{
+													"bind": "b"
+												},
+												"a coffee"
+											]
+										}
+									]
+								}
+							]
+						}
+					},
+					{
+						"id": "go",
+						"type": "row",
+						"gap": "sm",
+						"visible": {
+							"and": [
+								{
+									"and": [
+										{
+											"eq": [
+												{
+													"bind": "checked.a"
+												},
+												{
+													"bind": "a"
+												}
+											]
+										},
+										{
+											"eq": [
+												{
+													"bind": "checked.b"
+												},
+												{
+													"bind": "b"
+												}
+											]
+										},
+										{
+											"ne": [
+												{
+													"bind": "checked.a"
+												},
+												""
+											]
+										}
+									]
+								},
+								{
+									"and": [
+										{
+											"eq": [
+												{
+													"bind": "a"
+												},
+												"Can I get"
+											]
+										},
+										{
+											"eq": [
+												{
+													"bind": "b"
+												},
+												"a coffee"
+											]
+										}
+									]
+								}
+							]
+						},
+						"children": [
+							{
+								"id": "next",
+								"type": "button",
+								"text": "听店员问什么",
+								"action": [
+									{
+										"type": "setState",
+										"path": "step",
+										"value": 2
+									},
+									{
+										"type": "speak",
+										"text": "Sure. Do you want room for milk?",
+										"lang": "en-US"
+									}
+								]
+							},
+							{
+								"id": "hear",
+								"type": "button",
+								"text": "听一遍",
+								"icon": "volume-2",
+								"variant": "secondary",
+								"action": {
+									"type": "speak",
+									"text": "Can I get a coffee to go, please?",
+									"lang": "en-US"
+								}
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "waiter",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						2
+					]
+				},
+				"children": [
+					{
+						"id": "who",
+						"type": "caption",
+						"text": "店员"
+					},
+					{
+						"id": "says",
+						"type": "heading",
+						"text": "“Sure. Do you want room for milk?”",
+						"level": 3
+					},
+					{
+						"id": "again",
+						"type": "button",
+						"text": "听一遍",
+						"icon": "volume-2",
+						"variant": "secondary",
+						"action": {
+							"type": "speak",
+							"text": "Sure. Do you want room for milk?",
+							"lang": "en-US"
+						}
+					},
+					{
+						"id": "q",
+						"type": "text",
+						"text": "店员在问什么？"
+					},
+					{
+						"id": "answers",
+						"type": "column",
+						"gap": "sm",
+						"children": [
+							{
+								"id": "r0",
+								"type": "button",
+								"text": "要不要给牛奶留点位置？",
+								"variant": {
+									"if": {
+										"eq": [
+											{
+												"bind": "reply"
+											},
+											0
+										]
+									},
+									"then": "primary",
+									"else": "secondary"
+								},
+								"action": {
+									"type": "setState",
+									"path": "reply",
+									"value": 0
+								}
+							},
+							{
+								"id": "r1",
+								"type": "button",
+								"text": "要不要去里面的房间坐？",
+								"variant": "secondary",
+								"action": {
+									"type": "setState",
+									"path": "reply",
+									"value": 1
+								},
+								"disabled": {
+									"eq": [
+										{
+											"bind": "reply"
+										},
+										0
+									]
+								}
+							},
+							{
+								"id": "r2",
+								"type": "button",
+								"text": "牛奶在那边，要自己拿吗？",
+								"variant": "secondary",
+								"action": {
+									"type": "setState",
+									"path": "reply",
+									"value": 2
+								},
+								"disabled": {
+									"eq": [
+										{
+											"bind": "reply"
+										},
+										0
+									]
+								}
+							}
+						]
+					},
+					{
+						"id": "miss",
+						"type": "alert",
+						"tone": "warning",
+						"text": "这里的 room 不是“房间”，是“空间”：杯子别倒满，留点位置加奶。",
+						"visible": {
+							"and": [
+								{
+									"ne": [
+										{
+											"bind": "reply"
+										},
+										-1
+									]
+								},
+								{
+									"ne": [
+										{
+											"bind": "reply"
+										},
+										0
+									]
+								}
+							]
+						}
+					},
+					{
+						"id": "done",
+						"type": "alert",
+						"tone": "success",
+						"title": "你刚用英语点了一杯咖啡。",
+						"text": "在应用里，教练明天会再考你一次 room for milk，之后隔两天、四天再来。",
+						"visible": {
+							"eq": [
+								{
+									"bind": "reply"
+								},
+								0
+							]
+						}
+					},
+					{
+						"id": "restart",
+						"type": "button",
+						"text": "再来一遍",
+						"variant": "ghost",
+						"visible": {
+							"eq": [
+								{
+									"bind": "reply"
+								},
+								0
+							]
+						},
+						"action": [
+							{
+								"type": "setState",
+								"path": "step",
+								"value": 1
+							},
+							{
+								"type": "setState",
+								"path": "a",
+								"value": "____"
+							},
+							{
+								"type": "setState",
+								"path": "b",
+								"value": "____"
+							},
+							{
+								"type": "setState",
+								"path": "checked.a",
+								"value": ""
+							},
+							{
+								"type": "setState",
+								"path": "checked.b",
+								"value": ""
+							},
+							{
+								"type": "setState",
+								"path": "reply",
+								"value": -1
+							}
+						]
+					}
+				]
+			}
+		]
+	}
+}

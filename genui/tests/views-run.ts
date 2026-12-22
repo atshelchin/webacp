@@ -122,6 +122,26 @@ await runChatPage({
 	});
 
 	// ---- the folder picker ------------------------------------------------------------------
+	await open('?project');
+	await check('an app about a project: asks for one, keeps the draft while it is chosen, sends in it', async () => {
+		await page.waitFor('T.text(".c-project") === "Choose a project"', 'the button');
+		await press('.c-input');
+		await type('Question me');
+		await key('Enter');
+		await page.waitFor('T.visible(".c-fold") === 1', 'Enter opens the picker');
+		assert(await T<boolean>('T.c().items.peek().length === 0 && document.querySelector(".c-input").value === "Question me"'), 'the draft was lost or sent');
+		assert(!(await T<string>('document.querySelector(".c-fold").innerText')).includes('New folder'), 'a new folder is no project');
+		await page.waitFor('T.texts(".c-fold-row .c-fold-name").includes("site")', 'the only shared folder, already open');
+		await shot('desktop-light-project-picker');
+		await press('.c-fold-row[data-path="/home/u/projects/site"] .c-fold-use');
+		await page.waitFor('T.visible(".c-fold") === 0 && T.c().cwd.peek() === "/home/u/projects/site"', 'the project');
+		assert(await T<string>('T.text(".c-project")') === 'site', 'the button names the project');
+		assert(await T<string>('document.querySelector(".c-input").value') === 'Question me', 'the draft is still there');
+		await press('.c-input');
+		await key('Enter');
+		await page.waitFor('T.idle() && T.c().items.peek().some((i) => i.kind === "user")', 'sent');
+		assert(await T<string>('T.c().cwd.peek()') === '/home/u/projects/site', 'sent in the project');
+	});
 	await open();
 	await check('folder picker (mouse): the Folder row opens it; rows, crumbs, open a folder, a crumb back, Use / Current', async () => {
 		await openPicker();
@@ -943,7 +963,7 @@ await runChatPage({
 		});
 	}
 
-	if (shots && !only) {
+	if (shots && (!only || only === 'shots')) {
 		// Dark, desktop and 390 px: every surface once more.
 		for (const [width, height, tag] of [[1180, 820, 'desktop'], [390, 844, 'phone390']] as const) {
 			await open('', width, height, true);
@@ -971,7 +991,8 @@ await runChatPage({
 			await press('.c-device[data-state=waiting] .g-button:nth-child(3)');
 			await page.waitFor('T.idle()', 'idle', 10_000);
 			await press('.c-talk');
-			await page.waitFor('T.visible(".c-voice-end, .c-call-end") === 1', 'voice', 8000);
+			// On a phone the call has a screen of its own, over the bar in the composer: both have an end button.
+			await page.waitFor('T.visible(".c-voice-end, .c-call-end") >= 1', 'voice', 8000);
 			await Bun.sleep(500);
 			await shot(`${tag}-dark-voice-bar`);
 			await press(await T<boolean>('T.visible(".c-call-end") === 1') ? '.c-call-end' : '.c-voice-end');
@@ -985,6 +1006,8 @@ await runChatPage({
 			await key('Escape');
 			await press('.c-agent-pick');
 			await page.waitFor('T.visible(".c-menu .c-menu-item") >= 3', 'agents');
+			// On a phone the menu slides up: press it where it comes to rest.
+			await page.waitFor('!document.querySelector(".c-menu").getAnimations().length', 'the menu at rest');
 			const goose = await T<number>('[...document.querySelectorAll(".c-menu .c-menu-item")].findIndex((b) => b.textContent.includes("goose"))');
 			await press(`.c-menu .c-menu-item:nth-of-type(${goose + 1})`);
 			await page.waitFor('T.visible(".c-install") === 1', 'install');
@@ -1009,7 +1032,8 @@ await runChatPage({
 			await shot(`${tag}-zh-folder-picker`);
 			await key('Escape');
 			await press('.c-talk');
-			await page.waitFor('T.visible(".c-voice-end, .c-call-end") === 1', 'voice', 8000);
+			// On a phone the call has a screen of its own, over the bar in the composer: both have an end button.
+			await page.waitFor('T.visible(".c-voice-end, .c-call-end") >= 1', 'voice', 8000);
 			await Bun.sleep(400);
 			await shot(`${tag}-zh-voice-bar`);
 			await press(await T<boolean>('T.visible(".c-call-end") === 1') ? '.c-call-end' : '.c-voice-end');

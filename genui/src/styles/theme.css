@@ -500,6 +500,8 @@ body {
 /* Checkbox, radio, switch: the whole <label> row is the hit target. */
 .g-check { display: inline-flex; align-items: flex-start; gap: 10px; width: fit-content; max-width: 100%; line-height: 1.45; cursor: pointer; }
 .g-check:has(:disabled) { color: var(--color-disabled); cursor: not-allowed; }
+/* An answered question stays readable: what was picked keeps its color. */
+.g-check:has(:disabled:checked) { color: var(--color-foreground); }
 .g-checkbox, .g-radio {
 	appearance: none;
 	display: grid;
@@ -529,6 +531,7 @@ body {
 .g-checkbox:checked::before, .g-radio:checked::before { transform: scale(1); }
 @media (hover: hover) { .g-checkbox:hover:not(:checked):not(:disabled), .g-radio:hover:not(:checked):not(:disabled) { border-color: color-mix(in srgb, var(--color-primary) 60%, var(--g-edge)); } }
 .g-checkbox:disabled, .g-radio:disabled, .g-switch:disabled { opacity: 0.45; }
+.g-checkbox:disabled:checked, .g-radio:disabled:checked { opacity: 0.8; }
 .g-checkbox:user-invalid { border-color: var(--color-error); }
 
 .g-switch {

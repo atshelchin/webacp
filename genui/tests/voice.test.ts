@@ -116,6 +116,7 @@ function setup(mic: MicLike | ChatEnv['openMic'], mode: 'pause' | 'auto' = 'paus
 		notice: (text: string) => void notices.push(text),
 		status: signal('online'),
 		voiceReady() {},
+		projectMissing: () => false,
 		onVoiceMode() {},
 		continued: [] as boolean[],
 		voiceInterrupted(continued = false) {

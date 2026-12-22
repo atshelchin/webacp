@@ -1,198 +1,311 @@
 {
-	"languages": ["en", "zh"],
-	"nav": [
-		{ "label": { "en": "What you practise", "zh": "练什么" }, "href": "/#practice" },
-		{ "label": { "en": "A session", "zh": "练习流程" }, "href": "/#session" },
-		{ "label": { "en": "FAQ", "zh": "常见问题" }, "href": "/#faq" }
+	"languages": [
+		"en",
+		"zh"
 	],
-	"cta": { "label": { "en": "Start a drill", "zh": "开始练习" }, "href": "/app/" },
+	"look": "poster",
+	"nav": [
+		{
+			"label": {
+				"en": "What you practise",
+				"zh": "练什么"
+			},
+			"href": "/#practice"
+		},
+		{
+			"label": {
+				"en": "One case",
+				"zh": "一个案例"
+			},
+			"href": "/#case"
+		},
+		{
+			"label": {
+				"en": "Questions",
+				"zh": "常见问题"
+			},
+			"href": "/#faq"
+		}
+	],
+	"cta": {
+		"label": {
+			"en": "Open the app",
+			"zh": "打开应用"
+		},
+		"href": "/app/"
+	},
 	"seo": {
 		"title": {
-			"en": "Campaign Coach: practise marketing on real problems",
-			"zh": "Campaign Coach：在真实的问题上练营销"
+			"en": "Campaign Coach: which headline would you run?",
+			"zh": "Campaign Coach：这四条标题，你用哪条？"
 		},
 		"description": {
-			"en": "Case drills and scored critique of your own copy, positioning and campaign plans, from an AI marketing coach that runs on your own computer.",
-			"zh": "案例演练，加上对你自己的文案、定位和推广方案的打分点评，来自运行在你自己电脑上的 AI 营销教练。"
+			"en": "Pick a headline and read the critique. Then bring your own copy: the agent on your computer scores it and rewrites it once.",
+			"zh": "挑一条标题，看看点评。再把你自己的文案拿来：你电脑上的 agent 会打分，并改写一版。"
 		},
-		"image": { "en": "./og.en.png", "zh": "./og.zh.png" }
+		"image": {
+			"en": "./og.en.png",
+			"zh": "./og.zh.png"
+		}
 	},
 	"sections": [
 		{
 			"type": "hero",
-			"eyebrow": { "en": "Marketing practice with an AI coach", "zh": "AI 教练带你练营销" },
-			"title": { "en": "Practise marketing on real problems", "zh": "在真实的问题上练营销" },
-			"subtitle": {
-				"en": "Case drills and critique of your own copy and campaign plans, scored against the checklists professionals use. Every session leaves you with something you can use on Monday.",
-				"zh": "案例演练，以及对你自己的文案和推广方案的点评，按专业人士使用的检查清单打分。每次练完，都能带走一份下周一就能用上的成果。"
+			"title": {
+				"en": "Which headline would you run?",
+				"zh": "这四条标题，你用哪条？"
 			},
-			"primary": { "label": { "en": "Start a drill", "zh": "开始练习" }, "href": "/app/" },
-			"secondary": { "label": { "en": "What you practise", "zh": "看看练什么" }, "href": "#practice" },
-			"image": { "en": "./hero.en.svg", "zh": "./hero.zh.svg" },
-			"imagePhone": { "en": "./hero-phone.en.svg", "zh": "./hero-phone.zh.svg" },
-			"imageAlt": {
-				"en": "A Campaign Coach critique of a landing page headline: a table of criteria with scores and reasons, and a suggested rewrite.",
-				"zh": "Campaign Coach 对一条落地页标题的点评：一张包含标准、得分和原因的表格，以及一条改写建议。"
+			"subtitle": {
+				"en": "Pick one and read what a strict editor makes of it. Then bring your own: the agent on your computer scores it, rewrites it once and asks you to try again.",
+				"zh": "挑一条，看看严格的编辑怎么说。再把你自己的拿来：你电脑上的 agent 会打分、改写一版，然后请你再试一次。"
+			},
+			"primary": {
+				"label": {
+					"en": "Open the app",
+					"zh": "打开应用"
+				},
+				"href": "/app/"
+			},
+			"secondary": {
+				"label": {
+					"en": "What you practise",
+					"zh": "练什么"
+				},
+				"href": "#practice"
+			},
+			"note": {
+				"en": "You need a computer with Claude Code, Codex, goose or another coding agent. Connecting it takes one command.",
+				"zh": "需要一台装有 Claude Code、Codex、goose 等编程 agent 的电脑，连上它只要一行命令。"
+			},
+			"play": {
+				"en": "./play.en.json",
+				"zh": "./play.zh.json"
 			}
 		},
 		{
 			"type": "features",
 			"id": "practice",
-			"eyebrow": { "en": "What you practise", "zh": "练什么" },
-			"title": { "en": "Learn by deciding, not by reading", "zh": "在做决定中学，而不是在书本里学" },
-			"subtitle": {
-				"en": "Concrete cases and specific critique, built on the methods working marketers rely on.",
-				"zh": "具体的案例、具体的点评，用的都是一线营销人真正依赖的方法。"
+			"title": {
+				"en": "What you practise",
+				"zh": "练什么"
 			},
 			"items": [
 				{
-					"icon": "crosshair",
-					"title": { "en": "Positioning", "zh": "定位" },
+					"title": {
+						"en": "Positioning",
+						"zh": "定位"
+					},
 					"text": {
-						"en": "Competitive alternatives, unique attributes, value, best-fit customers and market category, worked through on your own product.",
-						"zh": "竞争替代方案、独特属性、价值、最适合的客户和市场品类，用你自己的产品逐项推演。"
+						"en": "What people use instead of you, what only you have, what that is worth, to whom, and what to call it. Five questions about your product, in that order.",
+						"zh": "没有你，大家用什么；只有你有的是什么；它值多少；对谁最值；该叫它什么。五个问题，按这个顺序问你的产品。"
 					}
 				},
 				{
-					"icon": "pen-tool",
-					"title": { "en": "Copy that is specific", "zh": "写得具体的文案" },
+					"title": {
+						"en": "Copy",
+						"zh": "文案"
+					},
 					"text": {
-						"en": "The job to be done, numbers and names, the “so what?” test and a single call to action.",
-						"zh": "用户要完成的任务、数字和名称、“那又怎样？”测试，以及唯一的行动号召。"
+						"en": "Numbers and names, one thing to do next, and every line has to get past “so what?”",
+						"zh": "写数字，写名字，只让人做一件事，而且每一句都要经得起一问：“那又怎样？”"
 					}
 				},
 				{
-					"icon": "megaphone",
-					"title": { "en": "Campaign plans", "zh": "推广方案" },
+					"title": {
+						"en": "Campaign plans",
+						"zh": "推广方案"
+					},
 					"text": {
-						"en": "Objective, audience, insight, message, channels and budget, ending in a measurable target and a date.",
-						"zh": "目标、受众、洞察、信息、渠道和预算，最后落到一个可衡量的指标和明确的日期上。"
+						"en": "From the goal to the audience, the message, the channels and the budget, ending in a number and a date.",
+						"zh": "从目标到受众、信息、渠道、预算，最后落在一个数字和一个日期上。"
 					}
 				},
 				{
-					"icon": "calculator",
-					"title": { "en": "Numbers that hold up", "zh": "经得起推敲的数字" },
+					"title": {
+						"en": "Reading the numbers",
+						"zh": "看懂数字"
+					},
 					"text": {
-						"en": "Funnel conversion, acquisition cost against lifetime value, test sample sizes, and always: compared to what?",
-						"zh": "漏斗转化、获客成本与客户终身价值、测试样本量，以及永远要问的那句：和什么比？"
-					}
-				},
-				{
-					"icon": "list-checks",
-					"title": { "en": "Scored critique", "zh": "打分式点评" },
-					"text": {
-						"en": "Criteria, scores and one-line reasons in a table, one rewritten example and the one thing to try next.",
-						"zh": "表格列出标准、分数和一句话理由，再给一个改写示例，以及下一步最值得尝试的一件事。"
-					}
-				},
-				{
-					"icon": "git-compare",
-					"title": { "en": "Revise and compare", "zh": "修改与对比" },
-					"text": {
-						"en": "Rewrite once and see before and after side by side. Your best work goes into a library on your computer.",
-						"zh": "改一版，前后两个版本并排对比。最好的作品会存进你电脑上的作品库。"
+						"en": "Which step of the funnel leaks, what a customer costs, and whether the test had enough people in it.",
+						"zh": "漏斗在哪一步漏，拿下一个客户要花多少，测试的人数够不够说明问题。"
 					}
 				}
 			]
 		},
 		{
 			"type": "steps",
-			"id": "session",
-			"eyebrow": { "en": "A session", "zh": "练习流程" },
-			"title": { "en": "One case, start to finish", "zh": "一个案例，从头练到尾" },
+			"id": "case",
+			"title": {
+				"en": "One case",
+				"zh": "一个案例"
+			},
 			"items": [
 				{
-					"title": { "en": "Get a case", "zh": "拿到案例" },
+					"title": {
+						"en": "Get the brief",
+						"zh": "拿到简报"
+					},
 					"text": {
-						"en": "A short brief: company, audience, constraint, with the data in a table. From your own product, if you like.",
-						"zh": "一份简短的简报：公司、受众、限制条件，数据放在表格里。也可以直接用你自己的产品。"
+						"en": "A company, an audience and a constraint, with the figures in a table. Or your own product.",
+						"zh": "一家公司、一群受众、一个限制条件，数据列在表里。也可以直接用你自己的产品。"
 					}
 				},
 				{
-					"title": { "en": "Decide", "zh": "做出决定" },
-					"text": { "en": "Write the copy, make the strategic call, split the budget.", "zh": "写文案，做战略选择，分配预算。" }
-				},
-				{
-					"title": { "en": "Get critique", "zh": "听取点评" },
+					"title": {
+						"en": "Decide",
+						"zh": "做决定"
+					},
 					"text": {
-						"en": "Scores per criterion, a rewritten example and the single most important fix.",
-						"zh": "逐项打分、一个改写示例，以及最重要的那一处修改。"
+						"en": "Write the line, make the call, split the budget.",
+						"zh": "写出那句话，拍板，分预算。"
 					}
 				},
 				{
-					"title": { "en": "Revise", "zh": "再改一版" },
-					"text": { "en": "Try again once and compare both versions side by side.", "zh": "再写一次，把两个版本并排比较。" }
+					"title": {
+						"en": "Read the critique",
+						"zh": "看点评"
+					},
+					"text": {
+						"en": "A score and a reason for each criterion, one rewrite, and the one thing to fix first.",
+						"zh": "每条标准一个分数、一个理由，给一版改写，再指出最该先改的一处。"
+					}
+				},
+				{
+					"title": {
+						"en": "Try again",
+						"zh": "再来一次"
+					},
+					"text": {
+						"en": "Once. Then both versions side by side.",
+						"zh": "只有一次。然后两个版本并排放在一起看。"
+					}
 				}
 			]
 		},
 		{
+			"type": "prose",
+			"id": "files",
+			"markdown": {
+				"en": "## What it keeps\n\nEvery case goes into this app’s folder on your computer, under `~/webacp-apps/`, so the next one is about what you find hard. One line of `data/cases.jsonl`:\n\n```json\n{\"date\":\"2026-12-22\",\"skill\":\"copy\",\"answer\":\"Get paid in 9 days, not 31\",\n \"scores\":{\"specific\":5,\"audience\":2,\"so what\":5},\"lesson\":\"name the customer\"}\n```\n\nYour best lines are kept as Markdown in `data/library/`. There is no account, and no server of ours that has them.",
+				"zh": "## 它记下了什么\n\n每个案例都存进这个应用在你电脑上的文件夹（`~/webacp-apps/` 下），所以下一个案例会冲着你的弱项来。`data/cases.jsonl` 里的一行长这样：\n\n```json\n{\"date\":\"2026-12-22\",\"skill\":\"文案\",\"answer\":\"9 天收到钱，不用等 31 天\",\n \"scores\":{\"具体\":5,\"受众\":2,\"那又怎样\":5},\"lesson\":\"点明客户是谁\"}\n```\n\n写得最好的几句会以 Markdown 存在 `data/library/`。没有账号，我们也没有存着它们的服务器。"
+			}
+		},
+		{
 			"type": "faq",
 			"id": "faq",
-			"title": { "en": "Questions, answered", "zh": "常见问题" },
+			"title": {
+				"en": "Questions",
+				"zh": "常见问题"
+			},
 			"items": [
 				{
-					"q": { "en": "Who is it for?", "zh": "适合谁？" },
+					"q": {
+						"en": "Can I practise on my own product?",
+						"zh": "能用我自己的产品来练吗？"
+					},
 					"a": {
-						"en": "Founders, marketers and anyone who writes for customers. Tell the coach how much experience you have and it pitches the cases accordingly.",
-						"zh": "创业者、营销人，以及所有需要为客户写东西的人。告诉教练你的经验有多少，它会据此调整案例的难度。"
+						"en": "Yes, and it is the better way. Tell it what you sell and to whom, and the cases are built around that. It keeps both in your profile, on your computer.",
+						"zh": "能，而且这样更好。告诉它你卖什么、卖给谁，案例就围绕这个来出。这些会记在你电脑上的个人资料里。"
 					}
 				},
 				{
-					"q": { "en": "Can I practise on my own product?", "zh": "能用我自己的产品来练吗？" },
+					"q": {
+						"en": "How good is its judgement?",
+						"zh": "它的判断靠谱吗？"
+					},
 					"a": {
-						"en": "Yes. Tell the coach about your product and audience in the chat (if it does not know them yet, it asks for both in a short form) and the cases are built around them. It remembers them in your profile on your computer.",
-						"zh": "能。在对话里告诉教练你的产品和目标受众（它还不知道时，会用一个简短的表单问你），案例就会围绕它们来设计。这些信息会记在你电脑上的个人资料里。"
+						"en": "It scores against fixed criteria and says why, so you can disagree with it. It has not seen your customers. A test with real people beats its opinion every time.",
+						"zh": "它按固定的标准打分，并且说明理由，所以你可以不同意。它没见过你的客户，拿真人做一次测试，永远比它的意见管用。"
 					}
 				},
 				{
-					"q": { "en": "Do I need an account?", "zh": "需要注册账户吗？" },
+					"q": {
+						"en": "What do I need?",
+						"zh": "需要准备什么？"
+					},
 					"a": {
-						"en": "You sign in with a wallet: one signature, with no password and no email. There is nothing else to register. Your track record is not kept in the account but in this app's folder on your computer.",
-						"zh": "需要用钱包登录：签一次名即可，不需要密码，也不需要邮箱，此外没有别的注册步骤。你的练习记录不存在账户里，而是存在这个应用在你电脑上的文件夹里。"
+						"en": "A browser, and a computer with a coding agent that already works in its terminal: Claude Code, Codex, OpenCode, goose and others. You connect that computer once, with the one-line command the app shows, or by scanning the QR code from `webacp link`. After that the app reconnects by itself.",
+						"zh": "一个浏览器，加一台电脑，上面有已经能在终端里正常使用的编程 agent：Claude Code、Codex、OpenCode、goose 等。这台电脑只连一次：运行应用给出的一行命令，或者扫描 `webacp link` 显示的二维码。以后应用会自动重新连接。"
 					}
 				},
 				{
-					"q": { "en": "What do I need?", "zh": "需要准备什么？" },
+					"q": {
+						"en": "What does it cost?",
+						"zh": "要花钱吗？"
+					},
 					"a": {
-						"en": "A browser, a wallet to sign in with, and a computer with a coding agent such as Claude Code, Codex or goose. You connect that computer once: run the one-line command the app shows, scan the QR code from `webacp link`, or pick it under **Your computers** if it is signed in to WebACP with the same wallet.",
-						"zh": "一个浏览器、一个用来登录的钱包，再加一台装有 Claude Code、Codex 或 goose 等编程智能体的电脑。这台电脑只需连接一次：运行应用给出的一行命令，或扫描 `webacp link` 显示的二维码；如果它已用同一个钱包登录 WebACP，在“你的电脑”里选它即可。"
+						"en": "Campaign Coach is free and open source. The work is done by your own agent, so it counts toward that agent’s plan or API usage like any other task. The connection goes through the public WebACP relay, where each computer has one free week and then needs a membership. You can also [run your own relay](https://github.com/atshelchin/webacp/blob/main/docs/SELF-HOSTING.md), which has no such limit.",
+						"zh": "Campaign Coach 免费，而且开源。干活的是你自己的 agent，所以和其他任务一样，算在它的套餐或 API 用量里。连接走公共的 WebACP 中转服务器，每台电脑有一周免费，之后需要会员。你也可以[自己架一个中转服务器](https://github.com/atshelchin/webacp/blob/main/docs/SELF-HOSTING.md)，那就没有这个限制。"
 					}
 				},
 				{
-					"q": { "en": "Where is my work stored?", "zh": "我的练习成果存在哪里？" },
+					"q": {
+						"en": "Can the agent act on my computer without asking me?",
+						"zh": "agent 会不会不问我就在电脑上动手？"
+					},
 					"a": {
-						"en": "In this app's folder on your computer: your profile, every case with its scores, and a library of your best headlines and positioning as Markdown files.",
-						"zh": "存在这个应用在你电脑上的文件夹里：个人资料、每个案例及其得分，还有一个以 Markdown 文件保存的作品库，收录你最好的标题和定位表述。"
+						"en": "That depends on the agent. WebACP starts Claude Code, Codex, OpenCode and goose in a mode that asks before commands and file changes, and the question appears in the conversation. You can switch to a mode that does not ask. pi has no such question and never asks. A line on the page says which case you are in.",
+						"zh": "看是哪个 agent。WebACP 启动 Claude Code、Codex、OpenCode 和 goose 时，用的都是执行命令、修改文件前会先问的模式，问题就出现在对话里；你也可以换成不问的模式。pi 没有这个机制，从来不问。页面上有一行字，会告诉你现在是哪种情况。"
 					}
 				},
 				{
-					"q": { "en": "Who can read my drafts?", "zh": "谁能看到我的草稿？" },
+					"q": {
+						"en": "Who can read my drafts?",
+						"zh": "谁能看到我的草稿？"
+					},
 					"a": {
-						"en": "The page and your computer talk end-to-end encrypted; the relay between them only passes on ciphertext. The model behind your agent processes the conversation under that agent's own terms.",
-						"zh": "页面和你的电脑之间端到端加密，中间的转发服务器只经手密文。对话内容由你所用智能体背后的模型按照该智能体自己的条款处理。"
+						"en": "The page and your computer talk end-to-end encrypted, so the relay in between only passes on ciphertext. The model behind your agent reads the conversation, under that agent’s own terms, as it does when you use the agent in a terminal.",
+						"zh": "页面和你的电脑之间端到端加密，中间的中转服务器只经手密文。你的 agent 背后的模型会读到对话内容，按那个 agent 自己的条款处理，和你在终端里用它时一样。"
 					}
 				}
 			]
 		},
 		{
 			"type": "cta",
-			"title": { "en": "Bring a headline you are unsure about", "zh": "带上一条你拿不准的标题" },
-			"text": {
-				"en": "Paste it in and get a scored critique with one rewrite.",
-				"zh": "贴进来，就能拿到一份打分点评和一版改写。"
+			"title": {
+				"en": "Bring the headline you are unsure about.",
+				"zh": "把你拿不准的那条标题带来。"
 			},
-			"primary": { "label": { "en": "Start a drill", "zh": "开始练习" }, "href": "/app/" }
+			"text": {
+				"en": "You get scores, one rewrite, and one thing to try.",
+				"zh": "你会拿到分数、一版改写，和一处可以试的改动。"
+			},
+			"primary": {
+				"label": {
+					"en": "Open the app",
+					"zh": "打开应用"
+				},
+				"href": "/app/"
+			}
 		}
 	],
 	"footer": {
 		"text": {
-			"en": "A marketing coach that runs on your own computer, built on GenUI Runtime.",
-			"zh": "运行在你自己电脑上的营销教练，基于 GenUI Runtime 构建。"
+			"en": "An example app built with WebACP GenUI. MIT licence.",
+			"zh": "用 WebACP GenUI 做的示例应用，MIT 许可。"
 		},
 		"links": [
-			{ "label": { "en": "What you practise", "zh": "练什么" }, "href": "/#practice" },
-			{ "label": { "en": "FAQ", "zh": "常见问题" }, "href": "/#faq" },
-			{ "label": { "en": "Open the app", "zh": "打开应用" }, "href": "/app/" }
+			{
+				"label": {
+					"en": "What you practise",
+					"zh": "练什么"
+				},
+				"href": "/#practice"
+			},
+			{
+				"label": {
+					"en": "Questions",
+					"zh": "常见问题"
+				},
+				"href": "/#faq"
+			},
+			{
+				"label": {
+					"en": "Source",
+					"zh": "源代码"
+				},
+				"href": "https://github.com/atshelchin/webacp/tree/main/genui/examples/marketing"
+			}
 		]
 	}
 }

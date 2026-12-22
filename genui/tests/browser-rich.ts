@@ -161,6 +161,19 @@ test('code: highlighted lazily, label + Copy (Copied for 1.5 s), unknown languag
 	el.remove();
 });
 
+test('code: a diff is tinted line by line, without a highlighter; the words of a file header are not a removed line', async () => {
+	const el = box();
+	const diff = '--- a/cart.js\n+++ b/cart.js\n@@ -1,2 +1,2 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n';
+	renderRich(el, `\`\`\`diff\n${diff}\`\`\``);
+	const lines = [...el.querySelectorAll<HTMLElement>('.g-diff-line')];
+	equal(lines.map((l) => l.dataset.diff ?? '').join(), 'meta,meta,meta,,del,add', 'kinds');
+	equal(el.querySelector('code')!.textContent, diff.trimEnd(), 'the text as written');
+	const tint = (i: number) => getComputedStyle(lines[i]!).backgroundColor;
+	assert(new Set([tint(3), tint(4), tint(5)]).size === 3, 'removed, added and kept lines differ');
+	assert(!el.querySelector('[class*="hljs-"]'), 'no word colors');
+	el.remove();
+});
+
 test('math: KaTeX DOM (HTML + MathML), display and numbered, errors in place, fonts load', async () => {
 	const el = box();
 	renderRich(el, 'Euler: $e^{i\\pi} + 1 = 0$ and \\(a^2+b^2=c^2\\).\n\n$$\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n$$\n\n$$E = mc^2$$ (1)\n\nBroken: $\\frac{1}{$ ok. Price $5 stays.');

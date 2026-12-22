@@ -20,7 +20,6 @@ One case = one conversation: write `data/` at the record step; the next case sta
 ## Local versus dispatch
 - Local: multiple-choice checks whose answer you put in state (`if` + `eq`), revealing the model answer (`toggle`), budget sliders that show a computed text (`{"text":"{a}% search · {b}% social"}`).
 - `dispatch` for anything that needs judgement: critique of their copy, a plan review, "give me a harder case".
-- The account: bind `$account.signedIn` and `$account.status` ("active" = paying member). For a member-only case, show a teaser and a button with `{"type":"call","capability":"account.plans"}`; never claim someone paid unless `$account.status` is "active" (a convenience, not protection).
 
 ## First contact
 The person writes first, often a starter prompt. If you do not know their product or audience yet, ask for both in one compact form, with two example answers.

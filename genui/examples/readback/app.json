@@ -1,0 +1,75 @@
+{
+	"id": "readback",
+	"brand": {
+		"name": "Readback",
+		"logo": "./logo.svg",
+		"favicon": "./favicon.svg",
+		"primaryColor": "#1F4F8F",
+		"accentColor": "#A16207"
+	},
+	"appearance": {
+		"mode": "system"
+	},
+	"locale": "auto",
+	"agent": {
+		"e2e": true,
+		"instructions": "./instructions.md"
+	},
+	"chat": {
+		"folder": "project",
+		"greeting": {
+			"en": "What are you about to merge?",
+			"zh": "你准备合并什么？"
+		},
+		"placeholder": {
+			"en": "Name a branch, a commit or a file…",
+			"zh": "说一个分支、提交或文件……"
+		},
+		"suggestions": [
+			{
+				"icon": "pencil",
+				"text": {
+					"en": "Question me on what I haven’t committed",
+					"zh": "考考我还没提交的改动"
+				},
+				"prompt": {
+					"en": "Ask me five questions about the changes I have not committed yet.",
+					"zh": "就我还没提交的改动，考我五个问题。"
+				}
+			},
+			{
+				"icon": "git-branch",
+				"text": {
+					"en": "Question me on this branch",
+					"zh": "考考我这个分支"
+				},
+				"prompt": {
+					"en": "Ask me five questions about what this branch changes compared with the main branch.",
+					"zh": "这个分支和主分支相比改了什么？就这些改动考我五个问题。"
+				}
+			},
+			{
+				"icon": "history",
+				"text": {
+					"en": "What did the last commit really change?",
+					"zh": "上一个提交到底改了什么？"
+				},
+				"prompt": {
+					"en": "Ask me five questions about the last commit. Compare what its message says with what it does.",
+					"zh": "就上一个提交考我五个问题，并对照一下：提交说明写的和它实际做的，是不是一回事。"
+				}
+			},
+			{
+				"icon": "map",
+				"text": {
+					"en": "I’m new to this project: show me around",
+					"zh": "我刚接手这个项目，带我转一圈"
+				},
+				"prompt": {
+					"en": "I am new to this project. Show me around in five stops, with one question at each.",
+					"zh": "我刚接手这个项目。分五站带我转一圈，每站问我一个问题。"
+				}
+			}
+		]
+	}
+}

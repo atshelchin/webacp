@@ -22,6 +22,10 @@ export interface Hero {
 	subtitle: Text;
 	primary: Link;
 	secondary?: Link;
+	/** A line under the buttons, e.g. what the person needs before they start. */
+	note?: Text;
+	/** A GenUI document (a .json file per language) people can use right on the page (site/play.ts). */
+	play?: ImageRef;
 	image?: ImageRef;
 	/** The same picture laid out for a phone (shown below 600 px); `image` stays the default. */
 	imagePhone?: ImageRef;
@@ -39,7 +43,7 @@ export interface Features {
 	eyebrow?: Text;
 	title: Text;
 	subtitle?: Text;
-	items: { icon: string; title: Text; text: Text }[];
+	items: { icon?: string; title: Text; text: Text }[];
 }
 export interface Steps {
 	type: 'steps';
@@ -47,7 +51,8 @@ export interface Steps {
 	eyebrow?: Text;
 	title: Text;
 	subtitle?: Text;
-	items: { title: Text; text: Text }[];
+	/** `time`: how long the step takes, e.g. "2 min". */
+	items: { title: Text; text: Text; time?: Text }[];
 }
 export interface Showcase {
 	type: 'showcase';
@@ -100,7 +105,12 @@ export type Section = Hero | Logos | Features | Steps | Showcase | Quote | Prici
 export type SectionType = Section['type'];
 export const SECTION_TYPES: SectionType[] = ['hero', 'logos', 'features', 'steps', 'showcase', 'quote', 'pricing', 'faq', 'cta', 'prose'];
 
+/** How the headings are set: the app's own sans, a book serif, or tight and heavy like a poster (system fonts only). */
+export const LOOKS = ['plain', 'book', 'poster'] as const;
+export type Look = (typeof LOOKS)[number];
+
 export interface SiteConfig {
+	look: Look;
 	/** Default language first: it is served at "/", the other one at "/<lang>/". */
 	languages: Lang[];
 	/** Header links; omitted → "Docs" when there are docs. */
@@ -119,6 +129,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 /** A file beside site.json: a relative path without scheme, `..`, query or whitespace. */
 export const FILE = /^(?:\.\/)?(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9_./-]{0,200}$/;
 export const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+const JSON_EXT = /\.json$/i;
 const ID = /^[a-z][a-z0-9-]{0,40}$/;
 /** Ids the page layout uses itself. */
 export const RESERVED_IDS = new Set(['main', 'top', 'site-header', 'site-footer', 'menu', 'toc', 'toc-title', 'docs-nav']);
@@ -245,20 +256,23 @@ export function validateSite(raw: unknown): Result<SiteConfig> {
 		return { label: req(text(o?.label, `${at}.label`, 60)), href: o ? href(o.href, `${at}.href`) : '' };
 	};
 	const links = (v: unknown, at: string, max: number): Link[] => list(v, at, 0, max).map((x, i) => link(x, `${at}[${i}]`));
-	const image = (v: unknown, at: string, required = true): ImageRef | undefined => {
+	const image = (v: unknown, at: string, required = true, ext = IMAGE_EXT): ImageRef | undefined => {
 		if (v === undefined && !required) return undefined;
 		const one = (s: unknown, where: string) => {
-			if (typeof s !== 'string' || !FILE.test(s) || !IMAGE_EXT.test(s)) return err(where, 'must be an image file beside site.json (.png, .jpg, .gif, .webp or .svg), e.g. "./hero.svg"'), '';
+			if (typeof s !== 'string' || !FILE.test(s) || !ext.test(s)) return err(where, ext === IMAGE_EXT ? 'must be an image file beside site.json (.png, .jpg, .gif, .webp or .svg), e.g. "./hero.svg"' : 'must be a .json file beside site.json, e.g. "./play.json"'), '';
 			return s;
 		};
-		if (typeof v === 'string') return { en: one(v, at), zh: one(v, at) };
+		if (typeof v === 'string') {
+			const file = one(v, at);
+			return { en: file, zh: file };
+		}
 		if (isObject(v)) {
 			const out: Partial<Text> = {};
 			for (const k of Object.keys(v)) if (!LANGS.includes(k as Lang)) err(at, `unknown language "${k}"`);
 			for (const lang of languages) out[lang] = v[lang] === undefined ? (err(at, `missing "${lang}"`), '') : one(v[lang], `${at}.${lang}`);
 			return fill(out);
 		}
-		err(at, 'must be an image file beside site.json, e.g. "./hero.svg" (or one per language: {"en": …, "zh": …})');
+		err(at, `must be ${ext === IMAGE_EXT ? 'an image file beside site.json, e.g. "./hero.svg"' : 'a .json file beside site.json, e.g. "./play.json"'} (or one per language: {"en": …, "zh": …})`);
 		return undefined;
 	};
 	const bool = (v: unknown, at: string): boolean => {
@@ -271,7 +285,10 @@ export function validateSite(raw: unknown): Result<SiteConfig> {
 		return v;
 	};
 
-	const top = obj(raw, 'top level', ['$schema', 'languages', 'nav', 'cta', 'seo', 'docs', 'sections', 'footer']) ?? {};
+	const top = obj(raw, 'top level', ['$schema', 'languages', 'look', 'nav', 'cta', 'seo', 'docs', 'sections', 'footer']) ?? {};
+
+	const look = (top.look ?? 'plain') as Look;
+	if (!LOOKS.includes(look)) err('look', `must be one of ${LOOKS.map((x) => JSON.stringify(x)).join(', ')}`);
 
 	const nav = top.nav === undefined ? undefined : links(top.nav, 'nav', 6);
 	const cta = top.cta === undefined ? { label: { en: 'Open the app', zh: '打开应用' }, href: '/app/' } : top.cta === null ? null : link(top.cta, 'cta');
@@ -303,7 +320,7 @@ export function validateSite(raw: unknown): Result<SiteConfig> {
 			continue;
 		}
 		const KEYS: Record<SectionType, string[]> = {
-			hero: ['eyebrow', 'title', 'subtitle', 'primary', 'secondary', 'image', 'imagePhone', 'imageAlt'],
+			hero: ['eyebrow', 'title', 'subtitle', 'primary', 'secondary', 'note', 'play', 'image', 'imagePhone', 'imageAlt'],
 			logos: ['title', 'items'],
 			features: ['eyebrow', 'title', 'subtitle', 'items'],
 			steps: ['eyebrow', 'title', 'subtitle', 'items'],
@@ -329,6 +346,8 @@ export function validateSite(raw: unknown): Result<SiteConfig> {
 				const img = image(o.image, `${at}.image`, false);
 				if (img && o.imageAlt === undefined) err(`${at}.imageAlt`, 'is required with an image (describe what it shows)');
 				const phone = image(o.imagePhone, `${at}.imagePhone`, false);
+				const play = image(o.play, `${at}.play`, false, JSON_EXT);
+				if (play && img) err(`${at}.play`, 'takes the place of "image": give one of them');
 				if (phone && !img) err(`${at}.imagePhone`, 'needs "image" too (the phone picture is a variant of it)');
 				sections.push({
 					type,
@@ -338,6 +357,8 @@ export function validateSite(raw: unknown): Result<SiteConfig> {
 					subtitle: req(text(o.subtitle, `${at}.subtitle`, 300)),
 					primary: link(o.primary, `${at}.primary`),
 					secondary: o.secondary === undefined ? undefined : link(o.secondary, `${at}.secondary`),
+					note: text(o.note, `${at}.note`, 200, false),
+					play,
 					image: img,
 					imagePhone: phone,
 					imageAlt: text(o.imageAlt, `${at}.imageAlt`, 200, false),
@@ -363,11 +384,11 @@ export function validateSite(raw: unknown): Result<SiteConfig> {
 					items: items('items', 1, 12).map(({ v, at }) => {
 						const x = obj(v, at, ['icon', 'title', 'text']);
 						const name = typeof x?.icon === 'string' ? x.icon : '';
-						if (!lucideIcon(name)) {
+						if (x?.icon !== undefined && !lucideIcon(name)) {
 							const hint = typeof x?.icon === 'string' ? suggestIcon(name) : undefined;
 							err(`${at}.icon`, `unknown Lucide icon ${JSON.stringify(x?.icon ?? null)}${hint ? ` (did you mean "${hint}"?)` : ''}; names are listed at https://lucide.dev/icons`);
 						}
-						return { icon: name, title: req(text(x?.title, `${at}.title`, 80)), text: req(text(x?.text, `${at}.text`, 400)) };
+						return { icon: name || undefined, title: req(text(x?.title, `${at}.title`, 80)), text: req(text(x?.text, `${at}.text`, 400)) };
 					}),
 				});
 				break;
@@ -377,8 +398,8 @@ export function validateSite(raw: unknown): Result<SiteConfig> {
 					id,
 					...head(),
 					items: items('items', 2, 8).map(({ v, at }) => {
-						const x = obj(v, at, ['title', 'text']);
-						return { title: req(text(x?.title, `${at}.title`, 80)), text: req(text(x?.text, `${at}.text`, 400)) };
+						const x = obj(v, at, ['title', 'text', 'time']);
+						return { title: req(text(x?.title, `${at}.title`, 80)), text: req(text(x?.text, `${at}.text`, 400)), time: text(x?.time, `${at}.time`, 30, false) };
 					}),
 				});
 				break;
@@ -444,5 +465,5 @@ export function validateSite(raw: unknown): Result<SiteConfig> {
 	const footer = { text: text(f?.text, 'footer.text', 300, false), links: f?.links === undefined ? [] : links(f.links, 'footer.links', 12) };
 
 	if (errs.length) return { ok: false, errors: errs };
-	return { ok: true, value: { languages, nav, cta, seo, docs, sections, footer } };
+	return { ok: true, value: { languages, look, nav, cta, seo, docs, sections, footer } };
 }

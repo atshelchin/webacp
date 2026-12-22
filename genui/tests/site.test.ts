@@ -7,6 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { imageSize } from '../site/assets.ts';
+import { gzipSync } from 'node:zlib';
+import { parsePlay, playScript } from '../site/play.ts';
 import { type SiteFile, SiteError, renderSite, tokenCss, validateSite } from '../site/render.ts';
 import { contentSecurityPolicy, withCsp } from '../src/app/csp.ts';
 import { contrast, deriveTokens } from '../src/styles/theme.ts';
@@ -14,6 +16,11 @@ import { contrast, deriveTokens } from '../src/styles/theme.ts';
 const ROOT = join(import.meta.dir, '..');
 const EXAMPLES = ['language', 'memory', 'marketing'].map((n) => join(ROOT, 'examples', n));
 const ORIGIN = 'https://example.com';
+/** The problems of a play document as the page carries it, or null. */
+const parsePlayText = (json: string) => {
+	const r = parsePlay(json, 'page');
+	return 'errors' in r ? r.errors : null;
+};
 /** The same rule as build.ts. */
 const RESERVED = /^(?:app|vendor|widget)(?:\/|$)|^widget\.html$|^\.well-known\/sub3\.json$|^_headers$/;
 
@@ -77,6 +84,12 @@ function audit(files: SiteFile[], origin = ORIGIN): string[] {
 		if (tags.some((t) => /\son[a-z]+=/i.test(t))) err('has an inline event handler');
 		if (tags.some((t) => /=[^"]/.test(t.replace(/^<[a-z][\w-]*/i, '').replace(/\s+\/?>$/, '')))) err('has an unquoted attribute');
 		for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
+			// The live card (play.ts): one module script of this site, and its document in a data block.
+			if (/^ type="module" src="\/assets\/play-[0-9a-f]{10}\.js"$/.test(m[1]) && !m[2] && html.includes('class="play"')) continue;
+			if (m[1] === ' type="application/json"' && html.includes('class="play"')) {
+				if (parsePlayText(m[2])) err('the play document in the page is not valid');
+				continue;
+			}
 			if (m[1] !== ' type="application/ld+json"') err(`non-JSON-LD script ${m[1]}`);
 			else {
 				try {
@@ -373,15 +386,22 @@ describe('every example', () => {
 		for (const p of ['index.html', 'zh/index.html', 'docs/index.html', 'zh/docs/index.html', 'docs/getting-started/index.html', 'zh/docs/privacy-security/index.html', '404.html', 'zh/404.html', 'sitemap.xml', 'robots.txt']) {
 			expect(paths).toContain(p);
 		}
-		expect(paths.filter((p) => p.endsWith('.css'))).toHaveLength(1);
-		expect(paths.some((p) => p.endsWith('.js'))).toBe(false);
+		// The site's own styles, and the live card's styles and script.
+		expect(paths.filter((p) => p.endsWith('.css')).map((p) => p.replace(/-[0-9a-f]{10}/, ''))).toEqual(['assets/play.css', 'assets/site.css']);
+		expect(paths.filter((p) => p.endsWith('.js')).map((p) => p.replace(/-[0-9a-f]{10}/, ''))).toEqual(['assets/play.js']);
+		expect((await site(fullApp())).some((f) => f.path.endsWith('.js'))).toBe(false); // no card, no script
 	});
 
 	test('all content is in the markup (no client JS needed)', async () => {
 		const files = byPath(await site(EXAMPLES[0]));
 		const en = text(files.get('index.html')!);
-		expect(en).toContain('Learn a language by actually using it');
-		expect(en).toContain('Does a session use my agent&#39;s quota?');
+		expect(en).toContain('Order a coffee in German.');
+		expect(en).toContain('each computer has one free week and then needs a membership');
+		// The card too: its words are there before (and without) the script.
+		const outline = /<div class="play-static">([\s\S]*?)<\/div>/.exec(en)![1];
+		expect(outline).toContain('You are at the counter. Fill the two gaps.');
+		expect(outline).toContain('ein · eine · einen');
+		expect(outline).not.toContain('That is what people say'); // what is hidden at first is not told
 		const doc = text(files.get('zh/docs/how-it-works/index.html')!);
 		expect(doc).toContain('<h1>工作原理</h1>');
 		expect(doc).toContain('<math');
@@ -430,7 +450,7 @@ describe('every example', () => {
 
 	test('the stylesheet carries the brand tokens and the runtime tokens, and no :is()', async () => {
 		const files = await site(EXAMPLES[2]);
-		const css = text(files.find((f) => f.path.endsWith('.css'))!);
+		const css = text(files.find((f) => /\/site-\w+\.css$/.test(f.path))!);
 		const brand = (await Bun.file(join(EXAMPLES[2], 'app.json')).json()).brand;
 		expect(css).toContain(`--color-primary:${deriveTokens(brand, 'light')['--color-primary']}`);
 		expect(css).toContain(`--color-primary:${deriveTokens(brand, 'dark')['--color-primary']}`);
@@ -443,19 +463,23 @@ describe('every example', () => {
 });
 
 describe('phones', () => {
-	test('the examples give the hero a phone picture, drawn at phone width, swapped in by <picture>', async () => {
+	test('a phone picture for the hero is swapped in by <picture>', async () => {
+		const hero = { type: 'hero', title: 'a', subtitle: 'b', primary: { label: 'c', href: '/app/' }, image: './hero.svg', imagePhone: './hero-phone.svg', imageAlt: 'x' };
+		const files = byPath(await site(app({ 'site.json': JSON.stringify({ seo: { title: 'T', description: 'D, long enough to describe it.' }, sections: [hero] }), 'hero.svg': SVG(1200, 760), 'hero-phone.svg': SVG(390, 700) })));
+		for (const page of ['index.html', 'zh/index.html']) {
+			expect(text(files.get(page)!)).toMatch(/<picture><source media="\(max-width: 600px\)" srcset="\/assets\/hero-phone-[^"]+\.svg" width="390" height="700" \/><img src="\/assets\/hero-[^"]+" [^>]*fetchpriority="high"[^>]*\/><\/picture>/);
+		}
+	});
+
+	test('the examples open with something to use, before the way in: that is the order on a phone', async () => {
 		for (const dir of EXAMPLES) {
 			const files = byPath(await site(dir));
-			for (const [page, lang] of [['index.html', 'en'], ['zh/index.html', 'zh']]) {
+			for (const page of ['index.html', 'zh/index.html']) {
 				const html = text(files.get(page)!);
-				const m = /<picture><source media="\(max-width: 600px\)" srcset="(\/assets\/hero-phone-[^"]+\.svg)" width="(\d+)" height="(\d+)" \/><img src="\/assets\/hero-[^"]+" [^>]*fetchpriority="high"[^>]*\/><\/picture>/.exec(html);
-				expect(m).not.toBeNull();
-				// Drawn for a phone: at most 600 wide, so its text keeps (about) its size on screen.
-				expect(Number(m![2])).toBeLessThanOrEqual(600);
-				expect(Number(m![3])).toBeGreaterThan(Number(m![2]));
-				const svg = await Bun.file(join(dir, `hero-phone.${lang}.svg`)).text();
-				expect(svg).not.toMatch(/https?:\/\/(?!www\.w3\.org\/2000\/svg)/); // no external assets
-				expect(Math.min(...[...svg.matchAll(/font-size="(\d+)"/g)].map((x) => Number(x[1])))).toBeGreaterThanOrEqual(12);
+				const at = ['<h1', 'class="play"', 'class="hero-start"', 'class="play-note"'].map((s) => html.indexOf(s));
+				expect(at.every((i) => i > 0)).toBe(true);
+				expect(at[0]).toBeLessThan(at[1]);
+				expect(at[1]).toBeLessThan(at[2]);
 			}
 		}
 	});
@@ -527,7 +551,7 @@ describe('fixture with every section type', () => {
 		const files = await site(fullApp());
 		expect(audit(files).join('\n')).toBe('');
 		const html = text(byPath(files).get('index.html')!);
-		for (const cls of ['class="hero"', 'class="logo-row"', 'class="feature-grid"', 'class="steps"', 'class="showcase"', 'class="quote"', 'class="plans"', 'data-featured="true"', 'class="faq-item"', 'class="cta-panel"', 'prose-section']) {
+		for (const cls of ['class="hero"', 'class="logo-row"', 'class="facts"', 'class="steps"', 'class="showcase"', 'class="quote"', 'class="plans"', 'data-featured="true"', 'class="faq-item"', 'class="closing"', 'prose-section']) {
 			expect(html).toContain(cls);
 		}
 		expect(html).toContain('fetchpriority="high"');
@@ -631,7 +655,7 @@ describe('without site.json', () => {
 		const en = text(map.get('index.html')!);
 		expect(en).toContain('<h1 id="hero-title">Test App</h1>');
 		expect(en).toContain('href="/app/"');
-		expect(en).toContain('End-to-end encrypted');
+		expect(en).toContain('end-to-end encrypted');
 		expect(text(map.get('zh/index.html')!)).toContain('端到端加密');
 		expect(map.has('robots.txt')).toBe(true);
 	});
@@ -672,5 +696,56 @@ describe('image sizes', () => {
 				expect(imageSize(new Uint8Array(await Bun.file(p).arrayBuffer()), '.png')).toEqual({ width: 1200, height: 630 });
 			}
 		}
+	});
+});
+
+describe('the live card (hero.play)', () => {
+	const doc = (root: object, state: object = {}) => ({ version: 1, id: 'd', revision: 1, state, root });
+	const problems = (d: unknown) => {
+		const r = parsePlay(typeof d === 'string' ? d : JSON.stringify(d), 'play.json');
+		return 'errors' in r ? r.errors : [];
+	};
+
+	test('local components and local actions only: there is no agent on the page', () => {
+		expect(problems(doc({ id: 'b', type: 'button', text: 'Go', action: { type: 'setState', path: 'x', value: 1 } }))).toEqual([]);
+		expect(problems('{ nope')[0]).toStartWith('play.json: is not valid JSON');
+		expect(problems(doc({ id: 'x', type: 'nope' }))[0]).toStartWith('play.json: ');
+		for (const action of [
+			{ type: 'dispatch', name: 'check' },
+			{ type: 'call', capability: 'chat.new' },
+			{ type: 'open', url: 'https://example.com' },
+			[{ type: 'if', when: true, then: { type: 'dispatch', name: 'check' } }],
+		]) expect(problems(doc({ id: 'b', type: 'button', text: 'Go', action }))[0]).toContain('does not work on the landing page');
+		expect(problems(doc({ id: 'w', type: 'markdown', text: '**x**' }))[0]).toContain('a "markdown" cannot be used on the landing page');
+		expect(problems(doc({ id: 'b', type: 'button', text: 'Go', icon: 'rocket' }))[0]).toContain('"b".icon: use one of');
+		// Code, without a highlighter: plain, or a diff.
+		for (const language of [undefined, 'diff']) expect(problems(doc({ id: 'c', type: 'code', text: '+a', ...(language && { language }) }))).toEqual([]);
+		expect(problems(doc({ id: 'c', type: 'code', text: 'a', language: 'ts' }))[0]).toContain('"c".language: on the landing page code is plain, or a "diff"');
+	});
+
+	test('site.json: a .json file, in place of an image; a missing or bad file is named', async () => {
+		const hero = { type: 'hero', title: 'a', subtitle: 'b', primary: { label: 'c', href: '/app/' } };
+		const page = (h: object, files: Record<string, string> = {}) => app({ 'site.json': JSON.stringify({ seo: { title: 'T', description: 'D' }, sections: [{ ...hero, ...h }] }), ...files });
+		const v = validateSite({ seo: { title: 'T', description: 'D' }, sections: [{ ...hero, play: './play.js', image: './h.svg', imageAlt: 'x' }] });
+		expect(v.ok ? [] : v.errors).toEqual(['sections[0].play: must be a .json file beside site.json, e.g. "./play.json"', 'sections[0].play: takes the place of "image": give one of them']);
+		expect(await errorsOf(page({ play: './play.json' }))).toContain('site.json: sections[0].play.en: file "./play.json" not found');
+		expect((await errorsOf(page({ play: './play.json' }, { 'play.json': JSON.stringify(doc({ id: 'b', type: 'button', text: 'Go', action: { type: 'dispatch', name: 'x' } })) }))).join()).toContain('does not work on the landing page');
+	});
+
+	test('its words cannot leave the data block or the markup', async () => {
+		const evil = '</script><script>alert(1)</script>';
+		const dir = app({
+			'site.json': JSON.stringify({ seo: { title: 'T', description: 'D, long enough to describe it.' }, sections: [{ type: 'hero', title: 'a', subtitle: 'b', primary: { label: 'c', href: '/app/' }, play: './play.json' }] }),
+			'play.json': JSON.stringify(doc({ id: 't', type: 'text', text: evil })),
+		});
+		const html = text(byPath(await site(dir)).get('index.html')!);
+		expect(html).not.toContain('<script>alert');
+		expect(html).toContain('<p>&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;</p>');
+	});
+
+	test('the script carries nothing it would have to fetch later', async () => {
+		const js = await playScript();
+		expect(gzipSync(js).length).toBeLessThan(60 * 1024);
+		for (const m of js.matchAll(/import\((["'`])(.*?)\1\)/g)) expect(m[2]).toStartWith('./not-on-this-page/');
 	});
 });

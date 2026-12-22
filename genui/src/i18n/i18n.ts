@@ -249,8 +249,12 @@ const en = {
 	showAsCodeHint: 'Send it to another device through its camera (a Lumen Code)',
 	// ---- part 2: the permission mode in the empty state
 	worksInFree: 'It works in {folder} on {computer}.',
+	folderChoose: 'Choose a project',
+	folderChange: 'Project: {path}. Choose another',
 	worksInAppFree: 'It works in this app’s own folder on {computer}.',
 	reassureFree: '“{mode}” mode: the agent acts without asking.',
+	reassureNever: '{agent} runs commands and changes files without asking.',
+	reassureSome: '{agent} asks before it changes a file, and before commands it takes for dangerous.',
 	appearance: 'Appearance',
 	light: 'Light',
 	language: 'Language',

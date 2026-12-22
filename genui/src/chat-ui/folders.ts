@@ -46,7 +46,8 @@ export function openFolderPicker(ctx: Ctx, c: Conversation, anchor: HTMLElement)
 	const lockRoots = () => !!hub.info.peek()?.lockRoots;
 
 	// ---- the frame: a popover or a sheet ----------------------------------------------
-	const title = h('h2', 'c-fold-title', s.folderWorkIn);
+	const inProject = ctx.app.chat?.folder === 'project';
+	const title = h('h2', 'c-fold-title', inProject ? s.folderProject : s.folderWorkIn);
 	title.tabIndex = -1;
 	let escAt = -1e9;
 	title.id = `c-fold-${Math.random().toString(36).slice(2)}`;
@@ -80,6 +81,7 @@ export function openFolderPicker(ctx: Ctx, c: Conversation, anchor: HTMLElement)
 		anchor.after(root);
 	}
 	root.classList.add('c-fold');
+	root.toggleAttribute('data-project', inProject);
 	root.setAttribute('role', 'dialog');
 	root.setAttribute('aria-labelledby', title.id);
 
@@ -189,6 +191,12 @@ export function openFolderPicker(ctx: Ctx, c: Conversation, anchor: HTMLElement)
 	primary.addEventListener('click', () => list?.path && void pick(list.path));
 	const foot = h('div', 'c-fold-foot', newFolder, shareAnother, h('span', 'c-spacer'), primary);
 	const chatNote = h('p', 'c-fold-note', s.folderNewChat);
+	// Only webacp.dev may share more of the computer (PROTOCOL §3.9): an app's page says so, with the way there.
+	const more = h('a', 'c-link', s.folderShareMore);
+	more.href = 'https://webacp.dev/app';
+	more.target = '_blank';
+	more.rel = 'noopener';
+	const sharedNote = h('p', 'c-fold-note', s.folderSharedOnly, ' ', more);
 
 	// A computer before 0.1.2 cannot list folders: the path is typed.
 	const legacyBox = h('div', 'c-fold-legacy');
@@ -203,7 +211,7 @@ export function openFolderPicker(ctx: Ctx, c: Conversation, anchor: HTMLElement)
 	legacyBox.append(h('p', 'c-fold-msg', s.folderLegacy), legacyInput, legacyUse);
 
 	rows.append(openTyped, shareTyped, note, problemLine);
-	pickView.append(search, recentBox, appRow, crumbs, rows, namingForm, foot, chatNote, legacyBox);
+	pickView.append(search, recentBox, appRow, crumbs, rows, namingForm, foot, chatNote, sharedNote, legacyBox);
 
 	// ---- painting -------------------------------------------------------------------------
 	const home = () => list?.home ?? cache.get(key(null))?.home ?? '';
@@ -228,7 +236,7 @@ export function openFolderPicker(ctx: Ctx, c: Conversation, anchor: HTMLElement)
 		set(legacyBox, !legacy);
 		for (const el of [search, crumbs, rows, foot]) set(el, legacy);
 		set(recentBox, legacy || !!q || !recent.length);
-		set(appRow, legacy || !!q || !c.hasAppFolder.peek());
+		set(appRow, legacy || inProject || !!q || !c.hasAppFolder.peek());
 		const inApp = c.inAppFolder.peek();
 		appRow.toggleAttribute('data-current', inApp);
 		words(appUse, inApp ? s.folderCurrent : s.folderUse);
@@ -268,13 +276,15 @@ export function openFolderPicker(ctx: Ctx, c: Conversation, anchor: HTMLElement)
 		nodes.push(note, problemLine);
 		placeInOrder(rows, nodes);
 		// footer
-		set(newFolder, !list?.path);
+		// (A new folder is no project to ask about.)
+		set(newFolder, inProject || !list?.path);
 		set(shareAnother, lockRoots());
 		set(primary, !list?.path);
 		if (list?.path) words(primary, t(list.path === cwd && !inApp ? s.folderKeep : s.folderWorkInName, { name: lastPart(list.path) }));
 		primary.title = list?.path ?? '';
 		set(namingForm, !naming || !list?.path);
 		set(chatNote, legacy || c.items.peek().length === 0);
+		set(sharedNote, legacy || !lockRoots());
 		place();
 	}
 
@@ -867,7 +877,8 @@ export function openFolderPicker(ctx: Ctx, c: Conversation, anchor: HTMLElement)
 
 	if (root instanceof HTMLDialogElement) root.showModal();
 	// The app's own folder is not among the shared ones: start at the top.
-	void openPath(c.inAppFolder.peek() ? null : c.cwd.peek() || null);
+	// (An app about a project, with one folder shared: what is in it.)
+	void openPath(c.inAppFolder.peek() ? null : c.cwd.peek() || (inProject && roots().length === 1 ? roots()[0]! : null));
 	// Typing filters at once on a computer; on a phone the keyboard would cover the list.
 	if (!touchDevice()) filter.focus({ preventScroll: true });
 	else title.focus();

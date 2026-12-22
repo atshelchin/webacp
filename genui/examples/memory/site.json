@@ -1,96 +1,147 @@
 {
-	"languages": ["en", "zh"],
-	"nav": [
-		{ "label": { "en": "Techniques", "zh": "方法" }, "href": "/#techniques" },
-		{ "label": { "en": "A session", "zh": "训练流程" }, "href": "/#session" },
-		{ "label": { "en": "FAQ", "zh": "常见问题" }, "href": "/#faq" }
+	"languages": [
+		"en",
+		"zh"
 	],
-	"cta": { "label": { "en": "Start training", "zh": "开始训练" }, "href": "/app/" },
+	"look": "plain",
+	"nav": [
+		{
+			"label": {
+				"en": "Techniques",
+				"zh": "方法"
+			},
+			"href": "/#techniques"
+		},
+		{
+			"label": {
+				"en": "A session",
+				"zh": "一次训练"
+			},
+			"href": "/#session"
+		},
+		{
+			"label": {
+				"en": "Questions",
+				"zh": "常见问题"
+			},
+			"href": "/#faq"
+		}
+	],
+	"cta": {
+		"label": {
+			"en": "Open the app",
+			"zh": "打开应用"
+		},
+		"href": "/app/"
+	},
 	"seo": {
 		"title": {
-			"en": "Memory Gym: train a memory you can rely on",
-			"zh": "Memory Gym：练就靠得住的好记性"
+			"en": "Memory Gym: remember six things in the next minute",
+			"zh": "Memory Gym：一分钟记住六样东西"
 		},
 		"description": {
-			"en": "Learn the memory palace, the Major system and more in short, timed drills, coached by an AI agent that runs on your own computer.",
-			"zh": "在简短的计时训练中学会记忆宫殿、Major 数字记忆法等技巧，由运行在你自己电脑上的 AI 教练全程指导。"
+			"en": "Try a memory palace on this page. Then let the agent on your computer build one around the speech, the names or the numbers you need to remember.",
+			"zh": "先在这一页试试记忆宫殿。然后让你电脑上的 agent 为你要记的演讲、人名或数字，专门搭一座。"
 		},
-		"image": { "en": "./og.en.png", "zh": "./og.zh.png" }
+		"image": {
+			"en": "./og.en.png",
+			"zh": "./og.zh.png"
+		}
 	},
 	"sections": [
 		{
 			"type": "hero",
-			"eyebrow": { "en": "Memory training with an AI coach", "zh": "AI 教练陪你练记忆" },
-			"title": { "en": "Train a memory you can rely on", "zh": "练就一副靠得住的好记性" },
-			"subtitle": {
-				"en": "Memory athletes are not born different; they use techniques. Learn them in short, timed drills with a coach that runs on your own computer.",
-				"zh": "记忆高手并不是天生与众不同，他们靠的是方法。跟着运行在你自己电脑上的教练，在简短的计时训练中把这些方法学到手。"
+			"title": {
+				"en": "Remember six things in the next minute.",
+				"zh": "一分钟，记住六样东西。"
 			},
-			"primary": { "label": { "en": "Start training", "zh": "开始训练" }, "href": "/app/" },
-			"secondary": { "label": { "en": "See the techniques", "zh": "看看有哪些方法" }, "href": "#techniques" },
-			"image": { "en": "./hero.en.svg", "zh": "./hero.zh.svg" },
-			"imagePhone": { "en": "./hero-phone.en.svg", "zh": "./hero-phone.zh.svg" },
-			"imageAlt": {
-				"en": "A Memory Gym drill: a five-room memory palace for a shopping list, three items recalled, the fourth being typed, with the score and streak below.",
-				"zh": "Memory Gym 的一次训练：为购物清单搭建的五个房间的记忆宫殿，已回忆出三项，正在输入第四项，下方是得分和连续打卡天数。"
+			"subtitle": {
+				"en": "Take a walk through your own home and leave something odd at every stop. That is a memory palace. The agent on your computer builds the next one around what you really need to remember.",
+				"zh": "在脑子里走一遍自己的家，每到一处放一样古怪的东西，这就是记忆宫殿。下一座由你电脑上的 agent 来搭，装你真正要记的东西。"
+			},
+			"primary": {
+				"label": {
+					"en": "Open the app",
+					"zh": "打开应用"
+				},
+				"href": "/app/"
+			},
+			"secondary": {
+				"label": {
+					"en": "The techniques",
+					"zh": "有哪些方法"
+				},
+				"href": "#techniques"
+			},
+			"note": {
+				"en": "You need a computer with Claude Code, Codex, goose or another coding agent. Connecting it takes one command.",
+				"zh": "需要一台装有 Claude Code、Codex、goose 等编程 agent 的电脑，连上它只要一行命令。"
+			},
+			"play": {
+				"en": "./play.en.json",
+				"zh": "./play.zh.json"
 			}
 		},
 		{
 			"type": "features",
 			"id": "techniques",
-			"eyebrow": { "en": "Techniques", "zh": "方法" },
-			"title": { "en": "Methods that work, practised properly", "zh": "真正管用的方法，用对的方式练" },
+			"title": {
+				"en": "What it teaches",
+				"zh": "它教什么"
+			},
 			"subtitle": {
-				"en": "Each one comes with a worked example, then a drill on material you actually want to remember.",
-				"zh": "每种方法都先给一个完整示例，再用你真正想记住的内容来练。"
+				"en": "Each one starts with a worked example, then a drill on your own material.",
+				"zh": "每种方法先看一个完整的例子，再用你自己的内容练。"
 			},
 			"items": [
 				{
-					"icon": "castle",
-					"title": { "en": "Memory palace", "zh": "记忆宫殿" },
+					"title": {
+						"en": "Memory palace",
+						"zh": "记忆宫殿"
+					},
 					"text": {
-						"en": "Place what you need to remember along a route through somewhere you know well, then walk it again in your mind.",
-						"zh": "把要记的东西沿着一条你非常熟悉的路线逐个安放，回忆时在脑海里再走一遍。"
+						"en": "Leave things along a route you know by heart, then walk it again. Good for speeches, shopping, and anything with an order.",
+						"zh": "把东西放在一条你闭着眼也能走的路上，要用时再走一遍。适合演讲、购物清单，和一切有先后顺序的东西。"
 					}
 				},
 				{
-					"icon": "binary",
-					"title": { "en": "The Major system", "zh": "Major 数字记忆法" },
+					"title": {
+						"en": "Numbers as pictures",
+						"zh": "把数字变成画面"
+					},
 					"text": {
-						"en": "Turn digits into sounds and sounds into words you can picture. PINs, dates and phone numbers stop slipping away.",
-						"zh": "把数字变成发音，再把发音变成能想象出画面的词。密码、日期、电话号码从此不再转眼就忘。"
+						"en": "In the Major system every digit is a sound: 4 is r, 7 is k. So 47 is a rock, and a PIN is two things you can picture.",
+						"zh": "两位数各有一个固定的形象：47 是司机，10 是棒球。一串密码，就成了几个人和几件东西凑成的一幕。"
 					}
 				},
 				{
-					"icon": "contact",
-					"title": { "en": "Names and faces", "zh": "记住人名和面孔" },
+					"title": {
+						"en": "Names and faces",
+						"zh": "人名和面孔"
+					},
 					"text": {
-						"en": "Tie each name to a vivid image on the person's face, so you still know it at the end of the evening.",
-						"zh": "把每个名字和对方脸上的一个鲜明画面联系起来，聚会散场时你依然叫得出来。"
+						"en": "Tie the name to something on the face. Rose has red cheeks, and there are roses growing out of them.",
+						"zh": "把名字和脸上的一个特征绑在一起。姓高的那位鼻梁很高，高到上面能滑雪。"
 					}
 				},
 				{
-					"icon": "layers",
-					"title": { "en": "Chunking", "zh": "组块" },
+					"title": {
+						"en": "Chunking",
+						"zh": "分组"
+					},
 					"text": {
-						"en": "Group digits and items into a few meaningful pieces: 491 738 is far easier to hold than 491738.",
-						"zh": "把数字和条目归成几个有意义的小块：491 738 比 491738 好记得多。"
+						"en": "491738 is six things to hold on to. 491 738 is two.",
+						"zh": "491738 要记六样，491 738 只要记两样。"
 					}
 				},
 				{
-					"icon": "calendar-clock",
-					"title": { "en": "Spaced retrieval", "zh": "间隔提取" },
+					"title": {
+						"en": "Being asked again",
+						"zh": "隔几天再考你"
+					},
 					"text": {
-						"en": "What you learn comes back after 1, 3, 7, 14 and 30 days, while recalling it still takes a little effort.",
-						"zh": "学过的内容会在 1、3、7、14、30 天后回来考你，正好赶在回忆还需要费点劲的时候。"
-					}
-				},
-				{
-					"icon": "timer",
-					"title": { "en": "Short, timed drills", "zh": "简短的计时训练" },
-					"text": {
-						"en": "Encode, then recall without looking. Every session ends with an honest score, not a pat on the back.",
-						"zh": "先编码，再不看材料地回忆。每节训练都以一个真实的分数收尾，而不是一句客套的鼓励。"
+						"en": "What you learned comes back after 1, 3, 7, 14 and 30 days, when recalling it still takes some effort.",
+						"zh": "学过的内容在第 1、3、7、14、30 天回来考你，那时想起来还要费点劲，正好。"
 					}
 				}
 			]
@@ -98,102 +149,183 @@
 		{
 			"type": "steps",
 			"id": "session",
-			"eyebrow": { "en": "A session", "zh": "训练流程" },
-			"title": { "en": "Ten focused minutes", "zh": "专注的十分钟" },
-			"subtitle": {
-				"en": "The coach builds each step as a screen in the conversation and adapts the next one to how you did.",
-				"zh": "教练把每一步做成对话里的一个界面，并根据你的表现调整下一步。"
+			"title": {
+				"en": "A session",
+				"zh": "一次训练"
 			},
 			"items": [
 				{
-					"title": { "en": "Recall check", "zh": "回忆检查" },
-					"text": { "en": "Items due from earlier sessions: the cue, your answer, then the reveal.", "zh": "之前到期的内容：先看提示、写出答案，再揭晓。" }
-				},
-				{
-					"title": { "en": "One technique", "zh": "学一个方法" },
-					"text": { "en": "One idea and one worked example, never a lecture.", "zh": "一个要点，一个完整的示例，绝不长篇大论。" }
-				},
-				{
-					"title": { "en": "Encode", "zh": "编码" },
+					"title": {
+						"en": "Recall",
+						"zh": "回忆"
+					},
 					"text": {
-						"en": "Build your own images, item by item. Feedback is on how vivid they are, not on your taste.",
-						"zh": "逐条构建你自己的画面。教练只点评画面是否鲜明，不评判你的品味。"
+						"en": "What is due from earlier sessions: the cue, your answer, then the real one.",
+						"zh": "先考之前到期的：看提示，写答案，再对一对。"
+					},
+					"time": {
+						"en": "1 min",
+						"zh": "1 分钟"
 					}
 				},
 				{
-					"title": { "en": "Retrieve", "zh": "提取" },
-					"text": { "en": "Everything hidden: recall it in order, then see your score and streak.", "zh": "隐藏所有材料，按顺序回忆，然后查看得分和连续训练天数。" }
+					"title": {
+						"en": "One technique",
+						"zh": "学一个方法"
+					},
+					"text": {
+						"en": "One idea and one worked example.",
+						"zh": "一个要点，一个完整的例子。"
+					},
+					"time": {
+						"en": "2–3 min",
+						"zh": "2–3 分钟"
+					}
+				},
+				{
+					"title": {
+						"en": "Make your pictures",
+						"zh": "造你自己的画面"
+					},
+					"text": {
+						"en": "Item by item. It tells you when a picture is too tame to stick.",
+						"zh": "一样一样来。画面太平淡、留不住的时候，它会直说。"
+					},
+					"time": {
+						"en": "3–5 min",
+						"zh": "3–5 分钟"
+					}
+				},
+				{
+					"title": {
+						"en": "Hide it and recall",
+						"zh": "藏起来，再想"
+					},
+					"text": {
+						"en": "Everything in order, without looking. Then your score, as it is.",
+						"zh": "按顺序全部想出来，不许看。然后是分数，多少就是多少。"
+					},
+					"time": {
+						"en": "2–3 min",
+						"zh": "2–3 分钟"
+					}
 				}
 			]
 		},
 		{
+			"type": "prose",
+			"id": "files",
+			"markdown": {
+				"en": "## What it keeps\n\nYour palaces and scores are files in this app’s folder on your computer, under `~/webacp-apps/`. One line of `data/items.jsonl`:\n\n```json\n{\"cue\":\"bike lock\",\"answer\":\"4719\",\"technique\":\"major: rock, tub\",\n \"box\":3,\"due\":\"2026-12-29\"}\n```\n\nThat last date is why it asks you again next week. There is no account, and no server of ours that has them.",
+				"zh": "## 它记下了什么\n\n你的宫殿和成绩都是文件，在这个应用在你电脑上的文件夹里（`~/webacp-apps/` 下）。`data/items.jsonl` 里的一行长这样：\n\n```json\n{\"cue\":\"自行车锁\",\"answer\":\"4710\",\"technique\":\"数字编码：司机、棒球\",\n \"box\":3,\"due\":\"2026-12-29\"}\n```\n\n最后那个日期，就是它下周会再考你一次的原因。没有账号，我们也没有存着它们的服务器。"
+			}
+		},
+		{
 			"type": "faq",
 			"id": "faq",
-			"title": { "en": "Questions, answered", "zh": "常见问题" },
+			"title": {
+				"en": "Questions",
+				"zh": "常见问题"
+			},
 			"items": [
 				{
-					"q": { "en": "Do I need a special talent?", "zh": "需要有特别的天赋吗？" },
+					"q": {
+						"en": "What can I use it for?",
+						"zh": "可以拿来记什么？"
+					},
 					"a": {
-						"en": "No. Memory athletes rely on techniques anyone can learn. The coach starts where you are and keeps every drill short.",
-						"zh": "不需要。记忆高手靠的是人人都能学会的方法。教练会从你现在的水平开始，每次训练都很短。"
+						"en": "A speech becomes a route through its main points. Phone numbers and PINs become pictures. For a party, it can drill you on the names of the people who are coming. If nothing comes to mind, you start with ten words in five rooms of your own home.",
+						"zh": "演讲稿可以变成一条串起要点的路线，电话号码和密码可以变成画面，聚会之前可以先练一遍来宾的名字。一时想不到要记什么，就从自己家的五个房间、十个词开始。"
 					}
 				},
 				{
-					"q": { "en": "What can I practise on?", "zh": "可以拿什么来练？" },
+					"q": {
+						"en": "What do I need?",
+						"zh": "需要准备什么？"
+					},
 					"a": {
-						"en": "Whatever you want to remember. A speech becomes a palace route of its key points; numbers become Major-system words. Without a goal, you start with a ten-word list in a five-room palace of your own home.",
-						"zh": "任何你想记住的东西。一篇演讲可以变成一条串起要点的宫殿路线，数字可以变成 Major 记忆法里的词。如果暂时没有目标，就从“用自己家里五个房间记住十个词”开始。"
+						"en": "A browser, and a computer with a coding agent that already works in its terminal: Claude Code, Codex, OpenCode, goose and others. You connect that computer once, with the one-line command the app shows, or by scanning the QR code from `webacp link`. After that the app reconnects by itself.",
+						"zh": "一个浏览器，加一台电脑，上面有已经能在终端里正常使用的编程 agent：Claude Code、Codex、OpenCode、goose 等。这台电脑只连一次：运行应用给出的一行命令，或者扫描 `webacp link` 显示的二维码。以后应用会自动重新连接。"
 					}
 				},
 				{
-					"q": { "en": "Can I try it before connecting anything?", "zh": "不连接电脑能先试试吗？" },
+					"q": {
+						"en": "What does it cost?",
+						"zh": "要花钱吗？"
+					},
 					"a": {
-						"en": "No. The coach is the agent on your own computer, so every drill needs it connected. You connect it once; after that the app reconnects by itself.",
-						"zh": "不能。教练就是你自己电脑上的智能体，所以每次训练都需要先连上它。只需连接一次，之后应用会自动重新连接。"
+						"en": "Memory Gym is free and open source. The work is done by your own agent, so it counts toward that agent’s plan or API usage like any other task. The connection goes through the public WebACP relay, where each computer has one free week and then needs a membership. You can also [run your own relay](https://github.com/atshelchin/webacp/blob/main/docs/SELF-HOSTING.md), which has no such limit.",
+						"zh": "Memory Gym 免费，而且开源。干活的是你自己的 agent，所以和其他任务一样，算在它的套餐或 API 用量里。连接走公共的 WebACP 中转服务器，每台电脑有一周免费，之后需要会员。你也可以[自己架一个中转服务器](https://github.com/atshelchin/webacp/blob/main/docs/SELF-HOSTING.md)，那就没有这个限制。"
 					}
 				},
 				{
-					"q": { "en": "What do I need?", "zh": "需要准备什么？" },
+					"q": {
+						"en": "Can the agent act on my computer without asking me?",
+						"zh": "agent 会不会不问我就在电脑上动手？"
+					},
 					"a": {
-						"en": "A browser, a wallet to sign in with (one signature, no password or email), and a computer with a coding agent such as Claude Code, Codex or goose. You connect that computer once: run the one-line command the app shows, scan the QR code from `webacp link`, or pick it under **Your computers** if it is signed in to WebACP with the same wallet.",
-						"zh": "一个浏览器、一个用来登录的钱包（签一次名，不需要密码和邮箱），再加一台装有 Claude Code、Codex 或 goose 等编程智能体的电脑。这台电脑只需连接一次：运行应用给出的一行命令，或扫描 `webacp link` 显示的二维码；如果它已用同一个钱包登录 WebACP，在“你的电脑”里选它即可。"
+						"en": "That depends on the agent. WebACP starts Claude Code, Codex, OpenCode and goose in a mode that asks before commands and file changes, and the question appears in the conversation. You can switch to a mode that does not ask. pi has no such question and never asks. A line on the page says which case you are in.",
+						"zh": "看是哪个 agent。WebACP 启动 Claude Code、Codex、OpenCode 和 goose 时，用的都是执行命令、修改文件前会先问的模式，问题就出现在对话里；你也可以换成不问的模式。pi 没有这个机制，从来不问。页面上有一行字，会告诉你现在是哪种情况。"
 					}
 				},
 				{
-					"q": { "en": "Where are my palaces and scores kept?", "zh": "我的记忆宫殿和成绩存在哪里？" },
+					"q": {
+						"en": "Who can see what I practise?",
+						"zh": "谁能看到我练了什么？"
+					},
 					"a": {
-						"en": "In this app's folder on your computer: your palaces and what is stored where, the items to review with their due dates, and a log of your sessions.",
-						"zh": "存在这个应用在你电脑上的文件夹里：你的记忆宫殿以及每个位置放了什么、带复习日期的条目，还有每次训练的记录。"
-					}
-				},
-				{
-					"q": { "en": "Who can see what I practise?", "zh": "谁能看到我练了什么？" },
-					"a": {
-						"en": "The page and your computer talk end-to-end encrypted; the relay between them only passes on ciphertext. The model behind your agent processes the conversation under that agent's own terms.",
-						"zh": "页面和你的电脑之间端到端加密，中间的转发服务器只经手密文。对话内容由你所用智能体背后的模型按照该智能体自己的条款处理。"
+						"en": "The page and your computer talk end-to-end encrypted, so the relay in between only passes on ciphertext. The model behind your agent reads the conversation, under that agent’s own terms, as it does when you use the agent in a terminal.",
+						"zh": "页面和你的电脑之间端到端加密，中间的中转服务器只经手密文。你的 agent 背后的模型会读到对话内容，按那个 agent 自己的条款处理，和你在终端里用它时一样。"
 					}
 				}
 			]
 		},
 		{
 			"type": "cta",
-			"title": { "en": "Ready for your first drill?", "zh": "准备好第一次训练了吗？" },
-			"text": {
-				"en": "Sign in, connect your computer and tell the coach what you want to remember. No goal yet? You start with ten words in a palace of your own home.",
-				"zh": "登录、连上你的电脑，再告诉教练你想记住什么。还没有目标？就从用自己家当记忆宫殿记住十个词开始。"
+			"title": {
+				"en": "What do you keep forgetting?",
+				"zh": "你总是忘记什么？"
 			},
-			"primary": { "label": { "en": "Start training", "zh": "开始训练" }, "href": "/app/" }
+			"text": {
+				"en": "Tell it, and the first drill is about that.",
+				"zh": "告诉它，第一次训练就练这个。"
+			},
+			"primary": {
+				"label": {
+					"en": "Open the app",
+					"zh": "打开应用"
+				},
+				"href": "/app/"
+			}
 		}
 	],
 	"footer": {
 		"text": {
-			"en": "A memory coach that runs on your own computer, built on GenUI Runtime.",
-			"zh": "运行在你自己电脑上的记忆教练，基于 GenUI Runtime 构建。"
+			"en": "An example app built with WebACP GenUI. MIT licence.",
+			"zh": "用 WebACP GenUI 做的示例应用，MIT 许可。"
 		},
 		"links": [
-			{ "label": { "en": "Techniques", "zh": "方法" }, "href": "/#techniques" },
-			{ "label": { "en": "FAQ", "zh": "常见问题" }, "href": "/#faq" },
-			{ "label": { "en": "Open the app", "zh": "打开应用" }, "href": "/app/" }
+			{
+				"label": {
+					"en": "Techniques",
+					"zh": "方法"
+				},
+				"href": "/#techniques"
+			},
+			{
+				"label": {
+					"en": "Questions",
+					"zh": "常见问题"
+				},
+				"href": "/#faq"
+			},
+			{
+				"label": {
+					"en": "Source",
+					"zh": "源代码"
+				},
+				"href": "https://github.com/atshelchin/webacp/tree/main/genui/examples/memory"
+			}
 		]
 	}
 }

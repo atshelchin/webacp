@@ -8,6 +8,7 @@ export const zh: ChatStrings = {
 	recordedTitle: '对话',
 	agentWantsToAct: 'agent 想执行一个操作',
 	notConnected: '没有连接到你的电脑。',
+	chooseProjectFirst: '先选一个项目。',
 	deviceOffline: '你的电脑离线了：在电脑上运行 `webacp up`。',
 	stopped: '已停止。',
 	stoppedBecause: '已停止：{reason}',

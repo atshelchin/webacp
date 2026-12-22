@@ -1,0 +1,373 @@
+{
+	"version": 1,
+	"id": "which-headline",
+	"revision": 1,
+	"title": "Which headline would you run?",
+	"state": {
+		"pick": "",
+		"shown": "-"
+	},
+	"root": {
+		"id": "root",
+		"type": "column",
+		"gap": "md",
+		"children": [
+			{
+				"id": "brief",
+				"type": "text",
+				"text": "An invoicing app for freelancers, €9 a month. Its clients pay in 9 days on average. Before, it was 31.",
+				"tone": "muted"
+			},
+			{
+				"id": "pick",
+				"type": "radio",
+				"label": "Your headline",
+				"bind": "pick",
+				"options": [
+					{
+						"value": "a",
+						"label": "The smart invoicing platform for modern businesses"
+					},
+					{
+						"value": "b",
+						"label": "Get paid in 9 days, not 31"
+					},
+					{
+						"value": "c",
+						"label": "Invoicing, reimagined"
+					},
+					{
+						"value": "d",
+						"label": "Invoices from your phone for €9 a month"
+					}
+				]
+			},
+			{
+				"id": "go",
+				"type": "button",
+				"text": "Read the critique",
+				"disabled": {
+					"eq": [
+						{
+							"bind": "pick"
+						},
+						""
+					]
+				},
+				"visible": {
+					"ne": [
+						{
+							"bind": "shown"
+						},
+						{
+							"bind": "pick"
+						}
+					]
+				},
+				"action": {
+					"type": "setState",
+					"path": "shown",
+					"value": {
+						"bind": "pick"
+					}
+				}
+			},
+			{
+				"id": "ca",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"and": [
+						{
+							"eq": [
+								{
+									"bind": "shown"
+								},
+								"a"
+							]
+						},
+						{
+							"eq": [
+								{
+									"bind": "pick"
+								},
+								"a"
+							]
+						}
+					]
+				},
+				"children": [
+					{
+						"id": "cat",
+						"type": "table",
+						"caption": "The critique",
+						"columns": [
+							{
+								"key": "c",
+								"label": "Criterion",
+								"sortable": false
+							},
+							{
+								"key": "s",
+								"label": "Of 5",
+								"align": "end",
+								"sortable": false
+							},
+							{
+								"key": "w",
+								"label": "Why",
+								"sortable": false
+							}
+						],
+						"rows": [
+							{
+								"c": "Specific",
+								"s": 1,
+								"w": "Smart, modern, platform: any product could say this."
+							},
+							{
+								"c": "Who it is for",
+								"s": 2,
+								"w": "“Modern businesses” is everyone."
+							},
+							{
+								"c": "So what?",
+								"s": 1,
+								"w": "It says what it is. What changes for me?"
+							}
+						]
+					},
+					{
+						"id": "caa",
+						"type": "alert",
+						"tone": "info",
+						"title": "One thing to try",
+						"text": "Take the best number in the brief and start with it."
+					}
+				]
+			},
+			{
+				"id": "cb",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"and": [
+						{
+							"eq": [
+								{
+									"bind": "shown"
+								},
+								"b"
+							]
+						},
+						{
+							"eq": [
+								{
+									"bind": "pick"
+								},
+								"b"
+							]
+						}
+					]
+				},
+				"children": [
+					{
+						"id": "cbt",
+						"type": "table",
+						"caption": "The critique",
+						"columns": [
+							{
+								"key": "c",
+								"label": "Criterion",
+								"sortable": false
+							},
+							{
+								"key": "s",
+								"label": "Of 5",
+								"align": "end",
+								"sortable": false
+							},
+							{
+								"key": "w",
+								"label": "Why",
+								"sortable": false
+							}
+						],
+						"rows": [
+							{
+								"c": "Specific",
+								"s": 5,
+								"w": "Two numbers people can hold you to."
+							},
+							{
+								"c": "Who it is for",
+								"s": 2,
+								"w": "It never says freelancers."
+							},
+							{
+								"c": "So what?",
+								"s": 5,
+								"w": "My money, three weeks sooner."
+							}
+						]
+					},
+					{
+						"id": "cba",
+						"type": "alert",
+						"tone": "info",
+						"title": "One thing to try",
+						"text": "Name them: “Freelancers get paid in 9 days, not 31.”"
+					}
+				]
+			},
+			{
+				"id": "cc",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"and": [
+						{
+							"eq": [
+								{
+									"bind": "shown"
+								},
+								"c"
+							]
+						},
+						{
+							"eq": [
+								{
+									"bind": "pick"
+								},
+								"c"
+							]
+						}
+					]
+				},
+				"children": [
+					{
+						"id": "cct",
+						"type": "table",
+						"caption": "The critique",
+						"columns": [
+							{
+								"key": "c",
+								"label": "Criterion",
+								"sortable": false
+							},
+							{
+								"key": "s",
+								"label": "Of 5",
+								"align": "end",
+								"sortable": false
+							},
+							{
+								"key": "w",
+								"label": "Why",
+								"sortable": false
+							}
+						],
+						"rows": [
+							{
+								"c": "Specific",
+								"s": 1,
+								"w": "Take away “invoicing” and it could be about anything."
+							},
+							{
+								"c": "Who it is for",
+								"s": 1,
+								"w": "Nobody in particular."
+							},
+							{
+								"c": "So what?",
+								"s": 1,
+								"w": "Reimagined how? Nobody will stop to ask."
+							}
+						]
+					},
+					{
+						"id": "cca",
+						"type": "alert",
+						"tone": "info",
+						"title": "One thing to try",
+						"text": "Write what a customer would tell a friend: “My clients pay me three weeks earlier.”"
+					}
+				]
+			},
+			{
+				"id": "cd",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"and": [
+						{
+							"eq": [
+								{
+									"bind": "shown"
+								},
+								"d"
+							]
+						},
+						{
+							"eq": [
+								{
+									"bind": "pick"
+								},
+								"d"
+							]
+						}
+					]
+				},
+				"children": [
+					{
+						"id": "cdt",
+						"type": "table",
+						"caption": "The critique",
+						"columns": [
+							{
+								"key": "c",
+								"label": "Criterion",
+								"sortable": false
+							},
+							{
+								"key": "s",
+								"label": "Of 5",
+								"align": "end",
+								"sortable": false
+							},
+							{
+								"key": "w",
+								"label": "Why",
+								"sortable": false
+							}
+						],
+						"rows": [
+							{
+								"c": "Specific",
+								"s": 4,
+								"w": "A device and a price."
+							},
+							{
+								"c": "Who it is for",
+								"s": 3,
+								"w": "“From your phone” hints at people who work on site."
+							},
+							{
+								"c": "So what?",
+								"s": 2,
+								"w": "It is a feature. What does it get me?"
+							}
+						]
+					},
+					{
+						"id": "cda",
+						"type": "alert",
+						"tone": "info",
+						"title": "One thing to try",
+						"text": "Finish the thought: “Send the invoice before you leave the client’s building.”"
+					}
+				]
+			}
+		]
+	}
+}

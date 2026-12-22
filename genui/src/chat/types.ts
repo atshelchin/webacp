@@ -606,6 +606,8 @@ export interface Conversation {
 	readonly cwd: ReadonlySignal<string>;
 	/** The agent works in this app's own folder. */
 	readonly inAppFolder: ReadonlySignal<boolean>;
+	/** The app works in a project of the person's (`chat.folder`) and none is chosen yet. */
+	readonly needsProject: ReadonlySignal<boolean>;
 	/** The device keeps app folders (≥ 0.2). */
 	readonly hasAppFolder: ReadonlySignal<boolean>;
 	readonly modes: ReadonlySignal<Modes | null>;
@@ -1172,6 +1174,8 @@ export interface HubOptions {
 	context?: Partial<ContextPolicy>;
 	/** Engine strings (notices) language. */
 	lang?: 'en' | 'zh';
+	/** The app works in a folder of the person's (`chat.folder: "project"`): they choose it before the first message. */
+	projectFolder?: boolean;
 	/** Default on/off per page tool or group ("device"), from `chat.tools`. */
 	tools?: Record<string, boolean>;
 	/** Whether the agent may use sandboxed widget blocks (`chat.widgets`, default true). */

@@ -27,7 +27,7 @@ import { Scope, type View, h, icon, permissionOrder, placeInOrder, withCode } fr
 import { createEmpty } from './empty.ts';
 import { createHeader } from './header.ts';
 import { lazy } from './lazy.ts';
-import { actsWithoutAsking } from './pickers.ts';
+import { actsWithoutAsking, reassurance } from './pickers.ts';
 import { createSidebar } from './sidebar.ts';
 import { type ThreadView, createThread, threadSkeleton } from './thread.ts';
 import type { ViewerImage } from './viewer.ts';
@@ -197,10 +197,10 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 	const fine = h('p', 'c-fine', s.reassure);
 	scope.effect(() => {
 		const cv = hub.current.get();
-		const free = actsWithoutAsking(cv);
+		const free = actsWithoutAsking(ctx, cv);
 		const calling = cv.voice.conversing.get();
 		fine.toggleAttribute('data-call', calling);
-		const words = free ? t(s.reassureFree, { mode: free }) : calling ? s.voicePermission : s.reassure;
+		const words = !free && calling ? s.voicePermission : reassurance(ctx, cv);
 		if (fine.textContent !== words) fine.textContent = words;
 	});
 	const composer = createComposer(ctx);
@@ -331,6 +331,8 @@ export function createApp(o: AppOptions): View & { ctx: Ctx } {
 		const loading = !!c.loading.get();
 		arrived.get();
 		const pairing = ready && (!device || adding);
+		// The first computer: one page, no sidebar with nothing in it yet (an account keeps its menu there).
+		root.toggleAttribute('data-first', ready && !device && !ctx.account);
 		// The pairing view is a chunk: the frame's grey shapes until it is there.
 		if (pairing && !pairingView.now()) whenLoaded(pairingView);
 		const key = !ready || (pairing && !pairingView.now()) ? 'blank' : pairing ? 'pairing' : items === 0 && !starting && !loading ? `empty:${c.key}` : `thread:${c.key}`;

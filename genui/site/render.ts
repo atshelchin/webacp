@@ -8,7 +8,8 @@
 //
 // Contract: paths are relative to the site root, never under app/, vendor/, widget/,
 // widget.html or .well-known/sub3.json; HTML pages carry <meta charset="utf-8" /> and
-// no CSP of their own (no inline styles or scripts either: the CSS is a hashed file).
+// no CSP of their own (no inline styles or scripts either: the CSS is a hashed file, and so is
+// the one script, on a landing page whose hero has something to use: play.ts).
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { type AppConfig, validateConfig } from '../src/app/config.ts';
@@ -20,6 +21,7 @@ import { LANG_META, UI } from './i18n.ts';
 import { breadcrumb, docsLayout, document, pager, toc } from './layout.ts';
 import { type MarkdownContext, frontMatter, renderMarkdown } from './markdown.ts';
 import { FILE, LANGS, type Lang, RESERVED_IDS, type SiteConfig, validHref, validateSite } from './schema.ts';
+import { parsePlay, playCss, playScript } from './play.ts';
 import { type SectionCtx, renderSection, sectionIds } from './sections.ts';
 
 export { validateSite } from './schema.ts';
@@ -80,9 +82,10 @@ function fallbackSite(app: AppConfig): SiteConfig {
 	const both = <K extends keyof (typeof UI)['en']>(k: K) => ({ en: UI.en[k], zh: UI.zh[k] }) as Record<Lang, string>;
 	const items = UI.en.fallback
 		// Every connection is end-to-end encrypted (webacp §2.5): the claim always holds.
-		.map((f, i) => ({ icon: f.icon, title: { en: f.title, zh: UI.zh.fallback[i].title }, text: { en: f.text, zh: UI.zh.fallback[i].text } }));
+		.map((f, i) => ({ title: { en: f.title, zh: UI.zh.fallback[i].title }, text: { en: f.text, zh: UI.zh.fallback[i].text } }));
 	const open = { label: both('openApp'), href: '/app/' };
 	return {
+		look: 'plain',
 		languages: app.locale === 'zh' ? ['zh', 'en'] : ['en', 'zh'],
 		cta: open,
 		seo: { title: { en: app.brand.name, zh: app.brand.name }, description: both('tagline') },
@@ -261,7 +264,7 @@ function renderDocs(ctx: Ctx, bodies: Map<DocPage, string>): void {
 
 // ---- Pages ----------------------------------------------------------------------------
 
-function landing(ctx: Ctx, lang: Lang, prose: Map<number, Record<Lang, string>>): Page {
+function landing(ctx: Ctx, lang: Lang, prose: Map<number, Record<Lang, string>>, plays: SectionCtx['plays']): Page {
 	const { site, app } = ctx;
 	const ids = new Set(RESERVED_IDS);
 	const sids = sectionIds(site.sections, ids);
@@ -271,6 +274,7 @@ function landing(ctx: Ctx, lang: Lang, prose: Map<number, Record<Lang, string>>)
 		ids,
 		md: { link: linkResolver(ctx, lang, 'site.json', false), image: imageResolver(ctx, ctx.dir, 'site.json'), ids, labels: labels(lang) },
 		prose,
+		plays,
 		faq: [],
 	};
 	const sections = site.sections.map((x, i) => renderSection(s, x, i, sids[i]));
@@ -319,6 +323,7 @@ function landing(ctx: Ctx, lang: Lang, prose: Map<number, Record<Lang, string>>)
 ${intro}${sections}
 </main>`,
 		kind: 'landing',
+		play: plays.has(lang),
 	};
 }
 
@@ -533,11 +538,32 @@ export async function renderSite(appDir: string, options: SiteOptions = {}): Pro
 		prose.set(i, texts);
 	});
 
+	// The hero's play document, checked; the script and the components' styles only when there is one.
+	const plays: SectionCtx['plays'] = new Map();
+	const hero = site.sections[0];
+	if (hero?.type === 'hero' && hero.play) {
+		for (const lang of ctx.langs) {
+			const path = hero.play[lang];
+			let text: string;
+			try {
+				text = readFileSync(resolve(dir, path), 'utf8');
+				ctx.landingMtime = Math.max(ctx.landingMtime, fileMtime(resolve(dir, path)));
+			} catch {
+				ctx.errors.push(`site.json: sections[0].play.${lang}: file ${JSON.stringify(path)} not found`);
+				continue;
+			}
+			const r = parsePlay(text, path);
+			if ('errors' in r) ctx.errors.push(...r.errors);
+			else plays.set(lang, r.doc);
+		}
+		if (plays.size) ctx.play = { css: ctx.assets.add('play', '.css', minifyCss(playCss())), js: ctx.assets.add('play', '.js', await playScript()) };
+	}
+
 	ctx.css = ctx.assets.add('site', '.css', minifyCss(tokenCss(app) + readFileSync(SITE_CSS, 'utf8')));
 
 	const pages: Page[] = [];
 	for (const lang of ctx.langs) {
-		pages.push(landing(ctx, lang, prose));
+		pages.push(landing(ctx, lang, prose, plays));
 		if (ctx.docs[lang].length) {
 			pages.push(docsIndex(ctx, lang));
 			for (const d of ctx.docs[lang]) pages.push(docPage(ctx, d));
@@ -552,7 +578,7 @@ export async function renderSite(appDir: string, options: SiteOptions = {}): Pro
 	files.push({ path: 'robots.txt', body: robots(ctx), type: 'text/plain; charset=utf-8' });
 	for (const [path, body] of ctx.assets.files) {
 		const ext = path.slice(path.lastIndexOf('.'));
-		const type = ext === '.css' ? 'text/css; charset=utf-8' : ext === '.svg' ? 'image/svg+xml' : undefined;
+		const type = ext === '.css' ? 'text/css; charset=utf-8' : ext === '.js' ? 'text/javascript; charset=utf-8' : ext === '.svg' ? 'image/svg+xml' : undefined;
 		files.push({ path, body, ...(type ? { type } : {}) });
 	}
 	return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

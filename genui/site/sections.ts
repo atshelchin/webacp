@@ -1,10 +1,12 @@
 // The landing page's section blocks: one designed, shared block per section type.
 import { type Asset, iconSvg } from './assets.ts';
 import { type Ctx, linkIn } from './context.ts';
+import type { UIDocument } from '../src/core/protocol.ts';
 import { type Html, html, raw } from './html.ts';
 import { UI } from './i18n.ts';
 import type { MarkdownContext } from './markdown.ts';
 import { renderInline, renderMarkdown, uniqueId } from './markdown.ts';
+import { playData, playOutline } from './play.ts';
 import type { Cta, Faq, Features, Hero, ImageRef, Lang, Link, Logos, Pricing, Prose, Quote, Section, Showcase, Steps, Text } from './schema.ts';
 
 export interface SectionCtx {
@@ -14,6 +16,8 @@ export interface SectionCtx {
 	md: MarkdownContext;
 	/** Markdown of prose sections, already read (key: section index). */
 	prose: Map<number, Record<Lang, string>>;
+	/** The hero's play document per language, already read and checked. */
+	plays: Map<Lang, UIDocument>;
 	/** Plain-text FAQ entries, for the FAQPage JSON-LD. */
 	faq: { q: string; a: string }[];
 }
@@ -34,9 +38,7 @@ function img(s: SectionCtx, ref: ImageRef, alt: string, at: string, eager = fals
 function button(s: SectionCtx, l: Link, variant?: 'secondary'): Html {
 	const { label, href } = linkIn(s.ctx, l, s.lang);
 	const external = /^https:/.test(href);
-	return html`<a class="button${variant ? ` button-${variant}` : ''}" href="${href}"${external ? raw(' rel="noopener noreferrer"') : ''}>${label}${
-		variant ? '' : raw(iconSvg('arrow-right', 18, 'icon button-arrow'))
-	}</a>`;
+	return html`<a class="button${variant ? ` button-${variant}` : ''}" href="${href}"${external ? raw(' rel="noopener noreferrer"') : ''}>${label}</a>`;
 }
 
 const t = (s: SectionCtx, v: Text | undefined) => v?.[s.lang];
@@ -51,16 +53,34 @@ ${x.subtitle ? html`<p class="section-sub">${t(s, x.subtitle)}</p>` : ''}
 }
 
 function hero(s: SectionCtx, x: Hero, id: string): Html {
+	const play = x.play ? s.plays.get(s.lang) : undefined;
+	// In the order it is read on a phone: what it is, the thing to try, then how to start.
 	return html`<section class="hero" id="${id}" aria-labelledby="${id}-title">
-<div class="hero-glow" aria-hidden="true"></div>
-<div class="wrap hero-inner">
-${x.eyebrow ? html`<p class="eyebrow eyebrow-pill">${t(s, x.eyebrow)}</p>` : ''}
+<div class="wrap hero-layout"${play ? raw(' data-play=""') : ''}>
+<div class="hero-copy">
+${x.eyebrow ? html`<p class="eyebrow">${t(s, x.eyebrow)}</p>` : ''}
 <h1 id="${id}-title">${t(s, x.title)}</h1>
 <p class="hero-sub">${t(s, x.subtitle)}</p>
+</div>
+${play ? playBlock(s, play) : ''}
+<div class="hero-start">
 <div class="actions">${button(s, x.primary)}${x.secondary ? button(s, x.secondary, 'secondary') : ''}</div>
+${x.note ? html`<p class="hero-note">${t(s, x.note)}</p>` : ''}
+</div>
 </div>
 ${x.image ? html`<div class="wrap hero-media"><div class="frame">${heroPicture(s, x, id)}</div></div>` : ''}
 </section>`;
+}
+
+/** A document to use on the page (play.ts). It always says that nobody is behind it: no agent runs here. */
+function playBlock(s: SectionCtx, doc: UIDocument): Html {
+	const ui = UI[s.lang];
+	return html`<div class="play" role="group" aria-label="${doc.title ?? ui.play}">
+<div class="play-card"><div class="play-stage"><div class="play-static">${playOutline(doc)}</div></div></div>
+<p class="play-say" role="status"></p>
+<p class="play-note">${ui.playNote}</p>
+${playData(doc)}
+</div>`;
 }
 
 /** The hero image; with `imagePhone`, a <picture> that swaps in the phone layout on narrow screens. */
@@ -91,12 +111,11 @@ ${x.title ? html`<h2 class="logos-title" id="${id}-title">${t(s, x.title)}</h2>`
 
 function features(s: SectionCtx, x: Features, id: string): Html {
 	return html`<section class="section" id="${id}" aria-labelledby="${id}-title">
-<div class="wrap">
+<div class="wrap split">
 ${head(s, id, x)}
-<ul class="feature-grid" role="list" data-count="${x.items.length}">${x.items.map(
-		(f) => html`<li class="feature">
-<span class="feature-icon">${raw(iconSvg(f.icon, 22))}</span>
-<h3>${t(s, f.title)}</h3>
+<ul class="facts" role="list">${x.items.map(
+		(f) => html`<li class="fact">
+<h3>${f.icon ? raw(iconSvg(f.icon, 18)) : ''}${t(s, f.title)}</h3>
 <p>${t(s, f.text)}</p>
 </li>`,
 	)}</ul>
@@ -105,13 +124,14 @@ ${head(s, id, x)}
 }
 
 function steps(s: SectionCtx, x: Steps, id: string): Html {
-	return html`<section class="section section-alt" id="${id}" aria-labelledby="${id}-title">
-<div class="wrap">
+	return html`<section class="section" id="${id}" aria-labelledby="${id}-title">
+<div class="wrap split">
 ${head(s, id, x)}
-<ol class="steps" role="list" data-count="${x.items.length}">${x.items.map(
+<ol class="steps" role="list">${x.items.map(
 		(f) => html`<li class="step">
 <h3>${t(s, f.title)}</h3>
 <p>${t(s, f.text)}</p>
+${f.time ? html`<span class="step-time">${t(s, f.time)}</span>` : ''}
 </li>`,
 	)}</ol>
 </div>
@@ -147,7 +167,7 @@ function quote(s: SectionCtx, x: Quote, id: string): Html {
 }
 
 function pricing(s: SectionCtx, x: Pricing, id: string): Html {
-	return html`<section class="section section-alt" id="${id}" aria-labelledby="${id}-title">
+	return html`<section class="section" id="${id}" aria-labelledby="${id}-title">
 <div class="wrap">
 ${head(s, id, x)}
 <div class="plans" data-count="${x.plans.length}">${x.plans.map(
@@ -169,7 +189,7 @@ ${x.note ? html`<p class="plans-note">${t(s, x.note)}</p>` : ''}
 
 function faq(s: SectionCtx, x: Faq, id: string): Html {
 	return html`<section class="section" id="${id}" aria-labelledby="${id}-title">
-<div class="wrap faq-layout">
+<div class="wrap split">
 ${head(s, id, x)}
 <div class="faq-list">${x.items.map((f) => {
 		const answer = renderInline(t(s, f.a)!, s.md);
@@ -186,7 +206,7 @@ ${head(s, id, x)}
 function cta(s: SectionCtx, x: Cta, id: string): Html {
 	return html`<section class="section section-cta" id="${id}" aria-labelledby="${id}-title">
 <div class="wrap">
-<div class="cta-panel">
+<div class="closing">
 <h2 id="${id}-title">${t(s, x.title)}</h2>
 ${x.text ? html`<p>${t(s, x.text)}</p>` : ''}
 <div class="actions">${button(s, x.primary)}${x.secondary ? button(s, x.secondary, 'secondary') : ''}</div>
@@ -198,6 +218,12 @@ ${x.text ? html`<p>${t(s, x.text)}</p>` : ''}
 function prose(s: SectionCtx, x: Prose, id: string, index: number): Html {
 	const src = s.prose.get(index)?.[s.lang] ?? '';
 	const r = renderMarkdown(src, { ...s.md, demote: /^#\s/m.test(src) });
+	const opening = /^\s*(<h2\b[^>]*>[\s\S]*?<\/h2>)/.exec(r.html);
+	if (opening) {
+		return html`<section class="section" id="${id}" aria-labelledby="${r.headings[0].id}">
+<div class="wrap split"><div class="section-head">${raw(opening[1])}</div><div class="prose prose-section">${raw(r.html.slice(opening[0].length))}</div></div>
+</section>`;
+	}
 	return html`<section class="section" id="${id}"${r.headings[0] ? html` aria-labelledby="${r.headings[0].id}"` : ''}>
 <div class="wrap"><div class="prose prose-section">${raw(r.html)}</div></div>
 </section>`;

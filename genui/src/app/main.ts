@@ -257,6 +257,7 @@ async function start() {
 			tools: app.chat?.tools,
 			widgets: app.chat?.widgets,
 			context: app.chat?.context,
+			projectFolder: app.chat?.folder === 'project',
 			capabilities,
 			allowedOrigins: app.allowedOrigins,
 			confirm: (message) => ui?.ctx.confirm(message) ?? Promise.resolve(false),

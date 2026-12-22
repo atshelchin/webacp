@@ -125,6 +125,13 @@ describe('validateConfig', () => {
 		expect(valid({ ...minimal, chat: { placeholder: { zh: '只有中文' } } }).chat!.placeholder).toEqual({ zh: '只有中文' });
 	});
 
+	test('chat.folder: the app\'s own folder by default, or a project the person chooses', () => {
+		expect(valid({ ...minimal, chat: {} }).chat!.folder).toBeUndefined();
+		expect(valid({ ...minimal, chat: { folder: 'app' } }).chat!.folder).toBeUndefined();
+		expect(valid({ ...minimal, chat: { folder: 'project' } }).chat!.folder).toBe('project');
+		expect(errors({ ...minimal, chat: { folder: '~/code' } })).toHaveLength(1);
+	});
+
 	test('chat.programKeys: keys for programs on by default, off with false, only a boolean', () => {
 		expect(valid({ ...minimal, chat: {} }).chat!.programKeys).toBe(true);
 		expect(valid({ ...minimal, chat: { programKeys: false } }).chat!.programKeys).toBe(false);
@@ -185,7 +192,7 @@ describe('validateConfig', () => {
 describe('the example apps', () => {
 	const dir = new URL('../examples/', import.meta.url);
 	const apps = readdirSync(dir);
-	test('there are three', () => expect(apps.sort()).toEqual(['language', 'marketing', 'memory']));
+	test('there are four', () => expect(apps.sort()).toEqual(['language', 'marketing', 'memory', 'readback']));
 	for (const name of apps) {
 		test(`${name}: config, instructions and the chat section are valid`, async () => {
 			const r = await loadApp(new URL(`${name}/`, dir), fileFetch);
@@ -198,7 +205,8 @@ describe('the example apps', () => {
 			const both = (v: unknown) => typeof v === 'object' && v !== null && 'en' in v && 'zh' in v;
 			expect(both(r.value.chat!.greeting) && both(r.value.chat!.placeholder)).toBe(true);
 			expect(r.value.chat!.suggestions.every((s) => both(s.text) && both(s.prompt))).toBe(true);
-			expect(r.value.account).toEqual({ provider: 'sub3', product: 'sub3/test-item', sandbox: true, site: undefined, gate: 'login', minLevel: 0, lang: 'auto' });
+			// Nothing to sign in to before the first try: an example is there to be tried.
+			expect(r.value.account).toBeUndefined();
 			expect(r.value.agent.instructions!.length).toBeLessThanOrEqual(3000);
 			expect(r.value.brand.logo).toBe('./logo.svg');
 		});

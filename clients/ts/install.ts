@@ -14,6 +14,9 @@ export function commandRelay(value: string): string {
 	return value.replace(/\/+$/, '');
 }
 
+/** Where webacp's source is, to read before running its installer. */
+export const REPOSITORY = 'https://github.com/atshelchin/webacp';
+
 /** Where the installers come from: webacp.dev, or a relay on this machine
  * while developing (a relay serves them too). */
 export const installBase = (relay: string) => (isLocal(commandRelay(relay)) ? httpBase(relay) : 'https://webacp.dev');

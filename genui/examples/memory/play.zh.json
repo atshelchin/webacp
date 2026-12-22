@@ -1,0 +1,822 @@
+{
+	"version": 1,
+	"id": "six-things",
+	"revision": 1,
+	"title": "记住六样东西",
+	"state": {
+		"step": 0,
+		"score": 0,
+		"r1": false,
+		"r2": false,
+		"r3": false,
+		"r4": false,
+		"r5": false,
+		"r6": false
+	},
+	"root": {
+		"id": "root",
+		"type": "column",
+		"gap": "md",
+		"children": [
+			{
+				"id": "intro",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						0
+					]
+				},
+				"children": [
+					{
+						"id": "t",
+						"type": "heading",
+						"text": "在脑子里走一遍你自己的家",
+						"level": 3
+					},
+					{
+						"id": "how",
+						"type": "text",
+						"text": "每到一处就停一停，把画面看清楚。走完再把清单藏起来。",
+						"tone": "muted"
+					},
+					{
+						"id": "walk",
+						"type": "list",
+						"ordered": true,
+						"items": [
+							{
+								"title": "大门",
+								"description": "一颗足球那么大的柠檬卡在门上，你挤过去，被它滋了一脸。"
+							},
+							{
+								"title": "玄关",
+								"description": "每只鞋都装满了大米，拎起一只，哗啦啦往外倒。"
+							},
+							{
+								"title": "沙发",
+								"description": "一只母鸡蹲在一堆鸡蛋上，怎么赶都不走。"
+							},
+							{
+								"title": "厨房水槽",
+								"description": "插满了点着的蜡烛，像个生日蛋糕。"
+							},
+							{
+								"title": "浴室镜子",
+								"description": "有人用牙膏在上面写了你的名字。"
+							},
+							{
+								"title": "你的床",
+								"description": "枕头里塞满了电池，还嗡嗡响。"
+							}
+						]
+					},
+					{
+						"id": "hide",
+						"type": "button",
+						"text": "走完了，藏起清单",
+						"action": {
+							"type": "setState",
+							"path": "step",
+							"value": 1
+						}
+					}
+				]
+			},
+			{
+				"id": "bar",
+				"type": "progress",
+				"value": {
+					"calc": "(step-1)/n",
+					"with": {
+						"step": {
+							"bind": "step"
+						},
+						"n": 6
+					}
+				},
+				"visible": {
+					"and": [
+						{
+							"gte": [
+								{
+									"bind": "step"
+								},
+								1
+							]
+						},
+						{
+							"lte": [
+								{
+									"bind": "step"
+								},
+								6
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "q1",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						1
+					]
+				},
+				"children": [
+					{
+						"id": "q1t",
+						"type": "heading",
+						"text": "你回到家，大门上卡着什么？",
+						"level": 3
+					},
+					{
+						"id": "q1g",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "q1o0",
+								"type": "button",
+								"text": "橙子",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q1o1",
+								"type": "button",
+								"text": "柠檬",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "score"
+									},
+									{
+										"type": "setState",
+										"path": "r1",
+										"value": true
+									},
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q1o2",
+								"type": "button",
+								"text": "面包",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q1o3",
+								"type": "button",
+								"text": "牛奶",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "q2",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						2
+					]
+				},
+				"children": [
+					{
+						"id": "q2t",
+						"type": "heading",
+						"text": "你在玄关拎起一只鞋，倒出来的是什么？",
+						"level": 3
+					},
+					{
+						"id": "q2g",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "q2o0",
+								"type": "button",
+								"text": "大米",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "score"
+									},
+									{
+										"type": "setState",
+										"path": "r2",
+										"value": true
+									},
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q2o1",
+								"type": "button",
+								"text": "白糖",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q2o2",
+								"type": "button",
+								"text": "咖啡豆",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q2o3",
+								"type": "button",
+								"text": "面粉",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "q3",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						3
+					]
+				},
+				"children": [
+					{
+						"id": "q3t",
+						"type": "heading",
+						"text": "你想在沙发上坐下，那儿已经有什么了？",
+						"level": 3
+					},
+					{
+						"id": "q3g",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "q3o0",
+								"type": "button",
+								"text": "黄油",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q3o1",
+								"type": "button",
+								"text": "苹果",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q3o2",
+								"type": "button",
+								"text": "奶酪",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q3o3",
+								"type": "button",
+								"text": "鸡蛋",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "score"
+									},
+									{
+										"type": "setState",
+										"path": "r3",
+										"value": true
+									},
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "q4",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						4
+					]
+				},
+				"children": [
+					{
+						"id": "q4t",
+						"type": "heading",
+						"text": "你往厨房水槽里一看，里面是什么？",
+						"level": 3
+					},
+					{
+						"id": "q4g",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "q4o0",
+								"type": "button",
+								"text": "火柴",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q4o1",
+								"type": "button",
+								"text": "蜡烛",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "score"
+									},
+									{
+										"type": "setState",
+										"path": "r4",
+										"value": true
+									},
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q4o2",
+								"type": "button",
+								"text": "肥皂",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q4o3",
+								"type": "button",
+								"text": "盘子",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "q5",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						5
+					]
+				},
+				"children": [
+					{
+						"id": "q5t",
+						"type": "heading",
+						"text": "浴室镜子上写着你的名字，是用什么写的？",
+						"level": 3
+					},
+					{
+						"id": "q5g",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "q5o0",
+								"type": "button",
+								"text": "牙膏",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "score"
+									},
+									{
+										"type": "setState",
+										"path": "r5",
+										"value": true
+									},
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q5o1",
+								"type": "button",
+								"text": "洗发水",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q5o2",
+								"type": "button",
+								"text": "番茄酱",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q5o3",
+								"type": "button",
+								"text": "肥皂",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "q6",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						6
+					]
+				},
+				"children": [
+					{
+						"id": "q6t",
+						"type": "heading",
+						"text": "终于躺下了，枕头里塞的是什么？",
+						"level": 3
+					},
+					{
+						"id": "q6g",
+						"type": "grid",
+						"columns": 2,
+						"gap": "sm",
+						"children": [
+							{
+								"id": "q6o0",
+								"type": "button",
+								"text": "灯泡",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q6o1",
+								"type": "button",
+								"text": "柠檬",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q6o2",
+								"type": "button",
+								"text": "电池",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "score"
+									},
+									{
+										"type": "setState",
+										"path": "r6",
+										"value": true
+									},
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							},
+							{
+								"id": "q6o3",
+								"type": "button",
+								"text": "大米",
+								"variant": "secondary",
+								"action": [
+									{
+										"type": "increment",
+										"path": "step"
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"id": "end",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						7
+					]
+				},
+				"children": [
+					{
+						"id": "score",
+						"type": "statistic",
+						"label": "记住了",
+						"value": {
+							"text": "{score} / 6"
+						}
+					},
+					{
+						"id": "say",
+						"type": "text",
+						"text": {
+							"if": {
+								"eq": [
+									{
+										"bind": "score"
+									},
+									6
+								]
+							},
+							"then": "只走一遍，六样全记住了。这就是记忆宫殿。",
+							"else": {
+								"if": {
+									"gte": [
+										{
+											"bind": "score"
+										},
+										4
+									]
+								},
+								"then": "只走了一遍。漏掉的那几样，把画面想得再离谱一点，重新路过一次。",
+								"else": "再走一遍，慢一点。每到一处，等你听得见、闻得到了再往前走。"
+							}
+						}
+					},
+					{
+						"id": "back",
+						"type": "text",
+						"text": "现在倒着来：从床上起来，往大门走。清单会跟着你倒过来。"
+					},
+					{
+						"id": "reveal",
+						"type": "section",
+						"label": "看看清单",
+						"children": [
+							{
+								"id": "l1",
+								"type": "text",
+								"size": "sm",
+								"text": {
+									"if": {
+										"bind": "r1"
+									},
+									"then": "✓ 大门: 柠檬",
+									"else": "– 大门: 柠檬"
+								}
+							},
+							{
+								"id": "l2",
+								"type": "text",
+								"size": "sm",
+								"text": {
+									"if": {
+										"bind": "r2"
+									},
+									"then": "✓ 玄关: 大米",
+									"else": "– 玄关: 大米"
+								}
+							},
+							{
+								"id": "l3",
+								"type": "text",
+								"size": "sm",
+								"text": {
+									"if": {
+										"bind": "r3"
+									},
+									"then": "✓ 沙发: 鸡蛋",
+									"else": "– 沙发: 鸡蛋"
+								}
+							},
+							{
+								"id": "l4",
+								"type": "text",
+								"size": "sm",
+								"text": {
+									"if": {
+										"bind": "r4"
+									},
+									"then": "✓ 厨房水槽: 蜡烛",
+									"else": "– 厨房水槽: 蜡烛"
+								}
+							},
+							{
+								"id": "l5",
+								"type": "text",
+								"size": "sm",
+								"text": {
+									"if": {
+										"bind": "r5"
+									},
+									"then": "✓ 浴室镜子: 牙膏",
+									"else": "– 浴室镜子: 牙膏"
+								}
+							},
+							{
+								"id": "l6",
+								"type": "text",
+								"size": "sm",
+								"text": {
+									"if": {
+										"bind": "r6"
+									},
+									"then": "✓ 你的床: 电池",
+									"else": "– 你的床: 电池"
+								}
+							}
+						]
+					},
+					{
+						"id": "again",
+						"type": "button",
+						"text": "再走一遍",
+						"variant": "ghost",
+						"action": [
+							{
+								"type": "setState",
+								"path": "step",
+								"value": 0
+							},
+							{
+								"type": "setState",
+								"path": "score",
+								"value": 0
+							},
+							{
+								"type": "setState",
+								"path": "r1",
+								"value": false
+							},
+							{
+								"type": "setState",
+								"path": "r2",
+								"value": false
+							},
+							{
+								"type": "setState",
+								"path": "r3",
+								"value": false
+							},
+							{
+								"type": "setState",
+								"path": "r4",
+								"value": false
+							},
+							{
+								"type": "setState",
+								"path": "r5",
+								"value": false
+							},
+							{
+								"type": "setState",
+								"path": "r6",
+								"value": false
+							}
+						]
+					}
+				]
+			}
+		]
+	}
+}

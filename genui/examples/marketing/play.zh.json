@@ -1,0 +1,373 @@
+{
+	"version": 1,
+	"id": "which-headline",
+	"revision": 1,
+	"title": "这四条标题，你用哪条？",
+	"state": {
+		"pick": "",
+		"shown": "-"
+	},
+	"root": {
+		"id": "root",
+		"type": "column",
+		"gap": "md",
+		"children": [
+			{
+				"id": "brief",
+				"type": "text",
+				"text": "一款给自由职业者用的开票应用，每月 68 元。用了以后，客户平均 9 天付款，以前是 31 天。",
+				"tone": "muted"
+			},
+			{
+				"id": "pick",
+				"type": "radio",
+				"label": "你选的标题",
+				"bind": "pick",
+				"options": [
+					{
+						"value": "a",
+						"label": "面向现代企业的智能开票平台"
+					},
+					{
+						"value": "b",
+						"label": "9 天收到钱，不用等 31 天"
+					},
+					{
+						"value": "c",
+						"label": "重新定义开票"
+					},
+					{
+						"value": "d",
+						"label": "用手机开票，每月 68 元"
+					}
+				]
+			},
+			{
+				"id": "go",
+				"type": "button",
+				"text": "看点评",
+				"disabled": {
+					"eq": [
+						{
+							"bind": "pick"
+						},
+						""
+					]
+				},
+				"visible": {
+					"ne": [
+						{
+							"bind": "shown"
+						},
+						{
+							"bind": "pick"
+						}
+					]
+				},
+				"action": {
+					"type": "setState",
+					"path": "shown",
+					"value": {
+						"bind": "pick"
+					}
+				}
+			},
+			{
+				"id": "ca",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"and": [
+						{
+							"eq": [
+								{
+									"bind": "shown"
+								},
+								"a"
+							]
+						},
+						{
+							"eq": [
+								{
+									"bind": "pick"
+								},
+								"a"
+							]
+						}
+					]
+				},
+				"children": [
+					{
+						"id": "cat",
+						"type": "table",
+						"caption": "点评",
+						"columns": [
+							{
+								"key": "c",
+								"label": "标准",
+								"sortable": false
+							},
+							{
+								"key": "s",
+								"label": "满分 5",
+								"align": "end",
+								"sortable": false
+							},
+							{
+								"key": "w",
+								"label": "理由",
+								"sortable": false
+							}
+						],
+						"rows": [
+							{
+								"c": "够不够具体",
+								"s": 1,
+								"w": "智能、现代、平台，换哪个产品都能这么说。"
+							},
+							{
+								"c": "说给谁听",
+								"s": 2,
+								"w": "“现代企业”等于所有人。"
+							},
+							{
+								"c": "那又怎样？",
+								"s": 1,
+								"w": "只说了它是什么，没说我会有什么不同。"
+							}
+						]
+					},
+					{
+						"id": "caa",
+						"type": "alert",
+						"tone": "info",
+						"title": "可以试一处",
+						"text": "从简报里挑最好的那个数字，放在最前面。"
+					}
+				]
+			},
+			{
+				"id": "cb",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"and": [
+						{
+							"eq": [
+								{
+									"bind": "shown"
+								},
+								"b"
+							]
+						},
+						{
+							"eq": [
+								{
+									"bind": "pick"
+								},
+								"b"
+							]
+						}
+					]
+				},
+				"children": [
+					{
+						"id": "cbt",
+						"type": "table",
+						"caption": "点评",
+						"columns": [
+							{
+								"key": "c",
+								"label": "标准",
+								"sortable": false
+							},
+							{
+								"key": "s",
+								"label": "满分 5",
+								"align": "end",
+								"sortable": false
+							},
+							{
+								"key": "w",
+								"label": "理由",
+								"sortable": false
+							}
+						],
+						"rows": [
+							{
+								"c": "够不够具体",
+								"s": 5,
+								"w": "两个数字，说得出也查得到。"
+							},
+							{
+								"c": "说给谁听",
+								"s": 2,
+								"w": "没提到自由职业者。"
+							},
+							{
+								"c": "那又怎样？",
+								"s": 5,
+								"w": "我的钱早到三个星期。"
+							}
+						]
+					},
+					{
+						"id": "cba",
+						"type": "alert",
+						"tone": "info",
+						"title": "可以试一处",
+						"text": "把人点出来：“自由职业者，9 天就能收到钱。”"
+					}
+				]
+			},
+			{
+				"id": "cc",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"and": [
+						{
+							"eq": [
+								{
+									"bind": "shown"
+								},
+								"c"
+							]
+						},
+						{
+							"eq": [
+								{
+									"bind": "pick"
+								},
+								"c"
+							]
+						}
+					]
+				},
+				"children": [
+					{
+						"id": "cct",
+						"type": "table",
+						"caption": "点评",
+						"columns": [
+							{
+								"key": "c",
+								"label": "标准",
+								"sortable": false
+							},
+							{
+								"key": "s",
+								"label": "满分 5",
+								"align": "end",
+								"sortable": false
+							},
+							{
+								"key": "w",
+								"label": "理由",
+								"sortable": false
+							}
+						],
+						"rows": [
+							{
+								"c": "够不够具体",
+								"s": 1,
+								"w": "把“开票”两个字换掉，说什么都行。"
+							},
+							{
+								"c": "说给谁听",
+								"s": 1,
+								"w": "没有具体对谁说。"
+							},
+							{
+								"c": "那又怎样？",
+								"s": 1,
+								"w": "怎么重新定义？没人会停下来问。"
+							}
+						]
+					},
+					{
+						"id": "cca",
+						"type": "alert",
+						"tone": "info",
+						"title": "可以试一处",
+						"text": "写一句客户会跟朋友说的话：“我的客户现在早三个星期给钱。”"
+					}
+				]
+			},
+			{
+				"id": "cd",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"and": [
+						{
+							"eq": [
+								{
+									"bind": "shown"
+								},
+								"d"
+							]
+						},
+						{
+							"eq": [
+								{
+									"bind": "pick"
+								},
+								"d"
+							]
+						}
+					]
+				},
+				"children": [
+					{
+						"id": "cdt",
+						"type": "table",
+						"caption": "点评",
+						"columns": [
+							{
+								"key": "c",
+								"label": "标准",
+								"sortable": false
+							},
+							{
+								"key": "s",
+								"label": "满分 5",
+								"align": "end",
+								"sortable": false
+							},
+							{
+								"key": "w",
+								"label": "理由",
+								"sortable": false
+							}
+						],
+						"rows": [
+							{
+								"c": "够不够具体",
+								"s": 4,
+								"w": "有设备，有价格。"
+							},
+							{
+								"c": "说给谁听",
+								"s": 3,
+								"w": "“用手机”让人想到常在外面跑的人。"
+							},
+							{
+								"c": "那又怎样？",
+								"s": 2,
+								"w": "这是功能。它能帮我什么？"
+							}
+						]
+					},
+					{
+						"id": "cda",
+						"type": "alert",
+						"tone": "info",
+						"title": "可以试一处",
+						"text": "把话说完：“还没走出客户的门，发票已经发过去了。”"
+					}
+				]
+			}
+		]
+	}
+}

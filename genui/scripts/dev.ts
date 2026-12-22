@@ -20,7 +20,7 @@ import { renderSite } from '../site/render.ts';
 import { loadApp } from '../src/app/config.ts';
 import { contentSecurityPolicy, withCsp } from '../src/app/csp.ts';
 import { manifestText } from '../src/app/package.ts';
-import { World, scriptAgent } from '../tests/fake-relay.ts';
+import { World, demoCards, scriptAgent } from '../tests/fake-relay.ts';
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(name);
@@ -36,7 +36,7 @@ const port = Number(option('--port') ?? 48400);
 let relay: string | undefined;
 if (flag('--fake-agent')) {
 	const world = await new World({ port: port + 1, deviceName: 'fake-computer', autoApprove: 1000 }).start();
-	scriptAgent(world, undefined, { tasks: true, push: true });
+	scriptAgent(world, undefined, { tasks: true, push: true, cards: await demoCards(root) });
 	relay = world.relay;
 }
 

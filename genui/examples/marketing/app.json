@@ -4,8 +4,8 @@
 		"name": "Campaign Coach",
 		"logo": "./logo.svg",
 		"favicon": "./favicon.svg",
-		"primaryColor": "#EA580C",
-		"accentColor": "#0D9488"
+		"primaryColor": "#1C1C1E",
+		"accentColor": "#C2410C"
 	},
 	"appearance": {
 		"mode": "system"
@@ -70,11 +70,5 @@
 				}
 			}
 		]
-	},
-	"account": {
-		"provider": "sub3",
-		"product": "sub3/test-item",
-		"sandbox": true,
-		"gate": "login"
 	}
 }

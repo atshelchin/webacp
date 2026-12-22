@@ -43,9 +43,9 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal
 
 let source = resolve(appDir);
 if (args.includes('--fake-agent')) {
-	const { World, scriptAgent } = await import('../tests/fake-relay.ts');
+	const { World, demoCards, scriptAgent } = await import('../tests/fake-relay.ts');
 	const world = await new World({ port: port + 1, deviceName: 'fake-computer', autoApprove: 1000 }).start();
-	scriptAgent(world, undefined, { tasks: true, push: true });
+	scriptAgent(world, undefined, { tasks: true, push: true, cards: await demoCards(resolve(appDir)) });
 	stops.push(() => world.server.stop(true));
 	// A copy of the app whose config names the local relay, so the build (and its CSP) does.
 	source = join(work, 'app');

@@ -4,8 +4,8 @@
 		"name": "Language Studio",
 		"logo": "./logo.svg",
 		"favicon": "./favicon.svg",
-		"primaryColor": "#2563EB",
-		"accentColor": "#0EA5E9"
+		"primaryColor": "#B4232A",
+		"accentColor": "#1F4E79"
 	},
 	"appearance": {
 		"mode": "system"
@@ -70,11 +70,5 @@
 				}
 			}
 		]
-	},
-	"account": {
-		"provider": "sub3",
-		"product": "sub3/test-item",
-		"sandbox": true,
-		"gate": "login"
 	}
 }

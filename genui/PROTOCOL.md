@@ -409,7 +409,7 @@ Markdown 里的链接、图片走同样的规则；指向电脑上文件的链�
 
 ### 12.3 `schedule` 组（定时任务）
 
-只在电脑的 `_webacp/info.features` 含 `"tasks"` 时注册（未发布的设备补丁，见 `../docs/notes/tasks-push.md`）；`src/chat/task-tools.ts`。agent 只能提议，由人决定：`schedule_task` 和 `remove_task` 先在对话里问人（一个 `ui_ask` 式的问题，页面自己的文字），人同意后才动手。
+只在电脑的 `_webacp/info.features` 含 `"tasks"` 时注册（WebACP 0.11.0 起，见 `../docs/notes/tasks-push.md`）；`src/chat/task-tools.ts`。agent 只能提议，由人决定：`schedule_task` 和 `remove_task` 先在对话里问人（一个 `ui_ask` 式的问题，页面自己的文字），人同意后才动手。
 
 | 工具 | 输入模式 | 行为与结果 |
 | --- | --- | --- |

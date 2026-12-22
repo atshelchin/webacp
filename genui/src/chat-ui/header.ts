@@ -63,11 +63,14 @@ export function createHeader(ctx: Ctx, o: HeaderOptions): View {
 	const statusText = h('span', 'c-status-text');
 	status.append(dot, statusText);
 	const lock = h('span', 'c-lock');
+	// Before the first computer there is no sidebar (app.ts `data-first`): settings (the language) are here.
+	const settings = iconButton('settings', s.settings, () => ctx.openSettings(settings), 'c-icon-btn c-header-settings');
+	ctx.warm(settings, 'settings');
 	// Several browsers on this agent (the unreleased `terminals` patch, §3.13): a quiet count, the labels on hover.
 	const others = h('span', 'c-terminals');
 	others.hidden = true;
 	others.setAttribute('role', 'status');
-	el.append(toggle, newChat, agentButton, spacer, others, status, lock);
+	el.append(toggle, newChat, agentButton, spacer, others, status, lock, settings);
 
 	function agentEntries(): MenuEntry[] {
 		const c = hub.current.peek();

@@ -311,7 +311,8 @@ function wav(seconds: number): { data: string; url: string } {
 	toasts: () => toasts.slice(),
 	active: () => describe(document.activeElement ?? document.body),
 	activeText: () => (document.activeElement as HTMLElement | null)?.textContent?.trim() ?? '',
-	ready: () => c().status.peek() === 'online' && !!c().modes.peek(),
+	// (Without a project there is no session yet, so no modes.)
+	ready: () => c().status.peek() === 'online' && (!!c().modes.peek() || c().needsProject.peek()),
 	idle: () => c().status.peek() === 'online' && !c().busy.peek(),
 	send: (text: string) => void c().send(text),
 	/** A page tool through the agent; its permission request (not part of these views) is allowed. */

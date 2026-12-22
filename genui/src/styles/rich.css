@@ -261,8 +261,16 @@ button.g-rich-file {
 	white-space: pre;
 	scrollbar-width: thin;
 }
+/* On a phone a line has about 40 characters: indentation takes less of them. */
+@media (max-width: 600px) { .g-rich .g-rich-pre, .g-rich-pre { tab-size: 2; } }
 .g-rich-pre:focus-visible { outline-offset: -2px; }
 .g-rich-code-text { font: inherit; }
+.g-rich-code[data-diff] .g-rich-pre { padding-inline: 0; }
+.g-rich-code[data-diff] .g-rich-code-text { display: block; width: max-content; min-width: 100%; }
+.g-diff-line { display: block; padding-inline: 16px; }
+.g-diff-line[data-diff='add'] { background: var(--hl-add-bg); color: var(--hl-add); }
+.g-diff-line[data-diff='del'] { background: var(--hl-del-bg); color: var(--hl-del); }
+.g-diff-line[data-diff='meta'] { color: var(--hl-comment); }
 
 .g-rich-code .hljs-keyword, .g-rich-code .hljs-selector-tag, .g-rich-code .hljs-doctag, .g-rich-code .hljs-template-tag { color: var(--hl-keyword); }
 .g-rich-code .hljs-string, .g-rich-code .hljs-regexp, .g-rich-code .hljs-char, .g-rich-code .hljs-template-string { color: var(--hl-string); }

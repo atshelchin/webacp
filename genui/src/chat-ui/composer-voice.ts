@@ -1,6 +1,7 @@
 // The composer's voice rows: the recording row of a voice message (discard, waveform or the
 // no-sound hint, time, send) and the voice-conversation bar. A chunk of its own, loaded with
 // the voice code: ./composer.ts shows them while a recording or a voice conversation runs.
+import { permissionOptionLabel } from '../../../clients/ts/agent-words.ts';
 import { MIN_SECONDS } from '../chat/voice-base.ts';
 import type { Conversation, Hub, VoiceMessageState } from '../chat/types.ts';
 import { type Strings, t } from '../i18n/i18n.ts';
@@ -19,6 +20,7 @@ const CALL_SILENT_SECONDS = 6;
 /** What the rows use of the composer. */
 export interface VoiceRowsCtx {
 	s: Strings;
+	lang: 'en' | 'zh';
 	hub: Hub;
 	recordingRow: HTMLElement;
 	voiceRow: HTMLElement;
@@ -245,7 +247,7 @@ export function voiceBarFor(o: VoiceRowsCtx, cv: Conversation): VoiceBar {
 		const options = h('div', 'c-call-ask-options');
 		// Yes first, then No; "always" last and quieter (a call is no time to widen what it may do).
 		for (const opt of permissionOrder(item.options)) {
-			const b = gButton(opt.name, opt.kind === 'allow_once' ? 'primary' : opt.kind.startsWith('reject') ? 'secondary' : 'ghost', () => cv.answerPermission(item.id, opt.optionId));
+			const b = gButton(permissionOptionLabel(o.lang, opt.name, opt.kind), opt.kind === 'allow_once' ? 'primary' : opt.kind.startsWith('reject') ? 'secondary' : 'ghost', () => cv.answerPermission(item.id, opt.optionId));
 			b.dataset.kind = opt.kind;
 			options.append(b);
 		}

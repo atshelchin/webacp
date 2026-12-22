@@ -13,9 +13,11 @@ import type { World } from './fake-relay.ts';
 
 export const params = new URLSearchParams(location.search);
 export const lang = params.get('lang') === 'zh' ? 'zh' : 'en';
+/** `?project`: an app about the person's project (`chat.folder`). */
+const projectFolder = params.has('project');
 
 export async function browserApp(appId: string, appName: string) {
-	const checked = validateConfig({ id: appId, brand: { name: appName }, chat: { greeting: 'Hello there' } });
+	const checked = validateConfig({ id: appId, brand: { name: appName }, chat: { greeting: 'Hello there', ...(projectFolder && { folder: 'project' }) } });
 	if (!checked.ok) throw new Error(checked.errors.join('; '));
 	const app = checked.value;
 	await loadLanguage(lang);
@@ -27,6 +29,7 @@ export async function browserApp(appId: string, appName: string) {
 			appId,
 			appName,
 			lang,
+			projectFolder,
 			...options,
 			mountUi: blocks.mountUi,
 			env: { ...options.env, location: { hash: () => '', replaceHash() {} } },

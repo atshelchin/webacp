@@ -1,6 +1,6 @@
 # 应用目录参考：`app.json`、`site.json`、`docs/`
 
-本文件是 [README](../README.md) 第 4 节的完整参考，全部内容取自校验器：`app.json` 见 `src/app/config.ts`（`validateConfig`、`loadApp`），`site.json` 见 `site/schema.ts`（`validateSite`），文档页见 `site/render.ts` 与 `site/markdown.ts`。校验是严格的：未知字段、类型或长度不对都会报错，错误信息带字段路径；页面上显示一页错误列表（`showFatal`），构建直接失败。
+本文件是 [参考文档](reference.md) 第 4 节的完整参考，全部内容取自校验器：`app.json` 见 `src/app/config.ts`（`validateConfig`、`loadApp`），`site.json` 见 `site/schema.ts`（`validateSite`），文档页见 `site/render.ts` 与 `site/markdown.ts`。校验是严格的：未知字段、类型或长度不对都会报错，错误信息带字段路径；页面上显示一页错误列表（`showFatal`），构建直接失败。
 
 ## 目录
 
@@ -21,10 +21,10 @@
 | logo / favicon | 否 | `brand.logo`、`brand.favicon` 指向的文件 | 复制到 `app/`；落地页另存一份带哈希的副本到 `assets/` |
 | `site.json` | 否 | 落地页内容；没有时生成一个通用的双语落地页（`fallbackSite`） | 只给落地页用，不复制到 `app/` |
 | `docs/<lang>/*.md` | 否 | 文档页 | 只给落地页用 |
-| `og*`、`hero*`（例如 `og.en.png`、`hero-phone.zh.svg`） | 否 | 落地页图片 | 只给落地页用（除非被 `brand.logo` / `brand.favicon` 引用） |
+| `og*`、`hero*`、`play*`（例如 `og.en.png`、`hero-phone.zh.svg`、`play.en.json`） | 否 | 落地页的图片和现场卡片 | 只给落地页用（除非被 `brand.logo` / `brand.favicon` 引用） |
 | 其他文件 | 否 | 例如 agent 界面里同源引用的图片、`.glb` 模型 | 原样复制到 `app/` |
 
-规则（`scripts/build.ts`）：以 `.` 开头的文件不复制；`SITE_ONLY = /^(?:site\.json|docs|(?:og|hero)(?:[.-][\w.-]*)?)$/` 匹配的文件不进 `app/`；应用目录里**不能**有 `index.html`（运行时提供）。
+规则（`scripts/build.ts`）：以 `.` 开头的文件不复制；`SITE_ONLY = /^(?:site\.json|docs|(?:og|hero|play)(?:[.-][\w.-]*)?)$/` 匹配的文件不进 `app/`；应用目录里**不能**有 `index.html`（运行时提供）。
 
 ## 2. app.json
 
@@ -93,7 +93,7 @@
 
 | 字段 | 类型 | 默认值 | 规则与说明 |
 | --- | --- | --- | --- |
-| `id` | string | 必填 | `^[a-z0-9][a-z0-9-]{0,62}$`。本地存储的命名空间：IndexedDB `genui:<id>`、`genui-chat:<id>`，localStorage `genui:<id>:*`；登录后再按钱包细分（见 README 5.5） |
+| `id` | string | 必填 | `^[a-z0-9][a-z0-9-]{0,62}$`。本地存储的命名空间：IndexedDB `genui:<id>`、`genui-chat:<id>`，localStorage `genui:<id>:*`；登录后再按钱包细分（见 参考文档 5.5） |
 | `brand` | object | 必填 | 字段：`name`、`logo`、`favicon`、`primaryColor`、`accentColor` |
 | `brand.name` | string | 必填 | ≤ 60 字符。页面标题、落地页品牌名 |
 | `brand.logo` | string | — | 本地文件，或 `https://` URL（开发时也接受 `http://localhost` 等本机地址）。https 的 logo 在落地页上**不显示**（站点 CSP 只允许自己的图片） |
@@ -106,7 +106,7 @@
 | `agent.agent` | string | — | 首选 agent id，`^[a-z0-9][a-z0-9_.-]{0,31}$`。电脑上不可用时取第一个可用的；人选过的 agent 优先 |
 | `agent.e2e` | boolean | `true` | 只能是 `true`（可以省略）：每台电脑都要求端到端加密（webacp PROTOCOL §2.5），写 `false` 是配置错误。没有电脑公钥的旧配对要重新配对 |
 | `agent.instructions` | string | — | `.md` / `.txt` 文件路径（同目录），或直接写文字。≤ 8000 字符（文件内容同样检查） |
-| `agent.package` | string | — | 应用目录里的一个文件夹名（如 `"./package"`；字母、数字、`-`、`_`，≤ 63；不能是 `docs`、`og…`、`hero…`）。见 2.7 |
+| `agent.package` | string | — | 应用目录里的一个文件夹名（如 `"./package"`；字母、数字、`-`、`_`，≤ 63；不能是 `docs`、`og…`、`hero…`、`play…`）。见 2.7 |
 | `agent.sub3` | `production` \| `sandbox` \| `off` \| URL | `production` | relay 和电脑认可的 sub3（WebACP 账号）：`production` = `https://sub3.dev`，`sandbox` = `https://sub3.dev/sandbox`，`off` = 只用配对码；也可以是自建 sub3 的 https URL（不能带查询串或 `#`）。不是 `off` 且配置了 `account` 时，人**在这里**登录 |
 | `allowedOrigins` | string[] | `[]` | 精确的 https origin（只有协议和主机，不带路径和结尾斜杠）。非空时，agent 内容里的绝对 URL（链接、图片、媒体、`open` 动作、Markdown 链接）只允许这些 origin，CSP 的 `img-src` / `media-src` 也只列它们；为空时允许任意 https |
 | `capabilities` | object | `{}` | 名字 → `{url, confirm?, auth?, description?}`，见 2.3 |
@@ -146,8 +146,9 @@ HTTP 约定（`httpCapability`）：页面 `POST` `content-type: application/jso
 | --- | --- | --- | --- |
 | `greeting` | Localized | — | 空对话的问候语，每种语言 ≤ 300 字符 |
 | `placeholder` | Localized | — | 输入框占位文字，≤ 200 |
+| `folder` | `"app"` \| `"project"` | `"app"` | agent 在哪个文件夹里工作。`"app"`：这个应用在电脑上自己的文件夹（进度、笔记）。`"project"`：使用者自己的一个项目。没选之前不启动 agent，空对话里有一个“选一个项目”按钮，直接发送会打开选择器并保留草稿；这台电脑只共享了一个文件夹、里面又有 `.git` 时自动用它；选过的下次沿用。示例见 `examples/readback` |
 | `suggestions` | array | `[]` | ≤ 6 条。每条是字符串，或 `{icon?, text, prompt?}`：`text`（必填，≤ 120）显示，`prompt`（≤ 2000，默认等于 `text`）发出；`icon` 必须是内置的 155 个图标之一（`ui_guide` 主题 `icons`） |
-| `tools` | object | `{}` | 页面工具或分组（`interface`、`device`、`schedule`）→ `true`/`false`。名字见 README 5.2。生效顺序：人在设置里的开关 > `tools[工具名]` > `tools[分组]` > 开启 |
+| `tools` | object | `{}` | 页面工具或分组（`interface`、`device`、`schedule`）→ `true`/`false`。名字见 参考文档 5.2。生效顺序：人在设置里的开关 > `tools[工具名]` > `tools[分组]` > 开启 |
 | `widgets` | boolean | `true` | 是否在注册的 instructions 里向 agent 介绍沙箱 widget。**只影响介绍**，不阻止 widget 运行（见 README 第 14 节） |
 | `context` | object | — | `{warnAt, tidyAt}`：`warnAt` ∈ (0, 1]，默认 0.6，上下文用到这里起输入框上方显示提示；`tidyAt` ∈ (0, 1] 或 `null`（默认），必须大于 `warnAt`，跨过它的那一轮结束后自动整理（仅当 agent 报告了真实用量且支持 `compact`）。省略 `context` 等于 `{warnAt: 0.6, tidyAt: null}` |
 | `programKeys` | boolean | `true` | 设置里是否有“程序”一节：登录的人可以为自己的程序生成密钥，程序以这个应用、这个账号的身份使用那台电脑上的 agent（[programs.md](programs.md)）。`false` 时这一节和它的代码都不出现。需要配置了 `account`（sub3 登录）、`agent.sub3` 不是 `off`，否则那一节只说明为什么不能生成 |
@@ -189,7 +190,7 @@ HTTP 约定（`httpCapability`）：页面 `POST` `content-type: application/jso
 
 ### 2.8 `tasks`（应用提供的定时任务）
 
-应用可以提供最多 8 个定时任务。只是提供：它们出现在设置 → 定时任务里，人点“开启”并确认后，页面才把任务交给电脑（README 5.7）。需要带未发布补丁的 WebACP 设备；其他设备上这一节不显示。
+应用可以提供最多 8 个定时任务。只是提供：它们出现在设置 → 定时任务里，人点“开启”并确认后，页面才把任务交给电脑（参考文档 5.7）。需要 WebACP 0.11.0 或更新的设备；其他设备上这一节不显示。
 
 ```json
 "tasks": [
@@ -228,6 +229,7 @@ HTTP 约定（`httpCapability`）：页面 `POST` `content-type: application/jso
 | --- | --- | --- | --- |
 | `$schema` | — | — | 允许，忽略 |
 | `languages` | `("en"\|"zh")[]` | `["en","zh"]` | 默认语言在前：它在 `/`，另一种在 `/<lang>/` |
+| `look` | `plain` \| `book` \| `poster` | `plain` | 标题的样子：系统无衬线体、衬线体、更大更紧的粗体。只用系统字体，不下载字体 |
 | `nav` | Link[] | 有文档时一个“文档”链接 | ≤ 6 条 |
 | `cta` | Link \| null | “Open the app / 打开应用” → `/app/` | 页头主按钮；`null` 表示没有 |
 | `seo.title` | Text | 必填 | ≤ 70 |
@@ -245,10 +247,10 @@ HTTP 约定（`httpCapability`）：页面 `POST` `content-type: application/jso
 
 | type | 字段 |
 | --- | --- |
-| `hero` | 必须是第一个 section。`eyebrow` ≤ 60，`title` ≤ 120（必填），`subtitle` ≤ 300（必填），`primary`（必填）、`secondary`，`image`，`imagePhone`（宽度 < 600 px 时显示，需要 `image`），`imageAlt` ≤ 200（有 `image` 时必填） |
+| `hero` | 必须是第一个 section。`eyebrow` ≤ 60，`title` ≤ 120（必填），`subtitle` ≤ 300（必填），`primary`（必填）、`secondary`，`image`，`imagePhone`（宽度 < 600 px 时显示，需要 `image`），`imageAlt` ≤ 200（有 `image` 时必填）；或用 `play` 代替图片（见下），`note` ≤ 200 是卡片下的一行小字 |
 | `logos` | `title` ≤ 120，`items` 1–12 个 `{name ≤ 60（纯字符串）, image}` |
-| `features` | `eyebrow` ≤ 60，`title` ≤ 120（必填），`subtitle` ≤ 300，`items` 1–12 个 `{icon, title ≤ 80, text ≤ 400}`；`icon` 是任意 Lucide 图标名（构建时从整个 `lucide` 包取，拼错时提示最接近的名字） |
-| `steps` | 同上的标题字段，`items` 2–8 个 `{title ≤ 80, text ≤ 400}` |
+| `features` | `eyebrow` ≤ 60，`title` ≤ 120（必填），`subtitle` ≤ 300，`items` 1–12 个 `{icon?, title ≤ 80, text ≤ 400}`；`icon` 可省略，是任意 Lucide 图标名（构建时从整个 `lucide` 包取，拼错时提示最接近的名字） |
+| `steps` | 同上的标题字段，`items` 2–8 个 `{title ≤ 80, text ≤ 400, time?}`；`time` ≤ 30，这一步要多久，如“2 分钟” |
 | `showcase` | 同上的标题字段，`items` 1–8 个 `{image, alt ≤ 200, title ≤ 80, text ≤ 600}` |
 | `quote` | `text` ≤ 600（必填），`author` ≤ 80（纯字符串，必填），`role` ≤ 120 |
 | `pricing` | 标题字段，`note` ≤ 300，`plans` 1–4 个 `{name ≤ 40, price ≤ 20（纯字符串）, period ≤ 30, description ≤ 200, features 0–12 条（每条 ≤ 120）, cta, featured}`；最多一个 `featured: true`。这只是落地页上的静态价目，与 sub3 的真实产品无关 |
@@ -256,7 +258,16 @@ HTTP 约定（`httpCapability`）：页面 `POST` `content-type: application/jso
 | `cta` | `title` ≤ 120（必填），`text` ≤ 300，`primary`（必填），`secondary` |
 | `prose` | `markdown`：每种语言一个 `site.json` 旁边的 `.md` 文件路径，或 Markdown 文字本身（≤ 50 000） |
 
-### 3.4 生成的页面
+### 3.4 现场能用的卡片（`hero.play`）
+
+`"play": {"en": "./play.en.json", "zh": "./play.zh.json"}`（或一个文件给所有语言）：一份 GenUI 文档，由聊天页的同一套组件在落地页上运行，不连电脑也能用。示例见 `examples/*/play.*.json`。
+
+- 那里没有 agent，所以只接受页面自己能完成的东西：组件 `column` `row` `grid` `stack` `spacer` `divider` `card` `tabs` `tab` `accordion` `section` `heading` `text` `caption` `badge` `icon` `input` `textarea` `select` `radio` `checkbox` `switch` `slider` `button` `form` `table` `list` `progress` `statistic` `alert` `code`（`language` 只能省略或写 `"diff"`：落地页不带语法高亮）；动作 `setState` `toggle` `increment` `if` `speak` `copy`。用了别的，构建失败并指出是哪个节点。
+- 每份 ≤ 64 KB，不能和 `image` 同时用。
+- 没有 JavaScript 时显示卡片开头的文字。脚本和样式只在有卡片的页面上加载（各一个同源文件）。
+- `note` 省略时，卡片下的小字说明它在页面里运行、没有 agent。
+
+### 3.5 生成的页面
 
 | 路径 | 内容 |
 | --- | --- |
@@ -267,7 +278,7 @@ HTTP 约定（`httpCapability`）：页面 `POST` `content-type: application/jso
 | `sitemap.xml` | 只在构建时给了 `--origin` 才生成（带 hreflang 备选） |
 | `assets/*` | 站点 CSS（主题 token 由 `app.json` 的品牌色生成，与应用一致）和图片，文件名带内容哈希 |
 
-页面不含内联脚本和内联样式；数学公式用 KaTeX 输出 MathML（去掉 style 属性），代码高亮只用 highlight.js 的 class。
+页面不含内联脚本和内联样式（`hero.play` 的文档放在 `<script type="application/json">` 里，只是数据）；数学公式用 KaTeX 输出 MathML（去掉 style 属性），代码高亮只用 highlight.js 的 class。
 
 ## 4. docs/ 文档页
 

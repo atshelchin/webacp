@@ -33,7 +33,9 @@ ${keywords ? html`<meta name="keywords" content="${keywords}" />\n` : ''}${page.
 	}<meta name="color-scheme" content="light dark" />
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="${theme('light')}" />
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="${theme('dark')}" />
-${ctx.favicon ? html`<link rel="icon" href="${ctx.favicon.url}"${attrs({ type: ctx.favicon.type })} />\n` : ''}<link rel="stylesheet" href="${ctx.css}" />
+${ctx.favicon ? html`<link rel="icon" href="${ctx.favicon.url}"${attrs({ type: ctx.favicon.type })} />\n` : ''}${
+		page.play && ctx.play ? html`<link rel="stylesheet" href="${ctx.play.css}" />\n<script type="module" src="${ctx.play.js}"></script>\n` : ''
+	}<link rel="stylesheet" href="${ctx.css}" />
 <meta property="og:type" content="${page.ogType}" />
 <meta property="og:site_name" content="${n}" />
 <meta property="og:title" content="${page.title}" />
@@ -140,7 +142,7 @@ export function document(ctx: Ctx, page: Page): string {
 	return `<!doctype html>
 <html lang="${LANG_META[page.lang].tag}" dir="ltr">
 ${head(ctx, page).value}
-<body class="page-${page.kind}">
+<body class="page-${page.kind} look-${ctx.site.look}">
 <a class="skip-link" href="#main">${t.skip}</a>
 ${header(ctx, page).value}
 ${page.body.value}

@@ -143,6 +143,7 @@ export class ConversationImpl implements Conversation {
 	readonly title: ReadonlySignal<string>;
 	readonly agent: ReadonlySignal<AgentInfo | undefined>;
 	readonly inAppFolder: ReadonlySignal<boolean>;
+	readonly needsProject: ReadonlySignal<boolean>;
 	readonly hasAppFolder: ReadonlySignal<boolean>;
 	readonly live: ReadonlySignal<boolean>;
 	readonly parked: ReadonlySignal<Parked | null>;
@@ -271,6 +272,7 @@ export class ConversationImpl implements Conversation {
 			const ws = hub.info.get()?.workspace;
 			return !!ws && this.cwd.get() === ws;
 		});
+		this.needsProject = computed(() => !!hub.options.projectFolder && !!hub.info.get() && !this.cwd.get());
 		this.hasAppFolder = computed(() => !!hub.info.get() && 'workspace' in hub.info.get()!);
 		this.live = computed(() => this.phase.get() !== 'idle' || !!this.sessionId.get());
 		// Offered while nothing is written here (a session made ready in the background does not count).
@@ -399,6 +401,13 @@ export class ConversationImpl implements Conversation {
 	}
 
 	// ---- Thread ---------------------------------------------------------------
+	/** No project yet, and said so: a toast, so the empty page (with its button to choose one) stays. */
+	projectMissing() {
+		const missing = this.needsProject.peek();
+		if (missing) this.hub.toast(this.s.chooseProjectFirst);
+		return missing;
+	}
+
 	notice(text: string, tone: 'info' | 'error' = 'info') {
 		// Said again with nothing in between (each refused reconnect, each reload): once is enough.
 		const last = this.thread.list.at(-1);
@@ -1552,15 +1561,17 @@ export class ConversationImpl implements Conversation {
 			}
 			if (this.phase.peek() === 'idle') this.#cachedOptions();
 			const kept = readText(this.env, this.hub.key(`cwd.${id}`));
+			const inProject = !!this.hub.options.projectFolder;
 			// Nothing chosen yet on this device: work in the app's own folder, where
-			// what the person asks to keep belongs (0.2+ devices).
+			// what the person asks to keep belongs (0.2+ devices). An app about the person's
+			// project has that folder too (the computer keeps its conversations there), but does not work in it.
 			if (!this.cwd.peek() && !kept && 'workspace' in loaded) {
 				try {
 					const made = await conn.request('_webacp/workspace');
 					if (typeof made?.path === 'string') {
 						loaded.workspace = made.path;
 						this.hub.info.set({ ...loaded });
-						this.cwd.set(made.path);
+						if (!inProject) this.cwd.set(made.path);
 					}
 				} catch {
 					// An app that cannot have a folder: the shared folders below.
@@ -1568,7 +1579,11 @@ export class ConversationImpl implements Conversation {
 			}
 			const usable = (path: string) => loaded.roots.some((r) => path.startsWith(r)) || (!!loaded.workspace && path.startsWith(loaded.workspace));
 			if (!this.cwd.peek() && kept && usable(kept)) this.cwd.set(kept);
-			if (!this.cwd.peek() || !usable(this.cwd.peek())) this.cwd.set(loaded.roots[0] ?? loaded.workspace ?? '');
+			if (!this.cwd.peek() || !usable(this.cwd.peek())) {
+				const found = inProject ? await this.#sharedProject(conn, loaded.roots) : (loaded.roots[0] ?? loaded.workspace ?? '');
+				// (The person may have chosen one meanwhile.)
+				if (!this.cwd.peek() || !usable(this.cwd.peek())) this.cwd.set(found);
+			}
 			if (loaded.workspace) {
 				// The address names a conversation: wait for the device's list first.
 				if (this.hub.hasOpenTarget()) await this.hub.loadRecorded(this);
@@ -1582,6 +1597,18 @@ export class ConversationImpl implements Conversation {
 			if (this.loading.peek()?.failed) this.retryLoad();
 		} catch (error) {
 			if (this.#conn === conn) this.notice(message(error), 'error');
+		}
+	}
+
+	/** The one shared folder, when it is a project itself (webacp was set up in it): nothing to choose.
+	 * Otherwise '': the person says which. */
+	async #sharedProject(conn: WebAcpConnection, roots: string[]): Promise<string> {
+		if (roots.length !== 1) return '';
+		try {
+			const r = await conn.request('_webacp/folders', { path: roots[0], hidden: true });
+			return Array.isArray(r?.folders) && r.folders.some((f: any) => f?.name === '.git') ? roots[0]! : '';
+		} catch {
+			return '';
 		}
 	}
 
@@ -1721,6 +1748,7 @@ export class ConversationImpl implements Conversation {
 		const attachments = options.attachments ?? this.draftAttachments.peek();
 		const recording = options.recording;
 		if (!text && !attachments.length && !recording) return;
+		if (this.projectMissing()) return;
 		// The person has moved on from comparing the check code with their terminal.
 		this.hub.dismissCheckNotice();
 		if (!options.attachments) this.draftAttachments.set([]);

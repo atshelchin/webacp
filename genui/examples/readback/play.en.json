@@ -1,0 +1,423 @@
+{
+	"version": 1,
+	"id": "readback-try",
+	"revision": 1,
+	"title": "Two questions about a change",
+	"state": {
+		"step": 1,
+		"pick1": "",
+		"shown1": "",
+		"pick2": "",
+		"shown2": ""
+	},
+	"root": {
+		"id": "root",
+		"type": "column",
+		"gap": "md",
+		"children": [
+			{
+				"id": "message",
+				"type": "caption",
+				"text": "The commit message says: “Never return a negative total.”"
+			},
+			{
+				"id": "diff",
+				"type": "code",
+				"language": "diff",
+				"label": "cart.js",
+				"text": " function total(items, coupon) {\n   const sum = add(items);\n-  if (coupon && sum >= coupon.min)\n-    return sum - coupon.off;\n-  return sum;\n+  if (!coupon) return sum;\n+  return Math.max(0, sum - coupon.off);\n }"
+			},
+			{
+				"id": "first",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						1
+					]
+				},
+				"children": [
+					{
+						"id": "q1",
+						"type": "text",
+						"text": "A coupon gives €10 off from €50. Someone uses it on a €20 book. What do they pay now?",
+						"weight": "bold"
+					},
+					{
+						"id": "o1",
+						"type": "radio",
+						"label": "They pay",
+						"bind": "pick1",
+						"options": [
+							"€20",
+							"€10",
+							"€0"
+						]
+					},
+					{
+						"id": "c1",
+						"type": "button",
+						"text": "Check",
+						"disabled": {
+							"eq": [
+								{
+									"bind": "pick1"
+								},
+								""
+							]
+						},
+						"visible": {
+							"not": {
+								"and": [
+									{
+										"eq": [
+											{
+												"bind": "shown1"
+											},
+											{
+												"bind": "pick1"
+											}
+										]
+									},
+									{
+										"eq": [
+											{
+												"bind": "pick1"
+											},
+											"€10"
+										]
+									}
+								]
+							}
+						},
+						"action": {
+							"type": "setState",
+							"path": "shown1",
+							"value": {
+								"bind": "pick1"
+							}
+						}
+					},
+					{
+						"id": "w1",
+						"type": "alert",
+						"tone": "warning",
+						"text": {
+							"if": {
+								"eq": [
+									{
+										"bind": "shown1"
+									},
+									"€20"
+								]
+							},
+							"then": "That was before. The line that compared the sum with coupon.min is gone.",
+							"else": "Math.max only steps in below zero. 20 − 10 is 10."
+						},
+						"visible": {
+							"and": [
+								{
+									"eq": [
+										{
+											"bind": "shown1"
+										},
+										{
+											"bind": "pick1"
+										}
+									]
+								},
+								{
+									"ne": [
+										{
+											"bind": "shown1"
+										},
+										""
+									]
+								},
+								{
+									"ne": [
+										{
+											"bind": "pick1"
+										},
+										"€10"
+									]
+								}
+							]
+						}
+					},
+					{
+						"id": "g1",
+						"type": "alert",
+						"tone": "success",
+						"title": "€10. The minimum is gone.",
+						"text": "The message only mentions negative totals. The check for coupon.min went out with the old lines.",
+						"visible": {
+							"and": [
+								{
+									"eq": [
+										{
+											"bind": "shown1"
+										},
+										{
+											"bind": "pick1"
+										}
+									]
+								},
+								{
+									"eq": [
+										{
+											"bind": "pick1"
+										},
+										"€10"
+									]
+								}
+							]
+						}
+					},
+					{
+						"id": "next",
+						"type": "button",
+						"text": "One more question",
+						"visible": {
+							"and": [
+								{
+									"eq": [
+										{
+											"bind": "shown1"
+										},
+										{
+											"bind": "pick1"
+										}
+									]
+								},
+								{
+									"eq": [
+										{
+											"bind": "pick1"
+										},
+										"€10"
+									]
+								}
+							]
+						},
+						"action": {
+							"type": "setState",
+							"path": "step",
+							"value": 2
+						}
+					}
+				]
+			},
+			{
+				"id": "second",
+				"type": "column",
+				"gap": "md",
+				"visible": {
+					"eq": [
+						{
+							"bind": "step"
+						},
+						2
+					]
+				},
+				"children": [
+					{
+						"id": "q2",
+						"type": "text",
+						"text": "All the tests passed. Which of these would have failed?",
+						"weight": "bold"
+					},
+					{
+						"id": "o2",
+						"type": "radio",
+						"label": "The test",
+						"bind": "pick2",
+						"options": [
+							"€60 with the coupon costs €50",
+							"€20 with the coupon costs €20",
+							"€20 without a coupon costs €20"
+						]
+					},
+					{
+						"id": "c2",
+						"type": "button",
+						"text": "Check",
+						"disabled": {
+							"eq": [
+								{
+									"bind": "pick2"
+								},
+								""
+							]
+						},
+						"visible": {
+							"not": {
+								"and": [
+									{
+										"eq": [
+											{
+												"bind": "shown2"
+											},
+											{
+												"bind": "pick2"
+											}
+										]
+									},
+									{
+										"eq": [
+											{
+												"bind": "pick2"
+											},
+											"€20 with the coupon costs €20"
+										]
+									}
+								]
+							}
+						},
+						"action": {
+							"type": "setState",
+							"path": "shown2",
+							"value": {
+								"bind": "pick2"
+							}
+						}
+					},
+					{
+						"id": "w2",
+						"type": "alert",
+						"tone": "warning",
+						"text": {
+							"if": {
+								"eq": [
+									{
+										"bind": "shown2"
+									},
+									"€60 with the coupon costs €50"
+								]
+							},
+							"then": "Still true: 60 − 10 is 50, before and after.",
+							"else": "Still true. Without a coupon nothing changed."
+						},
+						"visible": {
+							"and": [
+								{
+									"eq": [
+										{
+											"bind": "shown2"
+										},
+										{
+											"bind": "pick2"
+										}
+									]
+								},
+								{
+									"ne": [
+										{
+											"bind": "shown2"
+										},
+										""
+									]
+								},
+								{
+									"ne": [
+										{
+											"bind": "pick2"
+										},
+										"€20 with the coupon costs €20"
+									]
+								}
+							]
+						}
+					},
+					{
+						"id": "g2",
+						"type": "alert",
+						"tone": "success",
+						"title": "That one. Nobody had written it.",
+						"text": "So: put the minimum back, and add the test. In the app the questions are about your own change, and each answer names the file and the line.",
+						"visible": {
+							"and": [
+								{
+									"eq": [
+										{
+											"bind": "shown2"
+										},
+										{
+											"bind": "pick2"
+										}
+									]
+								},
+								{
+									"eq": [
+										{
+											"bind": "pick2"
+										},
+										"€20 with the coupon costs €20"
+									]
+								}
+							]
+						}
+					},
+					{
+						"id": "again",
+						"type": "button",
+						"text": "Start again",
+						"variant": "ghost",
+						"visible": {
+							"and": [
+								{
+									"eq": [
+										{
+											"bind": "shown2"
+										},
+										{
+											"bind": "pick2"
+										}
+									]
+								},
+								{
+									"eq": [
+										{
+											"bind": "pick2"
+										},
+										"€20 with the coupon costs €20"
+									]
+								}
+							]
+						},
+						"action": [
+							{
+								"type": "setState",
+								"path": "step",
+								"value": 1
+							},
+							{
+								"type": "setState",
+								"path": "pick1",
+								"value": ""
+							},
+							{
+								"type": "setState",
+								"path": "shown1",
+								"value": ""
+							},
+							{
+								"type": "setState",
+								"path": "pick2",
+								"value": ""
+							},
+							{
+								"type": "setState",
+								"path": "shown2",
+								"value": ""
+							}
+						]
+					}
+				]
+			}
+		]
+	}
+}

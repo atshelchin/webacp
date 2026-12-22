@@ -99,6 +99,7 @@ jobs:
           bun run test:browser chat-ui
           bun run test:browser csp
           bun run test:browser widget
+          bun tests/site-run.ts
           bun tests/voice-run.ts
 
   # The browser client web/ and genui/ share. Its compiler and Bun's types are

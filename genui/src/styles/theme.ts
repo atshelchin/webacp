@@ -124,6 +124,9 @@ const onColor = (c: string) => (contrast(c, WHITE) >= contrast(c, INK) ? WHITE :
 /** A fill color with readable text on it (≥ 4.5:1) that stands out from the page (≥ 3:1). */
 function fill(base: string, scheme: Scheme): string | null {
 	const n = NEUTRAL[scheme];
+	// A black or dark grey brand, in the dark: the light ink. The nearest passing grey looks switched off.
+	const [, s, l] = toHsl(parse(base)!);
+	if (scheme === 'dark' && s < 0.1 && l < 0.35) return n['--color-foreground'];
 	return nearest(base, scheme, (c) => contrast(c, onColor(c)) >= 4.5 && contrast(c, n['--color-background']) >= 3 && contrast(c, n['--color-surface']) >= 3);
 }
 
@@ -131,6 +134,12 @@ function fill(base: string, scheme: Scheme): string | null {
 function ink(base: string, scheme: Scheme, min = 4.5): string {
 	const n = NEUTRAL[scheme];
 	return nearest(base, scheme, (c) => contrast(c, n['--color-background']) >= min && contrast(c, n['--color-surface']) >= min) ?? n['--color-foreground'];
+}
+
+/** A red brand: around a field or on a word its color reads as an error, not as the brand. */
+function alarming(c: string): boolean {
+	const [h, s] = toHsl(parse(c)!);
+	return s >= 0.4 && (h >= 342 || h <= 16);
 }
 
 /** Hue rotation with saturation and lightness kept in a range where hues stay distinguishable. */
@@ -147,7 +156,8 @@ export function deriveTokens(brand: Pick<BrandConfig, 'primaryColor' | 'accentCo
 	const primary = (parse(brand?.primaryColor) && fill(hex(parse(brand.primaryColor)!), scheme)) || fill(DEFAULT_PRIMARY, scheme)!;
 	const accentBase = parse(brand?.accentColor) ? hex(parse(brand.accentColor)!) : rotate(primary, 40);
 	const accent = fill(accentBase, scheme) ?? fill(rotate(primary, 40), scheme) ?? primary;
-	const link = ink(primary, scheme);
+	// A red brand keeps its color for what it fills; words and focus rings are in ink.
+	const link = alarming(primary) ? n['--color-foreground'] : ink(primary, scheme);
 	const tokens: Record<string, string> = {
 		...n,
 		'--color-primary': primary,

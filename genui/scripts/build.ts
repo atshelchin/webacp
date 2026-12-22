@@ -34,7 +34,7 @@ const ROOT = resolve(import.meta.dir, '..');
 const VENDOR = join(ROOT, 'src', 'vendor');
 const WIDGET = join(ROOT, 'src', 'widget', 'widget-host.html');
 /** Files of the app directory only the site uses (site/render.ts): not copied into app/. */
-const SITE_ONLY = /^(?:site\.json|docs|(?:og|hero)(?:[.-][\w.-]*)?)$/;
+const SITE_ONLY = /^(?:site\.json|docs|(?:og|hero|play)(?:[.-][\w.-]*)?)$/;
 /** Site paths renderSite must not write: the build owns them. */
 const RESERVED = /^(?:app|vendor|widget)(?:\/|$)|^widget\.html$|^\.well-known\/sub3\.json$|^_headers$/;
 

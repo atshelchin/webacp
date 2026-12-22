@@ -1,7 +1,7 @@
 // A code block: header (language or file name + Copy), a scrollable <pre>, highlighting
 // applied in place. Shared by Markdown fences and the `code` component.
 import { icon } from '../icons/icons.ts';
-import { highlightInto } from './highlight.ts';
+import { highlightInto, languageOf } from './highlight.ts';
 import { labels } from './labels.ts';
 import { whenNear } from './near.ts';
 
@@ -36,6 +36,24 @@ async function copyText(text: string, from: HTMLElement): Promise<boolean> {
 	}
 }
 
+/** A diff is read by the line: what came and what went each on a tint of its own, across the whole
+ * block. Needs no highlighter, so it is there at once (and on the landing page). */
+function diffInto(code: HTMLElement, text: string): void {
+	const lines = text.split('\n');
+	code.replaceChildren(
+		...lines.map((line, i) => {
+			const el = document.createElement('span');
+			el.className = 'g-diff-line';
+			const file = (line.startsWith('--- ') && lines[i + 1]?.startsWith('+++ ')) || (line.startsWith('+++ ') && lines[i - 1]?.startsWith('--- '));
+			const kind = file || /^(?:@@|diff |index |new file|deleted file|similarity |rename )/.test(line) ? 'meta' : line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : '';
+			if (kind) el.dataset.diff = kind;
+			el.textContent = i < lines.length - 1 ? `${line}\n` : line;
+			return el;
+		}),
+	);
+	code.classList.add('hljs');
+}
+
 /** `lang`: the fence's language word (highlighted when supported, shown in the header);
  * `label` (e.g. a file name) is shown instead of the language when given. */
 export function codeBlock(text: string, lang: string, o: { label?: string; live?: boolean } = {}): CodeView {
@@ -64,6 +82,8 @@ export function codeBlock(text: string, lang: string, o: { label?: string; live?
 	pre.append(code);
 	el.append(head, pre);
 
+	const isDiff = languageOf(lang) === 'diff';
+	if (isDiff) el.dataset.diff = '';
 	let source = '';
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let waiting = () => {};
@@ -92,7 +112,8 @@ export function codeBlock(text: string, lang: string, o: { label?: string; live?
 			code.classList.remove('hljs');
 			code.textContent = next;
 			waiting();
-			if (!live && lang) waiting = whenNear(code, () => highlightInto(code, next, lang));
+			if (!live && isDiff) diffInto(code, next);
+			else if (!live && lang) waiting = whenNear(code, () => highlightInto(code, next, lang));
 		},
 		append(more) {
 			if (!more) return;

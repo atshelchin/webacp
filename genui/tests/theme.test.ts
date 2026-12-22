@@ -58,6 +58,18 @@ describe('deriveTokens', () => {
 		}
 	});
 
+	test('a red brand fills buttons; focus rings and link words are in ink, not in the color of an error', () => {
+		for (const s of SCHEMES) {
+			for (const red of ['#b4232a', '#e11d48', '#dc2626']) {
+				const t = deriveTokens({ primaryColor: red }, s);
+				expect([red, t['--color-link'], t['--color-focus']]).toEqual([red, t['--color-foreground'], t['--color-foreground']]);
+				expect(t['--color-primary']).not.toBe(t['--color-foreground']);
+			}
+			// Orange, pink and brown are not taken for one.
+			for (const other of ['#ea580c', '#db2777', '#17603f', '#2563eb']) expect(deriveTokens({ primaryColor: other }, s)['--color-link']).not.toBe(deriveTokens({}, s)['--color-foreground']);
+		}
+	});
+
 	test('fixed text colors are readable on background and surface', () => {
 		for (const s of SCHEMES) {
 			const t = deriveTokens({}, s);

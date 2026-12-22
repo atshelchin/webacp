@@ -1,31 +1,24 @@
 ---
 title: Getting started
-description: Sign in, connect your computer once, then learn by chatting with the coach.
+description: Connect your computer once, then learn by chatting with the coach.
 order: 1
 ---
 
-Language Studio runs its coach on **your own computer**. The app in your browser is a chat: you write, and the coach answers with text and with exercises that appear right in the conversation. The thinking is done by a coding agent on your computer, which also keeps your progress there. You sign in, connect the computer once, and start chatting.
+Language Studio runs its coach on **your own computer**. The app in your browser is a chat: you write, and the coach answers with text and with exercises that appear right in the conversation. The thinking is done by a coding agent on your computer, which also keeps your progress there. You connect the computer once and start chatting.
 
 ## What you need
 
 - [ ] A computer running macOS, Linux or Windows
-- [ ] A coding agent that already works in your terminal: Claude Code, Codex or goose
+- [ ] A coding agent that already works in its terminal: Claude Code, Codex, OpenCode, goose or another one WebACP supports
 - [ ] A current browser
-- [ ] A wallet to sign in with
 
-## 1. Sign in
+## 1. Connect your computer
 
-Open [the app](/app/) and sign in with your wallet: one signature, with no gas and no transaction. There is no password and no email.
+Open [the app](/app/). There are two ways to connect the computer that has your agent.
 
-## 2. Connect your computer
+**If WebACP is already installed there**, run `webacp link` on it, choose **Scan a QR code** in the app and scan the code it shows (handy when the app is open on your phone). Press Enter in the terminal to confirm.
 
-Next, the app asks you to connect the computer with your agent. There are three ways.
-
-**If that computer is already signed in to WebACP with the same wallet** (`webacp login`), it is listed under **Your computers**: choose **Use this computer** and you are done.
-
-**If WebACP is already installed on the computer**, you can run `webacp link` there, choose **Scan a QR code** in the app and scan the code it shows (handy when the app is open on your phone). Press Enter in the terminal to confirm.
-
-**Otherwise, use a pairing code.** Choose **Connect your computer** (when you are signed in, it sits behind **Add a computer another way**). The app shows a command with your pairing code; copy the one for your system into a terminal:
+**Otherwise, use a pairing code.** Choose **Connect your computer**. The app shows a command with your pairing code; copy the one for your system into a terminal:
 
 ```sh
 # macOS / Linux: install WebACP and pair
@@ -48,13 +41,13 @@ The command installs `webacp` if needed and asks you to approve in the terminal.
 
 > Only approve requests you started yourself, from a site you recognise.
 
-## 3. Chat with the coach
+## 2. Chat with the coach
 
 The empty conversation greets you with a few suggestions. Pick one, or just write.
 
 - **The first time**, the coach asks which language you want to learn, your level and your goal in one short form, then gives you a three-question placement check.
 - **Exercises appear in the conversation**: cards, text fields, buttons and a progress bar. Answer in them or type in the message box; simple checks, like revealing a hint, happen instantly in the page.
-- **Before it runs a command or changes a file** on your computer, the coach asks you in the conversation.
+- **When it needs permission** to run a command or change a file on your computer, the question appears in the conversation. Most agents ask by default; a line on the page says so when yours does not.
 
 ## One lesson, one conversation
 

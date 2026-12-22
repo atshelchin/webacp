@@ -86,6 +86,9 @@ export interface ChatConfig {
 	greeting?: Localized;
 	/** The composer's placeholder (≤ 200 characters per language). */
 	placeholder?: Localized;
+	/** Where the agent works: "app" (default) in the app's own folder, "project" in a folder of the person's,
+	 * chosen before the first message (an app about their files). */
+	folder?: 'project';
 	/** Starter prompts on the empty conversation (≤ 6): `text` (≤ 120) is shown, `prompt` (≤ 2000, default `text`) is sent. */
 	suggestions: Suggestion[];
 	/** Default on/off per page tool name or group ("interface", "device"); the person's own switches win. */
@@ -259,7 +262,7 @@ export function validateConfig(raw: unknown): Result<AppConfig> {
 	let pkg: string | undefined;
 	if (a.package !== undefined) {
 		const name = typeof a.package === 'string' ? a.package.replace(/^\.\//, '').replace(/\/$/, '') : '';
-		if (!PACKAGE.test(name) || /^(?:docs|(?:og|hero)(?:[.-].*)?)$/.test(name)) err('agent.package', 'must name a folder of the app directory (e.g. "./package"; letters, digits, "-" and "_"; not docs, og… or hero…)');
+		if (!PACKAGE.test(name) || /^(?:docs|(?:og|hero|play)(?:[.-].*)?)$/.test(name)) err('agent.package', 'must name a folder of the app directory (e.g. "./package"; letters, digits, "-" and "_"; not docs, og…, hero… or play…)');
 		else pkg = name;
 	}
 
@@ -365,13 +368,14 @@ function validateTasks(raw: unknown, { obj, str, text, err }: Readers): TaskOffe
 }
 
 /** `chat`: the chat page's texts, starter prompts and page tool defaults. */
-function validateChat(raw: unknown, { obj, text, bool, err }: Readers): ChatConfig {
-	const c = obj(raw, 'chat', ['greeting', 'placeholder', 'suggestions', 'tools', 'widgets', 'context', 'programKeys']);
+function validateChat(raw: unknown, { obj, text, bool, oneOf, err }: Readers): ChatConfig {
+	const c = obj(raw, 'chat', ['greeting', 'placeholder', 'folder', 'suggestions', 'tools', 'widgets', 'context', 'programKeys']);
 	const chat: ChatConfig = { suggestions: [], tools: {}, widgets: bool(c.widgets, 'chat.widgets', true), programKeys: bool(c.programKeys, 'chat.programKeys', true) };
 	const greeting = text(c.greeting, 'chat.greeting', 300);
 	if (greeting !== undefined) chat.greeting = greeting;
 	const placeholder = text(c.placeholder, 'chat.placeholder', 200);
 	if (placeholder !== undefined) chat.placeholder = placeholder;
+	if (oneOf(c.folder, 'chat.folder', ['app', 'project'] as const, 'app') === 'project') chat.folder = 'project';
 	if (c.suggestions !== undefined) {
 		if (!Array.isArray(c.suggestions) || c.suggestions.length > 6) err('chat.suggestions', 'must be a list of at most 6 suggestions');
 		else

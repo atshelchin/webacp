@@ -31,7 +31,7 @@ import { readAlongReady, warmReadAlong } from './reading.ts';
 import type { RecordingRow, VoiceBar, VoiceRowsCtx } from './composer-voice.ts';
 import { lazy } from './lazy.ts';
 import { openSheet } from './sheet.ts';
-import { openFolderPanel, openOptions, openOptionsPanel, showAsCode, warmOptions, warmShowAsCode } from './surfaces.ts';
+import { openFolderPanel, openFolderPicker, openOptions, openOptionsPanel, showAsCode, warmOptions, warmShowAsCode } from './surfaces.ts';
 
 export interface ComposerView extends View {
 	fill(text: string): void;
@@ -207,6 +207,8 @@ export function createComposer(ctx: Ctx): ComposerView {
 
 	function submit() {
 		if (!hasDraft() || !canSend()) return;
+		// An app about the person's project: which one comes first; what they wrote stays.
+		if (c.needsProject.peek()) return openFolderPicker(ctx, c, options);
 		if (c.voice.dictation.peek()) void c.voice.dictate(false);
 		const text = input.value;
 		setDraft('');
@@ -369,7 +371,7 @@ export function createComposer(ctx: Ctx): ComposerView {
 		sc.effect(() => {
 			const online = cv.status.get() === 'online';
 			options.hidden = !optionRows(ctx, cv).length;
-			const free = actsWithoutAsking(cv);
+			const free = actsWithoutAsking(ctx, cv);
 			optionsBadge.hidden = !free;
 			const words = free ? `${s.conversationOptions} · ${t(s.permissionsNoAsk, { mode: free })}` : s.conversationOptions;
 			options.title = words;
@@ -415,7 +417,7 @@ export function createComposer(ctx: Ctx): ComposerView {
 			void cv.voice.converse(false);
 			restoreFocus(talk);
 		};
-		const rowsCtx: VoiceRowsCtx = { s, hub, recordingRow, voiceRow, input, setDraft, hangUp };
+		const rowsCtx: VoiceRowsCtx = { s, lang: ctx.lang, hub, recordingRow, voiceRow, input, setDraft, hangUp };
 		// The browser can leave a microphone request pending indefinitely.
 		// Keep an exit available even while the voice UI chunk is loading.
 		const cancel = iconButton('x', s.cancel, (e) => {
