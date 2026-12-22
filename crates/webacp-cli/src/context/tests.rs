@@ -2748,7 +2748,7 @@ fn what_a_subagent_was_given_is_an_account_of_its_own() {
     // prompt are what is installed, where a file is found that reads so.
     let config = folder.0.join("config");
     let cwd = folder.0.join("site");
-    let types = cwd.join(".claude/agents/team");
+    let types = cwd.join(".claude").join("agents").join("team");
     std::fs::create_dir_all(&types).unwrap();
     std::fs::create_dir_all(config.join("plugins/market/acme/agents")).unwrap();
     let defined = "---\nname: \"reader\"\ndescription: Reads notes.\n---\n\nYou are an agent\n";

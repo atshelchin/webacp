@@ -594,22 +594,33 @@ mod tests {
 
     #[test]
     fn an_npx_adapter_needs_its_agent() {
-        let path = std::env::join_paths(["/bin"]).unwrap();
+        // A command as npm puts one on the PATH: a script, on Windows `.cmd`.
+        let bin = std::env::temp_dir().join(format!("webacp-npx-{}", std::process::id()));
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = bin.join(if cfg!(windows) { "there.cmd" } else { "there" });
+        std::fs::write(&script, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = std::env::join_paths([&bin]).unwrap();
         let mut claude = builtin().into_iter().find(|a| a.id == "claude").unwrap();
-        claude.command = "sh".into(); // stands in for npx
+        claude.command = "there".into(); // stands in for npx
         claude.detect = Detect {
             commands: vec!["no-such-claude-webacp".into()],
             home_dirs: vec![".no-such-dir-webacp".into()],
             env: vec!["NO_SUCH_VAR_WEBACP".into()],
         };
         assert_eq!(claude.availability(&path), Availability::NotInstalled);
-        claude.detect.commands.push("sh".into());
+        claude.detect.commands.push("there".into());
         assert_eq!(claude.availability(&path), Availability::Ready);
         claude.command = "no-such-npx-webacp".into();
         assert_eq!(
             claude.availability(&path),
             Availability::MissingCommand("no-such-npx-webacp".into())
         );
+        std::fs::remove_dir_all(&bin).unwrap();
     }
 
     #[test]

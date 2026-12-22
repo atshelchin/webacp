@@ -339,7 +339,11 @@ fn skill_under(dir: &Path, name: &str, depth: usize, looks: &mut usize) -> Optio
 /// found nowhere (one the agent ships, or brings from elsewhere) is left.
 pub fn locate_claude_skills(sources: &mut [Source], cwd: Option<&Path>, config: &Path) {
     let places: [(Option<PathBuf>, &str, usize); 3] = [
-        (cwd.map(|cwd| cwd.join(".claude/skills")), "project", 0),
+        (
+            cwd.map(|cwd| cwd.join(".claude").join("skills")),
+            "project",
+            0,
+        ),
         (Some(config.join("skills")), "user", 2),
         (Some(config.join("plugins")), "plugin", 7),
     ];
@@ -458,7 +462,7 @@ pub fn locate_claude_agent(
     }
     let places: [(Option<PathBuf>, &'static str, usize, bool); 3] = [
         (
-            cwd.map(|cwd| cwd.join(".claude/agents")),
+            cwd.map(|cwd| cwd.join(".claude").join("agents")),
             "project",
             3,
             true,

@@ -828,9 +828,8 @@ fn allowed(params: &Value, dir: &Path, setup: Option<&Setup>) -> bool {
         up: false,
         missing: true,
     };
-    let resolve_in = |path: &str, within: &Path| {
-        crate::paths::inside(within, &crate::paths::named(dir, path), allow).ok()
-    };
+    let resolve_in =
+        |path: &str, within: &Path| crate::paths::inside_named(within, dir, path, allow).ok();
     let inside = |path: &str, within: &Path| resolve_in(path, within).is_some();
     match kind {
         "read" | "search" => paths.iter().all(|p| inside(p, dir)),

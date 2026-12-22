@@ -20,7 +20,7 @@ pub struct Allow {
     /// it, any `..` refuses the path by its text, whichever the separator:
     /// a resolved folder is a verbatim path on Windows (`\\?\C:\…`), where
     /// `/` is no separator and `Path::components` would not see the `..` in
-    /// `data/../x`.
+    /// `data/../x`. A path still to be joined to a folder: [`inside_named`].
     pub up: bool,
     /// A path not there yet (a file about to be written): what exists of it
     /// is resolved, the rest taken as named. Without it, it must exist.
@@ -35,7 +35,8 @@ pub enum Refused {
 }
 
 /// `path` as typed: absolute, or relative to `from`, with either separator
-/// (on Windows given its own, for the reason in [`Allow::up`]).
+/// (on Windows given its own, for the reason in [`Allow::up`]). Joined to a
+/// verbatim folder there, a `..` in it is worked out by the text, and gone.
 pub fn named(from: &Path, path: &str) -> PathBuf {
     if cfg!(windows) {
         from.join(path.replace('/', "\\"))
@@ -50,6 +51,26 @@ pub fn inside(folder: &Path, path: &Path, allow: Allow) -> Result<PathBuf, Refus
     inside_any(std::slice::from_ref(&folder.to_path_buf()), path, allow).map(|(real, _)| real)
 }
 
+/// As [`inside`], for a `path` as typed ([`named`]). Where `..` is not
+/// allowed it is looked for before the path is joined: afterwards it may be
+/// gone, and `data/../x` would pass for `x`.
+pub fn inside_named(
+    folder: &Path,
+    from: &Path,
+    path: &str,
+    allow: Allow,
+) -> Result<PathBuf, Refused> {
+    if !allow.up && goes_up(path) {
+        return Err(Refused::Outside);
+    }
+    inside(folder, &named(from, path), allow)
+}
+
+/// Whether a part of the path is `..`, by its text, with either separator.
+fn goes_up(path: &str) -> bool {
+    path.split(['/', '\\']).any(|part| part == "..")
+}
+
 /// Where `path` (absolute) really is, when that is inside one of `folders`
 /// (each resolved); with the folder it is in (the deepest, when they nest).
 pub fn inside_any<'a>(
@@ -62,7 +83,7 @@ pub fn inside_any<'a>(
         return Err(Refused::Outside);
     }
     if !allow.up
-        && (text.split(['/', '\\']).any(|part| part == "..")
+        && (goes_up(&text)
             || path
                 .components()
                 .any(|part| matches!(part, Component::ParentDir)))
@@ -201,7 +222,7 @@ mod tests {
         );
         for up in ["sub/../sub/a.txt", "sub\\..\\a.txt", ".."] {
             assert_eq!(
-                inside(&dir, &named(&dir, up), STRICT),
+                inside_named(&dir, &dir, up, STRICT),
                 Err(Refused::Outside),
                 "{up}"
             );
@@ -220,9 +241,21 @@ mod tests {
             Ok(dir.join("sub/new/x.txt"))
         );
         assert_eq!(
-            inside(&dir, &named(&dir, "a\0b"), STRICT),
+            inside_named(&dir, &dir, "a\0b", STRICT),
             Err(Refused::Outside)
         );
+        // As typed: either separator, relative or whole; `..` where allowed.
+        let whole = format!("{}/sub/a.txt", dir.display());
+        for path in ["sub/a.txt", "./sub/a.txt", &whole] {
+            let real = Ok(dir.join("sub").join("a.txt"));
+            assert_eq!(inside_named(&dir, &dir, path, STRICT), real, "{path}");
+        }
+        assert_eq!(
+            inside_named(&dir, &dir, "sub/../sub/a.txt", ANY),
+            Ok(dir.join("sub/a.txt"))
+        );
+        let up = format!("{}/sub/../sub/a.txt", dir.display());
+        assert_eq!(inside_named(&dir, &dir, &up, STRICT), Err(Refused::Outside));
         // Hidden names, by the name and where it leads.
         assert_eq!(
             inside(&dir, &dir.join(".hidden/x"), STRICT),

@@ -50,6 +50,7 @@ What changed in each release of webacp (the `webacp` command, the relay and the 
 - Calls: speech too soft to cut in, heard over the agent's voice, is no longer lost: when it ends its words are heard, and if they are the person's (not the agent's own, not a sound, not a lone "嗯") the agent stops and they are the next turn.
 - Calls: "等一下", "先别说了", "wait", "hold on" said with music on in the room stop the agent again: the recognizer tagged them as music too and they were taken for it, or for the agent's own words when they shared a few characters with its reply. The agent's own "请等一下" coming back from the speaker still does not stop it.
 - Calls: a permission request that reaches webacp just after a call cut the turn (it was already on its way) is answered `cancelled` too; the turn no longer hangs on it, holding back everything said after.
+- On Windows, a scheduled task's run and the memory upkeep refuse a path that goes up (`data/../x`) by its text, as on macOS and Linux. It was worked out before it was looked at; one that led out of the folder was refused then too.
 
 ## [0.11.0] - 2026-12-17
 

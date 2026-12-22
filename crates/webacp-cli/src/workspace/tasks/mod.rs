@@ -1465,7 +1465,7 @@ fn inside(dir: &Path, path: &str, change: bool) -> Result<(), &'static str> {
         up: false,
         missing: true,
     };
-    let real = match crate::paths::inside(dir, &crate::paths::named(dir, path), allow) {
+    let real = match crate::paths::inside_named(dir, dir, path, allow) {
         Ok(real) => real,
         Err(crate::paths::Refused::Hidden) => return Err("change a hidden file"),
         Err(crate::paths::Refused::Outside) => return Err(outside),
