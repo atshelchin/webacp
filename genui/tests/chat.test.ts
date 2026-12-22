@@ -11,7 +11,7 @@ import { chatStrings } from '../src/chat/strings.ts';
 import type { Attachment, Item } from '../src/chat/types.ts';
 import { World, chatAgent } from './fake-relay.ts';
 import { fakeCodec, page, setup, until } from './chat-kit.ts';
-import { chatFixture } from './chat-fixture.ts';
+import { chatFixture, pairedBrowser } from './chat-fixture.ts';
 
 const { ready, stops } = chatFixture();
 
@@ -183,6 +183,26 @@ describe('lifecycle', () => {
 		expect(state.prompts.length).toBe(1);
 		await c.send('next');
 		expect(c.items.peek().at(-1)).toMatchObject({ kind: 'agent', text: 'You said: next' });
+	});
+
+	test('dropped again while the agent is being taken back: the next connection takes it back, nothing is said to have ended', async () => {
+		const world = await new World({ park: true, terminals: true }).local();
+		chatAgent(world);
+		const { hub, c } = await pairedBrowser(stops, world);
+		await hub.start();
+		await until(() => c().phase.peek() === 'ready', 'ready');
+		await c().send('Hello');
+		const session = c().sessionId.peek();
+		const attach = world.handlers['_webacp/attach']!;
+		let asked = 0;
+		world.handlers['_webacp/attach'] = (params, conn, message) => {
+			if (asked++ === 0) conn.dropped();
+			return attach(params, conn, message);
+		};
+		world.conns.at(-1)!.dropped();
+		await until(() => asked === 2 && c().phase.peek() === 'ready', 'taken back at the second try', 5000);
+		expect([c().sessionId.peek(), c().status.peek()]).toEqual([session, 'online']);
+		expect(c().items.peek().map((i) => i.kind)).toEqual(['user', 'agent']);
 	});
 
 	test('dropped and nothing to resume: says so, and the next message starts a new session', async () => {

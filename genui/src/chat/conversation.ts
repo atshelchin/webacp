@@ -1537,7 +1537,13 @@ export class ConversationImpl implements Conversation {
 				if (loaded.features.includes('terminals')) {
 					// A device with the unreleased `terminals` patch: back on the agent as a terminal, the thread drawn again from its record (§3.13).
 					const restored: Restored = { sessionId: lost, agent: this.agentId.peek(), cwd: this.cwd.peek() };
+					const generation = this.#generation;
 					const outcome = await this.#exclusive(() => (this.phase.peek() === 'idle' ? this.#attach(restored) : Promise.resolve('attached' as const)));
+					if (outcome === 'failed' && (this.#conn !== conn || this.status.peek() !== 'online')) {
+						// Gone again before it was done: the agent is still there, the next connection takes it back.
+						if (generation === this.#generation && !this.sessionId.peek()) this.#lost = lost;
+						return;
+					}
 					if (outcome !== 'attached') {
 						this.#failLostTurn();
 						if (this.thread.list.length) this.notice(fill(this.s.endedMeanwhile, { device: loaded.name }), 'info');
