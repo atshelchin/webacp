@@ -9,6 +9,7 @@ import { pickStrings, t } from '../i18n/i18n.ts';
 import '../i18n/i18n-more.ts';
 import type { Json, JsonObject } from '../core/protocol.ts';
 import { allowDomains, isDomainAllowed, onAllowedDomainsChange } from './consent.ts';
+import { type Running, pageFuse } from './fuse.ts';
 import { type AppApiRequest, type AppApiResponse, type WidgetFrame, createFrame } from './frame.ts';
 import { type LiveSlot, claimLive, releaseLive } from './manager.ts';
 import type { WidgetMode } from './messages.ts';
@@ -83,6 +84,9 @@ export function createWidgetCard(initial: CardSpec, o: CardOptions): WidgetCard 
 	let height: number = (spec.height && HEIGHTS[spec.height]) || 0;
 	let showingCode = false;
 	let failure = '';
+	let running: Running | null = null;
+	/** It stopped the page the last time it ran: it waits for the person. */
+	let held = false;
 	let lastTheme = '';
 	const s = strings();
 	const slot: LiveSlot = { visible: false, seen: 0, suspend: () => suspend() };
@@ -141,15 +145,19 @@ export function createWidgetCard(initial: CardSpec, o: CardOptions): WidgetCard 
 		if (needsConsent()) return destroyFrame(), setState(declined ? 'declined' : 'consent');
 		if (frame) return;
 		if (state === 'suspended' || state === 'error') return renderCover();
-		if (near) start();
-		else setState('idle');
+		if (!near) return setState('idle');
+		held = pageFuse().blown(spec.html);
+		if (held) setState('suspended');
+		else start();
 	}
 
 	function start(): void {
 		destroyFrame();
 		if (!o.enabled || needsConsent()) return evaluate();
 		failure = '';
+		held = false;
 		claimLive(slot);
+		running = pageFuse().run(spec.html);
 		const theme = readTheme(root);
 		lastTheme = JSON.stringify(theme);
 		frame = createFrame({
@@ -164,6 +172,7 @@ export function createWidgetCard(initial: CardSpec, o: CardOptions): WidgetCard 
 			hostUrl: o.hostUrl,
 			onReady() {},
 			onLoaded: () => state === 'loading' && setState('live'),
+			onAnswer: () => running?.beat(),
 			onHeight: (h) => setHeight(h),
 			onSet: (v) => o.onSet?.(v),
 			onSend: (name, payload, label) => o.onSend?.(name, payload, label),
@@ -176,7 +185,7 @@ export function createWidgetCard(initial: CardSpec, o: CardOptions): WidgetCard 
 						: reason === 'unresponsive'
 							? s.widgetUnresponsive
 							: s.widgetNotStarted;
-				destroyFrame();
+				destroyFrame(reason === 'unresponsive');
 				setState('error');
 			},
 		});
@@ -185,10 +194,11 @@ export function createWidgetCard(initial: CardSpec, o: CardOptions): WidgetCard 
 		setState('loading');
 	}
 
-	function destroyFrame(): void {
+	function destroyFrame(hung = false): void {
 		if (!frame) return;
 		frame.destroy();
 		frame = null;
+		running?.end(hung);
 		releaseLive(slot);
 	}
 
@@ -196,6 +206,7 @@ export function createWidgetCard(initial: CardSpec, o: CardOptions): WidgetCard 
 		if (!frame) return;
 		frame.destroy();
 		frame = null;
+		running?.end();
 		if (mode !== 'inline') exitSheet();
 		setState('suspended');
 	}
@@ -227,7 +238,7 @@ export function createWidgetCard(initial: CardSpec, o: CardOptions): WidgetCard 
 			case 'disabled':
 				return note(s.widgetOff, undefined, 'lock');
 			case 'suspended':
-				return note(s.widgetPaused, button('g-button', s.widgetRun, 'play', () => start(), true), 'pause');
+				return note(held ? s.widgetHeld : s.widgetPaused, button('g-button', s.widgetRun, 'play', () => start(), true), 'pause');
 			case 'error':
 				return note(failure || s.widgetDidNotStart, button('g-button', s.widgetRunAgain, 'refresh-cw', () => start(), true), 'triangle-alert');
 			case 'declined':
@@ -387,7 +398,7 @@ export function createWidgetCard(initial: CardSpec, o: CardOptions): WidgetCard 
 			if (prev.html !== next.html || !same(prev.external, next.external)) {
 				if (!same(prev.external, next.external)) (approvedOnce = false), (declined = false);
 				destroyFrame();
-				if (state === 'live' || state === 'loading') state = 'idle';
+				if (state === 'live' || state === 'loading' || held) state = 'idle';
 				return evaluate();
 			}
 			if (prev.title !== next.title) {

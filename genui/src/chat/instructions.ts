@@ -1,3 +1,4 @@
+import { fingerprint } from '../fingerprint.ts';
 import { blockJson } from './format.ts';
 import type { PrefStore } from './types.ts';
 import { atLeast, readText, writeText } from './util.ts';
@@ -60,13 +61,6 @@ export function firstPromptGuide(guide: string, topics: { topic: string; title: 
 export const MAX_RULES = 16_000;
 /** The first WebACP with `_webacp/workspace/setup`. */
 export const RULES_SINCE = '0.3.13';
-
-/** Which text this browser last gave a computer: its length and an FNV-1a hash (not a secret). */
-const fingerprint = (text: string) => {
-	let h = 0x811c9dc5;
-	for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-	return `${text.length}.${(h >>> 0).toString(36)}`;
-};
 
 /**
  * Give the computer the app's domain instructions as the rules of the app's folder

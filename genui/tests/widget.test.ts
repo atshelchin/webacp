@@ -7,6 +7,7 @@ import { getComponent } from '../src/core/registry.ts';
 import { getGuide, guideTopics } from '../src/core/guides.ts';
 import { VENDOR_LIBS } from '../src/vendor/index.ts';
 import { allowDomains, allowTestOrigins, checkExternal, isDomainAllowed, isWidgetOrigin, listAllowedDomains, onAllowedDomainsChange, revokeDomain, useWidgetPrefs } from '../src/widget/consent.ts';
+import { STALE_MS, createFuse } from '../src/widget/fuse.ts';
 import { WIDGET_LIMITS, checkPayload, clampHeight, floodGuard, parseFrameMessage, rateLimiter } from '../src/widget/messages.ts';
 import { ORIGIN_RE, narrowingPolicy, widgetPolicy } from '../src/widget/policy.ts';
 import { scanUrls } from '../src/widget/scan.ts';
@@ -243,5 +244,80 @@ describe('components and guide', () => {
 	test('theme colors mix in hex (three.js needs plain colors)', () => {
 		expect(mixColor('#ffffff', '#000000', 0.5)).toBe('#808080');
 		expect(mixColor('var(--x)', '#000', 0.1)).toContain('color-mix');
+	});
+});
+
+describe('a widget that stopped its page does not start by itself (fuse.ts)', () => {
+	const LOOP = '<script>for (;;) {}</script>';
+	/** One browser: its storage and its clock; `page(tab)` loads the app in a tab. */
+	function browser() {
+		const kept = new Map<string, string>();
+		const prefs = { getPref: (k: string) => kept.get(k) ?? null, setPref: (k: string, v: string | null) => void (v === null ? kept.delete(k) : kept.set(k, v)) };
+		const b = { now: 1_000_000, kept, page: (tab: string) => createFuse(prefs, tab, () => b.now) };
+		return b;
+	}
+
+	test('the page froze: after a reload, and in a new tab later, it waits; other widgets do not', () => {
+		const b = browser();
+		b.page('one').run(LOOP); // and nothing more: the page never gets to run a line again
+		expect(b.page('one').blown(LOOP)).toBe(true);
+		expect(b.page('one').blown('<p>fine</p>')).toBe(false);
+		b.now += STALE_MS;
+		expect(b.page('two').blown(LOOP)).toBe(true);
+	});
+
+	test('a page that was left or hidden, and a widget that ended, leave nothing', () => {
+		const b = browser();
+		const page = b.page('one');
+		page.run(LOOP);
+		page.lift();
+		expect(b.kept.size).toBe(0);
+		page.mark(); // shown again
+		expect(b.page('one').blown(LOOP)).toBe(true);
+		page.lift();
+		const other = b.page('one');
+		other.run('<p>a</p>').end();
+		expect(b.kept.size).toBe(0);
+	});
+
+	test('running well in another tab, or twice in this page, is no reason to wait', () => {
+		const b = browser();
+		const page = b.page('one');
+		const first = page.run('<p>a</p>');
+		expect(page.blown('<p>a</p>')).toBe(false);
+		const second = page.run('<p>a</p>');
+		first.end();
+		b.now += STALE_MS * 5;
+		second.beat();
+		b.now += STALE_MS - 1;
+		expect(b.page('two').blown('<p>a</p>')).toBe(false);
+		second.end();
+		second.beat(); // a late answer brings nothing back
+		expect(b.kept.size).toBe(0);
+	});
+
+	test('a widget that was stopped because it hung keeps its mark until it ran well', () => {
+		const b = browser();
+		const page = b.page('one');
+		page.run(LOOP).end(true);
+		expect(page.blown(LOOP)).toBe(true);
+		page.lift();
+		expect(b.page('one').blown(LOOP)).toBe(true);
+		page.run(LOOP).end();
+		expect(page.blown(LOOP)).toBe(false);
+	});
+
+	test('storage that holds something else, or a great many marks, does no harm', () => {
+		const b = browser();
+		for (const bad of ['[]', 'null', '7', '{', '{"x":null}']) {
+			b.kept.set('running', bad);
+			expect(b.page('one').blown(LOOP)).toBe(false);
+			b.page('one').run(LOOP).end();
+		}
+		b.kept.clear();
+		for (let i = 0; i < 80; i++) (b.now++, b.page('one').run(`<p>${i}</p>`));
+		expect(Object.keys(JSON.parse(b.kept.get('running')!)).length).toBe(50);
+		expect(b.page('one').blown('<p>79</p>')).toBe(true);
+		expect(b.page('one').blown('<p>0</p>')).toBe(false);
 	});
 });

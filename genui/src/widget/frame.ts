@@ -72,6 +72,8 @@ export interface FrameOptions {
 	onReady(): void;
 	/** The widget's HTML is in place (its synchronous scripts ran). */
 	onLoaded(): void;
+	/** It answered the heartbeat. */
+	onAnswer?(): void;
 	onHeight(h: number): void;
 	onSet(value: Json): void;
 	/** genui.send that passed the gesture and rate checks. */
@@ -143,7 +145,8 @@ export function createFrame(o: FrameOptions): WidgetFrame {
 	};
 	// Heartbeat while the page is visible: a frame whose script never yields stops answering.
 	// (In Chrome all sandboxed frames of a tab share one process, so such a script also
-	// starves the other widgets; the page itself keeps running.)
+	// starves the other widgets; the page itself keeps running. Firefox and Safari run the
+	// frame in the page's process: there the page stops too, and ./fuse.ts remembers it.)
 	let waiting = 0;
 	const heartbeat = setInterval(() => {
 		if (!ready || document.hidden) return;
@@ -198,6 +201,7 @@ export function createFrame(o: FrameOptions): WidgetFrame {
 				clearTimeout(pinged);
 				pinged = undefined;
 				waiting = 0;
+				o.onAnswer?.();
 				return;
 			case 'resize':
 				height = clampHeight(m.h);

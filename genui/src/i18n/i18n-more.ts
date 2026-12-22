@@ -433,6 +433,7 @@ const more = {
 	widgetStarting: 'Starting the widget…',
 	widgetOff: 'Interactive widgets are turned off in this app.',
 	widgetPaused: 'Paused to save memory.',
+	widgetHeld: 'This widget stopped responding the last time it ran, so it waits for you.',
 	widgetRun: 'Run',
 	widgetDeclined: 'You chose not to run this widget.',
 	widgetReview: 'Review',

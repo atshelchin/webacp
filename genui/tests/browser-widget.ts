@@ -849,6 +849,30 @@ if (FULL) {
 	});
 }
 
+test('a widget that stopped its page the last time waits for a click, says why, and runs again', async () => {
+	const html = '<script>genui.set(7)</script><p>held</p>';
+	const first = await probe(html);
+	const mine = () => JSON.parse(localStorage.getItem('genui:widgets:running') ?? '{}') as Record<string, { at: number; tab: string }>;
+	const name = Object.keys(mine()).find((k) => k.startsWith(`${html.length}.`))!;
+	assert(name, `marked while it runs: ${JSON.stringify(mine())}`);
+	const left = mine()[name];
+	equal(left.tab, sessionStorage.getItem('genui:tab'), 'the tab in the mark');
+	dispatchEvent(new PageTransitionEvent('pagehide'));
+	equal(mine()[name], undefined, 'the mark after the page is left');
+	first.t.done();
+	// What a page that froze leaves behind: its mark.
+	localStorage.setItem('genui:widgets:running', JSON.stringify({ [name]: left }));
+	const t = mount(doc([widget(html)]));
+	t.el.scrollIntoView();
+	await until(() => stateOf(t) === 'suspended', 'the widget waits');
+	assert(!iframeOf(t), 'no frame was made');
+	assert(t.$('w').textContent!.includes('stopped responding the last time'), t.$('w').textContent!);
+	t.$('w').querySelector<HTMLButtonElement>('.g-widget-note button')!.click();
+	await until(() => out(t) === 7, 'it runs after the click', 10_000);
+	t.done();
+	equal(mine()[name], undefined, 'the mark after it ended');
+});
+
 // Last: a script that never yields keeps the sandbox process of this tab busy for good.
 test('runaway widget: the page keeps running; other widgets in this tab are starved (measured residual)', async () => {
 	const { t } = await probe('<script>genui.set(1); setTimeout(function () { for (;;) {} }, 50);</script>');

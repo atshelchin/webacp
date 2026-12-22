@@ -715,6 +715,7 @@ export const zh: Strings = {
 	widgetStarting: '正在启动 widget…',
 	widgetOff: '本应用关闭了交互式 widget。',
 	widgetPaused: '为节省内存已暂停。',
+	widgetHeld: '这个 widget 上次运行时停止了响应，所以这次等你来启动。',
 	widgetRun: '运行',
 	widgetDeclined: '你选择了不运行这个 widget。',
 	widgetReview: '重新查看',

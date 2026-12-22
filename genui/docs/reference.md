@@ -301,6 +301,7 @@ agent 不能自己注册能力，只能在 `call` 动作里点名；动作在人
 | localStorage `genui:<scope>:chat.*` | 对话列表、标题缓存、页面工具开关、声音、关页通知是否开启等聊天偏好 |
 | localStorage `genui:<scope>:widget.allowedOrigins` | widget 外部域名的“总是允许” |
 | localStorage `genui:<app.id>:*` | 外观、语言、会员状态缓存（不按钱包分） |
+| localStorage `genui:widgets:running`、sessionStorage `genui:tab` | 正在运行的 widget（代码的长度和哈希、最近一次应答的时间、标签页的随机名字）；页面卡死后留下的那个不再自己运行（`src/widget/fuse.ts`） |
 | localStorage `genui:app-config:<path>` | 上次加载的 `app.json`（首屏不等网络） |
 | localStorage `genui:sub3:…` | sub3 会话与授权 |
 | localStorage `genui:boot` | 外观（首屏前由 `boot.js` 读取） |
@@ -552,7 +553,7 @@ src/
   scan/                        二维码与 Lumen Code：scan.ts（扫码能力入口）、扫码器（对话框、摄像头、静态图识别、worker）、qr.ts（二维码编码器）
   lumen/                       Lumen Code（上游 JS 原样 + 自己的封装）
   browser-key.ts  program-secret.ts   浏览器密钥、程序密钥字符串（WebACP 线路层：配对、签名、加密、连接，在共用的 ../clients/ts/）
-  signal.ts  storage.ts        各层共用的基础：signal / computed / effect；IndexedDB 与 localStorage
+  signal.ts  storage.ts  fingerprint.ts   各层共用的基础：signal / computed / effect；IndexedDB 与 localStorage；文本的短名
 headless/                      程序密钥的客户端库（client.ts）和命令行（cli.ts）；不进应用的包，src/ 不引用它
 tests/                         单元测试、浏览器测试页、运行脚本、假 relay / 假 sub3、夹具
 tools/                         评测与调试工具（silero、vad-eval）
@@ -611,7 +612,7 @@ docs/                          本文的几篇参考（app-config、security、p
 | --- | --- | --- |
 | 协议校验、补丁原子性、表达式、calc、差量、限制 | 单元测试 | — |
 | 组件渲染、富文本、图形、码、懒加载、CSP 下的 Mermaid | 真实无头 Chrome（`test:browser`） | 只有 Chrome |
-| widget 沙箱隔离与加固 | 真实无头 Chrome + 本地网络探针（`browser-widget-run.ts`） | 只有 Chrome |
+| widget 沙箱隔离与加固 | 真实无头 Chrome + 本地网络探针（`browser-widget-run.ts`） | 自动只跑 Chrome；WebKit 和 Firefox 在 2026-12-22 手工跑过同一矩阵（`security.md` 第 8 节） |
 | 聊天引擎（配对、加密、会话、排队、记录重建、多终端、账号、吊销、生命周期） | 单元测试 + e2e，对手是 `tests/fake-relay.ts` 的假 relay 和假设备 | 假设备按作者对 WebACP 协议的理解编写 |
 | sub3 登录、方案、结账、门槛 | 单元测试 + e2e，对手是 `tests/fake-sub3.ts`（真实 EdDSA 令牌） | 不涉及钱包、链和资金 |
 | 语音录制、朗读高亮、真实指针交互 | 真实 Chrome 的假摄像头 / 假麦克风 / 生成的音频 | — |
@@ -629,7 +630,11 @@ docs/                          本文的几篇参考（app-config、security、p
 - 真实的 WebACP 0.8.0 / 0.9.0 设备：语音消息存成文件后 agent 的转写、目标方法的 -32601、`_webacp/update` 到 0.9.0、`workspace/setup` 的规矩怎样到达 agent、0.9 的分段读文件和对存着密钥的文件的拒绝（假设备按协议文本和源码模拟，见第 13.2 节）；
 - 多个终端连同一 agent、设备端队列、设备保存标题、带词时间的朗读——0.11.0 起设备提供（第 13.3 节），没有和真实设备连起来测过；
 - 真实麦克风、摄像头、手机；真实语音引擎的词时间精度；声音质量（没有人耳评估）；
-- Safari、Firefox、iOS、Android（所有浏览器测试只用 Chrome；需要 WebCrypto 的 Ed25519 与 X25519、`CSS.highlights` 等）；
+- Android；桌面版 Safari 这个应用本身；真 iPhone。自动测试只用 Chrome。2026-12-22 用现有测试的副本手工跑过一遍别的引擎（一次性，不在测试里）：
+  - Playwright 的 WebKit 27.2 和 Firefox 159：组件页、落地页（各 322 项）、e2e（Firefox 53/53；WebKit 46/47，差的是没有假麦克风的语音消息）；
+  - Firefox 155 应用本身：死循环的 widget 和重新打开；
+  - iOS 26.2 模拟器里的 Safari：Readback 对着脚本 agent 从配对到答卡片、每个面板、刷新后恢复；
+  - 没有试：这些浏览器里的通话、麦克风、摄像头、扫码、推送通知；
 - 屏幕到摄像头的 Lumen Code 实际传输与速率；
 - 在真实静态托管上部署（`preview` 只模拟）；
 - `tests/perf-thread.ts` 的数字（本文未收录）；
@@ -746,7 +751,7 @@ docs/                          本文的几篇参考（app-config、security、p
 - **关页通知**（第 5.7 节）：关闭时这个人的其他电脑要等推送服务回答“已失效”才删除订阅；iOS 要先添加到主屏幕，manifest 的图标是 `brand.logo`（SVG 时 iOS 不用它）；通知的图标是浏览器默认的。
 - **e2e 曾有两步偶发失败**：2026-12-15 上午连跑四次，一次 53 步全过，另外三次各有一步失败（两次是 `agent.relays: … Settings offers both`，一次是 `0.4 terminals: … joins the same agent`，后者报 `attaches: 2`）。第一步的原因已确认并修掉：设置对话框里单独加载的“程序”一节在对话框出现之后才冒出来（慢网络下晚 200–400 毫秒），把下面的内容推下去约 70 像素，“高级”正好被挤走；真实用户也会碰到。现在对话框等这些部分到齐再出现（最多等 400 毫秒，`src/chat-ui/settings.ts`），实测出现之后内容不再跳动。修完后 e2e 连跑三次都是 53 步全过，`test:browser` 通过。`attaches: 2` 那一次没有再出现，原因没有查到。
 - **jsQR version 23**（第 7.4 节）：构建已通过 `scripts/build.ts` 的 `jsqrFix` 插件（及 `web/vite.config.ts`）修补。
-- **Safari / Firefox / 移动端未测**：widget 宿主依赖 Chrome 对不透明 origin 中 `'self'` 的匹配；资源提示防护只在 Chrome 中测量；需要 WebCrypto Ed25519 / X25519。
+- **Safari / Firefox 没有自动测试**：手工试过什么见第 12 节“未验证”。Safari 里画 Mermaid 图时控制台会报很多条 `style-src-attr` 被拒（它在离屏文档里也执行这条策略）；图的颜色、字体、尺寸和不带策略时逐个元素比过，相同。
 - **配对校验码**只是一行提示，没有“不一致”按钮（不一致时用设置里的“忘记这台电脑”）。
 - **遗留**：`$message` / `$start` 事件名仍保留在协议里，但聊天页不再发送（输入框的文字直接作为提示发出）。
 - **开发服务器的 `/app/` 没有 CSP**：Bun 的热更新往页面里插入一段内联脚本，并用 `blob:` 脚本应用更新，应用的 CSP（`script-src 'self'`）都会拒绝；关掉热更新（`development: { hmr: false }`）时 Bun 只提供同源的块，可以加上同样的策略，但开发时就没有热更新了。要在 CSP 下检查用 `bun scripts/preview.ts`。

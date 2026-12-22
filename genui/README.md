@@ -76,7 +76,9 @@ one; see `hero.play` in the [config reference](docs/app-config.md) (in Chinese).
   behind the agent reads the conversation, as it always does.
 - **The default relay is `relay.webacp.dev`.** Each computer has a free week there, then its owner needs a membership.
   You can [run your own relay](../docs/SELF-HOSTING.md) instead.
-- **The automated tests run in Chrome only.** Nothing checks Safari or Firefox yet.
+- **The automated tests run in Chrome only.** Safari's engine and Firefox were tried by hand (2026-12-22), Safari on
+  iOS in the simulator: pairing, answering cards and the sandbox work. Calls, the microphone and the camera are not
+  tried there. In Safari and Firefox a widget with an endless loop freezes the page; the next time, it waits for you.
 
 ## Working on GenUI
 

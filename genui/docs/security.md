@@ -138,16 +138,17 @@ agent 写的 HTML/CSS/JS 只在 `widget` 组件里运行（`model` 组件也运�
 - 需要密钥的业务操作写成能力（`capabilities`），密钥留在服务器上。
 - 应用包（`agent.package`）同样是公开的静态文件；页面把它原样写进人的电脑上应用文件夹的 `package/`（只写文本，只写那个文件夹，由 WebACP 的 `workspace/write` 把关）。包里的脚本只是文本：agent 要运行它，仍然要经过权限请求。包的内容等同于给 agent 的说明，由应用的发布者负责。
 - agent 的工作目录在人的电脑上，由 WebACP 管理；页面只读取应用文件夹里自己写的清单（`package/MANIFEST.json`）和人点开的文件，此外只显示 agent 和设备选择发送的内容。
-- 本地存储里有：配对记录（含不可导出的私钥句柄）、sub3 会话令牌与授权、对话副本、偏好、关页通知的签名密钥（开启过时）。清除站点数据会删掉它们；进度等长期数据应由 agent 写在应用目录里。
+- 本地存储里有：配对记录（含不可导出的私钥句柄）、sub3 会话令牌与授权、对话副本、偏好、关页通知的签名密钥（开启过时）、正在运行的 widget 的记号（代码的长度和哈希，不是代码）。清除站点数据会删掉它们；进度等长期数据应由 agent 写在应用目录里。
 
 ## 8. 已知的残余风险
 
 | 风险 | 说明 | 依据 |
 | --- | --- | --- |
-| 失控的 widget 拖慢同一标签页的其他 widget | 页面本身继续运行（框架在别的进程），但同一标签页的沙箱进程被占满，下一个 widget 可能启动不了；新开标签页可恢复 | `tests/browser-widget.ts` “runaway widget” |
+| 失控的 widget 拖慢同一标签页的其他 widget（Chrome） | 页面本身继续运行（框架在别的进程），但同一标签页的沙箱进程被占满，下一个 widget 可能启动不了；新开标签页可恢复 | `tests/browser-widget.ts` “runaway widget” |
+| 死循环的 widget 卡住整个页面（Safari、Firefox） | 那里框架和页面在同一个进程，页面的代码停不了它，这个标签页只能关掉。再打开时它不会自己运行：运行中的 widget 在 localStorage 里有记号，正常结束、离开或隐藏页面时去掉；留着记号的那个等人点“运行”（`src/widget/fuse.ts`）。管不到的：第一次卡住；页面在后台时才开始的死循环；浏览器自己崩溃时，当时在运行的 widget 也会等人点一下 | `tests/widget.test.ts` “stopped its page”、`tests/browser-widget.ts` “waits for a click”；2026-12-22 在 Firefox 155 和 WebKit 27.2 里实际卡死再打开过 |
 | 已批准的外部 origin 可以收到数据 | 批准后 widget 能从该 origin 加载资源，URL 查询串里可以带任何数据 | `src/widget/policy.ts` 的设计 |
 | 沙箱内的界面可以仿冒 | widget 能画出任何样子（包括像输入框的东西）；沙箱不阻止社会工程 | — |
-| 资源提示与锚点预连接的防护是我们自己的 JavaScript | 不是浏览器强制；只在 Chrome 中测量过 | `src/widget/widget-host.ts` 注释、`tests/browser-widget-run.ts` |
+| 资源提示与锚点预连接的防护是我们自己的 JavaScript | 不是浏览器强制；自动测试只在 Chrome 中跑，WebKit 和 Firefox 手工测过一次（见下） | `src/widget/widget-host.ts` 注释、`tests/browser-widget-run.ts` |
 | 别的网站嵌入 `widget.html` | 引导脚本不启动（见第 4 节）；`frame-ancestors 'self'` 只在主机发送构建写的 `_headers` 时生效 | `tests/browser-widget.ts` “embedding”、`src/app/csp.ts` `hostHeaders` |
 | WebRTC 删除依赖属性可配置 | 不可配置时保留（注释说明此时依靠 CSP 与父页面的 `frame-src`） | `src/widget/widget-host.ts` |
 | `style-src-elem 'unsafe-inline'` | 为 Mermaid 的 `<style>` 元素保留；脚本仍只有 `'self'` | `src/app/csp.ts` |
@@ -155,4 +156,10 @@ agent 写的 HTML/CSS/JS 只在 `widget` 组件里运行（`model` 组件也运�
 | 客户端门槛可被绕过 | 见第 6 节 | `../clients/ts/sub3.ts` 注释 |
 | 程序密钥字符串泄露 | 等于在那台电脑上运行 agent 的权力，直到到期或吊销；页面的 XSS 也能在人点“生成”时拿到它 | 第 5 节；`docs/programs.md` 第 8 节 |
 
-**未测**：上述 widget 加固只在无头 Chrome 中测量过；Safari、Firefox 的行为（例如不透明 origin 中 `'self'` 的匹配、预连接是否受 CSP 约束）没有测过。
+**Safari 和 Firefox**：自动测试只在无头 Chrome 中跑。2026-12-22 用同一套逃逸矩阵（本地“外部”服务器、TCP/UDP 监听器、每种资源提示一个端口）手工跑过 Playwright 的 WebKit 27.2 和 Firefox 159：除了已批准的脚本和样式，没有请求、连接或 STUN 包离开框架。和 Chrome 不同的三处，都不泄露数据：
+
+- 死循环会卡住整个页面（上表）。
+- widget 想把自己的框架导航到别的网站时，`frame-src` 拦下它（对方服务器没有收到请求），但框架留在原处继续运行，不会像在 Chrome 里那样被停止。
+- Firefox 里 `window.open` 抛出异常，而不是返回 `null`。
+
+没有测过：桌面版 Safari 这个应用本身、真 iPhone。
