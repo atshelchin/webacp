@@ -659,8 +659,9 @@ agent 提到文件的写法五花八门，实际多是反引号里的相对路�
 
 agent 和文件做出来的、要跑或要渲染的东西，都不在 webacp.dev 上显示，而在另一个源 `preview.webacp.dev`（仓库根目录 `preview/`，一个只有静态文件的 Worker）。浏览器按"协议 + 主机 + 端口"区分来源，那里的页面拿不到 webacp.dev 的钥匙、登录和连接。
 
-- **网页和 SVG**（`/p/`）：查看页把 `preview.webacp.dev/p/` 放进框里（不加 `sandbox` 属性：Safari 下带 sandbox 属性的框不经过 service worker）。外壳页准备好后，查看页交给它一个 MessagePort。外壳页的 service worker 回答 `/p/raw/<token>/<路径>`，每个字节都经这个端口向查看页要；查看页只读那个网页所在目录及其子目录里的文件（`inFolder`），电脑再按共享目录和敏感文件名单把关。每个回答都带 CSP `sandbox allow-same-origin; default-src 'none'; script-src 'none'; form-action 'none'…`，只许 `webacp.dev` 嵌入：不跑脚本，不提交表单，不从别的网站加载任何东西。策略管不住的，外壳页在交出网页之前去掉：`<meta http-equiv>`（跳转）、预连接和预取、`srcdoc`（框里自带的文档不经过 service worker），指向别的网站的链接改成新窗口打开（沙箱不许开新窗口，等于点不动）。网页最大 8 MiB。查看页可以切换到源码。
+- **网页和 SVG**（`/p/`）：查看页把 `preview.webacp.dev/p/` 放进框里（不加 `sandbox` 属性：Safari 下带 sandbox 属性的框不经过 service worker）。外壳页准备好后，查看页交给它一个 MessagePort。外壳页的 service worker 回答 `/p/raw/<token>/<路径>`，每个字节都经这个端口向查看页要；查看页只读那个网页所在目录及其子目录里的文件（`inFolder`），电脑再按共享目录和敏感文件名单把关。每个回答都带 CSP `sandbox allow-same-origin; default-src 'none'; script-src 'none'; form-action 'none'…`，只许 `webacp.dev` 嵌入：不跑脚本，不提交表单，不从别的网站加载任何东西。外壳页里的框另带 `sandbox="allow-same-origin"`；Safari 不把不许跑脚本的框交给 service worker，外壳页发现没人来要文件时，改用多一个 `allow-scripts` 的框（脚本仍被上面的 CSP 拦住）。Safari 里在网页之间点链接也不经过 service worker，外壳页把原来的网页放回来并说明。策略管不住的，外壳页在交出网页之前去掉：`<meta http-equiv>`（跳转）、预连接和预取、`srcdoc`（框里自带的文档不经过 service worker），指向别的网站或目录之外的链接改成新窗口打开（沙箱不许开新窗口，等于点不动）；链接按网页自己被提供的地址解析。网页最大 8 MiB。查看页可以切换到源码。
 - **演示页的小部件**（`/w/`）：框指向 `preview.webacp.dev/w/`，`sandbox="allow-scripts allow-forms"`，没有 `allow-same-origin`，所以小部件没有自己的源：碰不到任何页面、存储和 cookie，也碰不到 `/p/` 的外壳页。宿主页收到演示页发来的小部件文档后写在自己上面，用的是 `/w/` 自己的策略（脚本随便跑，只许 `webacp.dev` 嵌入），不再继承演示页的。
+- **每个路径只有一条 CSP**：浏览器执行收到的每一条，`/*` 里再写一条 `frame-ancestors 'none'` 就谁也嵌不了（2026-12-16 加上那条之后就是这样，12-22 在线上实测：小部件、网页和 3D 都被拦下）。`preview/build.mjs` 逐个文件检查，不是正好一条就不构建。
 - **函数图**：function-plot 自己会把公式编译成 JavaScript（`new Function`），公式又来自 agent。改由 `web/src/lib/demo/render/formula.ts` 自己读公式、逐节点求值（和 function-plot 同样的数学：普通数，隐函数用区间运算），只认数字、名字、四则、乘方、括号和函数调用。单元测试拿它和 function-plot 的结果逐个对比。
 - 于是演示页也只跑本站的脚本（17.3）。
 

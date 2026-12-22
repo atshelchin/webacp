@@ -52,23 +52,22 @@ fs.rmSync(path.join(dist, 'forma/host.js'), { force: true });
 
 const ancestors = parents.join(' ');
 const common = "object-src 'none'; base-uri 'none'";
+const locked = `default-src 'none'; frame-ancestors 'none'; ${common}`;
+// Each response must get exactly one Content-Security-Policy, so `/*` carries none (as in web/scripts/headers.mjs):
+// browsers enforce every policy they get, and with a second one saying `frame-ancestors 'none'` webacp.dev could frame
+// nothing here: no widget, no page, no 3D model.
 const headers = `# Written by preview/build.mjs.
 /*
-  Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; ${common}
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
 
 /
   Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; ${common}
-  X-Content-Type-Options: nosniff
-  Referrer-Policy: no-referrer
 
 # The shell around a page from the person's computer: only its own script, frames from this site (the page itself,
 # served by the service worker, script-free).
 /p/*
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self'; worker-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors ${ancestors}; ${common}
-  X-Content-Type-Options: nosniff
-  Referrer-Policy: no-referrer
   Cache-Control: no-cache
 
 # A widget: an agent's HTML and JavaScript, in a frame sandboxed both by the embedder and by HTTP CSP
@@ -76,20 +75,26 @@ const headers = `# Written by preview/build.mjs.
 # only webacp.dev may frame it.
 /w/*
   Content-Security-Policy: sandbox allow-scripts allow-forms; default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; object-src 'none'; frame-ancestors ${ancestors}
-  X-Content-Type-Options: nosniff
-  Referrer-Policy: no-referrer
   Cache-Control: no-cache
 
 # Sandboxed Forma-3D runner: loads forma-3d JS/WASM from jsDelivr inside an opaque origin so no CDN code runs on webacp.dev.
 /forma/*
   Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src '${formaHash}' ${formaCdn} 'wasm-unsafe-eval'; connect-src ${formaCdn}; frame-ancestors ${ancestors}; ${common}
-  X-Content-Type-Options: nosniff
-  Referrer-Policy: no-referrer
   Cache-Control: no-cache
 
 /config.js
+  Content-Security-Policy: ${locked}
   Cache-Control: no-cache
-  X-Content-Type-Options: nosniff
+
+/404
+  Content-Security-Policy: ${locked}
 `;
+const withPolicy = [...headers.matchAll(/^(\/\S*)\n(?: .*\n)*? {2}Content-Security-Policy:/gm)].map((m) => m[1]);
+for (const file of fs.readdirSync(dist, { recursive: true, withFileTypes: true }).filter((f) => f.isFile())) {
+	// As it is served: a page without its file name.
+	const at = `/${path.relative(dist, path.join(file.parentPath, file.name)).split(path.sep).join('/')}`.replace(/(index)?\.html$/, '');
+	const rules = withPolicy.filter((r) => (r.endsWith('*') ? at.startsWith(r.slice(0, -1)) : at === r));
+	if (rules.length !== 1) throw new Error(`${at} gets ${rules.length} policies (${rules.join(' ') || 'none'}), not one`);
+}
 fs.writeFileSync(path.join(dist, '_headers'), headers);
 console.log(`preview/dist for ${ancestors}`);

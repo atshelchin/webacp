@@ -10,6 +10,7 @@
 	var port = null;
 	var asked = new Map();
 	var nextId = 1;
+	var served = false; // the worker asked for something since the frame's last load
 	var pages = new Map(); // path → cleaned page: { name, mime, size, modified, bytes }
 	var MAX_PAGES = 32;
 	var MAX_PAGE = 8 << 20;
@@ -47,7 +48,7 @@
 			at += part.bytes.byteLength;
 		}
 		var text = await new Blob(parts).text();
-		var cleaned = cleaner.clean(text, first.mime, '/p/raw/' + tok + '/');
+		var cleaned = cleaner.clean(text, first.mime, '/p/raw/' + tok + '/', path);
 		// XML that does not parse: its source, as text (the browser would act on the part before the error).
 		var mime = cleaned === null ? 'text/plain' : first.mime;
 		var bytes = new TextEncoder().encode(cleaned === null ? text : cleaned);
@@ -62,6 +63,7 @@
 	/** What the service worker asks: a part of a file, by token and path. Web pages, SVG and other XML come cleaned. */
 	async function answer(ask) {
 		if (ask.tok !== tok || !port) return { unknown: true };
+		served = true;
 		var path = ask.path;
 		var cleaned = pages.get(path);
 		if (!cleaned) {
@@ -117,6 +119,26 @@
 		});
 	}
 
+	/** The page in a frame. Safari does not ask the service worker for a frame that may run no scripts: the request
+	 * goes to the network, and nothing shows. Then, and only then, the attribute allows them; they still do not run,
+	 * since the worker serves every file with a policy that has the stricter sandbox and `script-src 'none'`. A link
+	 * followed in such a page misses the worker too, and Safari does not tell which: the page comes back, and says so. */
+	function show(name, strict) {
+		var frame = document.createElement('iframe');
+		var shown = false;
+		frame.title = name;
+		frame.setAttribute('sandbox', strict ? 'allow-same-origin' : 'allow-same-origin allow-scripts');
+		frame.onload = function () {
+			if (served) return (served = false), (shown = true);
+			frame.remove();
+			if (shown) say('This browser cannot follow a link from page to page here. Open the other page from its folder.');
+			else if (!strict) return say('This browser cannot show web pages here.');
+			show(name, false);
+		};
+		frame.src = '/p/raw/' + tok + '/' + encodeURIComponent(name);
+		document.body.appendChild(frame);
+	}
+
 	// The page of webacp.dev that framed this one: it sends the port, once.
 	addEventListener('message', function start(event) {
 		var data = event.data;
@@ -133,11 +155,7 @@
 		ready().then(
 			function () {
 				say('');
-				var frame = document.createElement('iframe');
-				frame.title = data.name;
-				frame.setAttribute('sandbox', 'allow-same-origin');
-				frame.src = '/p/raw/' + tok + '/' + encodeURIComponent(data.name);
-				document.body.appendChild(frame);
+				show(data.name, true);
 			},
 			function (e) {
 				say('This browser cannot show web pages here: ' + ((e && e.message) || e));

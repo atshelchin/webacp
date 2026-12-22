@@ -45,8 +45,19 @@ self.webacpClean = (function () {
 	}
 
 	/** `text` cleaned; null when it is XML that does not parse (the browser would still show, and act on, the part
-	 * before the error: the caller serves the source as plain text instead). */
-	function clean(text, mime, scopePrefix) {
+	 * before the error: the caller serves the source as plain text instead). `scope`: where the page's folder is
+	 * served (`/p/raw/<token>/`), and `path`: the page in it. Its links are read from there, as the browser will. */
+	function clean(text, mime, scope, path) {
+		var inFolder = (scope || '/') + String(path || '').split('/').map(encodeURIComponent).join('/');
+		/** Where a link of the page leads: null when nowhere, false when out of its folder. */
+		function leads(address) {
+			try {
+				var to = new URL(address, new URL(inFolder, location.href));
+				return to.origin === location.origin && to.pathname.indexOf(scope || '/') === 0;
+			} catch (e) {
+				return null;
+			}
+		}
 		var type = essence(mime);
 		var parser = new DOMParser();
 		if (type !== 'text/html') {
@@ -81,30 +92,16 @@ self.webacpClean = (function () {
 			if (el.namespaceURI === MATHML) el.removeAttribute('href'); // a link in some browsers
 		});
 		doc.querySelectorAll('iframe[src]').forEach(function (el) {
-			var to;
-			try {
-				to = new URL(el.getAttribute('src'), location.href);
-			} catch (e) {
-				return el.removeAttribute('src');
-			}
-			if (to.origin !== location.origin || (scopePrefix && to.pathname.indexOf(scopePrefix) !== 0)) {
-				el.removeAttribute('src');
-			}
+			if (!leads(el.getAttribute('src'))) el.removeAttribute('src');
 		});
 		doc.querySelectorAll('a, area').forEach(function (el) {
 			// An SVG link may take its address from xlink:href (which `a[href]` does not see) or from an animation:
 			// it always opens a new window. An HTML link does when it leaves this site (or its preview folder).
 			if (el.namespaceURI === SVG) return el.setAttribute('target', '_blank');
 			if (!el.hasAttribute('href')) return;
-			var to;
-			try {
-				to = new URL(el.getAttribute('href'), location.href);
-			} catch (e) {
-				return el.removeAttribute('href');
-			}
-			if (to.origin !== location.origin || (scopePrefix && to.pathname.indexOf(scopePrefix) !== 0)) {
-				el.setAttribute('target', '_blank');
-			}
+			var stays = leads(el.getAttribute('href'));
+			if (stays === null) el.removeAttribute('href');
+			else if (!stays) el.setAttribute('target', '_blank');
 		});
 		var doctype = doc.doctype ? '<!DOCTYPE ' + doc.doctype.name + '>\n' : '';
 		return doctype + doc.documentElement.outerHTML;

@@ -247,8 +247,8 @@ try {
 
 	// Secrets.
 	await viewer.goto(link('.env'));
-	await viewer.locator('main .bad').waitFor({ timeout: 20000 });
-	check(/passwords or keys/.test(await viewer.locator('main .bad').textContent()), 'a file with secrets is refused');
+	await viewer.locator('main .problem').waitFor({ timeout: 20000 });
+	check(/passwords or keys/.test(await viewer.locator('main .problem').textContent()), 'a file with secrets is refused');
 
 	// Another browser: no pairing, no sign-in.
 	const stranger = await (await browser.newContext()).newPage();
@@ -257,8 +257,8 @@ try {
 	await stranger.getByRole('button', { name: 'Sign in with your wallet' }).waitFor({ timeout: 20000 });
 	check(true, 'a browser that knows no computer is asked to sign in');
 	await stranger.goto(`${link('pixel.png')}&r=${encodeURIComponent('wss://relay.example')}`);
-	await stranger.locator('main .bad').waitFor({ timeout: 20000 });
-	check(/another relay/.test(await stranger.locator('main .bad').textContent()), 'a link naming a relay this browser does not use is not followed');
+	await stranger.locator('main .problem').waitFor({ timeout: 20000 });
+	check(/another relay/.test(await stranger.locator('main .problem').textContent()), 'a link naming a relay this browser does not use is not followed');
 
 	// Inside the demo, through its connection (the dev server's demo only: it gives tests `window.hub`).
 	if (!(await page.evaluate(() => !!window.hub))) throw 'skip';

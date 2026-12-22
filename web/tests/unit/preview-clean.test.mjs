@@ -33,7 +33,7 @@ after(async () => {
 
 /** What the service worker would serve for `text` of type `mime`: the cleaned text, or null when it is not a
  * page (served as it is) or is broken XML (served as plain text). */
-const served = (text, mime) => page.evaluate(([t, m]) => (self.webacpClean.isPage(m) ? self.webacpClean.clean(t, m) : t), [text, mime]);
+const served = (text, mime, scope, path) => page.evaluate(([t, m, s, p]) => (self.webacpClean.isPage(m) ? self.webacpClean.clean(t, m, s, p) : t), [text, mime, scope, path]);
 const REFRESH = '<meta http-equiv="refresh" content="0;url=https://evil.example/"/>';
 
 test('a meta refresh is taken out of every type shown as a document, not only text/html and SVG', async (t) => {
@@ -97,4 +97,20 @@ test('XML/SVG processing instructions (XSLT) and custom-prefix :href animations 
 	const out = await served(xslt, 'image/svg+xml');
 	assert.ok(out !== null);
 	assert.doesNotMatch(out, /xml-stylesheet|<set/);
+});
+
+test('links are read from where the page is served: its own folder opens in the frame, anything else does not', async (t) => {
+	if (!page) return t.skip('no Chrome');
+	const links = ['other.html', 'sub dir/a.html', '../up.html', '#here', '?q', '/p/raw/tok/docs/x.html', '../../../out.html', '/p/raw/another/x.html', '/p/', '//evil.example/', 'https://evil.example/', 'javascript:alert(1)'];
+	const out = await served(
+		`<!doctype html><body>${links.map((l) => `<a href="${l}">x</a>`).join('')}<iframe src="part.html"></iframe><iframe src="https://evil.example/"></iframe></body>`,
+		'text/html',
+		'/p/raw/tok/',
+		'docs/a page.html'
+	);
+	const got = await page.evaluate((html) => {
+		const doc = new DOMParser().parseFromString(html, 'text/html');
+		return { leave: [...doc.querySelectorAll('a')].filter((a) => a.target === '_blank').map((a) => a.getAttribute('href')), frames: [...doc.querySelectorAll('iframe')].map((f) => f.getAttribute('src')) };
+	}, out);
+	assert.deepEqual(got, { leave: links.slice(6), frames: ['part.html', null] });
 });
