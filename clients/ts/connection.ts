@@ -51,6 +51,8 @@ export class WebAcpConnection {
 	#ws: WebSocketLike;
 	#opts: ConnectionOptions;
 	#closed = false;
+	/** The socket is closed; what had arrived is still being read. Nothing more can be sent. */
+	#closing = false;
 	#pending = new Map<RpcId, Pending>();
 	/** The keys messages are sealed with: none while a handshake is due (sends wait for it). */
 	#session: E2eSession | null = null;
@@ -82,7 +84,12 @@ export class WebAcpConnection {
 			// Handled one at a time: e2e frames must be opened in order.
 			this.#recvChain = this.#recvChain.then(() => this.#receive(data)).catch(() => {});
 		};
-		this.#ws.onclose = (event) => this.#end(event.code, event.reason);
+		// In order too: opening a frame takes a moment, and what had arrived comes only once (after a drop
+		// the device sends again only what it had not sent yet, §3.7).
+		this.#ws.onclose = (event) => {
+			this.#closing = true;
+			this.#recvChain = this.#recvChain.then(() => this.#end(event.code, event.reason));
+		};
 	}
 
 	/** Whether messages are end-to-end encrypted right now. */
@@ -147,7 +154,7 @@ export class WebAcpConnection {
 			.then(async () => {
 				for (;;) {
 					await this.#ready;
-					if (this.#closed) return;
+					if (this.#closed || this.#closing) return; // the end rejects what waits for an answer
 					const session = this.#session;
 					if (!session) {
 						if (!this.#release) return; // no keys and none coming
@@ -155,7 +162,7 @@ export class WebAcpConnection {
 					}
 					const frame = await session.seal(text);
 					if (this.#session !== session) continue;
-					if (this.#closed) return;
+					if (this.#closed || this.#closing) return;
 					if (this.#ws.readyState !== 1) throw new Error('Socket is not open');
 					this.#ws.send(frame);
 					return;

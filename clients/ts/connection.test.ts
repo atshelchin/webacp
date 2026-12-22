@@ -179,6 +179,32 @@ describe('the end', () => {
 		expect(log.statuses.filter(([s]) => s === 'closed').length).toBe(1);
 	});
 
+	test('the socket closing: what had arrived is read first, in order, then the end is told with its own code (§3.7)', async () => {
+		const { conn, socket, device, log, online } = await open();
+		await online();
+		let id: string | number = 0;
+		const answer = conn.request('session/prompt', {}, (n) => (id = n));
+		await until(() => socket.received.length === 1);
+		// The device has sent these and keeps no copy for a resume: nobody sends them again.
+		const say = (text: string) => device.seal(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { text } }));
+		const arrived = [await say('one'), await say('two'), await device.seal(JSON.stringify({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } }))];
+		for (const frame of arrived) socket.deliver(frame);
+		socket.readyState = 3;
+		socket.onclose?.({ code: 4006, reason: 'upgrade_required' });
+		// Sent meanwhile: it cannot go, and must not end the connection with a code of its own.
+		const late = conn.request('late').catch((e) => e);
+		expect(await answer).toEqual({ stopReason: 'end_turn' });
+		await until(() => log.statuses.at(-1)?.[0] === 'closed');
+		expect(log.notes).toEqual([['session/update', { text: 'one' }], ['session/update', { text: 'two' }]]);
+		expect(log.statuses.at(-1)).toEqual(['closed', { code: 4006, reason: 'upgrade_required' }]);
+		expect(await late).toMatchObject({ code: -32000 });
+		expect(conn.closed).toBe(true);
+		// Nothing after the end.
+		socket.deliver(await say('three'));
+		await Bun.sleep(10);
+		expect(log.notes.length).toBe(2);
+	});
+
 	test('closed by the page: reported before close() returns, with 1000', async () => {
 		const { conn, socket, log, online } = await open();
 		await online();
