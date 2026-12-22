@@ -104,6 +104,10 @@ export class Chat implements Host {
 	promptCaps = $state<{ image?: boolean; audio?: boolean; embeddedContext?: boolean }>({});
 	items = $state<Item[]>([]);
 	busy = $state(false);
+	/** The session whose connection dropped, until its agent is taken back: still this conversation. */
+	lost = $state('');
+	/** The connection dropped while the agent worked: its reply is not over, only cut. */
+	cut = $state(false);
 	/** Messages waiting for the agent to finish its turn. */
 	queued = $state<Queued[]>([]);
 	/** Real-time Silero-VAD voice call state on this conversation. */
@@ -196,7 +200,7 @@ export class Chat implements Host {
 
 	/** The conversation on screen (its agent may not be running yet). */
 	get conversation(): string {
-		return this.sessionId || this.restored?.sessionId || '';
+		return this.sessionId || this.lost || this.restored?.sessionId || '';
 	}
 
 	/** The kept conversation this one shows, before its agent is reopened. */

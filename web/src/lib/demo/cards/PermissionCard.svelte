@@ -6,9 +6,10 @@
 	import { fade, fold } from '../ui/motion.ts';
 	import type { Item } from '../chat/chat.svelte.ts';
 	import { RELOADED } from '../chat/keeping.svelte.ts';
-	import { orderedOptions } from '../chat/permissions.ts';
+	import { CLOSED, orderedOptions } from '../chat/permissions.ts';
 	type Permission = Extract<Item, { kind: 'permission' }>;
-	let { item, agent, onanswer }: { item: Permission; agent: string; onanswer: (optionId: string | null) => void } = $props();
+	/** `away`: the connection is gone for now; the question stays. */
+	let { item, agent, away = false, onanswer }: { item: Permission; agent: string; away?: boolean; onanswer: (optionId: string | null) => void } = $props();
 	const t = $derived(ui($lang).thread);
 	const tone = (kind: string | undefined) => ((kind ?? '').startsWith('reject') ? 'reject' : kind === 'allow_always' ? 'always' : 'allow');
 </script>
@@ -16,6 +17,10 @@
 {#if item.answer === RELOADED || item.answer === 'No answer (the page was reloaded)'}
 	<div class="answered expired" title={item.title}>
 		<Icon name="shield" size={13} /><span class="what demo-truncate">{item.title}</span><span class="note">{t.permReloaded}</span>
+	</div>
+{:else if item.answer === CLOSED}
+	<div class="answered expired" title={item.title}>
+		<Icon name="shield" size={13} /><span class="what demo-truncate">{item.title}</span><span class="note">{t.permClosed}</span>
 	</div>
 {:else if item.answer}
 	<div class="answered" title={item.title} in:fade>
@@ -27,7 +32,7 @@
 		<div class="title">{item.title}</div>
 		<div class="options">
 			{#each orderedOptions(item.options) as option, i (option.optionId)}
-				<button class={tone(option.kind)} onclick={() => onanswer(option.optionId)}>
+				<button class={tone(option.kind)} disabled={away} onclick={() => onanswer(option.optionId)}>
 					<kbd class="keys-only">{i + 1}</kbd>{permissionOptionLabel($lang, option.name, option.kind)}
 				</button>
 			{/each}
@@ -88,8 +93,12 @@
 		border-style: dashed;
 		border-color: var(--warn, var(--accent));
 	}
-	.options button:hover {
+	.options button:hover:not(:disabled) {
 		filter: brightness(0.95);
+	}
+	.options button:disabled {
+		opacity: 0.45;
+		cursor: default;
 	}
 	kbd {
 		font-family: var(--mono);

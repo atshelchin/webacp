@@ -162,6 +162,7 @@ test('the network goes in the middle of a reply: nothing is missing after, and t
 	await says(update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' }), true);
 	await drop();
 	assert.equal(chat.busy, false);
+	assert.deepEqual([chat.cut, chat.conversation], [true, 's1'], 'cut, not over; and still this conversation');
 	world.record[1].msg = text('Looking at the file.');
 	world.turn = { turn: 7, mine: false };
 	world.following = [text('It pays'), text(' twice.')];
@@ -171,7 +172,7 @@ test('the network goes in the middle of a reply: nothing is missing after, and t
 	assert.equal(chat.items[2].status, 'completed');
 	assert.deepEqual(chat.items.slice(0, 3).map((i) => i.id), before, 'nothing on screen starts over');
 	assert.equal(chat.sessionId, 's1');
-	assert.equal(chat.busy, true);
+	assert.deepEqual([chat.busy, chat.cut, chat.lost], [true, false, '']);
 	assert.ok(!world.calls.some(([m]) => m === '_webacp/resume'));
 	// A message written meanwhile waits for the end of that turn, then goes.
 	await chat.send('Then test it');
@@ -205,12 +206,16 @@ test('a permission the agent still waits for comes back as a card that can be an
 	const ask = { id: 0, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: 't9', title: 'rm x' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] } };
 	await socket().sealed({ jsonrpc: '2.0', ...ask });
 	await until(() => chat.waitingPermissions.length === 1);
+	const card = chat.waitingPermissions[0].id;
 	await drop();
+	// Nobody chose anything: the question stays, and a press meanwhile answers nothing.
+	chat.permissions.answer(chat.waitingPermissions[0], 'y');
+	assert.deepEqual(chat.waitingPermissions.map((i) => i.id), [card]);
 	world.turn = { turn: 3, mine: false };
 	world.following = [ask];
 	await back();
-	await until(() => chat.waitingPermissions.length === 1);
-	assert.equal(chat.items.filter((i) => i.kind === 'permission').length, 1, 'not beside the one it replaces');
+	await until(() => chat.phase === 'ready' && !chat.lost);
+	assert.deepEqual(chat.items.filter((i) => i.kind === 'permission').map((i) => [i.id, i.answer]), [[card, undefined]], 'the same card');
 	chat.permissions.answer(chat.waitingPermissions[0], 'y');
 	await until(() => socket().received.some((m) => m.id === 0 && m.result));
 	assert.deepEqual(socket().received.find((m) => m.id === 0).result, { outcome: { outcome: 'selected', optionId: 'y' } });
@@ -277,13 +282,63 @@ test('a session without a record: the part being said comes whole, once', async 
 	assert.deepEqual(reads(world), []);
 });
 
-test('a computer from before 0.11 is resumed as before', async (t) => {
-	const { chat, world, drop, back } = await demo(t, { features: [] });
+test('a permission that is not asked again (answered elsewhere, or too late) says so, not that the person chose', async (t) => {
+	const { chat, world, drop, back, socket } = await demo(t);
+	void chat.send('Delete it');
+	await until(() => world.prompts.size === 1);
+	await socket().sealed({ jsonrpc: '2.0', id: 0, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: 't9', title: 'rm x' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] } });
+	await until(() => chat.waitingPermissions.length === 1);
+	await drop();
+	await back();
+	await until(() => chat.phase === 'ready' && !chat.lost);
+	assert.deepEqual(chat.items.filter((i) => i.kind === 'permission').map((i) => i.answer), ['webacp:closed']);
+});
+
+for (const [ends, features] of [['joined', ['terminals']], ['gone', ['terminals']], ['resumed', []]]) {
+	test(`a message sent while the agent is being taken back waits for that, and goes once (${ends})`, async (t) => {
+		const { chat, world, drop, back } = await demo(t, { features });
+		void chat.send('Hello');
+		await until(() => world.prompts.size === 1);
+		await drop();
+		if (ends === 'gone') world.refuse = [-32002, 'No running agent holds it'];
+		if (ends === 'resumed') world.parked = [{ run: 1, agent: 'test', sessions: ['s1'], parkedSeconds: 1 }];
+		const before = world.calls.filter(([m]) => m === 'session/new').length;
+		await back();
+		await until(() => chat.status === 'online');
+		await chat.send('And now?');
+		assert.deepEqual([chat.queued.length, !!chat.lost], [1, true]);
+		await until(() => world.record.filter((e) => e.msg.method === 'session/prompt').length === 2, 5000);
+		assert.equal(world.calls.filter(([m]) => m === 'session/new').length - before, ends === 'gone' ? 1 : 0);
+		assert.deepEqual([chat.queued.length, chat.items.filter((i) => i.kind === 'user').map((i) => i.text)], [0, ['Hello', 'And now?']]);
+	});
+}
+
+test('the same conversation in the list, pressed while the connection is away: this one, not a second one', async (t) => {
+	const { chat, world, drop } = await demo(t);
 	void chat.send('Hello');
 	await until(() => world.prompts.size === 1);
 	await drop();
+	chat.reconnect(); // under way, not there yet
+	await until(() => chat.lost === 's1');
+	await chat.hub.openHistory({ sessionId: 's1', cwd: '/project', agent: 'test', agentName: 'Test', title: 'Hello', updated: 1 });
+	assert.deepEqual([chat.hub.chats.length, chat.hub.current === chat], [1, true]);
+	// A new one in its place: nothing is taken back into it.
+	await chat.lifecycle.reset();
+	assert.deepEqual([chat.lost, chat.cut, chat.conversation], ['', false, '']);
+});
+
+test('a computer from before 0.11 is resumed as before; what it still asks can be answered', async (t) => {
+	const { chat, world, drop, back, socket } = await demo(t, { features: [] });
+	void chat.send('Hello');
+	await until(() => world.prompts.size === 1);
+	await socket().sealed({ jsonrpc: '2.0', id: 5, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: 't9', title: 'rm x' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] } });
+	await until(() => chat.waitingPermissions.length === 1);
+	await drop();
 	world.parked = [{ run: 1, agent: 'test', sessions: ['s1'], parkedSeconds: 1 }];
 	await back();
-	await until(() => chat.phase === 'ready');
+	await until(() => chat.phase === 'ready' && !chat.lost);
+	chat.permissions.answer(chat.waitingPermissions[0], 'y');
+	await until(() => socket().received.some((m) => m.id === 5));
+	assert.deepEqual(socket().received.find((m) => m.id === 5).result, { outcome: { outcome: 'selected', optionId: 'y' } });
 	assert.deepEqual(world.calls.filter(([m]) => /attach|resume/.test(m)).map(([m]) => m), ['_webacp/resume']);
 });

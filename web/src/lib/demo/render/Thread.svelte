@@ -496,7 +496,7 @@
 				<div class="agent" in:rise|global={{ on: !seen.quiet }}>
 					<RichText text={item.text} {chat} />
 					<!-- Once per reply: after its last piece (the next item is the person's). -->
-					{#if chat.items[i + 1] ? chat.items[i + 1].kind === 'user' : !chat.busy}
+					{#if chat.items[i + 1] ? chat.items[i + 1].kind === 'user' : !chat.busy && !chat.cut}
 					<div class="msg-actions">
 						<button class="demo-action" onclick={() => copyMessage(item.id, item.text)} aria-label={t.copyReply} title={t.copyTitle}><Icon name={copiedId === item.id ? 'check' : 'copy'} size={15} /></button>
 						<button class="demo-action" class:on={chat.speakingId === item.id} onclick={() => chat.readAloud(item)} aria-label={chat.speakingId === item.id ? t.stopReading : t.readAloud} title={chat.speakingId === item.id ? t.stopReading : t.readAloud}><Icon name={chat.speakingId === item.id ? 'stop' : 'speaker'} size={15} /></button>
@@ -511,7 +511,7 @@
 				<ToolRow tool={item} />
 				{#if one?.requests && onsubagent}<Started {one} still={seen.quiet} onopen={onsubagent} />{/if}
 			{:else if item.kind === 'permission'}
-				<div in:rise|global={{ on: !seen.quiet }}><PermissionCard {item} agent={chat.agentName || 'Agent'} onanswer={(id) => chat.answer(item, id)} /></div>
+				<div in:rise|global={{ on: !seen.quiet }}><PermissionCard {item} agent={chat.agentName || 'Agent'} away={!!chat.lost || chat.reconnecting} onanswer={(id) => chat.answer(item, id)} /></div>
 			{:else if item.kind === 'plan'}
 				<PlanCard entries={item.entries} />
 			{:else if item.kind === 'notice'}
@@ -545,7 +545,8 @@
 			{/each}
 		{/if}
 		{#if chat.updating}<div class="working"><LoadingDots /> {t.updatingWebacp(chat.info?.name ?? '')}</div>{/if}
-		{#if starting}<div class="working"><LoadingDots /> {t.startingAgent(chat.agent?.name ?? 'Agent')}</div>
+		{#if chat.cut || chat.lost}{#if chat.cut && !chat.waitingPermissions.length}<div class="working"><LoadingDots /> {ui($lang).header.reconnecting}</div>{/if}
+		{:else if starting}<div class="working"><LoadingDots /> {t.startingAgent(chat.agent?.name ?? 'Agent')}</div>
 		{:else if chat.busy && !chat.waitingPermissions.length}<div class="working"><LoadingDots /></div>{/if}
 	</div>
 	<!-- Held at the scroller's foot, just above the message box whatever its height. -->

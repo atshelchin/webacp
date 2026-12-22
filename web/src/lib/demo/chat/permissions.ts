@@ -23,6 +23,11 @@ export function pickAllowOption(options: PermissionOption[] = []): PermissionOpt
 	);
 }
 
+type Card = Extract<Item, { kind: 'permission' }>;
+
+/** The answer kept for a request that ended without one. */
+export const CLOSED = 'webacp:closed';
+
 export class Permissions extends ChatPart {
 	#answers = new Map<RpcId, { itemId: number; resolve: (result: unknown) => void }>();
 
@@ -46,35 +51,43 @@ export class Permissions extends ChatPart {
 		const readOnlyVoice = inVoice && !chat.voiceMuted && params.toolCall?.kind === 'read';
 		const readAllow = readOnlyVoice ? options.find((o) => o.kind === 'allow_once' || o.optionId === 'allow_once') : undefined;
 		const allow = this.isTurbo() ? pickAllowOption(options) : readAllow;
-		if (allow) {
-			chat.items.push({
-				kind: 'permission',
-				id: nextId(),
-				rpcId,
-				callId: params.toolCall?.toolCallId,
-				title: params.toolCall?.title ?? chat.turns.tool(params.toolCall?.toolCallId)?.title ?? 'The agent wants to act',
-				options,
-				answer: allow.name,
-				auto: true
-			});
-			return Promise.resolve({ outcome: { outcome: 'selected', optionId: allow.optionId } });
-		}
+		// Asked again after a dropped connection (§3.13): the card is here, and stayed.
+		const here = chat.items.find((i): i is Card => i.kind === 'permission' && i.answer === undefined && i.rpcId === rpcId && i.callId === params.toolCall?.toolCallId);
+		const card: Card = here ?? {
+			kind: 'permission',
+			id: nextId(),
+			rpcId,
+			callId: params.toolCall?.toolCallId,
+			title: params.toolCall?.title ?? chat.turns.tool(params.toolCall?.toolCallId)?.title ?? 'The agent wants to act',
+			options
+		};
+		if (allow) Object.assign(card, { answer: allow.name, auto: true });
+		if (!here) chat.items.push(card);
+		if (allow) return Promise.resolve({ outcome: { outcome: 'selected', optionId: allow.optionId } });
 		if (inVoice && !chat.voiceMuted) playEarcon('attention');
-		return new Promise((resolve) => {
-			const id = nextId();
-			this.#answers.set(rpcId, { itemId: id, resolve });
-			chat.items.push({
-				kind: 'permission',
-				id,
-				rpcId,
-				callId: params.toolCall?.toolCallId,
-				title: params.toolCall?.title ?? chat.turns.tool(params.toolCall?.toolCallId)?.title ?? 'The agent wants to act',
-				options
-			});
-		});
+		return new Promise((resolve) => void this.#answers.set(rpcId, { itemId: card.id, resolve }));
 	}
 
-	answer(item: Extract<Item, { kind: 'permission' }>, optionId: string | null) {
+	/** The connection went, not the question: the computer waits for the answer (5 minutes, §3.5). The cards stay,
+	 * and can be answered once the agent is taken back. */
+	suspend() {
+		for (const { resolve } of this.#answers.values()) resolve(NO_REPLY);
+		this.#answers.clear();
+	}
+
+	/** Back on the agent by `_webacp/resume` (§3.7), which does not ask again: what still waits is answered over `conn`. */
+	takeUp(conn: { respond(id: RpcId, result: unknown): void }) {
+		for (const { id, rpcId } of this.chat.waitingPermissions) {
+			if (!this.#answers.has(rpcId)) this.#answers.set(rpcId, { itemId: id, resolve: (result) => result !== NO_REPLY && conn.respond(rpcId, result) });
+		}
+	}
+
+	/** What nobody waits for any more (it was not asked again, the agent ended): said so, not as a choice anyone made. */
+	close() {
+		for (const item of this.chat.waitingPermissions) if (!this.#answers.has(item.rpcId)) item.answer = CLOSED;
+	}
+
+	answer(item: Card, optionId: string | null) {
 		const pending = this.#answers.get(item.rpcId);
 		// An agent can reuse an RPC id. A late click must belong to this card.
 		if (!pending || pending.itemId !== item.id) return;

@@ -351,9 +351,8 @@
 				<span class="status {chat.status}" class:reconnecting={chat.reconnecting && chat.status !== 'online'} title="Your computer: {chat.device?.name ?? ''}">
 					<i></i>{chat.reconnecting && chat.status !== 'online' ? t.header.reconnecting : statusText[chat.status]}
 				</span>
-				<span class="badge" class:on={chat.encrypted} title={chat.encrypted ? t.header.encryptedTitle : t.header.notEncryptedTitle}>
-					<Icon name={chat.encrypted ? 'lock' : 'unlock'} size={12} />{chat.encrypted ? t.header.encrypted : t.header.notEncrypted}
-				</span>
+				<!-- Every connection is; between two there is nothing to say. -->
+				{#if chat.encrypted}<span class="badge on" title={t.header.encryptedTitle}><Icon name="lock" size={12} />{t.header.encrypted}</span>{/if}
 				{#if chat.info?.manage}
 					<button
 						type="button"

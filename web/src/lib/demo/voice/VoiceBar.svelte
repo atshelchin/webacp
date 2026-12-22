@@ -582,7 +582,7 @@
 			<!-- The conversation is hidden behind this screen: its question is answered here. -->
 			<div class="st-ask" in:rise>
 				<p class="st-status" aria-live="assertive">{t.permHere}<small>{t.permSayHint}</small></p>
-				<PermissionCard item={asking} agent={chat.agentName || chat.agent?.name || 'Agent'} onanswer={(id) => chat.answer(asking, id)} />
+				<PermissionCard item={asking} agent={chat.agentName || chat.agent?.name || 'Agent'} away={!!chat.lost || chat.reconnecting} onanswer={(id) => chat.answer(asking, id)} />
 			</div>
 		{:else}
 			<div class="st-center">{@render orb('big')}</div>

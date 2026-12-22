@@ -5,13 +5,12 @@
 
 import { get } from 'svelte/store';
 import { lang, ui } from '../../i18n.ts';
-import { RpcError, type RpcId } from '../../../../../clients/ts/rpc.ts';
+import { RpcError } from '../../../../../clients/ts/rpc.ts';
 import type { HistoryEntry, Parked, Restored } from './types.ts';
 import { ChatPart, message, recordFile, saveJson, sleep } from './util.ts';
 
-/** What a held message is, as far as completing the conversation needs to know: an update of a session, or a
- * request for the person. */
-type Held = { update?: any; session?: string; permission?: { id: RpcId; callId?: string } };
+/** What a held message is, as far as completing the conversation needs to know: an update of a session, or not. */
+type Held = { update?: any; session?: string };
 type Waiting = Held & { run: () => void };
 
 export class Lifecycle extends ChatPart {
@@ -118,8 +117,16 @@ export class Lifecycle extends ChatPart {
 		});
 	}
 
+	/** Nothing is to be taken back (any more): it was, its agent ended, or the person went on to something else. */
+	lose() {
+		this.chat.lost = '';
+		this.chat.cut = false;
+		this.chat.permissions.close();
+	}
+
 	resetSession() {
 		const chat = this.chat;
+		this.lose();
 		chat.phase = 'idle';
 		chat.sessionId = '';
 		chat.modes = null;
@@ -230,6 +237,7 @@ export class Lifecycle extends ChatPart {
 		const running = chat.phase !== 'idle' || !!chat.sessionId;
 		// The screen changes at once; the agent is ended behind it.
 		chat.permissions.drop();
+		this.lose();
 		chat.items = [];
 		chat.sessionId = '';
 		chat.modes = null;
@@ -340,6 +348,7 @@ export class Lifecycle extends ChatPart {
 		const running = chat.phase !== 'idle' || !!chat.sessionId;
 		chat.queued = [];
 		chat.permissions.drop();
+		this.lose();
 		chat.items = kept?.items ?? [];
 		chat.figures = kept?.figures ?? 0;
 		chat.continues = '';
@@ -419,9 +428,6 @@ export class Lifecycle extends ChatPart {
 					const last = chat.items.at(-1);
 					if (said && last?.kind === (said.sessionUpdate === 'agent_message_chunk' ? 'agent' : 'thought') && said.content.text.startsWith(last.text)) last.text = '';
 				}
-				// A request nobody answered comes again: its card from before takes no answer any more.
-				const again = held.flatMap((h) => h.permission ?? []);
-				if (again.length) chat.items = chat.items.filter((i) => i.kind !== 'permission' || !again.some((p) => p.id === i.rpcId && p.callId === i.callId));
 				chat.sessionId = sessionId;
 				chat.agentName = chat.agent?.name ?? answer?.initialize?.agentInfo?.title ?? chat.agentName;
 				chat.promptCaps = answer?.initialize?.agentCapabilities?.promptCapabilities ?? {};
@@ -432,7 +438,6 @@ export class Lifecycle extends ChatPart {
 				chat.turns.joined(answer?.turn?.turn);
 				this.#held = null;
 				for (const { run } of held) run();
-				if (!chat.busy) void chat.turns.settled();
 				chat.keeping.scheduleSave();
 				return 'joined';
 			} catch (error) {
@@ -488,12 +493,13 @@ export class Lifecycle extends ChatPart {
 			chat.promptCaps = resumed.initialize?.agentCapabilities?.promptCapabilities ?? {};
 			chat.config.cachedOptions();
 			chat.phase = 'ready';
+			chat.permissions.takeUp(chat.conn!);
 			if (chat.info) chat.info.parked = [];
 			if (!quiet) chat.notice(ui(get(lang)).notices.pickedUp(chat.agentName), 'info');
 			chat.offerResume = false;
 		} catch (error) {
 			chat.phase = 'idle';
-			chat.notice(message(error), 'error');
+			if (!chat.reconnecting) chat.notice(message(error), 'error'); // dropped again: the next connection tries
 		}
 	}
 }

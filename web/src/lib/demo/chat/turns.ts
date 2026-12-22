@@ -28,7 +28,8 @@ export class Turns extends ChatPart {
 		if (!text && !attachments.length && !recording) return;
 		if (text) this.#rememberPrompt(text);
 		chat.usedAt = Date.now();
-		if (chat.busy) {
+		// (Being taken back after a drop: sent now it would start a new session, without the conversation so far.)
+		if (chat.busy || chat.lost) {
 			chat.queued.push({ id: nextId(), text, attachments, recording });
 			return;
 		}

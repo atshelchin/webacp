@@ -35,8 +35,6 @@ export class Connection extends ChatPart {
 	#reader?: ReturnType<typeof connectionReader>;
 	#retry = 0;
 	#retryTimer: ReturnType<typeof setTimeout> | undefined;
-	/** The session going on when the connection dropped: taken back on reconnect. */
-	#lost = '';
 
 	/** Reconnect after a dropped connection: soon, then less often (≤ 30 s). */
 	#scheduleReconnect() {
@@ -109,13 +107,12 @@ export class Connection extends ChatPart {
 		const attempt = this.#attempt;
 		chat.reconnecting = reconnecting;
 		if (keep) {
-			if (chat.sessionId) this.#lost = chat.sessionId;
+			if (chat.sessionId) chat.lost = chat.sessionId;
 			chat.phase = 'idle';
 			chat.sessionId = '';
 			chat.busy = false;
 			chat.encrypted = false;
 		} else {
-			this.#lost = '';
 			chat.lifecycle.resetSession();
 		}
 		const target = chat.device;
@@ -158,10 +155,16 @@ export class Connection extends ChatPart {
 				}
 				if (next === 'online') this.#loadInfo(mine); // again after a device restart: it may be a newer version
 				if (next === 'closed') {
+					const working = chat.busy;
 					chat.phase = 'idle';
 					chat.busy = false;
-					chat.permissions.drop();
+					chat.permissions.suspend();
 					const reason = detail?.reason ?? '';
+					// Dropped (network, sleep, relay): it comes back by itself, with what waits for an answer.
+					const back = detail?.code !== 1000 && detail?.code !== 4003 && !reason.startsWith('upgrade_required')
+						&& !(target.via === 'account' && (detail?.code === 4001 || detail?.code === REFUSED));
+					if (back) chat.cut ||= working;
+					else chat.lifecycle.lose();
 					if (reason.startsWith('upgrade_required')) {
 						// The free week is over: say where to become a member; no retrying meanwhile.
 						chat.upgradeSignIn = reason.startsWith('upgrade_required: sign_in:');
@@ -178,10 +181,7 @@ export class Connection extends ChatPart {
 						chat.pairNote = `${target.name ?? target.id}: ${detail.reason}`;
 						chat.pairState = 'ended';
 						chat.computers.dropDevice(target.id);
-					} else if (detail?.code !== 1000) {
-						// Dropped (network, sleep, relay): come back by itself.
-						this.#scheduleReconnect();
-					}
+					} else if (back) this.#scheduleReconnect();
 				}
 			},
 			onRequest: (method, params, id) => {
@@ -190,7 +190,7 @@ export class Connection extends ChatPart {
 				if (!permission && method !== '_webacp/tools/call') return Promise.reject(new RpcError(-32601, `${method} is not handled by this page`));
 				return new Promise((resolve, reject) => {
 					const run = () => void (permission ? chat.permissions.request(params, id) : chat.pageTools.run(params.name, params.arguments, id)).then(resolve, reject);
-					if (!chat.lifecycle.hold(run, permission ? { permission: { id, callId: params.toolCall?.toolCallId } } : {})) run();
+					if (!chat.lifecycle.hold(run)) run();
 				});
 			},
 			onNotification: (method, params) => {
@@ -224,7 +224,7 @@ export class Connection extends ChatPart {
 		else if (method === '_webacp/agent_exited') {
 			chat.phase = 'idle';
 			chat.turns.joined(null); // no turn is going on
-			chat.permissions.drop();
+			chat.permissions.close();
 			const tail = (params.stderr ?? []).slice(-3).join('\n');
 			chat.notice(`${params.agent} exited (code ${params.code ?? '?'})${tail ? `\n${tail}` : ''}`, 'error');
 		}
@@ -258,26 +258,39 @@ export class Connection extends ChatPart {
 				chat.phase = 'idle';
 				chat.sessionId = '';
 				chat.busy = false;
-				chat.permissions.drop();
+				chat.permissions.close();
 			}
 			// Back after a dropped connection: take the agent back, as if nothing happened.
-			if (this.#lost && chat.phase === 'idle') {
-				const lost = this.#lost;
-				this.#lost = '';
+			const { lost } = chat;
+			if (lost && chat.phase !== 'idle') chat.lifecycle.lose();
+			else if (lost) {
 				const parked = loaded.parked?.find((p) => p.sessions.includes(lost));
-				const ended = () => void (chat.items.length && chat.notice(ui(get(lang)).notices.agentEndedMeanwhile(loaded.name), 'info'));
+				const ended = () => {
+					chat.lifecycle.lose();
+					if (chat.items.length) chat.notice(ui(get(lang)).notices.agentEndedMeanwhile(loaded.name), 'info');
+				};
+				/** What was written meanwhile goes now, or when the agent is done. */
+				const goOn = () => void (chat.busy || !chat.queued.length || chat.turns.settled());
 				// Joined again (0.11 on), the conversation is completed from the computer's record; an older
 				// computer gives only what the agent said after the page was gone.
 				if (loaded.features?.includes('terminals')) {
 					const { generation } = chat;
 					void chat.lifecycle.rejoin(lost, browserLabel()).then((outcome) => {
-						if (chat.generation !== generation) return;
+						// Dropped again before it was done: the next connection takes it back.
+						if (chat.generation !== generation || outcome === 'dropped') return;
 						if (outcome === 'gone') ended();
-						// Gone again before it was done: the next connection takes it back.
-						else if (outcome === 'dropped' && !chat.sessionId) this.#lost = lost;
+						else chat.lifecycle.lose();
+						goOn();
 					});
-				} else if (parked) chat.resume(parked, true);
-				else ended();
+				} else if (parked) void chat.resume(parked, true).then(() => {
+					if (!current()) return;
+					chat.lifecycle.lose();
+					goOn();
+				});
+				else {
+					ended();
+					goOn();
+				}
 			}
 			if (!this.openTarget) {
 				await chat.keeping.restoreLast(loaded);
