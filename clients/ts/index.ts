@@ -9,6 +9,7 @@
 //   pairing.ts    pairing, signed connect and presence URLs (§2.2, §2.3, §2.7)
 //   invitation.ts the invitation of `webacp link`, from a QR code or a link (§2.2.1)
 //   install.ts    the commands that install webacp and pair (§2.2)
+//   agent-words.ts the agents' own words (permission answers, modes) in the person's language
 //   accounts.ts   the owner's computers, revoking, labels (§2.8)
 //   codes.ts      the protocol's close and error codes (§2.4, §5)
 //   rpc.ts        errors, ids, limits, close codes
@@ -22,6 +23,7 @@ export * from './keys.ts';
 export * from './pairing.ts';
 export * from './invitation.ts';
 export * from './install.ts';
+export * from './agent-words.ts';
 export * from './accounts.ts';
 export * from './codes.ts';
 export * from './rpc.ts';
