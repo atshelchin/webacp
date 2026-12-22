@@ -195,6 +195,8 @@ export interface FileItem {
 	mime: string;
 	size: number;
 	text: string;
+	/** The line the link named (`src/a.ts:12`): shown and marked first. */
+	line?: number;
 }
 
 /** A file the agent named, too big to open whole, read from the computer in parts (WebACP 0.9+,
@@ -626,6 +628,8 @@ export interface Conversation {
 	readonly items: ReadonlySignal<readonly Item[]>;
 	/** Set while the conversation's content is still on its way (null once shown). */
 	readonly loading: ReadonlySignal<LoadState | null>;
+	/** Counts files the person opened from a link: each ends as a card, or a word on why not, at the end of the thread. */
+	readonly opened: ReadonlySignal<number>;
 	/** Try reading the conversation again after `loading.failed`. */
 	retryLoad(): void;
 	/** The first card waiting for the person, if any. */
@@ -682,6 +686,7 @@ export interface Conversation {
 	removeRoot(path: string): Promise<void>;
 	/** Open a file the agent named: an image or text appears in the thread, audio and video play in it
 	 * (a big file is read in parts on WebACP 0.9+), anything else downloads. */
+	/** Open a file the agent named: a path on the computer, with perhaps a line after it (`src/a.ts:12`). */
 	openFile(path: string): void;
 	/** Extract Markdown / spreadsheet tables / slides from a PDF or Office document (`_webacp/file/extract`). */
 	extractDocument(params: { path?: string; base64?: string; name?: string; pages?: string; sheet?: string; rows?: string; maxChars?: number }): Promise<ExtractedDoc>;

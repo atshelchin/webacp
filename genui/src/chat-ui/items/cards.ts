@@ -13,6 +13,8 @@ import { showAsCode, warmShowAsCode } from '../surfaces.ts';
 import type { ItemFactory } from './types.ts';
 
 const PREVIEW_LINES = 14;
+/** Lines shown before the one a link named. */
+const LEAD_LINES = 6;
 
 export const fileView: ItemFactory<FileItem> = (item, _place, ctx) => {
 	const { s } = ctx;
@@ -24,12 +26,16 @@ export const fileView: ItemFactory<FileItem> = (item, _place, ctx) => {
 	warmShowAsCode(code);
 	const paint = () => {
 		const lines = item.text.split('\n');
-		const pre = h('pre', 'c-pre c-scroll', open ? item.text : lines.slice(0, PREVIEW_LINES).join('\n'));
+		const line = item.line && item.line <= lines.length ? item.line - 1 : -1;
+		const from = open ? 0 : Math.max(0, Math.min(line - LEAD_LINES, lines.length - PREVIEW_LINES));
+		const part = lines.slice(from, open ? undefined : from + PREVIEW_LINES);
+		const at = line - from;
+		const pre = h('pre', 'c-pre c-scroll', ...(line < 0 ? [part.join('\n')] : [part.slice(0, at).map((l) => `${l}\n`).join(''), h('mark', 'c-file-line', part[at] || ' '), part.slice(at + 1).map((l) => `\n${l}`).join('')]));
 		const head = h(
 			'div',
 			'c-card-head',
 			icon('file-text', { size: 15 }),
-			h('span', 'c-file-name', item.name),
+			h('span', 'c-file-name', line < 0 ? item.name : `${item.name}:${line + 1}`),
 			h('span', 'c-file-meta', `${item.mime} · ${formatSize(item.size)}`),
 		);
 		head.querySelector('.c-file-name')!.setAttribute('title', item.name);

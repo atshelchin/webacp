@@ -186,6 +186,8 @@ export function sanitizeItems(raw: unknown, s: ChatStrings, blobUrl: (data: stri
 				item.tone = item.tone === 'error' ? 'error' : 'info';
 				break;
 			case 'file':
+				if (!Number.isInteger(item.line)) delete item.line;
+				break;
 			case 'update':
 			case 'action':
 				break;

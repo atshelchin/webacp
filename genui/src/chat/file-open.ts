@@ -8,6 +8,7 @@
 import { type ChatStrings, chatStrings, fill } from './strings.ts';
 import type { Thread } from './thread.ts';
 import type { ChatEnv, TransferItem } from './types.ts';
+import { lineOf, withoutLine } from '../../../clients/ts/util.ts';
 import { atLeast, isObject, message, str } from './util.ts';
 import { unbase64 } from './voice-base.ts';
 
@@ -78,8 +79,11 @@ export function readRefusal(error: unknown, name: string, s: ChatStrings): { tex
 	return { text: fill(f.failed, { name, error: why }), tone: 'error' };
 }
 
-/** Open `path`: read whole first (2 MB preview); too big on a 0.9+ computer, in parts. */
-export async function openFile(host: FileHost, request: Request, path: string): Promise<void> {
+/** Open `link`, a path with perhaps a line after it (`src/a.ts:12`, the computer knows only the path): read whole
+ * first (2 MB preview); too big on a 0.9+ computer, in parts. */
+export async function openFile(host: FileHost, request: Request, link: string): Promise<void> {
+	const path = withoutLine(link.trim());
+	const line = lineOf(link.trim());
 	let file: any;
 	try {
 		file = await request('_webacp/file/read', { path, preview: true });
@@ -94,7 +98,7 @@ export async function openFile(host: FileHost, request: Request, path: string): 
 	const name = str(file.name, 300) || nameOf(path);
 	const base64 = typeof file.base64 === 'string' && /^[A-Za-z0-9+/=\s]*$/.test(file.base64) ? file.base64.replace(/\s+/g, '') : '';
 	if (/^image\/(png|jpeg|gif|webp)$/.test(mime) && base64) host.thread.push({ kind: 'image', src: `data:${mime};base64,${base64}`, from: 'agent' });
-	else if (typeof file.text === 'string') host.thread.push({ kind: 'file', name, mime, size: typeof file.size === 'number' ? file.size : file.text.length, text: str(file.text, 2_000_000) });
+	else if (typeof file.text === 'string') host.thread.push({ kind: 'file', name, mime, size: typeof file.size === 'number' ? file.size : file.text.length, text: str(file.text, 2_000_000), ...(line && { line }) });
 	else if (base64 && media(mime)) {
 		const bytes = unbase64(base64);
 		const url = URL.createObjectURL(new Blob([bytes], { type: mime }));

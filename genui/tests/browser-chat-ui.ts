@@ -571,6 +571,7 @@ if (params.has('narrow')) {
 			readAloud() {},
 			textOf: () => '',
 			openFile() {},
+			opened: signal(0),
 			cancel() {},
 			uiElement: () => undefined,
 			surfaces: { send: () => false },

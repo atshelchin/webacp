@@ -43,6 +43,19 @@ describe('refusals, each in its own words', () => {
 		expect(notices(c).at(-1)!.text).toBe('Update webacp on your computer to open files.');
 	});
 
+	test('a line after the path is for the card, not for the computer: `:12`, `:12:3`, `#L3-L9`; a relative path is asked for as it is', async () => {
+		const { c, state } = await ready();
+		state.files.set(`${P}/a.ts`, { mime: 'text/plain', text: 'one\ntwo\nthree' });
+		for (const link of [`${P}/a.ts:2`, `${P}/a.ts:2:5`, `${P}/a.ts#L3-L9`, `${P}/a.ts`]) c.openFile(link);
+		await until(() => c.opened.peek() === 4);
+		expect(c.items.peek().filter((i) => i.kind === 'file').map((i) => [i.name, i.line])).toEqual([['a.ts', 2], ['a.ts', 2], ['a.ts', 3], ['a.ts', undefined]]);
+		expect(notices(c)).toEqual([]);
+		expect(new Set(state.fileReads.map((r: any) => r.path))).toEqual(new Set([`${P}/a.ts`]));
+		c.openFile('src/capture.js:9');
+		await until(() => c.opened.peek() === 5);
+		expect((state.fileReads.at(-1) as any).path).toBe('src/capture.js');
+	});
+
 	test('before 0.9 the same file is sent (no such refusal on that device)', async () => {
 		const { c, state } = await ready({ version: '0.8.0' });
 		state.files.set(`${P}/.env`, { mime: 'text/plain', text: 'TOKEN=x' });

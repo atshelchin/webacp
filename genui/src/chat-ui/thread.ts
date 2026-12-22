@@ -245,6 +245,14 @@ export function createThread(ctx: Ctx, c: Conversation, options: ThreadOptions =
 		jump.hidden = hide;
 	});
 
+	// A file opened from a link comes at the end, perhaps far below the link: go there, or the press seems to do nothing.
+	let opened = c.opened.peek();
+	scope.effect(() => {
+		const now = c.opened.get();
+		if (now !== opened) requestAnimationFrame(() => toBottom(true));
+		opened = now;
+	});
+
 	/** The element that shows item `id` now (its own view, or the origin row it is folded into). */
 	const viewOf = (id: number): HTMLElement | undefined => {
 		const key = owner.get(id);

@@ -701,6 +701,8 @@ a.c-link { text-decoration: underline 1px; text-underline-offset: 3px; }
 .c-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-file-meta { flex: 1; color: var(--color-muted); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
 .c-file-card .c-pre { margin-top: 10px; }
+/* The line a link named: the whole width of it, however far it is scrolled. */
+.c-file-line { display: inline-block; min-width: 100%; background: color-mix(in srgb, var(--color-primary) 14%, transparent); color: inherit; }
 .c-file-card .c-card-head .c-link { flex: none; font-size: 13px; }
 /* A row whose view is a chunk still on its way (items/index.ts lazyView) holds about the height of the card it
    becomes, settled as a kept conversation shows it (measured in the views harness: answered permission and device

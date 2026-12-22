@@ -126,6 +126,7 @@ export class ConversationImpl implements Conversation {
 	/** A conversation shown after a reload (or from the list) whose agent is not running: the next message reopens it. */
 	readonly restored = signal<Restored | null>(null);
 	readonly loading = signal<LoadState | null>(null);
+	readonly opened = signal(0);
 	/** Taking the agent of the restored conversation back (its parked run, or session/load). */
 	readonly reviving = signal(false);
 	/** The browsers on this agent (a device with the unreleased `terminals` patch, §3.13). */
@@ -3484,10 +3485,11 @@ export class ConversationImpl implements Conversation {
 		const conn = this.#conn;
 		if (!conn || this.status.peek() !== 'online') {
 			this.notice(this.s.fileOffline, 'info');
+			this.opened.set(this.opened.peek() + 1);
 			return;
 		}
 		const host = { s: this.s, env: this.env, thread: this.thread, notice: (text: string, tone: 'info' | 'error') => this.notice(text, tone), version: this.hub.info.peek()?.version, transfers: this.#transfers, urls: this.#urls };
-		import('./file-open.ts').then((m) => m.openFile(host, (method, params) => conn.request(method, params), path)).catch((error) => this.notice(message(error), 'error'));
+		import('./file-open.ts').then((m) => m.openFile(host, (method, params) => conn.request(method, params), path)).catch((error) => this.notice(message(error), 'error')).finally(() => this.opened.set(this.opened.peek() + 1));
 	}
 
 	/** Extract Markdown / spreadsheet tables / slides from a PDF or Office document (`_webacp/file/extract`). */

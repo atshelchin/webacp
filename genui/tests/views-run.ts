@@ -740,6 +740,20 @@ await runChatPage({
 		return title;
 	});
 
+	await check('a file link with a line (src/a.ts:20), pressed far above the end: the file, that line marked, is what is seen next', async () => {
+		await T(`T.agent.files.set('/home/u/projects/a.ts', { mime: 'text/plain', text: ${JSON.stringify(Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join('\n'))} })`);
+		await T(`T.send(${JSON.stringify(`!say See [src/a.ts:20](/home/u/projects/a.ts:20).${'\\n\\nMore words, so that the end is far away.'.repeat(40)}`)})`);
+		await page.waitFor('T.idle() && T.visible("button.g-rich-file") > 0', 'the link');
+		await T('[...document.querySelectorAll("button.g-rich-file")].at(-1).scrollIntoView({ block: "center" })');
+		await Bun.sleep(300);
+		await T('T.markLast("button.g-rich-file")');
+		await press('[data-test-last]');
+		await page.waitFor('document.querySelector(".c-file-line")?.textContent === "line 20"', 'the card, its line marked');
+		await page.waitFor(`(() => { const m = document.querySelector('.c-file-line').getBoundingClientRect(); return m.top > 0 && m.bottom < document.querySelector('.c-composer, .c-box').getBoundingClientRect().top; })()`, 'the line in view', 4000);
+		assert(await T<string>('T.text(".c-file-name")') === 'a.ts:20', 'the name with its line');
+		await shot('desktop-light-file-line');
+	});
+
 	// ---- Lumen ----------------------------------------------------------------------------------------------
 	await check('Show as a code: the dialog does not animate before Start; Start plays it; closing stops and destroys it; too large files are refused clearly', async () => {
 		await T('T.pushFile(1800)');
