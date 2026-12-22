@@ -8,6 +8,8 @@ on:
 jobs:
   rust:
     strategy:
+      # Each system tells how it fares: one that fails does not stop the others.
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
